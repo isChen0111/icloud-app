@@ -64,7 +64,7 @@ iCloud 空间按月收费，拉回本地又只剩一堆没索引的文件；硬�
 | 媒体处理 | sharp（缩略图，WebP）、FFmpeg full（HEIC 解码、视频抽帧与探测）、exiftool（补写 EXIF）                       |
 | 视频元数据 | 纯 JS box 解析（批量首扫快路径，约 2.5ms/个）+ ffprobe 兜底（增量与解析失败）                              |
 | 检索     | SQLite FTS5，`trigram` 分词器                                                                              |
-| 取图     | [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) 1.32.3，黑盒 spawn，版本锁定 |
+| 取图     | [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) 1.35.0，黑盒 spawn，版本锁定 |
 
 几个值得一提的实现选择：
 
@@ -145,9 +145,9 @@ http://<这台电脑的局域网 IP>:8899
 
 ### 第三方二进制下载失败时
 
-postinstall 会从[项目 Release 页面](https://github.com/isChen0111/icloud-app/releases/tag/vendor-binaries)下载两个二进制，已存在则跳过。失败时任选一种方式：
+postinstall 会下载两个二进制，已存在则跳过：`ffmpeg-full.zip` 来自[项目 Release 页面](https://github.com/isChen0111/icloud-app/releases/tag/vendor-binaries)，`icloudpd` 直接取自[官方 Release](https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases)（不再走本仓库镜像）。失败时任选一种方式：
 
-1. 手动下载 `ffmpeg-full.zip` 与 `icloudpd-1.32.3-windows-amd64.exe`，分别放到 `server/vendor/`，然后：
+1. 手动下载 `ffmpeg-full.zip` 与 `icloudpd-1.35.0-windows-amd64.exe`，分别放到 `server/vendor/`，然后：
 
    ```powershell
    Set-Location .\server
@@ -276,7 +276,7 @@ icloud-app/
 | ---------------------------------- | --------------------------------------------------- | ---------------------------------------------- |
 | `PORT`                           | `8899`                                            | 后端端口                                       |
 | `HOST`                           | `0.0.0.0`                                         | 监听地址；设 `127.0.0.1` 可收回仅本机        |
-| `ICLOUDPD_EXE`                   | `server/vendor/icloudpd-1.32.3-windows-amd64.exe` | icloudpd 可执行文件                            |
+| `ICLOUDPD_EXE`                   | `server/vendor/icloudpd-1.35.0-windows-amd64.exe` | icloudpd 可执行文件                            |
 | `FFMPEG_DIR`                     | `server/vendor/ffmpeg-full`                       | FFmpeg 解压目录                                |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | 自动查找                                            | 直接指定可执行文件                             |
 | `SCAN_LIMIT`                     | `0`（全量）                                       | 调试用，>0 时只扫前 N 个文件                   |

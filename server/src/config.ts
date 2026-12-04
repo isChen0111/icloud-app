@@ -57,7 +57,7 @@ export const config = {
    * 默认取 server/vendor 目录（与 ffmpeg 同放 vendor，统一第三方二进制）。
    * 其他机器可用 ICLOUDPD_EXE 覆盖。
    */
-  icloudpdExe: process.env.ICLOUDPD_EXE ?? path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.32.3-windows-amd64.exe'),
+  icloudpdExe: process.env.ICLOUDPD_EXE ?? path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.35.0-windows-amd64.exe'),
 
   /** BtbN ffmpeg full 解压目录（含 libheif；postinstall 下载）。可用 FFMPEG_DIR 覆盖 */
   ffmpegDir: process.env.FFMPEG_DIR ?? path.join(projectRoot, 'server', 'vendor', 'ffmpeg-full'),
