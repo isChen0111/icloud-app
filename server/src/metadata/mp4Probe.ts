@@ -31,6 +31,13 @@ export interface Mp4Probe {
   creationTime: string | null
   /** 视频轨道旋转角（0/90/180/270），来自 tkhd matrix。ffprobe 不给这个值 */
   rotation: number
+  /** nclx 的 transfer 特性（16=PQ、18=HLG 属 HDR）；没有 colr 或写的是 ICC 剖面则为 null */
+  colorTransfer: number | null
+}
+
+/** HDR 传输特性：16 = SMPTE ST 2084（PQ），18 = ARIB STD-B67（HLG） */
+export function isHdrTransfer(code: number | null): boolean {
+  return code === 16 || code === 18
 }
 
 /** 实况内容标识在 keys 表里的键名（Apple 私有约定） */
@@ -248,6 +255,26 @@ function parseIlstValue(buf: Buffer, ilst: Box, index: number): string | null {
   return null
 }
 
+/**
+ * 取视频轨的色彩传输特性（colr/nclx 三元组里的 transfer 字段）。
+ *
+ * 为什么不问 ffprobe：它每次 spawn 约 300ms，而这条信息就躺在 moov 的 stsd 里，
+ * 同一次 moov 读取顺手就能拿到（整个 probeMp4 实测 2ms）。
+ * 取不到（老文件没有 colr、或只写了 ICC 剖面 rICC/prof）返回 null，调用方按 SDR 处理。
+ */
+export function readColorTransfer(buf: Buffer, from: number, to: number): number | null {
+  const colr = findBySignature(buf, from, to, 'colr')
+  if (!colr) return null
+  // 色彩类型：iOS 的 .MOV 写 QuickTime 版 `nclc`，.mp4 写 ISO 版 `nclx`，两者前 10 字节
+  // 布局一致（类型 4 + primaries 2 + transfer 2 + matrix 2），nclx 只多一个 full_range 字节。
+  // rICC/prof 是 ICC 剖面，没有数值三元组可用。
+  if (colr.end - colr.bodyStart < 10) return null
+  const kind = buf.toString('latin1', colr.bodyStart, colr.bodyStart + 4)
+  if (kind !== 'nclx' && kind !== 'nclc') return null
+  // nclx/nclc 布局：primaries(2) transfer(2) matrix(2) [full_range(1)]
+  return buf.readUInt16BE(colr.bodyStart + 6)
+}
+
 /** 在同一段缓冲区里解析 moov（found 的偏移是缓冲区内的绝对位置） */
 function parseMoov(buf: Buffer, moov: Box): Mp4Probe {
   const mvhd = findBox(buf, moov.bodyStart, moov.end, 'mvhd')
@@ -292,6 +319,7 @@ function parseMoov(buf: Buffer, moov: Box): Mp4Probe {
     height,
     creationTime,
     rotation,
+    colorTransfer: readColorTransfer(buf, moov.bodyStart, moov.end),
   }
 }
 

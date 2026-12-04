@@ -22,6 +22,7 @@ import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { ffprobeJson, runFfmpeg, runFfmpegToBuffer } from '../ffmpeg.js'
+import { isHdrTransfer, probeMp4 } from '../metadata/mp4Probe.js'
 
 sharp.concurrency(2)
 
@@ -361,6 +362,11 @@ interface PamFrame {
  *
  * 头长这样（MAXVAL 恒为 255，即 8bit/通道）：
  *   P7\nWIDTH 4032\nHEIGHT 3024\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n<像素…>
+ *
+ * MAXVAL 必须校验（2026-12-04）：10bit 源（iPhone HDR 视频）会让 ffmpeg 输出
+ * MAXVAL 65535 的 16bit PAM，负载是 8bit 的两倍。此前不校验，按 width×height×depth
+ * 截取只会拿到前半段字节，16bit 数据被当成 8bit 解释，产出彩色噪点封面却不报错。
+ * 这里直接判失败，让调用方回落到 PNG 落盘路径（sharp 自己处理位深，结果正确）。
  */
 export function parsePamHeader(buf: Buffer): PamFrame | null {
   // 头只有几百字节；先取前 1KB 找 ENDHDR，避免把 36MB 的负载转成字符串
@@ -373,8 +379,10 @@ export function parsePamHeader(buf: Buffer): PamFrame | null {
   const width = Number(/^WIDTH (\d+)$/m.exec(header)?.[1])
   const height = Number(/^HEIGHT (\d+)$/m.exec(header)?.[1])
   const channels = Number(/^DEPTH (\d+)$/m.exec(header)?.[1])
+  const maxval = Number(/^MAXVAL (\d+)$/m.exec(header)?.[1])
   if (!Number.isInteger(width) || !Number.isInteger(height) || !Number.isInteger(channels)) return null
   if (width <= 0 || height <= 0 || channels < 1 || channels > 4) return null
+  if (maxval !== 255) return null
   const expected = width * height * channels
   const payload = buf.subarray(headerEnd)
   if (payload.length < expected) return null
@@ -488,7 +496,8 @@ async function extractVideoFrame(
 ): Promise<string> {
   const tmp = path.join(config.cacheDir, 'tmp', `frame_${Date.now()}_${Math.random().toString(36).slice(2)}.png`)
   fs.mkdirSync(path.dirname(tmp), { recursive: true })
-  const vf = `scale='min(${maxSize},iw)':'min(${maxSize},ih)':force_original_aspect_ratio=decrease`
+  const colorChain = await posterColorChain(absPath)
+  const vf = `scale='min(${maxSize},iw)':'min(${maxSize},ih)':force_original_aspect_ratio=decrease,${colorChain}`
   const seek =
     duration !== null && Number.isFinite(duration) && duration > 0
       ? Math.min(config.videoPosterSeek, duration / 2)
@@ -532,11 +541,42 @@ async function extractVideoFrame(
   }
 }
 
+/** SDR：只把位深归一化到 8bit，颜色与原文件一致 */
+const SDR_COLOR_CHAIN = 'format=rgb24'
+
+/**
+ * HDR → SDR：先线性化，用 hable 曲线压到 100nit 基准，再回到 bt709。
+ * 少了这一段，HLG 的高光会整片糊白（逆光、灯光场景最明显）。
+ */
+const HDR_COLOR_CHAIN =
+  'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,' +
+  'zscale=t=bt709:m=bt709:r=tv,format=rgb24'
+
+/**
+ * 视频封面的色彩链：HDR 源走色调映射，SDR 源只归一化位深。
+ *
+ * 为什么必须区分：把 HDR 链套到 SDR 视频上，整幅会明显压暗（实测平均差 41/255），
+ * 库里几千条老视频全被改色不可接受。判据取自 moov 的 colr（QuickTime 版 `nclc` 与
+ * ISO 版 `nclx` 都认，由 probeMp4 顺手解析，2ms 级），不用 ffprobe —— 一次 spawn 300ms，
+ * 摊在每张封面上太贵。
+ * 读不到色彩信息一律按 SDR 处理：宁可画面平一点，也不主动改色。
+ */
+async function posterColorChain(absPath: string): Promise<string> {
+  const probe = await probeMp4(absPath)
+  return isHdrTransfer(probe?.colorTransfer ?? null) ? HDR_COLOR_CHAIN : SDR_COLOR_CHAIN
+}
+
 /**
  * 视频抽帧 → PAM buffer（无损管道）。
  * 与 HEIC 不同，视频可以放心用 `-vf scale`，所以缩放放在 ffmpeg 里做，
  * 送进 sharp 的已经是 maxSize 以内的帧（480×270×3 ≈ 380KB），内存完全不是问题。
  * 用 PAM 而非 rawvideo 同样是因为需要自带的尺寸头。
+ *
+ * 末尾的色彩链区分 HDR / SDR（2026-12-04 修复）：iPhone 17 默认录制 10bit HDR
+ * （HEVC Main 10 / yuv420p10le / HLG），这种源 PAM 会输出 MAXVAL 65535（16bit/通道），
+ * 而解析器按 8bit 取 width×height×3 字节，只拿到前一半 → 封面变成彩色噪点。
+ * 所以必须显式 `format=rgb24` 把位深钉死在 8bit；HDR 源还要多走一段色调映射，
+ * 否则高光被硬压成一团白，见 {@link posterColorChain}。
  */
 async function extractVideoFramePam(
   absPath: string,
@@ -544,7 +584,8 @@ async function extractVideoFramePam(
   duration: number | null,
   priority: 'interactive' | 'background',
 ): Promise<PamFrame | null> {
-  const vf = `scale='min(${maxSize},iw)':'min(${maxSize},ih)':force_original_aspect_ratio=decrease`
+  const colorChain = await posterColorChain(absPath)
+  const vf = `scale='min(${maxSize},iw)':'min(${maxSize},ih)':force_original_aspect_ratio=decrease,${colorChain}`
   const seek =
     duration !== null && Number.isFinite(duration) && duration > 0
       ? Math.min(config.videoPosterSeek, duration / 2)

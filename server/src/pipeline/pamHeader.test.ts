@@ -7,11 +7,18 @@ function makePam(
   width: number,
   height: number,
   depth: number,
-  opts: { eol?: string; payloadBytes?: number } = {},
+  opts: { eol?: string; payloadBytes?: number; maxval?: number } = {},
 ): Buffer {
   const eol = opts.eol ?? '\n'
-  const header = ['P7', `WIDTH ${width}`, `HEIGHT ${height}`, `DEPTH ${depth}`, 'MAXVAL 255', 'TUPLTYPE RGB', 'ENDHDR']
-    .join(eol) + eol
+  const header = [
+    'P7',
+    `WIDTH ${width}`,
+    `HEIGHT ${height}`,
+    `DEPTH ${depth}`,
+    `MAXVAL ${opts.maxval ?? 255}`,
+    'TUPLTYPE RGB',
+    'ENDHDR',
+  ].join(eol) + eol
   const payload = Buffer.alloc(opts.payloadBytes ?? width * height * depth, 7)
   return Buffer.concat([Buffer.from(header, 'latin1'), payload])
 }
@@ -67,4 +74,16 @@ test('parsePamHeader 忽略负载之后的多余字节', () => {
   const frame = parsePamHeader(makePam(2, 2, 3, { payloadBytes: 12 + 8 }))
   assert.ok(frame)
   assert.equal(frame.data.length, 12)
+})
+
+test('parsePamHeader 拒绝 16bit PAM（MAXVAL 65535）', () => {
+  // 回归用例（2026-12-04）：iPhone HDR 视频是 10bit 源，ffmpeg 会输出 MAXVAL 65535，
+  // 每通道 2 字节。若照旧按 8bit 截取，只会拿到前半段字节，产出彩色噪点封面且不报错。
+  assert.equal(parsePamHeader(makePam(2, 2, 3, { maxval: 65535, payloadBytes: 2 * 2 * 3 * 2 })), null)
+})
+
+test('parsePamHeader 对缺失或非法 MAXVAL 返回 null', () => {
+  const noMaxval = Buffer.from('P7\nWIDTH 2\nHEIGHT 2\nDEPTH 3\nENDHDR\n', 'latin1')
+  assert.equal(parsePamHeader(noMaxval), null)
+  assert.equal(parsePamHeader(makePam(2, 2, 3, { maxval: 0 })), null)
 })
