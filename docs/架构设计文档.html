@@ -235,7 +235,7 @@ POST /api/clouddiff/scan                    <span class="c"># 云端对齐检查
 GET /api/clouddiff/state                    <span class="c"># 对比任务状态 + 当前报告摘要（含 integrity.ok，决定能否清理）</span>
 DELETE /api/clouddiff/scan                  <span class="c"># 取消对比（killTree 进程树 + 删探针目录）</span>
 GET /api/clouddiff/items?group=&amp;limit=&amp;offset= <span class="c"># 分组列表：cloudOnly|localOnly|review</span>
-GET /api/clouddiff/ids?group=               <span class="c"># 某组全部 id + bytes（「全选本组」不靠前端逐页拼）</span>
+GET /api/clouddiff/ids?group=               <span class="c"># 仅 localOnly 有 assetId（另两组空数组）+ 整组 bytes 汇总（「全选本组」不靠前端逐页拼）</span>
 POST /api/clouddiff/apply                   <span class="c"># 执行清理（body { runId, ids }）：二次校验后移入回收区</span>
 GET /api/clouddiff/trash                    <span class="c"># 回收区批次列表（{ batches, bytes }）</span>
 POST /api/clouddiff/trash/restore           <span class="c"># 恢复某批次（body { batchId, ids? }），恢复后自动重新入库</span>
@@ -392,6 +392,7 @@ PhotoLib/lib&lt;id&gt;/           <span class="c"># library_root（扫描递归�
 
 <h3>3.10 云端对齐检查（2026-12-05 落地）</h3>
 <p>用户在 iPhone / iCloud 网页端删掉一批照片后，本地 <code>icloud/</code> 里的副本仍然在：增量同步只下载、从不删除，没有任何机制会发现「云端没了」。本功能补上这一段——<b>只读云端清单、只清本地副本</b>，语义上是「核对 + 清理」，不是双向同步。完整设计与取舍见 <code>docs/archive/云端对齐检查-功能设计与实现方案-2026-12-05.md</code>。</p>
+<p class="muted">该文档已升级为 V1.1；实施后对匹配算法做的三处修订（类型进键、按字节数自证配对、<code>usedCloud</code> 改计数表）连同踩过的坑与回归清单在 §12，改这块逻辑前先过一遍 §12.4。</p>
 
 <h4>3.10.1 红线：绝不写云端</h4>
 <p>命令行由 <code>clouddiff/args.ts</code> 的白名单构造，<code>FORBIDDEN_ARG_PATTERNS</code> 列出全部禁止参数（<code>--delete*</code> / <code>--auto-delete</code> / <code>--keep-icloud-recent-days</code> / <code>--screenshot-directory</code> / <code>--video-directory</code> / <code>--set-exif-datetime</code>），单测逐条比对白名单输出。想「顺手加一个删除类参数」会先让测试变红。</p>
@@ -434,7 +435,7 @@ icloudpd --username &lt;acct&gt; --directory &lt;空探针目录&gt; --domain cn
 <h4>3.10.5 执行清理：安全链 + 回收区</h4>
 <pre>
 POST /api/clouddiff/apply { runId, ids }
-  ① runId 必须等于当前报告（报告过期 → 404）
+  ① runId 必须等于当前报告（报告过期 → 409）
   ② ids 白名单：只接受报告 localOnly 组里的 id（其他组一律拒）
   ③ resolveInsideRoot：路径必须落在库根内（拒绝 .. 与绝对路径逃逸）
   ④ 逐条 stat 复核 size + mtime 等于报告里的值（文件被换过 → 跳过并计数）
@@ -634,7 +635,7 @@ POST /api/clouddiff/apply { runId, ids }
 │  │  ├─ icloudpd/auth.ts    <span class="c"># P0 认证：spawn webui auth-only + 轮询 8080/status + sendAuthInput（inputLock 防重）+ checkAuthValid + stopAuth</span>
 │  │  ├─ icloudpd/sync.ts, state.ts  <span class="c"># P0 同步：全量/增量（--until-found 20 / --recent N）+ waiting_retry（60s×5）+ done/error/cancelled + 全局单任务内存态</span>
 │  │  ├─ import/            <span class="c"># 导入本地目录：fsImport（落库流水线）/upload（流式上传）/resolveDate（无目录兜底的 EXIF|ffprobe→mtime 两环链）/conflict（判重）/pair（实况配对）/guard（源目录六种拒绝）/state</span>
-│  │  ├─ clouddiff/         <span class="c"># 云端对齐检查：args（只读参数白名单+禁止清单）/inventory（spawn --only-print-filenames→空探针目录）/match（三级匹配）/integrity（可信度）/store（报告与回收区落盘）/state/index（编排 + apply 安全链 + 恢复清空）</span>
+│  │  ├─ clouddiff/         <span class="c"># 云端对齐检查：args（只读参数白名单+禁止清单）/inventory（spawn --only-print-filenames→空探针目录）/match（四级匹配：类型进键 + 按字节数配对）/integrity（可信度）/store（报告与回收区落盘）/state/index（编排 + apply 安全链 + 恢复清空）</span>
 │  │  ├─ stats/sizeCache.ts <span class="c"># 体积缓存工厂（依赖注入）：任务期不遍历、contextKey=dbPath|libraryRoot 切库即失效、walkSize 带中止回调</span>
 │  │  └─ routes/             <span class="c"># assets/thumb/video/stats/search/info/thumbnail-errors + libraries（CRUD+active）/auth（start/input/status/cancel）/sync（post/get/delete）/import（scan/upload/get/delete）/clouddiff（scan/state/items/ids/apply/trash）</span>
 │  ├─ scripts/               <span class="c"># install-ffmpeg-full.ps1（HEIC 解码）+ install-icloudpd.ps1（同步 exe），postinstall 串联</span>
