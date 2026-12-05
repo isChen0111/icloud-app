@@ -304,3 +304,126 @@ test('R-08：迁移幂等——再次打开库不再改写已迁移的值', () =
     cleanup(dbPath)
   }
 })
+
+test('2026-12-05：启动时为存量行回填 assets.source（icloud / import），且幂等', () => {
+  const dbPath = makeTmpDbPath()
+  try {
+    const assets: SeedAsset[] = [
+      { id: 1, filePath: 'icloud\\2026\\08\\14\\A.HEIC', filename: 'A.HEIC', dateTaken: '2026-08-14T10:00:00' },
+      { id: 2, filePath: 'import\\2026\\08\\14\\B.HEIC', filename: 'B.HEIC', dateTaken: '2026-08-14T11:00:00' },
+      // 旧版本直接把文件放在库根：本质仍是 iCloud 下载，不能变成「两边都不算」
+      { id: 3, filePath: '2024\\09\\13\\C.HEIC', filename: 'C.HEIC', dateTaken: '2024-09-13T09:00:00' },
+    ]
+    seedLegacyDb({ dbPath, assets, ftsVersion: FTS_SCHEMA_VERSION })
+
+    const seeded = new Database(dbPath, { readonly: true })
+    const before = seeded.prepare(`SELECT source FROM assets ORDER BY id`).all() as { source: string | null }[]
+    seeded.close()
+    assert.deepEqual(before.map((r) => r.source), [null, null, null], '前置：迁移前 source 应为 NULL')
+
+    config.dbPath = dbPath
+    const migrated = getDb().prepare(`SELECT source FROM assets ORDER BY id`).all() as {
+      source: string | null
+    }[]
+    assert.deepEqual(
+      migrated.map((r) => r.source),
+      ['icloud', 'import', 'icloud'],
+      '按路径首段回填：import 前缀才是导入，其余算 iCloud',
+    )
+
+    // 幂等：再开一次不应改变结果
+    closeDb()
+    const again = getDb().prepare(`SELECT source FROM assets ORDER BY id`).all() as {
+      source: string | null
+    }[]
+    assert.deepEqual(again.map((r) => r.source), ['icloud', 'import', 'icloud'])
+  } finally {
+    cleanup(dbPath)
+  }
+})
+
+/**
+ * 2026-12-05 回归：**缺 source 列的旧库**打开不能崩。
+ *
+ * 这条用例是用真实事故换来的：来源索引一开始写在 SCHEMA_SQL 里，而 SCHEMA_SQL 是
+ * 「建表 + 建索引」一整段 exec。旧库的 `CREATE TABLE IF NOT EXISTS assets` 会被跳过，
+ * 表里没有 source 列，紧跟着的 `CREATE INDEX ... ON assets(source, ...)` 直接抛
+ * `no such column: source` —— 整段 exec 失败 → 库打不开 → 所有接口 500。
+ *
+ * 为什么之前的回填用例没抓到：`seedLegacyDb()` 用的是**当前** SCHEMA_SQL，造出来的
+ * 「旧库」天生带 source 列，恰好绕过了这个坑。所以这里手写一份旧结构建表 SQL，
+ * 明确不带 source 列、也不带来源索引。
+ *
+ * 断言三件事：能打开、列补上了、索引建上了（漏建索引会让照片墙筛选退化成全表扫）。
+ */
+test('2026-12-05 回归：缺 source 列的旧库能正常打开，补列后建索引（索引不能写在 SCHEMA_SQL 里）', () => {
+  const dbPath = makeTmpDbPath()
+  try {
+    // 旧结构：2026-12-05 之前的 assets 表（无 source），外加当时已有的三个索引
+    const legacySql = `
+      CREATE TABLE assets (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_path      TEXT NOT NULL UNIQUE,
+        type           TEXT NOT NULL,
+        filename       TEXT NOT NULL,
+        date_taken     TEXT NOT NULL,
+        width          INTEGER,
+        height         INTEGER,
+        duration       REAL,
+        orientation    INTEGER,
+        gps_lat        REAL,
+        gps_lon        REAL,
+        live_video     TEXT,
+        content_identifier TEXT,
+        live_video_cid TEXT,
+        meta_source    TEXT,
+        thumb_status   TEXT DEFAULT 'pending',
+        thumb_error    TEXT,
+        thumb_ignored  INTEGER NOT NULL DEFAULT 0,
+        detail_status  TEXT DEFAULT 'pending',
+        file_size      INTEGER,
+        file_mtime     INTEGER,
+        checksum       TEXT
+      );
+      CREATE INDEX idx_assets_date ON assets(date_taken DESC, id DESC);
+      CREATE INDEX idx_assets_type ON assets(type);
+      CREATE INDEX idx_assets_thumb_status ON assets(thumb_status, thumb_ignored);
+      CREATE VIRTUAL TABLE assets_fts USING fts5(
+        search_text,
+        date_taken,
+        date_compact,
+        tokenize = 'trigram'
+      );
+    `
+    const dateTaken = '2026-08-14T10:00:00+08:00'
+    const legacy = new Database(dbPath)
+    legacy.exec(legacySql)
+    legacy
+      .prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`)
+      .run('icloud\\2026\\08\\14\\A.HEIC', 'A.HEIC', dateTaken)
+    legacy
+      .prepare(`INSERT INTO assets_fts (rowid, search_text, date_taken, date_compact) VALUES (1, ?, ?, ?)`)
+      .run('a.heic', dateTaken, toDateCompact(dateTaken))
+    legacy.pragma(`user_version = ${FTS_SCHEMA_VERSION}`)
+    legacy.close()
+
+    config.dbPath = dbPath
+    // 关键断言：这一步在修复前会抛 `no such column: source`
+    const columns = (getDb().prepare(`PRAGMA table_info(assets)`).all() as { name: string }[]).map(
+      (column) => column.name,
+    )
+    assert.ok(columns.includes('source'), '旧库补列：assets.source 必须存在')
+
+    const indexes = (
+      getDb()
+        .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`)
+        .all() as { name: string }[]
+    ).map((row) => row.name)
+    assert.ok(indexes.includes('idx_assets_source_date'), '补列后必须建上来源索引，否则筛选退化为全表扫')
+
+    const row = getDb().prepare(`SELECT source FROM assets WHERE id = 1`).get() as { source: string | null }
+    assert.equal(row.source, 'icloud', '回填口径：非 import 首段一律算 icloud')
+  } finally {
+    cleanup(dbPath)
+  }
+})

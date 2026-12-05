@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS assets (
   -- 原文件名（含扩展名）
   filename      TEXT NOT NULL,
 
+  -- 来源子树：icloud（icloudpd 下载）| import（用户导入）
+  -- 由 file_path 首段派生，扫描入库时写入，历史行在启动时一次性回填。
+  -- 照片墙的「来源筛选」与云端对齐检查（只处理 icloud）都依赖这一列；
+  -- 不在查询期用 substr(file_path) 现算，是因为那会让 (source, date_taken) 索引失效。
+  source        TEXT,
+
   -- 拍摄时间（ISO8601）。优先级：EXIF DateTimeOriginal > 目录 YYYY/MM/DD > 文件修改时间
   date_taken    TEXT NOT NULL,
 
@@ -77,6 +83,11 @@ CREATE INDEX IF NOT EXISTS idx_assets_date ON assets(date_taken DESC, id DESC);
 
 -- 类型索引：统计照片/视频数量
 CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(type);
+
+-- 注意：来源索引 idx_assets_source_date 不写在这里。
+-- SCHEMA_SQL 是「建表 + 建索引」一整段 exec，旧库的 CREATE TABLE IF NOT EXISTS 会被跳过，
+-- 表里还没有 source 列，这条索引会让整段 SQL 抛 no such column，库直接打不开（所有接口 500）。
+-- 所以它统一在 db/index.ts 的「补列之后」创建，新旧库走同一条路径。
 
 -- 缩略图失败计数索引：/api/stats 要按 thumb_status='error' 分组统计
 -- 「未忽略 / 已忽略」两个数。旧实现是两条各自的 COUNT(*)，assets 表没有

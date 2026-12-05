@@ -15,9 +15,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchLibraries, deleteLibrary, updateLibraryConfig, switchLibrary } from '../api/client'
 import { useTaskStore } from '../stores/tasks'
-import type { LibraryInfo } from '../types'
+import type { LibraryInfo, SourceCounts } from '../types'
 import SyncButton from './SyncButton.vue'
 import ImportDialog from './ImportDialog.vue'
+import CloudDiffDialog from './CloudDiffDialog.vue'
 import { version as appVersion } from '../../package.json'
 
 /**
@@ -115,6 +116,31 @@ let pulseTimer: number | undefined
 const panelEl = ref<HTMLElement | null>(null)
 /** 待导入的照片库（打开 ImportDialog；null=关闭） */
 const importTarget = ref<LibraryInfo | null>(null)
+
+/**
+ * 待做云端对齐检查的照片库（打开 CloudDiffDialog；null=关闭）。
+ *
+ * 为什么单独一个入口而不是塞进同步按钮：同步是「往库里加」，对齐检查是「判断库里该删什么」，
+ * 两者对 Cookie 目录互斥（后端会 409），但语义上一个是增量拉取、一个是审计清理，
+ * 混在一个下拉里会让人以为清理也会动云端。
+ */
+const cloudDiffTarget = ref<LibraryInfo | null>(null)
+
+function openCloudDiff(lib: LibraryInfo): void {
+  cloudDiffTarget.value = lib
+}
+
+/**
+ * 对齐检查执行清理后的回调。
+ *
+ * 清理删的是本地 icloud/ 下的原图与 assets 行，两处缓存会过期：库卡片上的数量
+ * （loadLibraries 拉 COUNT）与顶栏统计快照。这里只做「重拉一次」，不碰照片墙的
+ * 滚动位置与选中态——用户此刻多半还在设置页，回墙时会自己按需加载。
+ */
+function onCloudDiffChanged(): void {
+  void loadLibraries()
+  void tasks.refresh({ force: true })
+}
 
 /** 配置区草稿（每库一份）：展开配置时初始化，保存成功后回写 libraries */
 type ConfigDraft = { untilFound: number; recentLimit: number; saving: boolean; saved: boolean }
@@ -391,6 +417,20 @@ function importButtonText(lib: LibraryInfo): string {
   return '导入中…'
 }
 
+/**
+ * 千分位格式化：一万多张照片写成 12190 很难一眼读出量级，分隔后是「12,190」。
+ * 顶栏统计（App.vue）早就在用同一套格式，设置页跟上，两处数字看起来才是一家人。
+ */
+const numberFormat = new Intl.NumberFormat('zh-CN')
+function fmt(n: number): string {
+  return numberFormat.format(n)
+}
+
+/** 「N 项 · N 张照片 · N 个视频」——来源两行共用；总量行拆成主副两段，见模板 */
+function countText(c: SourceCounts): string {
+  return `${fmt(c.photos + c.videos)} 项 · ${fmt(c.photos)} 张照片 · ${fmt(c.videos)} 个视频`
+}
+
 /** 刚复制了哪个字段（`libId:root|cache|cookie`），用于按钮上「已复制」的短暂反馈 */
 const copiedKey = ref('')
 
@@ -595,7 +635,19 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </div>
-                <div class="lib-card-count">{{ lib.photos }} 张照片 · {{ lib.videos }} 个视频</div>
+                <!-- 三行是同一份统计快照的三个切口：总量在上，iCloud / 导入目录在下一档。
+                     不必担心「总量 ≠ 两来源相加」——后端用一次 GROUP BY 同时算出来，
+                     口径与主页一致（照片含实况、视频不含实况附件），来不了这种数 -->
+                <div class="lib-card-count">
+                  <span class="count-total">共 {{ fmt(lib.photos + lib.videos) }} 项</span>
+                  <span class="count-rest">{{ fmt(lib.photos) }} 张照片 · {{ fmt(lib.videos) }} 个视频</span>
+                </div>
+                <div class="lib-card-breakdown">
+                  <span class="bd-key">iCloud</span>
+                  <span>{{ countText(lib.icloud) }}</span>
+                  <span class="bd-key">导入目录</span>
+                  <span>{{ countText(lib.imported) }}</span>
+                </div>
                 <div class="lib-card-meta">
                   <div class="meta-row"><span class="meta-key">账号</span><code>{{ lib.account ?? '—' }}</code></div>
                   <!-- 展示这三条路径是为了让用户能翻找、备份（只读用途）。写入必须走导入，
@@ -642,7 +694,7 @@ onBeforeUnmount(() => {
                      iCloud 接口只接受当前激活库，所以整条只对激活库渲染 -->
                 <div v-if="lib.active" class="lib-sync-row">
                   <button
-                    class="btn-ghost accent import"
+                    class="btn-ghost lib-action import"
                     type="button"
                     title="导入本地照片目录（本机迁移 / 其他设备上传）"
                     @click="openImport(lib)"
@@ -663,6 +715,21 @@ onBeforeUnmount(() => {
                     @run="runSync(lib.id)"
                     @cancel="cancelSyncRun(lib.id)"
                   />
+                  <!-- 第三个动作：不是「往库里加」，而是「核对库里多了什么」。
+                       与导入/同步并排是因为三者都要用 iCloud 会话，彼此互斥；
+                       图标用云+勾而非双向箭头——本窗口只清本地，不写云端 -->
+                  <button
+                    class="btn-ghost lib-action clouddiff"
+                    type="button"
+                    title="对比本地 icloud 目录与云端，清理云端已删除的本地副本"
+                    @click="openCloudDiff(lib)"
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M4.5 12.3h7.2a2.5 2.5 0 0 0 .3-5 3.7 3.7 0 0 0-7-.9 3 3 0 0 0-.5 5.9Z" />
+                      <path d="m5.9 9.4 1.4 1.4 2.7-2.7" />
+                    </svg>
+                    云端对齐检查
+                  </button>
                   <span v-if="syncError && (pick[lib.id] || thisLibBusy(lib.id))" class="sync-note err"><i class="sync-dot" aria-hidden="true" />{{ syncError }}</span>
                   <span v-else-if="thisLibBusy(lib.id)" class="sync-note" :class="syncStatusClass(stats!.sync.status)"><i class="sync-dot" aria-hidden="true" />{{ stats!.sync.message }}</span>
                   <span v-else-if="stats?.sync.status === 'done' && stats.sync.libraryId === lib.id" class="sync-note ok">
@@ -685,7 +752,7 @@ onBeforeUnmount(() => {
                       <rect x="5" y="10.5" width="14" height="9.5" rx="2.2" />
                       <path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7" />
                     </svg>
-                    <span class="inactive-text">未激活，切换到此库后才能导入照片、同步 iCloud</span>
+                    <span class="inactive-text">未激活，切换到此库后才能导入照片、同步 iCloud、做云端对齐检查</span>
                     <button
                       class="btn-ghost switch"
                       type="button"
@@ -931,6 +998,16 @@ onBeforeUnmount(() => {
       :library-id="importTarget.id"
       :library-name="importTarget.name"
       @close="importTarget = null"
+    />
+
+    <!-- 云端对齐检查窗口：只读云端清单、只删本地副本，回收区在窗口内管理 -->
+    <CloudDiffDialog
+      v-if="cloudDiffTarget"
+      :library-id="cloudDiffTarget.id"
+      :library-name="cloudDiffTarget.name"
+      :active="cloudDiffTarget.active"
+      @close="cloudDiffTarget = null"
+      @changed="onCloudDiffChanged"
     />
   </div>
 </template>
@@ -1374,11 +1451,30 @@ onBeforeUnmount(() => {
   visibility: visible;
   transform: none;
 }
-/* 照片/视频数：普通灰色小字，不做胶囊标签 */
+/* 计数：一行主摘要 + 下面两行来源明细。
+ * 之前三行同字号同颜色糊成一块，扫一眼分不清哪行是总量；现在只有
+ * 「共 N 项」是深色 12px，其余全部压到 11px 淡灰，层级一眼可辨。 */
 .lib-card-count {
-  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+.count-total { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.count-rest { color: var(--text-3); font-size: 11px; }
+/* 来源明细：一道 1px 竖线 + 9px 缩进，明确「这两行是上面那个数的拆解」。
+ * 不画框、不上底色——竖线只是一条引导线，不是把一个区块框起来。
+ * grid 的 auto 列让「iCloud」「导入目录」两个标签自然左对齐。 */
+.lib-card-breakdown {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 3px 0 0 1px;
+  padding-left: 9px;
+  border-left: 1px solid var(--border);
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 /* iCloud 同步设置展开区 */
@@ -1474,20 +1570,47 @@ onBeforeUnmount(() => {
   padding-top: 10px;
   border-top: 1px dashed var(--border);
 }
-/* 导入照片：与同步按钮等高，accent 语义与「往库里加内容」一致 */
-.btn-ghost.accent.import {
-  height: 26px;
-  padding: 0 11px;
+/* 动作栏三个按钮共用一套外观：白底 + 灰边 + 深色字 + 极轻阴影。
+ *
+ * 为什么不再给「导入照片」「云端对齐检查」上淡蓝底（accent）：
+ * 三个按钮并排时，蓝底蓝字 / 白底深字 / 白底蓝字三种写法各说各话，
+ * 一眼看过去分不清谁是主谁是次，反倒显得零碎。统一成中性按钮后，
+ * 这一行就是一个动作组，主次交给文案和位置去表达。
+ *
+ * 尺寸/圆角/字重/阴影全部对齐 SyncButton 的 .sync-btn，否则同步按钮切到
+ * 「取消」态（min-width 64）时整行会有 1px 的高度跳动。 */
+.btn-ghost.lib-action {
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 600;
   white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  transition: all 0.18s ease;
 }
-.btn-ghost.accent.import svg {
+/* hover 也照抄 .sync-btn：只换边线和字色，底仍保持白（.btn-ghost:hover 会给淡灰底，
+ * 特异性低于本规则但属性会被继承，所以这里必须显式写回白底） */
+.btn-ghost.lib-action:hover {
+  background: var(--bg-panel);
+  border-color: #4384ee;
+  color: #4384ee;
+  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
+}
+.btn-ghost.lib-action:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn-ghost.lib-action svg {
   width: 12px;
   height: 12px;
   flex-shrink: 0;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

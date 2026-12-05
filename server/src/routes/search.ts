@@ -26,6 +26,7 @@ import type { FastifyInstance } from 'fastify'
 import { parseOffset } from '../utils/paging.js'
 import { getDb } from '../db/index.js'
 import { toDto, type AssetRow } from './assets.js'
+import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 
 /** FTS5 查询清洗：小写 + 标点转空格 + 丢弃 <3 字符 token */
 function sanitizeQuery(raw: string): string {
@@ -68,16 +69,22 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
   const db = getDb()
 
   app.get('/api/search', async (req, reply) => {
-    const { q, limit: limitRaw, offset: offsetRaw } = req.query as {
+    const { q, limit: limitRaw, offset: offsetRaw, source: sourceRaw, type: typeRaw } = req.query as {
       q?: string
       limit?: string
       offset?: string
+      source?: string
+      type?: string
     }
     // 单页上限 500（虚拟滚动按页拉取，匹配集可达数千条；500 页足够大也不会撑爆响应）
     const limit = limitRaw === undefined ? 200 : Number(limitRaw)
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
       return reply.code(400).send({ error: 'limit must be an integer between 1 and 500' })
     }
+    const { source, error: sourceError } = parseSourceParam(sourceRaw)
+    if (sourceError) return reply.code(400).send({ error: sourceError })
+    const { type, error: typeError } = parseTypeParam(typeRaw)
+    if (typeError) return reply.code(400).send({ error: typeError })
     // 与 /api/assets 共用 parseOffset（R-23）：非有限值归 0、负数归 0、上限 1e6
     const offset = parseOffset(offsetRaw)
     const query = sanitizeQuery(q ?? '')
@@ -107,6 +114,21 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
     // 每个 token 依次传 3 个参数（文件名 / ISO 时间 / 紧凑时间）
     const exactArgs: string[] = []
     for (const t of tokens) exactArgs.push(t, t, t)
+    // 来源 / 类型筛选：照片墙上筛选后进搜索，结果集必须沿用同一口径，
+    // 否则「只看 iCloud + 只看实况」的墙里能搜出导入的普通照片。
+    // 与照片墙一样是 AND 关系，都只拼等值条件。
+    const filterConds: string[] = []
+    const filterArgs: string[] = []
+    if (source) {
+      filterConds.push('a.source = ?')
+      filterArgs.push(source)
+    }
+    if (type) {
+      filterConds.push('a.type = ?')
+      filterArgs.push(type)
+    }
+    const sourceCond = filterConds.map((c) => ` AND ${c}`).join('')
+    const sourceArgs = filterArgs
 
     // MATCH 子串匹配两列（search_text / date_taken 任一命中即可），join 回资产表取真实数据。
     // try/catch 兜底（审查 P2-B6）：清洗后仍有极少数输入会让 FTS5 抛语法错误
@@ -125,9 +147,9 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
           .prepare(
             `SELECT COUNT(*) AS total FROM assets_fts f
              JOIN assets a ON a.id = f.rowid
-             WHERE assets_fts MATCH ? AND ${exactConds}`,
+             WHERE assets_fts MATCH ? AND ${exactConds}${sourceCond}`,
           )
-          .get(query, ...exactArgs) as { total: number }
+          .get(query, ...exactArgs, ...sourceArgs) as { total: number }
         total = row.total
 
         // ② 匹配集月份分组（与 /api/dates 同构：窗口函数取每月最新资产做代表缩略图）
@@ -144,11 +166,11 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
                       ) AS rn
                FROM assets_fts f
                JOIN assets a ON a.id = f.rowid
-               WHERE assets_fts MATCH ? AND ${exactConds}
+               WHERE assets_fts MATCH ? AND ${exactConds}${sourceCond}
              )
              GROUP BY ym ORDER BY ym DESC`,
           )
-          .all(query, ...exactArgs) as { ym: string; cnt: number; thumb_id: number | null; thumb_rev: number | null }[]
+          .all(query, ...exactArgs, ...sourceArgs) as { ym: string; cnt: number; thumb_id: number | null; thumb_rev: number | null }[]
 
         let acc = 0
         months = groups.map((g) => {
@@ -170,11 +192,11 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
         .prepare(
           `SELECT a.* FROM assets_fts f
            JOIN assets a ON a.id = f.rowid
-           WHERE assets_fts MATCH ? AND ${exactConds}
+           WHERE assets_fts MATCH ? AND ${exactConds}${sourceCond}
            ORDER BY a.date_taken DESC, a.id DESC
            LIMIT ? OFFSET ?`,
         )
-        .all(query, ...exactArgs, limit, offset) as AssetRow[]
+        .all(query, ...exactArgs, ...sourceArgs, limit, offset) as AssetRow[]
     } catch (err) {
       // 修复审查 F-05：分类处理——预期输入级错误返回空结果（console.warn），
       // 真异常返回 500（console.error），不再把所有错误都伪装成「没有结果」。

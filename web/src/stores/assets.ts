@@ -15,12 +15,15 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { fetchAssets, fetchDates } from '../api/client'
+import { useFilterStore } from './filter'
 import type { AssetDto, MonthGroup } from '../types'
 
 /** 缓存页大小（条）。越大越省请求但首屏越重；120 与旧分页一致 */
 const PAGE = 120
 
 export const useAssetStore = defineStore('assets', () => {
+  /** 来源筛选（跨 store 读同一个口径；在动作里取，避免 store 定义期就建立依赖） */
+  const filterStore = useFilterStore()
   /** 月份分组（倒序：最新在前），来自 /api/dates；骨架/总数/跳转定位的数据源 */
   const months = ref<MonthGroup[]>([])
   /** 全库资产总数（= Σ months.count；照片墙「共 N 项」与骨架行数用） */
@@ -86,7 +89,12 @@ export const useAssetStore = defineStore('assets', () => {
       const requestVersion = dataVersion
       const requestId = ++requestSequence
       activeRequests.set(p, requestId)
-      fetchAssets({ offset: p, limit: PAGE })
+      fetchAssets({
+        offset: p,
+        limit: PAGE,
+        source: filterStore.apiSource,
+        type: filterStore.apiType,
+      })
         .then((res) => {
           if (requestVersion !== dataVersion || activeRequests.get(p) !== requestId) return
           pages.set(p, res.items)
@@ -120,7 +128,7 @@ export const useAssetStore = defineStore('assets', () => {
   async function init(): Promise<void> {
     const requestId = ++monthsRequestSequence
     try {
-      const res = await fetchDates()
+      const res = await fetchDates({ source: filterStore.apiSource, type: filterStore.apiType })
       if (requestId !== monthsRequestSequence) return
       initMonths(res.items)
     } catch {
@@ -155,7 +163,7 @@ export const useAssetStore = defineStore('assets', () => {
   /** 扫描完成后刷新骨架和已缓存页，保留用户当前滚动位置。 */
   async function refresh(): Promise<void> {
     const requestId = ++monthsRequestSequence
-    const res = await fetchDates()
+    const res = await fetchDates({ source: filterStore.apiSource, type: filterStore.apiType })
     if (requestId !== monthsRequestSequence) return
     const ranges = new Set([...pages.keys(), ...pageLoading, ...activeRequests.keys()])
     if (ranges.size === 0) ranges.add(0)

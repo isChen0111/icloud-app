@@ -31,32 +31,82 @@ import { isSyncBusy } from '../icloudpd/sync.js'
 import { resetSyncState } from '../icloudpd/state.js'
 import { isImportBusy, importState } from '../import/state.js'
 import { stopAuth } from '../icloudpd/auth.js'
+import { isCloudDiffBusy, resetCloudDiffState } from '../clouddiff/state.js'
+import { clearActiveReport } from '../clouddiff/store.js'
 import fs from 'node:fs'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 
-/** 只读统计某库 library.db 的照片/视频数（无 DB / 打不开 → 0，不影响列表） */
-function countAssets(dbPath: string): { photos: number; videos: number } {
+/** 单个来源（iCloud 下载 / 本地导入）的照片与视频数 */
+export interface SourceCounts {
+  photos: number
+  videos: number
+}
+
+/** 一个库的计数快照：总量 + 按来源拆分（三行数字必须来自同一次查询） */
+export interface LibraryCounts extends SourceCounts {
+  icloud: SourceCounts
+  imported: SourceCounts
+}
+
+function emptyCounts(): LibraryCounts {
+  return {
+    photos: 0,
+    videos: 0,
+    icloud: { photos: 0, videos: 0 },
+    imported: { photos: 0, videos: 0 },
+  }
+}
+
+/**
+ * 只读统计某库 library.db 的照片/视频数（无 DB / 打不开 → 全 0，不影响列表）。
+ *
+ * 2026-12-05 起多给一份「按来源拆分」：设置页每张库卡片要同时显示
+ * 总量、iCloud、导入目录三行，而总量不能靠两个来源相加来拼——照 /api/stats 的口径
+ * 照片含实况（live）、视频不含实况附带视频，两边各自累加很容易算漏。
+ * 这里一次 GROUP BY (src, type) 出全部数字，同一快照内天然自洽。
+ *
+ * 来源表达式：优先用 source 列；旧库（本版本之前建、且从未被激活过所以没走过启动补列）
+ * 退回按 file_path 首段派生，口径与 db/index.ts 的回填完全一致，切过去之后数字不会跳变。
+ * 两者都没有只会出现在测试的极简表里，此时全部计入 iCloud。
+ */
+function countAssets(dbPath: string): LibraryCounts {
+  const zero = emptyCounts()
   try {
-    if (!fs.existsSync(dbPath)) return { photos: 0, videos: 0 }
+    if (!fs.existsSync(dbPath)) return zero
     const db = new Database(dbPath, { readonly: true })
     try {
+      const columns = new Set(
+        (db.prepare(`PRAGMA table_info(assets)`).all() as { name: string }[]).map((c) => c.name),
+      )
+      const srcExpr = columns.has('source')
+        ? `COALESCE(source, 'icloud')`
+        : columns.has('file_path')
+          ? `CASE WHEN substr(lower(file_path), 1, 7) IN ('import\\', 'import/') THEN 'import' ELSE 'icloud' END`
+          : `'icloud'`
       const rows = db
-        .prepare(`SELECT type, COUNT(*) AS c FROM assets GROUP BY type`)
-        .all() as { type: string; c: number }[]
-      const counts: Record<string, number> = {}
-      for (const r of rows) counts[r.type] = r.c
-      // 与主页 /api/stats 口径统一：照片数 = 普通照片 + 实况照片（live），视频数不含实况附带视频
-      return {
-        photos: (counts.photo ?? 0) + (counts.live ?? 0),
-        videos: counts.video ?? 0,
+        .prepare(`SELECT ${srcExpr} AS src, type, COUNT(*) AS c FROM assets GROUP BY src, type`)
+        .all() as { src: string; type: string; c: number }[]
+
+      const out = emptyCounts()
+      for (const r of rows) {
+        const bucket = r.src === 'import' ? out.imported : out.icloud
+        // 与主页 /api/stats 口径统一：照片数 = 普通照片 + 实况照片（live），视频数不含实况附带视频
+        if (r.type === 'photo' || r.type === 'live') {
+          bucket.photos += r.c
+          out.photos += r.c
+        } else if (r.type === 'video') {
+          bucket.videos += r.c
+          out.videos += r.c
+        }
       }
+      return out
     } finally {
       db.close()
     }
   } catch {
-    return { photos: 0, videos: 0 }
+    return zero
   }
 }
 
@@ -76,8 +126,7 @@ const COUNT_CACHE_TTL_MS = 10_000
 /** 缓存条目上限：切库/删库 + 状态位组合会累积，超限整体丢弃（比 LRU 简单且够用） */
 const COUNT_CACHE_MAX = 32
 interface CountCacheEntry {
-  photos: number
-  videos: number
+  counts: LibraryCounts
   at: number
 }
 const countCache = new Map<string, CountCacheEntry>()
@@ -93,16 +142,16 @@ export function countCacheToken(): string {
 }
 
 /** 带缓存的库计数（导出供测试直接驱动，路由内部使用） */
-export function countAssetsCached(dbPath: string, token: string): { photos: number; videos: number } {
+export function countAssetsCached(dbPath: string, token: string): LibraryCounts {
   const key = `${dbPath}#${token}`
   const now = Date.now()
   const hit = countCache.get(key)
   if (hit && now - hit.at < COUNT_CACHE_TTL_MS) {
-    return { photos: hit.photos, videos: hit.videos }
+    return hit.counts
   }
   const fresh = countAssets(dbPath)
   if (countCache.size >= COUNT_CACHE_MAX) countCache.clear()
-  countCache.set(key, { ...fresh, at: now })
+  countCache.set(key, { counts: fresh, at: now })
   return fresh
 }
 
@@ -151,6 +200,12 @@ export function libraryBusyGuard(action: 'switch' | 'delete' | 'delete-asset'): 
     if (action === 'switch') return '同步任务执行中，请先等待完成或取消后再切换照片库'
     if (action === 'delete-asset') return '同步任务执行中，请先等待完成或取消后再删除照片'
     return '同步任务执行中，请先等待完成或取消后再删除照片库'
+  }
+  // 云端对齐检查会跑 icloudpd（共用 cookie 目录）并增删本地文件，切库/删库/删照片都必须等它结束
+  if (isCloudDiffBusy()) {
+    if (action === 'switch') return '云端对齐检查执行中，请先等待完成或取消后再切换照片库'
+    if (action === 'delete-asset') return '云端对齐检查执行中，请先等待完成或取消后再删除照片'
+    return '云端对齐检查执行中，请先等待完成或取消后再删除照片库'
   }
   // 在途扫描未完成时拒绝切换/删除（审查 P1）：旧扫描会在切库后继续经 getDb() 代理写入新库，
   // 其删除对账会把新库资产判为孤儿批量删除 → 数据记录被清空/污染
@@ -291,6 +346,9 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     // 删除激活库：先停认证/watcher / 清缩略图队列 / 关库 DB，避免删到打开的文件
     if (isActive) {
       prepareLibrarySwitch()
+      // 对比报告与任务状态都绑定库：库被删/换掉后旧报告没有意义，留着只会指向不存在的资产
+      clearActiveReport()
+      resetCloudDiffState()
 
       // R-02 修复（2026-10-28 竞态）：closeDb() 之后 config.dbPath 仍指向被删库，
       // 而下面的 fsp.rm 是异步的（缓存目录可能有几万个缩略图，耗时数十秒），
@@ -380,6 +438,9 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     prepareLibrarySwitch()
     // 切库后同步状态复位（全局单例；否则新库 stats 会残留旧库的「同步完成/已下载 N 项」文案）
     resetSyncState()
+    // 对比报告 / 回收区概览都按 cacheDir 归属，切库后旧报告必须丢弃（否则 runId 对不上新库）
+    clearActiveReport()
+    resetCloudDiffState()
 
     const lib = setActiveLibrary(id)
     applyLibraryPaths(lib)

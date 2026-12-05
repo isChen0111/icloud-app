@@ -5,12 +5,23 @@
 /** 资产类型：photo 普通照片 / video 普通视频 / live 实况照片 */
 export type AssetType = 'photo' | 'video' | 'live'
 
+/** 资产来源次子树：icloud = iCloudPD 下载 / import = 用户导入 */
+export type AssetSource = 'icloud' | 'import'
+
+/** 照片墙来源筛选：all = 不筛选 */
+export type SourceFilter = 'all' | AssetSource
+
+/** 照片墙类型筛选：all = 不筛选（类别本身见上面的 AssetType） */
+export type TypeFilter = 'all' | AssetType
+
 /** 列表项（网格用） */
 export interface AssetDto {
   id: number
   type: AssetType
   filename: string
   dateTaken: string
+  /** 来源子树（2026-12-05）：筛选与「云端对齐检查」只处理 icloud */
+  source: AssetSource
   width: number | null
   height: number | null
   duration: number | null
@@ -206,6 +217,12 @@ export type ThumbSize = 'grid' | 'detail'
 
 /* ============ P0 照片库同步（icloudpd） ============ */
 
+/** 单一来源（iCloud 下载 / 本地导入）的照片与视频数 */
+export interface SourceCounts {
+  photos: number
+  videos: number
+}
+
 /** 照片库（列表形态；account 已脱敏） */
 export interface LibraryInfo {
   id: number
@@ -221,10 +238,14 @@ export interface LibraryInfo {
   cacheDir: string | null
   /** icloudpd 会话 cookie 目录（展示用） */
   cookieDir: string | null
-  /** 库内照片数量（只读统计，来自该库 library.db） */
+  /** 库内照片数量（只读统计，来自该库 library.db；含实况照片） */
   photos: number
-  /** 库内视频数量 */
+  /** 库内视频数量（不含实况附带视频） */
   videos: number
+  /** 同一份统计快照里按来源拆分：iCloud 下载的部分 */
+  icloud: SourceCounts
+  /** 按来源拆分：本地导入的部分 */
+  imported: SourceCounts
   /** 增量同步：连续 N 个已存在则停（默认 20） */
   untilFound: number
   /** 下载限量：0=全量不限 */
@@ -282,6 +303,11 @@ export interface ImportFailure {
 }
 
 /** 导入任务状态（与后端 publicImportState 一一对应） */
+/** 运行环境能力位（GET /api/env）：localAccess = 浏览器就跑在后端所在机器上 */
+export interface EnvInfo {
+  localAccess: boolean
+}
+
 export interface ImportState {
   status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
   /**
@@ -310,4 +336,106 @@ export interface ImportState {
   cancelRequested: boolean
   startedAt: string | null
   finishedAt: string | null
+}
+
+/* ============ 云端对齐检查（只清理本地 icloud，绝不写云端） ============ */
+
+/** 对比分组：云端独有 / 本地独有（可清理）/ 待人工确认 */
+export type CloudDiffGroup = 'cloudOnly' | 'localOnly' | 'review'
+
+/** 待确认原因 */
+export type ReviewReason = 'dir-drift' | 'duplicate' | 'live-pair-partial'
+
+/** 任务状态（1s 轮询） */
+export interface CloudDiffState {
+  status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
+  phase: 'idle' | 'scanning' | 'listing' | 'comparing' | 'saving'
+  libraryId: number
+  runId: string | null
+  message: string
+  /** 已解析的云端条目数 */
+  cloudFiles: number
+  /** 本地 icloud 文件数 */
+  localFiles: number
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+/** 报告摘要（完整列表走分页接口） */
+export interface CloudDiffSummary {
+  runId: string
+  createdAt: string
+  integrity: { ok: boolean; reasons: string[] }
+  counts: {
+    localFiles: number
+    cloudFiles: number
+    matched: number
+    cloudOnly: number
+    localOnly: number
+    review: number
+  }
+}
+
+export interface CloudOnlyItem {
+  path: string
+  filename: string
+  dir: string
+  kind: 'photo' | 'video'
+  /** 从 YYYY/MM/DD 目录推断的日期 */
+  dirDate: string | null
+}
+
+export interface LocalOnlyItem {
+  id: number
+  path: string
+  filename: string
+  type: AssetType
+  dateTaken: string
+  size: number | null
+  mtime: number | null
+  liveVideo: string | null
+}
+
+export interface ReviewItem {
+  id: number | null
+  path: string
+  filename: string
+  reason: ReviewReason
+  note: string
+  cloudPath: string | null
+}
+
+/** 分组分页响应 */
+export interface CloudDiffItemsResult {
+  runId: string
+  group: CloudDiffGroup
+  total: number
+  offset: number
+  items: (CloudOnlyItem | LocalOnlyItem | ReviewItem)[]
+}
+
+export interface CloudDiffStatusResult {
+  state: CloudDiffState
+  report: CloudDiffSummary | null
+  trash: { batches: number; bytes: number }
+}
+
+/** 回收区批次 */
+export interface TrashBatchSummary {
+  batchId: string
+  createdAt: string
+  count: number
+  bytes: number
+  runId: string
+  partial: number
+}
+
+/** 清理结果 */
+export interface CloudDiffApplyResult {
+  ok: boolean
+  batchId: string
+  moved: number
+  skipped: number
+  failed: { id: number; path: string; code: string }[]
+  remaining: number
 }

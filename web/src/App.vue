@@ -19,6 +19,7 @@ import {
 import { useAssetStore } from './stores/assets'
 import { useSearchStore } from './stores/search'
 import { useSelectionStore } from './stores/selection'
+import { useFilterStore } from './stores/filter'
 import { useTaskStore } from './stores/tasks'
 import { useThemeStore } from './stores/theme'
 import type { ThumbnailFailure, LibraryInfo } from './types'
@@ -36,6 +37,7 @@ const router = useRouter()
 const assetStore = useAssetStore()
 const searchStore = useSearchStore()
 const selectionStore = useSelectionStore()
+const filterStore = useFilterStore()
 
 /** P0：照片库引导 / 认证 / 同步按钮 */
 const onboardingOpen = ref(false)
@@ -130,6 +132,8 @@ async function applyLibrarySwitch(activeId?: number): Promise<void> {
       // 已在该路由 / 导航被打断：忽略，后续重建照常进行
     })
   }
+  // 来源筛选回到「全部」：新库的来源构成未知，沿用旧筛选会让人以为照片没了
+  filterStore.reset()
   assetStore.reset()
   searchStore.setQuery('')
   selectionStore.clearSelection()

@@ -24,6 +24,7 @@ import { isSyncBusy } from '../icloudpd/sync.js'
 import { scanProgress } from '../scanner/index.js'
 import { importTempDir, newImportSessionId, sanitizeRelPath, cleanImportTempDir, applyUploadMtimes } from '../import/upload.js'
 import { checkImportSource } from '../import/guard.js'
+import { isLocalRequest } from '../utils/net.js'
 
 export async function registerImportRoutes(app: FastifyInstance): Promise<void> {
   /** 校验目标库存在且为当前激活库；返回 null=放行，否则返回错误响应文案 */
@@ -45,6 +46,17 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
   app.post('/api/libraries/:id/import/scan', async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
+
+    // 本机迁移 = 后端直读本机磁盘：局域网另一台设备打开网页时，它填的路径指向的是
+    // **主机**的磁盘，move 模式还会删主机上的源文件。前端已按 /api/env 把入口置灰，
+    // 这里是硬拦（接口可被 curl 直接调用），也是唯一可信的那道。
+    // 判断放在库校验之前：远程访客不该从错误文案里探测到有哪些库。
+    if (!isLocalRequest(request)) {
+      return reply.code(403).send({
+        error: '「本机迁移」只能在运行本服务的电脑上使用，远程请改用「上传」',
+      })
+    }
+
     const resolved = resolveActiveLib(id)
     if (resolved.error) return reply.code(resolved.error === '库不存在' ? 404 : 409).send({ error: resolved.error })
 

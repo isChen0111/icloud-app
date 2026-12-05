@@ -11,6 +11,7 @@
 import type { FastifyInstance } from 'fastify'
 import { getLibraryById, updateLibraryAuth } from '../db/libraries.js'
 import { startAuth, sendAuthInput, authStatus, stopAuth } from '../icloudpd/auth.js'
+import { isCloudDiffBusy } from '../clouddiff/state.js'
 
 /** 当前认证会话对应的库（认证完成时把库状态落为已认证） */
 let authLibraryId: number | null = null
@@ -25,6 +26,12 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     const lib = getLibraryById(libraryId)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
+
+    // 与云端对齐检查互斥：两者都跑 icloudpd 并写同一个 cookie 目录，
+    // 并发时 session token 会被后写的覆盖，表现为「刚登录又要验证码」。
+    if (isCloudDiffBusy()) {
+      return reply.code(409).send({ error: '云端对齐检查执行中，请等待完成或取消后再登录' })
+    }
 
     // 认证成功 → 进程退出那一刻就把库状态落为已认证（onSuccess 回调）。
     // 旧实现把这个写入放在 GET /api/auth 里靠前端轮询触发，用户提前关面板就永久丢失。

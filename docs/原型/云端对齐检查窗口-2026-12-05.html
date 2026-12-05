@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>云端对齐检查 · 设计稿 2026-12-05</title>
+<!--
+  设计稿说明（不是生产代码）：
+  - 三屏：① 结果态 ② 清理二次确认 ③ 回收区
+  - 视觉变量对齐 web/index.html 的浅色主题（--bg-page / --bg-panel / --text-1 / --accent）
+  - 缩略图位置用渐变占位，实际实现用 /api/thumb/:id?size=grid|detail
+  - 列表行数按 200 条/页切片，本稿只画前几行
+-->
+<style>
+  :root{
+    --bg-page:#f5f5f7; --bg-panel:#fff; --bg-field:rgba(0,0,0,.06);
+    --bg-hover:rgba(0,0,0,.06); --bg-meta:rgba(0,0,0,.03);
+    --bg-active:rgba(10,132,255,.12);
+    --text-1:#1d1d1f; --text-2:rgba(0,0,0,.55); --text-3:rgba(0,0,0,.42);
+    --border:rgba(0,0,0,.1); --accent:#0a84ff;
+    --warn:#d97706; --ok:#16a34a; --danger:#dc2626;
+    --shadow:0 18px 50px rgba(0,0,0,.18);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;padding:32px 20px 72px;background:#e9e9ec;color:var(--text-1);
+    font:14px/1.5 -apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  .doc-head{max-width:980px;margin:0 auto 22px}
+  .doc-head h1{font-size:20px;margin:0 0 6px}
+  .doc-head p{margin:0;color:var(--text-2);font-size:12px}
+  .frame{max-width:980px;margin:0 auto 44px}
+  .frame-label{font-size:12px;color:var(--text-2);margin:0 0 8px 4px}
+  .window{
+    background:var(--bg-panel);border-radius:18px;box-shadow:var(--shadow);
+    overflow:hidden;border:1px solid rgba(0,0,0,.06);
+  }
+
+  /* ---------- 标题区 ---------- */
+  .head{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 16px;border-bottom:1px solid var(--border)}
+  .head h2{margin:0;font-size:17px;letter-spacing:.2px}
+  .head .sub{margin:3px 0 0;font-size:12px;color:var(--text-2)}
+  .head .spacer{flex:1}
+  .lib-chip{
+    display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;
+    border-radius:12px;background:var(--bg-field);font-size:12px;color:var(--text-2);white-space:nowrap;
+  }
+  .btn{
+    height:30px;padding:0 14px;border-radius:8px;border:1px solid var(--border);
+    background:var(--bg-panel);color:var(--text-1);font:inherit;font-size:12px;cursor:pointer;
+  }
+  .btn:hover{background:var(--bg-hover)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+  .btn.ghost{background:transparent;border-color:transparent;color:var(--text-2)}
+  .btn:disabled{opacity:.4;cursor:default}
+
+  /* ---------- 状态条 ---------- */
+  .status{
+    display:flex;align-items:center;gap:8px;padding:10px 22px;
+    font-size:12px;color:var(--text-2);background:var(--bg-meta);
+    border-bottom:1px solid var(--border);
+  }
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+  .dot.warn{background:var(--warn)}
+  .status b{color:var(--text-1);font-weight:600}
+
+  /* ---------- 摘要 ---------- */
+  .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:16px 22px}
+  .cell{
+    border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--bg-panel);
+    display:flex;flex-direction:column;gap:2px;position:relative;
+  }
+  .cell .k{font-size:11px;color:var(--text-2)}
+  .cell .v{font-size:22px;font-weight:600;letter-spacing:.3px}
+  .cell .n{font-size:11px;color:var(--text-3)}
+  .cell.active{border-color:var(--accent);background:var(--bg-active)}
+  .cell.cloud .v{color:var(--accent)}
+  .cell.local .v{color:var(--danger)}
+  .cell.review .v{color:var(--warn)}
+
+  /* ---------- 分组 tab ---------- */
+  .tabs{display:flex;align-items:center;gap:4px;padding:0 22px;border-bottom:1px solid var(--border)}
+  .tab{
+    appearance:none;border:none;background:none;font:inherit;font-size:13px;color:var(--text-2);
+    padding:10px 12px;border-bottom:2px solid transparent;cursor:pointer;
+  }
+  .tab.on{color:var(--text-1);font-weight:600;border-bottom-color:var(--accent)}
+  .tab .count{
+    display:inline-block;min-width:18px;padding:0 5px;margin-left:5px;border-radius:9px;
+    background:var(--bg-field);font-size:11px;font-weight:500;color:var(--text-2);
+  }
+  .tab.on .count{background:var(--bg-active);color:var(--accent)}
+  .tabs .right{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2)}
+
+  /* ---------- 列表 + 预览 ---------- */
+  .body{display:grid;grid-template-columns:1.55fr 1fr;min-height:360px}
+  .list{border-right:1px solid var(--border);display:flex;flex-direction:column;min-width:0}
+  .list-head{
+    display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);
+    font-size:11px;color:var(--text-3);background:var(--bg-meta);
+  }
+  .list-scroll{overflow:auto;max-height:392px}
+  .row{
+    display:flex;align-items:center;gap:10px;padding:9px 16px;border-bottom:1px solid rgba(0,0,0,.05);
+    cursor:pointer;
+  }
+  .row:hover{background:var(--bg-hover)}
+  .row.sel{background:var(--bg-active)}
+  .check{
+    width:16px;height:16px;border-radius:5px;border:1.5px solid rgba(0,0,0,.25);
+    flex:none;display:flex;align-items:center;justify-content:center;background:#fff;
+  }
+  .row.sel .check{background:var(--accent);border-color:var(--accent)}
+  .row.sel .check::after{
+    content:"";width:8px;height:4px;border-left:1.6px solid #fff;border-bottom:1.6px solid #fff;
+    transform:rotate(-45deg) translateY(-1px);
+  }
+  .thumb{
+    width:46px;height:46px;border-radius:8px;flex:none;background:
+      linear-gradient(135deg,#cfd9e6,#a9bccf 55%,#8fa6bd);
+    position:relative;overflow:hidden;
+  }
+  .thumb.t2{background:linear-gradient(135deg,#d8c9b8,#bfa88f 60%,#a58c72)}
+  .thumb.t3{background:linear-gradient(135deg,#c5d6c3,#9db79b 60%,#819c80)}
+  .thumb.video::after{
+    content:"";position:absolute;inset:0;margin:auto;width:0;height:0;
+    border-left:11px solid rgba(255,255,255,.92);border-top:7px solid transparent;border-bottom:7px solid transparent;
+    filter:drop-shadow(0 1px 2px rgba(0,0,0,.3));
+  }
+  .thumb.cloud{background:var(--bg-field);display:flex;align-items:center;justify-content:center;color:var(--text-3)}
+  .thumb.cloud::after{display:none}
+  .meta{min-width:0;flex:1}
+  .name{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .path{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .tag{
+    display:inline-block;padding:1px 7px;border-radius:9px;font-size:10px;
+    background:var(--bg-field);color:var(--text-2);white-space:nowrap;flex:none;
+  }
+  .tag.live{background:rgba(10,132,255,.12);color:var(--accent)}
+  .tag.warn{background:rgba(217,119,6,.12);color:var(--warn)}
+  .tag.vid{background:rgba(0,0,0,.06);color:var(--text-2)}
+
+  /* 预览面板 */
+  .preview{padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+  .preview .big{
+    aspect-ratio:4/3;border-radius:10px;background:
+      linear-gradient(150deg,#cfd9e6,#a9bccf 55%,#8fa6bd);
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,.04);
+  }
+  .preview .ttl{font-size:13px;font-weight:600;word-break:break-all}
+  .kv{display:grid;grid-template-columns:64px 1fr;gap:5px 10px;font-size:11.5px;color:var(--text-2)}
+  .kv b{color:var(--text-3);font-weight:400}
+  .kv code{font:inherit;color:var(--text-1);word-break:break-all}
+  .hint{
+    margin-top:auto;font-size:11px;color:var(--text-3);background:var(--bg-meta);
+    border-radius:8px;padding:8px 10px;
+  }
+
+  /* ---------- 底部操作条 ---------- */
+  .foot{
+    display:flex;align-items:center;gap:10px;padding:12px 22px;border-top:1px solid var(--border);
+    background:var(--bg-panel);
+  }
+  .foot .sel{font-size:12px;color:var(--text-2)}
+  .foot .sel b{color:var(--text-1)}
+  .foot .spacer{flex:1}
+
+  /* ---------- 确认弹窗 ---------- */
+  .overlay{
+    position:relative;background:rgba(0,0,0,.35);border-radius:18px;padding:64px 20px;
+    display:flex;align-items:center;justify-content:center;min-height:320px;
+  }
+  .modal{
+    width:420px;background:var(--bg-panel);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.28);
+    padding:20px 22px 16px;
+  }
+  .modal h3{margin:0 0 6px;font-size:16px}
+  .modal p{margin:0 0 14px;font-size:12.5px;color:var(--text-2)}
+  .facts{background:var(--bg-meta);border-radius:10px;padding:10px 12px;font-size:12px;margin:0 0 14px}
+  .facts div{display:flex;justify-content:space-between;padding:3px 0}
+  .facts span{color:var(--text-2)}
+  .modal .btns{display:flex;justify-content:flex-end;gap:8px}
+  .note{font-size:11px;color:var(--text-3);margin:0}
+
+  /* ---------- 回收区 ---------- */
+  .trash{padding:0 22px 18px}
+  .batch{
+    display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border);
+    border-radius:10px;margin-top:10px;
+  }
+  .batch .ico{
+    width:34px;height:34px;border-radius:9px;background:var(--bg-field);
+    display:flex;align-items:center;justify-content:center;color:var(--text-2);flex:none;
+  }
+  .batch .meta{flex:1}
+  .batch .t{font-size:13px;font-weight:500}
+  .batch .s{font-size:11px;color:var(--text-3);margin-top:2px}
+  .batch .acts{display:flex;gap:6px}
+  .warning{
+    display:flex;gap:8px;padding:10px 12px;border-radius:9px;background:rgba(217,119,6,.1);
+    color:#8a4c00;font-size:11.5px;margin-top:12px;
+  }
+</style>
+</head>
+<body>
+
+<div class="doc-head">
+  <h1>云端对齐检查 · 设计稿</h1>
+  <p>2026-12-05 · 对应功能分支 feat/cloud-align-check · 仅作设计与实现依据，实现完成后归档</p>
+</div>
+
+<!-- ==================== ① 结果态 ==================== -->
+<div class="frame">
+  <p class="frame-label">① 结果态：摘要 + 三组列表 + 右侧预览（当前选中「本地独有」）</p>
+  <div class="window">
+    <div class="head">
+      <div>
+        <h2>云端对齐检查</h2>
+        <p class="sub">只清理本地 icloud 目录，不会改动 iCloud 云端</p>
+      </div>
+      <div class="spacer"></div>
+      <span class="lib-chip">◉ 我的照片库</span>
+      <button class="btn ghost">关闭</button>
+    </div>
+
+    <div class="status">
+      <i class="dot"></i>
+      <span>上次对比 <b>今天 17:22</b> · 扫描 12,058 个本地文件 / 云端清单 11,996 项 · 结果可用</span>
+    </div>
+
+    <div class="summary">
+      <div class="cell"><span class="k">两侧一致</span><span class="v">11,980</span><span class="n">已配对，不处理</span></div>
+      <div class="cell cloud"><span class="k">云端独有</span><span class="v">16</span><span class="n">本地没有，仅展示</span></div>
+      <div class="cell local active"><span class="k">本地独有</span><span class="v">62</span><span class="n">云端已删除，可清理</span></div>
+      <div class="cell review"><span class="k">待人工确认</span><span class="v">4</span><span class="n">目录漂移 / 实况缺件</span></div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab">云端独有<span class="count">16</span></button>
+      <button class="tab on">本地独有<span class="count">62</span></button>
+      <button class="tab">待人工确认<span class="count">4</span></button>
+      <div class="right">
+        <span>回收区 2 批</span>
+        <button class="btn ghost" style="height:26px">查看回收区 →</button>
+      </div>
+    </div>
+
+    <div class="body">
+      <div class="list">
+        <div class="list-head">
+          <span class="check" style="visibility:hidden"></span>
+          <span>文件名 / 相对路径</span>
+          <span style="margin-left:auto">拍摄时间 · 大小</span>
+        </div>
+        <div class="list-scroll">
+          <div class="row sel">
+            <span class="check"></span>
+            <div class="thumb t2"></div>
+            <div class="meta">
+              <div class="name">IMG_4821.HEIC</div>
+              <div class="path">icloud\2026\08\14\IMG_4821.HEIC</div>
+            </div>
+            <span class="tag live">实况</span>
+            <span class="tag">2026-08-14 · 3.1 MB</span>
+          </div>
+          <div class="row sel">
+            <span class="check"></span>
+            <div class="thumb video t3"></div>
+            <div class="meta">
+              <div class="name">IMG_4830.MOV</div>
+              <div class="path">icloud\2026\08\14\IMG_4830.MOV</div>
+            </div>
+            <span class="tag vid">视频</span>
+            <span class="tag">2026-08-14 · 18.4 MB</span>
+          </div>
+          <div class="row">
+            <span class="check"></span>
+            <div class="thumb"></div>
+            <div class="meta">
+              <div class="name">IMG_0644-2233927.HEIC</div>
+              <div class="path">icloud\2025\11\02\IMG_0644-2233927.HEIC</div>
+            </div>
+            <span class="tag warn">去重后缀</span>
+            <span class="tag">2025-11-02 · 2.8 MB</span>
+          </div>
+          <div class="row">
+            <span class="check"></span>
+            <div class="thumb t2"></div>
+            <div class="meta">
+              <div class="name">IMG_5012.HEIC</div>
+              <div class="path">icloud\2026\09\03\IMG_5012.HEIC</div>
+            </div>
+            <span class="tag live">实况</span>
+            <span class="tag">2026-09-03 · 3.4 MB</span>
+          </div>
+          <div class="row">
+            <span class="check"></span>
+            <div class="thumb t3"></div>
+            <div class="meta">
+              <div class="name">IMG_5100.HEIC</div>
+              <div class="path">icloud\2026\09\19\IMG_5100.HEIC</div>
+            </div>
+            <span class="tag">照片</span>
+            <span class="tag">2026-09-19 · 2.6 MB</span>
+          </div>
+          <div class="row">
+            <span class="check"></span>
+            <div class="thumb"></div>
+            <div class="meta">
+              <div class="name">IMG_5121.HEIC</div>
+              <div class="path">icloud\2026\09\19\IMG_5121.HEIC</div>
+            </div>
+            <span class="tag live">实况</span>
+            <span class="tag">2026-09-19 · 3.0 MB</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="preview">
+        <div class="big"></div>
+        <div class="ttl">IMG_4821.HEIC</div>
+        <div class="kv">
+          <b>拍摄</b><code>2026-08-14 15:02</code>
+          <b>类型</b><code>实况照片（含配对视频）</code>
+          <b>大小</b><code>3.1 MB</code>
+          <b>路径</b><code>icloud\2026\08\14\</code>
+          <b>状态</b><code>云端已无此项</code>
+        </div>
+        <div class="hint">勾选后点「清理所选」，文件会移入库内回收区，可恢复。iCloud 云端不受影响。</div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span class="sel">已选 <b>2</b> 项 · 约 <b>21.5 MB</b></span>
+      <div class="spacer"></div>
+      <button class="btn">全选本组（62）</button>
+      <button class="btn danger">清理所选…</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== ② 二次确认 ==================== -->
+<div class="frame">
+  <p class="frame-label">② 清理二次确认：写明项数、体积、去向与不可逆边界</p>
+  <div class="window">
+    <div class="overlay">
+      <div class="modal">
+        <h3>清理 2 项本地副本？</h3>
+        <p>这些文件在 iCloud 云端已不存在，只会移动本地 icloud 目录里的副本。</p>
+        <div class="facts">
+          <div><span>清理项</span><b>2 项</b></div>
+          <div><span>合计体积</span><b>21.5 MB</b></div>
+          <div><span>移入</span><b>回收区 · 2026-12-05 17:24</b></div>
+          <div><span>iCloud 云端</span><b>不受影响</b></div>
+        </div>
+        <p class="note">清理后可在「回收区」恢复；回收区永久保留，只有手动清空才会真正删除。</p>
+        <div class="btns" style="margin-top:14px">
+          <button class="btn">取消</button>
+          <button class="btn danger">移入回收区</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== ③ 回收区 ==================== -->
+<div class="frame">
+  <p class="frame-label">③ 回收区：按批次保留，可整批恢复或彻底删除（永久保留，手动清空）</p>
+  <div class="window">
+    <div class="head">
+      <div>
+        <h2>回收区</h2>
+        <p class="sub">云端对齐检查移出的本地副本 · 永久保留，手动清空</p>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn ghost">← 返回对比结果</button>
+      <button class="btn ghost">关闭</button>
+    </div>
+
+    <div class="trash">
+      <div class="batch">
+        <div class="ico">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m2 0v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="meta">
+          <div class="t">2026-12-05 17:24 · 62 项</div>
+          <div class="s">约 486 MB · 来自云端对齐检查</div>
+        </div>
+        <div class="acts">
+          <button class="btn">恢复本批</button>
+          <button class="btn">彻底删除</button>
+        </div>
+      </div>
+
+      <div class="batch">
+        <div class="ico">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m2 0v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="meta">
+          <div class="t">2026-11-28 09:10 · 15 项</div>
+          <div class="s">约 92 MB · 来自云端对齐检查</div>
+        </div>
+        <div class="acts">
+          <button class="btn">恢复本批</button>
+          <button class="btn">彻底删除</button>
+        </div>
+      </div>
+
+      <div class="warning">
+        <span>⚠︎</span>
+        <span>「彻底删除」不可恢复，且不进入系统回收站。确认云端确实不需要这些文件后再清空。</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

@@ -31,6 +31,7 @@ import { getCurrentLibrary } from '../context.js'
 import { syncState } from '../icloudpd/state.js'
 import { publicImportState, isImportBusy } from '../import/state.js'
 import { createSizeCache } from '../stats/sizeCache.js'
+import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 
 /** 体积缓存文件（落盘，避免每次启动重算）。函数取当前激活库 cacheDir（切库后自动跟随） */
 function statsCachePath(): string {
@@ -231,7 +232,25 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ started: true, scan: scanProgress })
   })
 
-  app.get('/api/dates', async (_req, reply) => {
+  app.get('/api/dates', async (req, reply) => {
+    const q = req.query as { source?: string; type?: string }
+    const { source, error: sourceError } = parseSourceParam(q.source)
+    if (sourceError) return reply.code(400).send({ error: sourceError })
+    const { type, error: typeError } = parseTypeParam(q.type)
+    if (typeError) return reply.code(400).send({ error: typeError })
+    // 月份骨架与照片墙必须是同一个来源 + 类型口径：骨架决定滚动条长度与 offset
+    // 跳页位置，两边不一致会让「点月份跳到一半空白」，或者月份计数比照片墙多。
+    const filterConds: string[] = []
+    const filterArgs: string[] = []
+    if (source) {
+      filterConds.push('source = ?')
+      filterArgs.push(source)
+    }
+    if (type) {
+      filterConds.push('type = ?')
+      filterArgs.push(type)
+    }
+    const filterWhere = filterConds.length ? `WHERE ${filterConds.join(' AND ')}` : ''
     const groups = db
       .prepare(
         `SELECT ym, COUNT(*) AS cnt,
@@ -244,10 +263,16 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
                     ORDER BY date_taken DESC, id DESC
                   ) AS rn
            FROM assets
+           ${filterWhere}
          )
          GROUP BY ym ORDER BY ym DESC`,
       )
-      .all() as { ym: string; cnt: number; thumb_id: number | null; thumb_rev: number | null }[]
+      .all(...filterArgs) as {
+      ym: string
+      cnt: number
+      thumb_id: number | null
+      thumb_rev: number | null
+    }[]
 
     // 累加出每月全局偏移（倒序：最新月 offset=0，其后顺延）→ 前端点月份即可 offset 跳页
     let acc = 0
