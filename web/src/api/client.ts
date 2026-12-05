@@ -8,7 +8,14 @@ import type {
   AssetDetail,
   AssetDto,
   AssetInfo,
+  AssetSource,
+  AssetType,
   AuthSession,
+  CloudDiffApplyResult,
+  CloudDiffGroup,
+  CloudDiffItemsResult,
+  CloudDiffStatusResult,
+  EnvInfo,
   ImportState,
   LibrariesResult,
   LibraryInfo,
@@ -20,6 +27,7 @@ import type {
   SyncStateLite,
   ThumbnailFailuresResult,
   ThumbSize,
+  TrashBatchSummary,
 } from '../types'
 
 const BASE = '/api'
@@ -71,17 +79,37 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 }
 
 /** 照片墙分页：游标续载（滚动）或 offset 跳页（日期定位） */
-export function fetchAssets(opts: { cursor?: string | null; offset?: number; limit?: number } = {}): Promise<PageResult> {
+export function fetchAssets(
+  opts: {
+    cursor?: string | null
+    offset?: number
+    limit?: number
+    source?: AssetSource
+    type?: AssetType
+  } = {},
+): Promise<PageResult> {
   const limit = opts.limit ?? 120
   let q = `?limit=${limit}`
   if (opts.offset != null && opts.offset > 0) q += `&offset=${opts.offset}`
   else if (opts.cursor) q += `&cursor=${encodeURIComponent(opts.cursor)}`
+  // 来源 / 类型筛选：缺省 = 全部（后端把 undefined / all 都当全部）；两者 AND 联动
+  if (opts.source) q += `&source=${opts.source}`
+  if (opts.type) q += `&type=${opts.type}`
   return get<PageResult>(`/assets${q}`)
 }
 
-/** 单个资产详情 + 邻居 + 序号/总数 */
-export function fetchAsset(id: number): Promise<AssetDetail> {
-  return get<AssetDetail>(`/assets/${id}`)
+/**
+ * 单个资产详情 + 邻居 + 序号/总数。
+ * 来源与类型都必须与照片墙同口径，否则详情前后翻页会跨筛选。
+ */
+export function fetchAsset(
+  id: number,
+  filter: { source?: AssetSource; type?: AssetType } = {},
+): Promise<AssetDetail> {
+  const parts: string[] = []
+  if (filter.source) parts.push(`source=${filter.source}`)
+  if (filter.type) parts.push(`type=${filter.type}`)
+  return get<AssetDetail>(`/assets/${id}${parts.length ? `?${parts.join('&')}` : ''}`)
 }
 
 /** 资产信息（详情页「信息」面板：实时解析原文件 EXIF/ffprobe，低频） */
@@ -92,6 +120,14 @@ export function fetchAssetInfo(id: number): Promise<AssetInfo> {
 /** 库统计（也返回扫描进度） */
 export function fetchStats(): Promise<Stats> {
   return get<Stats>('/stats')
+}
+
+/**
+ * 运行环境能力位：本机访问才有「本机迁移」（后端直读本机磁盘）。
+ * 远程访问时后端还会对 scan 接口直接 403，这里只是用来提前收起入口。
+ */
+export function fetchEnv(): Promise<EnvInfo> {
+  return get<EnvInfo>('/env')
 }
 
 export function fetchThumbnailFailures(): Promise<ThumbnailFailuresResult> {
@@ -109,16 +145,26 @@ export function setThumbnailFailuresIgnored(
   return post('/thumbnails/ignore', { ...selection, ignored })
 }
 
-/** 年月分组（日期快速定位条数据源） */
-export function fetchDates(): Promise<{ unit: string; items: MonthGroup[] }> {
-  return get('/dates')
+/** 年月分组（日期快速定位条数据源）；source 必须与照片墙一致，否则点月份会跳错位置 */
+export function fetchDates(
+  filter: { source?: AssetSource; type?: AssetType } = {},
+): Promise<{ unit: string; items: MonthGroup[] }> {
+  const parts: string[] = []
+  if (filter.source) parts.push(`source=${filter.source}`)
+  if (filter.type) parts.push(`type=${filter.type}`)
+  return get(`/dates${parts.length ? `?${parts.join('&')}` : ''}`)
 }
 
 /** FTS5 搜索（文件名 / 日期子串，至少 3 字符；offset 跳页 = 匹配流照片墙化分页） */
-export async function searchAssets(q: string, opts: { offset?: number; limit?: number } = {}): Promise<SearchResult> {
+export async function searchAssets(
+  q: string,
+  opts: { offset?: number; limit?: number; source?: AssetSource; type?: AssetType } = {},
+): Promise<SearchResult> {
   const limit = opts.limit ?? 200
   let path = `/search?q=${encodeURIComponent(q)}&limit=${limit}`
   if (opts.offset != null && opts.offset > 0) path += `&offset=${opts.offset}`
+  if (opts.source) path += `&source=${opts.source}`
+  if (opts.type) path += `&type=${opts.type}`
   const res = await fetch(`${BASE}${path}`)
   if (!res.ok) {
     // R-18：后端对「索引/库文件损坏」返回 code=DB_CORRUPT + 可操作文案（如「请重建索引」），
@@ -417,4 +463,79 @@ export function uploadImport(
     form.append('mtimes', JSON.stringify(mtimes))
     xhr.send(form)
   })
+}
+
+/* ============ 云端对齐检查（只清理本地 icloud，绝不写云端） ============ */
+
+/** DELETE + JSON body：Fastify 支持 DELETE 带 body，这里统一处理错误文案 */
+async function del<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetchWithTimeout(`${BASE}${path}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  if (!res.ok) {
+    let message = `API ${path} DELETE → ${res.status}`
+    try {
+      const payload = (await res.json()) as { error?: unknown }
+      if (typeof payload.error === 'string') message = payload.error
+    } catch {
+      // 非 JSON 响应用状态码兜底
+    }
+    throw new Error(message)
+  }
+  return res.json() as Promise<T>
+}
+
+/** 任务状态 + 最近报告摘要 + 回收区概览（运行中 1s 轮询） */
+export function fetchCloudDiffState(): Promise<CloudDiffStatusResult> {
+  return get('/clouddiff/state')
+}
+
+/** 启动对比（409 时抛出后端文案，如「同步任务执行中…」） */
+export function startCloudDiff(): Promise<{ ok: boolean; runId?: string; state: unknown }> {
+  return post('/clouddiff/scan', {})
+}
+
+export function cancelCloudDiff(): Promise<{ ok: boolean }> {
+  return fetchWithTimeout(`${BASE}/clouddiff/scan`, { method: 'DELETE' }).then((r) => r.json())
+}
+
+/** 分组分页（一次 100 条，避免几千项塞进 DOM） */
+export function fetchCloudDiffItems(
+  runId: string,
+  group: CloudDiffGroup,
+  opts: { offset?: number; limit?: number } = {},
+): Promise<CloudDiffItemsResult> {
+  const offset = opts.offset ?? 0
+  const limit = opts.limit ?? 100
+  return get(`/clouddiff/items?runId=${encodeURIComponent(runId)}&group=${group}&offset=${offset}&limit=${limit}`)
+}
+
+/** 某组全部 id（「全选本组」用；localOnly 才有意义） */
+export function fetchCloudDiffIds(
+  runId: string,
+  group: CloudDiffGroup,
+): Promise<{ runId: string; ids: number[]; bytes: number }> {
+  return get(`/clouddiff/ids?runId=${encodeURIComponent(runId)}&group=${group}`)
+}
+
+/** 执行清理：把选中项移入回收区（服务端会再次校验白名单 + size/mtime） */
+export function applyCloudDiff(runId: string, ids: number[]): Promise<CloudDiffApplyResult> {
+  return post('/clouddiff/apply', { runId, ids })
+}
+
+/** 回收区批次列表 */
+export function fetchTrash(): Promise<{ batches: TrashBatchSummary[]; bytes: number }> {
+  return get('/clouddiff/trash')
+}
+
+/** 恢复（文件移回原位，后端触发重新入库） */
+export function restoreTrash(batchId: string, ids?: number[]): Promise<{ ok: boolean; restored: number; failed: unknown[] }> {
+  return post('/clouddiff/trash/restore', ids ? { batchId, ids } : { batchId })
+}
+
+/** 彻底删除（不传 batchId = 清空回收区） */
+export function purgeTrash(batchId?: string): Promise<{ ok: boolean }> {
+  return del('/clouddiff/trash', batchId ? { batchId } : {})
 }

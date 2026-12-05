@@ -20,6 +20,7 @@ import VideoStage from '../components/detail/VideoStage.vue'
 import InfoPanel from '../components/detail/InfoPanel.vue'
 import { useAssetStore } from '../stores/assets'
 import { useSearchStore } from '../stores/search'
+import { useFilterStore } from '../stores/filter'
 import { deleteAssets } from '../api/client'
 import DeleteConfirm from '../components/DeleteConfirm.vue'
 
@@ -37,6 +38,7 @@ let loadSeq = 0
 
 /** 信息面板状态：是否打开 / 拉取中 / 数据 */
 const assetStore = useAssetStore()
+const filterStore = useFilterStore()
 const searchStore = useSearchStore()
 /** 详情页删除：确认弹框 + 删除请求进行中 */
 const confirmDeleteOpen = ref(false)
@@ -74,7 +76,10 @@ async function load(id: number): Promise<void> {
   loadError.value = false
   photoError.value = false
   try {
-    const data = await fetchAsset(id)
+    const data = await fetchAsset(id, {
+      source: filterStore.apiSource,
+      type: filterStore.apiType,
+    })
     if (seq !== loadSeq) return // 过期响应：丢弃，不覆盖新数据
     detail.value = data
     // 预取下一个邻居的大图（隐藏 Image 预热，切换时直接命中浏览器缓存）。

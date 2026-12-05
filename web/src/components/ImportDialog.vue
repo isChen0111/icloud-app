@@ -12,7 +12,7 @@
  * 启动/取消的返回值也直接写回同一份快照，和主界面、设置中心看到的是同一份数据。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { uploadImport } from '../api/client'
+import { fetchEnv, uploadImport } from '../api/client'
 import { useTaskStore } from '../stores/tasks'
 
 const props = defineProps<{
@@ -37,6 +37,22 @@ const tasks = useTaskStore()
 
 type Mode = 'local' | 'upload'
 const mode = ref<Mode>('local')
+
+/**
+ * 是否运行在后端所在机器上（GET /api/env）。
+ *
+ * 默认 true：网络抖动时不要把本机用户挡在自己的功能外面。真正的边界在后端
+ * （远程调用 scan 直接 403），这里只是让远程访客一打开就看到「上传」，
+ * 而不是先填一半路径、点「开始导入」才被告知不行。
+ */
+const localAccess = ref(true)
+/** 用户手动切过 tab：环境判定晚到时不强行改他的选择 */
+const modeTouched = ref(false)
+
+function pickMode(next: Mode): void {
+  modeTouched.value = true
+  mode.value = next
+}
 
 /* ===== 本机迁移 ===== */
 const localPath = ref('')
@@ -212,6 +228,15 @@ onMounted(() => {
   // 打开时任务已在跑（关掉又打开、或从别处发起）→ 直接进进度视图
   openedDuringRun.value = active.value
   void tasks.refresh()
+  void fetchEnv()
+    .then((env) => {
+      localAccess.value = env.localAccess
+      // 远程访问：本机迁移那一栏本来就不属于他，直接落到上传
+      if (!env.localAccess && !modeTouched.value) mode.value = 'upload'
+    })
+    .catch(() => {
+      // 取不到就维持默认（本机视角）：后端仍会按真实来源拦，不会因此放行
+    })
 })
 
 onBeforeUnmount(() => {
@@ -310,9 +335,23 @@ onBeforeUnmount(() => {
       <!-- 空闲：模式选择 + 输入 -->
       <div v-else class="import-body">
         <div class="import-tabs" role="tablist">
-          <button class="import-tab" :class="{ active: mode === 'local' }" type="button" role="tab" @click="mode = 'local'">本机迁移</button>
-          <button class="import-tab" :class="{ active: mode === 'upload' }" type="button" role="tab" @click="mode = 'upload'">上传</button>
+          <!-- 本机迁移读的是「运行后端那台机器」的磁盘，远程访问时必须收起入口：
+               否则用户会对着自己的电脑想路径，实际却在操作主机的文件（move 还会删源） -->
+          <button
+            class="import-tab"
+            :class="{ active: mode === 'local' }"
+            type="button"
+            role="tab"
+            :disabled="!localAccess"
+            :title="localAccess ? '' : '只能在运行本服务的电脑上使用，远程请用「上传」'"
+            @click="pickMode('local')"
+          >本机迁移</button>
+          <button class="import-tab" :class="{ active: mode === 'upload' }" type="button" role="tab" @click="pickMode('upload')">上传</button>
         </div>
+
+        <p v-if="!localAccess" class="import-remote-note">
+          你在另一台设备上访问，只能上传文件；「本机迁移」需要在运行本服务的电脑上操作。
+        </p>
 
         <!-- 本机迁移 -->
         <div v-if="mode === 'local'" class="import-pane">
@@ -426,6 +465,19 @@ onBeforeUnmount(() => {
   transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 .import-tab:hover { color: var(--text-1); }
+.import-tab:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+/* 远程访问提示：一行淡字，不占卡片、不加边框 */
+.import-remote-note {
+  margin: 0;
+  padding: 1px 1px 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .import-tab.active {
   background: var(--bg-panel);
   color: #3577dc;

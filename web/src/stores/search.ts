@@ -17,12 +17,15 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { searchAssets } from '../api/client'
+import { useFilterStore } from './filter'
 import type { AssetDto, MonthGroup } from '../types'
 
 /** 缓存页大小（条）。与 assets store 一致：120 一条，页起点 = PAGE 整数倍 */
 const PAGE = 120
 
 export const useSearchStore = defineStore('search', () => {
+  /** 来源筛选：搜索结果必须与照片墙同口径 */
+  const filterStore = useFilterStore()
   /** 当前查询词（GridView 搜索框 v-model → setQuery 写入） */
   const query = ref('')
   /** 匹配集月份分组（搜索 API 返回，骨架数据源） */
@@ -115,7 +118,12 @@ export const useSearchStore = defineStore('search', () => {
       pageLoading.add(p)
       const seq = searchSeq
       const requestVersion = dataVersion
-      searchAssets(query.value, { offset: p, limit: PAGE })
+      searchAssets(query.value, {
+        offset: p,
+        limit: PAGE,
+        source: filterStore.apiSource,
+        type: filterStore.apiType,
+      })
         .then((res) => {
           if (seq !== searchSeq || requestVersion !== dataVersion) return // 换词或删除后 → 丢弃过期响应
           pages.set(p, res.items)

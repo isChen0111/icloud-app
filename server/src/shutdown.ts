@@ -23,6 +23,7 @@ import { stopWatcher } from './scanner/watcher.js'
 import { cancelImport } from './import/index.js'
 import { isImportBusy } from './import/state.js'
 import { cancelSync } from './icloudpd/sync.js'
+import { cancelCloudDiff } from './clouddiff/index.js'
 import { stopAuth } from './icloudpd/auth.js'
 import { closeExifTool } from './metadata/exifWrite.js'
 import { clearThumbnailQueue } from './pipeline/queue.js'
@@ -69,6 +70,8 @@ export async function shutdown(app: ClosableApp, reason: string): Promise<boolea
     if (isImportBusy()) cancelImport()
   })
   await step('取消同步', () => cancelSync())
+  // 云端对齐检查也跑 icloudpd，且可能正在移文件；先杀进程再关服务，避免留下半批回收区
+  await step('取消云端对齐检查', () => cancelCloudDiff())
   // ③ 杀外部常驻进程：icloudpd 要整棵进程树，exiftool 要走协议退出
   await step('停止认证进程', () => stopAuth())
   await step('关闭 exiftool', () => closeExifTool())

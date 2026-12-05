@@ -76,17 +76,38 @@ test('libraryBusyGuard：扫描结束（error/done 态）→ 放行', () => {
 function makeLibraryDb(dir: string): string {
   const dbPath = path.join(dir, 'library.db')
   const db = new Database(dbPath)
-  db.exec(`CREATE TABLE assets (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL)`)
+  db.exec(`CREATE TABLE assets (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, source TEXT)`)
   db.close()
   return dbPath
 }
 
 /** 往库里的 assets 表插入 n 行指定类型 */
-function insertAssets(dbPath: string, type: string, n = 1): void {
+function insertAssets(dbPath: string, type: string, n = 1, source: string | null = null): void {
   const db = new Database(dbPath)
-  const stmt = db.prepare(`INSERT INTO assets (type) VALUES (?)`)
-  for (let i = 0; i < n; i++) stmt.run(type)
+  const stmt = db.prepare(`INSERT INTO assets (type, source) VALUES (?, ?)`)
+  for (let i = 0; i < n; i++) stmt.run(type, source)
   db.close()
+}
+
+/**
+ * 计数断言 helper。
+ *
+ * 2026-12-05 起 countAssetsCached 返回「总量 + 两来源拆分」，到处写四层 deepEqual
+ * 会让每个用例都变成噪音；这里只硬校验总量，来源拆分按需断言。
+ */
+function assertCounts(
+  actual: ReturnType<typeof countAssetsCached>,
+  expected: {
+    photos: number
+    videos: number
+    icloud?: { photos: number; videos: number }
+    imported?: { photos: number; videos: number }
+  },
+): void {
+  assert.equal(actual.photos, expected.photos, '照片总量')
+  assert.equal(actual.videos, expected.videos, '视频总量')
+  if (expected.icloud) assert.deepEqual(actual.icloud, expected.icloud, 'iCloud 来源拆分')
+  if (expected.imported) assert.deepEqual(actual.imported, expected.imported, '导入来源拆分')
 }
 
 function withTempDir(fn: (dir: string) => void): void {
@@ -105,17 +126,17 @@ test('countAssetsCached：同 token 命中缓存，不重新读库', () => {
     const dbPath = path.join(dir, 'library.db') // 先不存在
 
     // 第一次：库还没建 → 0/0，并写入缓存
-    assert.deepEqual(countAssetsCached(dbPath, 't1'), { photos: 0, videos: 0 })
+    assertCounts(countAssetsCached(dbPath, 't1'), { photos: 0, videos: 0 })
 
     // 造库并插入 3 张照片
     makeLibraryDb(dir)
     insertAssets(dbPath, 'photo', 3)
 
     // 同 token：仍返回缓存里的 0（证明没有重新打开数据库）
-    assert.deepEqual(countAssetsCached(dbPath, 't1'), { photos: 0, videos: 0 })
+    assertCounts(countAssetsCached(dbPath, 't1'), { photos: 0, videos: 0 })
 
     // 换 token：重算，读到真实值
-    assert.deepEqual(countAssetsCached(dbPath, 't2'), { photos: 3, videos: 0 })
+    assertCounts(countAssetsCached(dbPath, 't2'), { photos: 3, videos: 0 })
   })
 })
 
@@ -128,7 +149,53 @@ test('countAssetsCached：口径与主页一致（photo + live 计入照片，vi
     insertAssets(dbPath, 'live', 3)
     insertAssets(dbPath, 'video', 1)
 
-    assert.deepEqual(countAssetsCached(dbPath, 'p1'), { photos: 5, videos: 1 })
+    assertCounts(countAssetsCached(dbPath, 'p1'), { photos: 5, videos: 1 })
+  })
+})
+
+test('countAssetsCached：按来源拆分 iCloud / 导入（实况计入照片，与总量同口径）', () => {
+  withTempDir((dir) => {
+    resetCountCache()
+    makeLibraryDb(dir)
+    const dbPath = path.join(dir, 'library.db')
+    insertAssets(dbPath, 'photo', 2, 'icloud')
+    insertAssets(dbPath, 'live', 1, 'icloud')
+    insertAssets(dbPath, 'video', 3, 'icloud')
+    insertAssets(dbPath, 'photo', 4, 'import')
+    insertAssets(dbPath, 'video', 1, 'import')
+    // source 为 NULL（升级前入库但还没被回填的极端情形）→ 与回填口径一致，算 iCloud
+    insertAssets(dbPath, 'photo', 1, null)
+
+    assertCounts(countAssetsCached(dbPath, 'src'), {
+      photos: 8,
+      videos: 4,
+      icloud: { photos: 4, videos: 3 },
+      imported: { photos: 4, videos: 1 },
+    })
+  })
+})
+
+test('countAssetsCached：缺 source 列的旧库按 file_path 首段拆分（与启动回填同口径）', () => {
+  withTempDir((dir) => {
+    resetCountCache()
+    const dbPath = path.join(dir, 'library.db')
+    // 2026-12-05 之前的结构：没有 source 列（非激活库不会走启动补列，只能现算）
+    const db = new Database(dbPath)
+    db.exec(`CREATE TABLE assets (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, file_path TEXT NOT NULL)`)
+    const stmt = db.prepare(`INSERT INTO assets (type, file_path) VALUES (?, ?)`)
+    stmt.run('photo', 'icloud\\2026\\08\\14\\A.HEIC')
+    stmt.run('live', 'icloud\\2026\\08\\14\\B.HEIC')
+    stmt.run('video', 'icloud\\2026\\08\\14\\C.MOV')
+    stmt.run('photo', 'import\\2026\\08\\14\\D.HEIC')
+    stmt.run('video', 'import\\2026\\08\\14\\E.MOV')
+    db.close()
+
+    assertCounts(countAssetsCached(dbPath, 'legacy-src'), {
+      photos: 3,
+      videos: 2,
+      icloud: { photos: 2, videos: 1 },
+      imported: { photos: 1, videos: 1 },
+    })
   })
 })
 
@@ -142,13 +209,13 @@ test('countAssetsCached：超过 TTL 后重算', () => {
     insertAssets(dbPath, 'video', 2)
 
     // TTL 内仍命中
-    assert.deepEqual(countAssetsCached(dbPath, 'ttl'), { photos: 0, videos: 0 })
+    assertCounts(countAssetsCached(dbPath, 'ttl'), { photos: 0, videos: 0 })
 
     // 越过 10s TTL
     const realNow = Date.now
     try {
       Date.now = () => realNow() + 10_001
-      assert.deepEqual(countAssetsCached(dbPath, 'ttl'), { photos: 0, videos: 2 })
+      assertCounts(countAssetsCached(dbPath, 'ttl'), { photos: 0, videos: 2 })
     } finally {
       Date.now = realNow
     }
@@ -165,7 +232,7 @@ test('countAssetsCached：resetCountCache 清空缓存后重算', () => {
     insertAssets(dbPath, 'photo', 4)
 
     resetCountCache()
-    assert.deepEqual(countAssetsCached(dbPath, 'r1'), { photos: 4, videos: 0 })
+    assertCounts(countAssetsCached(dbPath, 'r1'), { photos: 4, videos: 0 })
   })
 })
 

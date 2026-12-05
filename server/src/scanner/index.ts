@@ -31,6 +31,7 @@ import { pairLiveAssets } from './pair.js'
 import { beginThumbnailBatch, enqueueAsset, resetThumbnailProgress } from '../pipeline/queue.js'
 import { isCacheUsable, thumbCachePath } from '../pipeline/thumbnails.js'
 import { toDateCompact, toLocalIso } from '../utils/date.js'
+import { sourceOfRelPath } from '../utils/path.js'
 
 /** 支持的媒体扩展名（小写） */
 const IMAGE_EXTS = new Set(['.heic', '.heif', '.jpg', '.jpeg', '.png', '.gif', '.tiff'])
@@ -377,11 +378,13 @@ async function doRunScan(
     mtimeMs: number | null
     /** 视频元数据来源（#5）：'ffprobe' | 'container'，非视频为 null */
     metaSource: string | null
+    /** 来源子树（2026-12-05）：icloud | import */
+    source: string | null
   }
   const existingMeta = new Map<string, ExistingMeta>()
   for (const r of db
     .prepare(
-      `SELECT file_path, date_taken, width, height, duration, orientation, gps_lat, gps_lon, type, live_video, content_identifier, live_video_cid, file_size, file_mtime, meta_source FROM assets`,
+      `SELECT file_path, date_taken, width, height, duration, orientation, gps_lat, gps_lon, type, live_video, content_identifier, live_video_cid, file_size, file_mtime, meta_source, source FROM assets`,
     )
     .all() as {
     file_path: string
@@ -399,6 +402,7 @@ async function doRunScan(
     file_size: number | null
     file_mtime: number | null
     meta_source: string | null
+    source: string | null
   }[]) {
     existingMeta.set(r.file_path, {
       dateTaken: r.date_taken,
@@ -415,6 +419,7 @@ async function doRunScan(
       size: r.file_size,
       mtimeMs: r.file_mtime,
       metaSource: r.meta_source,
+      source: r.source,
     })
   }
 
@@ -589,8 +594,8 @@ async function doRunScan(
   // RETURNING id：UPSERT 后直接拿到主键，同步 FTS 索引（见下方 upsertFts）
   // F-03 修复：DO UPDATE 同时写入 file_size/file_mtime（签名列）。
   const insert = db.prepare(`
-    INSERT INTO assets (file_path, type, filename, date_taken, width, height, duration, orientation, gps_lat, gps_lon, live_video, file_size, file_mtime, content_identifier, live_video_cid, meta_source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO assets (file_path, type, filename, date_taken, width, height, duration, orientation, gps_lat, gps_lon, live_video, file_size, file_mtime, content_identifier, live_video_cid, meta_source, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(file_path) DO UPDATE SET
       type=excluded.type, filename=excluded.filename, date_taken=excluded.date_taken,
       width=excluded.width, height=excluded.height, duration=excluded.duration,
@@ -598,7 +603,7 @@ async function doRunScan(
       live_video=excluded.live_video,
       file_size=excluded.file_size, file_mtime=excluded.file_mtime,
       content_identifier=excluded.content_identifier, live_video_cid=excluded.live_video_cid,
-      meta_source=excluded.meta_source
+      meta_source=excluded.meta_source, source=excluded.source
     RETURNING id
   `)
 
@@ -658,6 +663,8 @@ async function doRunScan(
       exist.size !== null &&
       (exist.size !== a.image.size || exist.mtimeMs !== a.image.mtimeMs)
     const liveVideoRel = a.liveVideo ? a.liveVideo.relPath : null
+    // 来源由路径派生（库内只有 icloud/ 与 import/ 两棵子树），每轮重算成本可忽略
+    const source = sourceOfRelPath(a.image.relPath)
     if (exist && !changed) {
       /**
        * 稳态跳过写库（2026-11-03）：签名与磁盘一致、配对结果也和库里一致时，
@@ -680,7 +687,10 @@ async function doRunScan(
         exist.type === type &&
         (exist.liveVideo ?? null) === liveVideoRel &&
         (exist.contentIdentifier ?? null) === cidOfFile(a.image) &&
-        (exist.liveVideoCid ?? null) === (a.liveVideo ? cidOfFile(a.liveVideo) : null)
+        (exist.liveVideoCid ?? null) === (a.liveVideo ? cidOfFile(a.liveVideo) : null) &&
+        // 来源列为 NULL 的历史行也要走一次写库（与 file_size 同理）：它是筛选的索引列，
+        // 留着 NULL 会让这行在「只看 iCloud」下消失。
+        exist.source === source
       if (skipWrite) {
         scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
         scanProgress.assetsFound++
@@ -703,6 +713,7 @@ async function doRunScan(
         cidOfFile(a.image),
         a.liveVideo ? cidOfFile(a.liveVideo) : null,
         exist.metaSource,
+        source,
       ])
       scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
       scanProgress.assetsFound++
@@ -816,6 +827,7 @@ async function doRunScan(
       cidOfFile(a.image),
       a.liveVideo ? cidOfFile(a.liveVideo) : null,
       isVideo ? (metaSourceMap.get(a.image.relPath) ?? 'ffprobe') : null,
+      source,
     ])
     scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
     scanProgress.assetsFound++

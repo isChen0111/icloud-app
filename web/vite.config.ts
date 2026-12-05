@@ -15,6 +15,9 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:8899',
         changeOrigin: true,
+        // 转发真实来源地址：不加这个，后端看到的对端永远是回环，
+        // 局域网访问（--host）时「本机迁移」的来源判定会失效
+        xfwd: true,
       },
     },
   },

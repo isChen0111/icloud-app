@@ -19,6 +19,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { deleteAssets } from '../api/client'
 import { useAssetStore } from '../stores/assets'
+import { useFilterStore } from '../stores/filter'
 import { useSearchStore } from '../stores/search'
 import { useSelectionStore } from '../stores/selection'
 import DeleteConfirm from '../components/DeleteConfirm.vue'
@@ -28,6 +29,7 @@ import GridScroller from '../components/GridScroller.vue'
 defineOptions({ name: 'GridView' })
 
 const assetStore = useAssetStore()
+const filterStore = useFilterStore()
 const searchStore = useSearchStore()
 const selectionStore = useSelectionStore()
 
@@ -71,6 +73,31 @@ const tooShort = computed(() => hasInput.value && query.value.trim().length < 3)
 const datasetKey = computed(() => (searchActive.value ? `s:${query.value.trim()}` : 'grid'))
 watch(datasetKey, () => selectionStore.clearSelection())
 
+/**
+ * 来源筛选切换 = 换了一批数据（骨架与首屏都要重拉）。
+ *
+ * 不做「就地过滤已缓存页」：分页是按全局位置切的，筛掉一半后 offset 全部错位，
+ * 滚动到中段就会看到空洞。直接 reset + init 是最便宜也最不会错的做法。
+ * 走的是和「换搜索词」同一套动作（清选中 → 归零 → 重新 init），行为可预期。
+ */
+watch(
+  // 来源与类型各自独立，但动作完全一样（清选中 → 归零 → 重新 init），
+  // 所以用数组形式监听两个 getter；注意不能写成 `() => [a, b]`，
+  // 那样每次都返回新数组，watch 会按引用比较、变成恒定触发。
+  [() => filterStore.source, () => filterStore.type],
+  () => {
+    selectionStore.clearSelection()
+    if (searchActive.value) {
+      void searchStore.init()
+    } else {
+      assetStore.reset()
+      void assetStore.init()
+    }
+    // 等数据源 props 更新后再归零，否则会把归零打到旧数据源上
+    void nextTick(() => scroller.value?.scrollToTop())
+  },
+)
+
 /** 搜索无结果（墙区中央空态条件；「未搜索」/「过短」都不算空结果） */
 const emptyResult = computed(
   () =>
@@ -78,6 +105,22 @@ const emptyResult = computed(
     !searchStore.loading &&
     !searchStore.searchError &&
     searchStore.totalCount === 0,
+)
+
+/**
+ * 筛选空态（非搜索态）：来源 / 类型组合后一条都没有。
+ *
+ * 为什么要说一句：选「导入 + 实况」这类组合时，库里很可能真的是空的。
+ * 一片空白与「加载失败」「照片全丢了」在视觉上无法区分，给个提示 + 一键清除
+ * 比让用户自己猜便宜得多。用 totalCount 而不是 months.length，后者在骨架
+ * 还没回来时也是 0，会先闪一下。
+ */
+const filterEmpty = computed(
+  () =>
+    !searchActive.value &&
+    (filterStore.source !== 'all' || filterStore.type !== 'all') &&
+    !assetStore.loading &&
+    assetStore.totalCount === 0,
 )
 
 /** 输入监听：防抖 300ms 后执行（对标搜索框"边输边出"体验） */
@@ -174,6 +217,69 @@ function onKeydown(e: KeyboardEvent): void {
         spellcheck="false"
       />
       <button v-if="hasInput" class="search-clear" title="清除并退出搜索" @click="clearSearch">✕</button>
+      <!-- 来源筛选（默认全部）：只影响浏览与搜索口径，不改变任何文件 -->
+      <div class="source-seg seg" role="group" aria-label="按来源筛选">
+        <button
+          type="button"
+          :class="{ on: filterStore.source === 'all' }"
+          title="显示全部照片"
+          @click="filterStore.setSource('all')"
+        >
+          全部
+        </button>
+        <button
+          type="button"
+          :class="{ on: filterStore.source === 'icloud' }"
+          title="只显示从 iCloud 同步下载的照片（icloud 目录）"
+          @click="filterStore.setSource('icloud')"
+        >
+          iCloud
+        </button>
+        <button
+          type="button"
+          :class="{ on: filterStore.source === 'import' }"
+          title="只显示通过「导入本地目录」加入的照片（import 目录）"
+          @click="filterStore.setSource('import')"
+        >
+          导入
+        </button>
+      </div>
+      <!-- 类型筛选：与来源是 AND 联动（如「iCloud + 实况」= 云端的实况照片）。
+           两组各有一个「全部」，各自只清除自己那一维，互不影响 -->
+      <div class="type-seg seg" role="group" aria-label="按类型筛选">
+        <button
+          type="button"
+          :class="{ on: filterStore.type === 'all' }"
+          title="不限类型（与左侧来源联动）"
+          @click="filterStore.setType('all')"
+        >
+          全部
+        </button>
+        <button
+          type="button"
+          :class="{ on: filterStore.type === 'live' }"
+          title="只显示实况照片（主图 + 配对视频视为一个资产）"
+          @click="filterStore.setType('live')"
+        >
+          实况
+        </button>
+        <button
+          type="button"
+          :class="{ on: filterStore.type === 'video' }"
+          title="只显示视频"
+          @click="filterStore.setType('video')"
+        >
+          视频
+        </button>
+        <button
+          type="button"
+          :class="{ on: filterStore.type === 'photo' }"
+          title="只显示普通图片（不含实况）"
+          @click="filterStore.setType('photo')"
+        >
+          图片
+        </button>
+      </div>
       <!-- 搜索态行内反馈（不新增行）：过短提示 / 加载中 spinner，替代原独立提示条 -->
       <span v-if="tooShort" class="search-hint">请至少输入 3 个字符</span>
       <span v-else-if="searchActive && searchStore.loading" class="search-spinner" title="搜索中" />
@@ -204,6 +310,14 @@ function onKeydown(e: KeyboardEvent): void {
           <!-- R-18：索引损坏时后端会给出「请重建索引」之类的可操作文案，直接展示 -->
           <span>{{ searchStore.searchError }}</span>
           <button class="search-retry" type="button" @click="retrySearch">重试</button>
+        </div>
+      </div>
+      <!-- 筛选空态：不给卡片也不给按钮。两组筛选控件就在上方搜索栏里，
+           点一下「全部」比多一个「清除筛选」更直接，这里只留一行淡字说明 -->
+      <div v-else-if="filterEmpty" class="search-state">
+        <div class="filter-empty">
+          <span class="filter-empty-main">当前筛选下没有内容</span>
+          <span class="filter-empty-sub">试试上方的来源或类型</span>
         </div>
       </div>
     </div>
@@ -271,6 +385,43 @@ function onKeydown(e: KeyboardEvent): void {
 }
 .search-clear:hover { background: var(--bg-hover-strong); }
 
+/* 来源筛选：iOS 分段控件风格（底槽 + 当前项白底） */
+.source-seg,
+.type-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--bg-field);
+  flex-shrink: 0;
+}
+.source-seg button,
+.type-seg button {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+  white-space: nowrap;
+}
+.source-seg button:hover:not(.on),
+.type-seg button:hover:not(.on) { color: var(--text-1); }
+.source-seg button.on,
+.type-seg button.on {
+  background: var(--bg-panel);
+  color: var(--text-1);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* 类型组与来源组之间留一道小间距：视觉上是两个独立维度，不是一个五选一 */
+.type-seg { margin-left: 2px; }
+
 /* 搜索态行内反馈（不新增行，位于搜索栏行内） */
 .search-hint {
   font-size: 12px;
@@ -333,6 +484,29 @@ function onKeydown(e: KeyboardEvent): void {
   font-size: 13px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
   pointer-events: auto;
+}
+
+/* 筛选空态：与搜索空态刻意不同 —— 没有卡片、没有按钮、没有阴影。
+   筛选只是用户自己点出来的一个视角，不是「出错」，不该用一块浮起来的卡片
+   打断整面墙。两行淡字浮在背景上，扫一眼就懂，也不会误以为照片丢了。 */
+.filter-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+}
+.filter-empty-main {
+  color: var(--text-3);
+  font-size: 14px;
+  letter-spacing: 0.2px;
+}
+.filter-empty-sub {
+  color: var(--text-3);
+  font-size: 12px;
+  opacity: 0.65;
 }
 
 /* 删除按钮（搜索栏行右侧）：无选中灰禁，选中后图标+底亮蓝（iCloud 风格） */

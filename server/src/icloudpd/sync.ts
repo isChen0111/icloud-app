@@ -19,6 +19,7 @@ import type { LibraryRow } from '../db/libraries.js'
 import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
 import { syncState, resetSyncState } from './state.js'
 import { cookieExists } from './auth.js'
+import { isCloudDiffBusy } from '../clouddiff/state.js'
 
 /** 索引未完成重试：等待 60s，最多 5 次（含首次后的 4 次） */
 const RETRY_WAIT_MS = 60_000
@@ -78,6 +79,10 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
       ok: false,
       message: `已有任务在执行中（${syncState.libraryId === lib.id ? '本库' : '其他库'}），请等待或取消`,
     }
+  }
+  // 云端对齐检查与同步共用 cookie 目录，两个 icloudpd 并发会互相覆盖 session token
+  if (isCloudDiffBusy()) {
+    return { ok: false, message: '云端对齐检查执行中，请等待完成或取消后再同步' }
   }
   // F2（2026-11-03）：判据必须是「链接完成」，不能只看 account。
   // account 在 POST /api/auth 提交邮箱那一刻就写库了（用户刚提交完邮箱、还没过验证码），

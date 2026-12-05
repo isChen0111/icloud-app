@@ -144,6 +144,53 @@ function ensureOpen(): Database.Database {
   if (!assetColumns.has('meta_source')) {
     db.exec(`ALTER TABLE assets ADD COLUMN meta_source TEXT`)
   }
+  /**
+   * 来源列（2026-12-05）：icloud | import。
+   *
+   * 加列后必须回填存量，否则照片墙筛选 `source='icloud'` 会把升级前入库的行全部漏掉。
+   * 回填口径与 `sourceOfRelPath()` 一致：首段是 import 才算导入，其余都算 icloud
+   * （旧版本曾把文件直接放在库根，那些本质也是 iCloud 下载）。
+   * 只回填 `source IS NULL` 的行，重复启动是空操作。
+   */
+  if (!assetColumns.has('source')) {
+    db.exec(`ALTER TABLE assets ADD COLUMN source TEXT`)
+  }
+  /**
+   * 索引必须等列补齐后再建，且**无条件**执行：
+   * ① 不能放进 SCHEMA_SQL——对旧库那条 CREATE INDEX 会先于补列执行，整段 exec 抛错；
+   * ② 不能只在「有行要回填」时才建——已经回填过的库再启动就永远补不上索引。
+   * 列顺序与核心查询的 ORDER BY 一致（source 等值 + date_taken DESC, id DESC），命中后不再回表排序。
+   */
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_source_date ON assets(source, date_taken DESC, id DESC)`)
+
+  /**
+   * 类型索引：照片墙的「实况 / 视频 / 图片」筛选。
+   *
+   * 为什么需要它：库里原有一条 `idx_assets_type(type)`，只做等值过滤，排序仍要
+   * `USE TEMP B-TREE FOR ORDER BY`——筛「视频」时等于把 3000 行全排一遍才取前 200。
+   * 这条把 `date_taken DESC, id DESC` 接在 type 后面，顺序与 ORDER BY 完全一致，
+   * 边扫边停。与来源筛选组合时（`source=? AND type=?`），SQLite 会二选一：
+   * 走 source 索引按顺序过滤 type，或走 type 索引按顺序过滤 source，两者都不排序。
+   *
+   * 同样不能写进 SCHEMA_SQL（见上面来源索引那段注释：旧库会先建索引后补列）。
+   * 与 `idx_assets_source_date` 一起在补列之后无条件创建。
+   */
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, date_taken DESC, id DESC)`)
+
+  const sourceMissing = (db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE source IS NULL`).get() as { c: number }).c
+  if (sourceMissing > 0) {
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE assets
+         SET source = CASE
+           WHEN substr(lower(file_path), 1, 7) IN ('import\\', 'import/') THEN 'import'
+           ELSE 'icloud'
+         END
+         WHERE source IS NULL`,
+      ).run()
+    })()
+    console.log(`[db] assets.source 已回填：${sourceMissing} 行`)
+  }
 
   // R-08：date_taken 基准统一。必须放在 FTS 判断之前——改了 date_taken 就得重建索引，
   // 否则 FTS 里还留着旧基准的 date_taken / date_compact（搜索结果与排序会跟主表不一致）。
