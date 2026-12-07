@@ -87,12 +87,19 @@ function findFfmpeg(dir = config.ffmpegDir): string | null {
   return null
 }
 
-/** 用 ffmpeg 生成指定尺寸/时长的纯色 mp4（内容与文件名无关，只看解码结果） */
+/**
+ * 用 ffmpeg 生成指定尺寸/时长的纯色 mp4（内容与文件名无关，只看解码结果）。
+ *
+ * 编码器用 `libopenh264` 而不是 `libx264`：2026-12-07 把 vendor 里的 ffmpeg 从 full 换成
+ * lgpl-shared 之后，**GPL 编码器（libx264 / libx265）不再随包提供**，测试会直接失败在
+ * `Unknown encoder 'libx264'`。libopenh264 是 LGPL 构建里自带的 H.264 编码器，
+ * 产出的仍是 h264/mp4 —— 与真实素材同族，比退回 mpeg4 更能代表实际解码路径。
+ */
 function writeVideo(ffmpeg: string, absPath: string, size: number, seconds: number): void {
   fs.mkdirSync(path.dirname(absPath), { recursive: true })
   const r = spawnSync(
     ffmpeg,
-    ['-v', 'error', '-f', 'lavfi', '-i', `color=c=black:s=${size}x${size}:d=${seconds}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', absPath],
+    ['-v', 'error', '-f', 'lavfi', '-i', `color=c=black:s=${size}x${size}:d=${seconds}`, '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-y', absPath],
     { encoding: 'utf8' },
   )
   assert.equal(r.status, 0, `ffmpeg 生成测试视频失败: ${r.stderr}`)

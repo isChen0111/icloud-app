@@ -28,6 +28,7 @@ import {
 import { readContentIdentifier } from '../metadata/exifWrite.js'
 import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
 import { pairLiveAssets } from './pair.js'
+import { pruneEmptyDateDirs } from './prune.js'
 import { beginThumbnailBatch, enqueueAsset, resetThumbnailProgress } from '../pipeline/queue.js'
 import { isCacheUsable, thumbCachePath } from '../pipeline/thumbnails.js'
 import { toDateCompact, toLocalIso } from '../utils/date.js'
@@ -95,8 +96,21 @@ function yieldToEventLoop(): Promise<void> {
  * 本函数与 statSync 失败的白名单（见 runScan）共同保证：只有「明确确认已消失」
  * 的文件才会被删除对账清理。
  */
-export async function walkDir(dir: string): Promise<{ files: string[]; errors: string[] }> {
-  const result = { files: [] as string[], errors: [] as string[] }
+export interface WalkResult {
+  files: string[]
+  errors: string[]
+  /**
+   * `readdir` 返回 0 项的目录（绝对路径）。
+   *
+   * 顺带记录而不是事后二次遍历：遍历时本来就知道子项个数，收集的成本是零；
+   * 事后再扫一遍目录树要多付一次全库 walk（万级目录）。
+   * 扫描收尾用它清理空的日期目录，见 `scanner/prune.ts`。
+   */
+  emptyDirs: string[]
+}
+
+export async function walkDir(dir: string): Promise<WalkResult> {
+  const result: WalkResult = { files: [], errors: [], emptyDirs: [] }
   let entries: fs.Dirent[]
   try {
     // R-19：原实现用 readdirSync，整库遍历期间事件循环被完全占满，端口还没 listen 时
@@ -106,6 +120,7 @@ export async function walkDir(dir: string): Promise<{ files: string[]; errors: s
     result.errors.push(`${dir}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`)
     return result
   }
+  if (entries.length === 0) result.emptyDirs.push(dir)
   for (const entry of entries) {
     if (entry.name.startsWith('.') && entry.isDirectory()) continue // 忽略隐藏目录；文件再由媒体扩展名筛选
     const full = path.join(dir, entry.name)
@@ -113,6 +128,7 @@ export async function walkDir(dir: string): Promise<{ files: string[]; errors: s
       const child = await walkDir(full)
       result.files.push(...child.files)
       result.errors.push(...child.errors)
+      result.emptyDirs.push(...child.emptyDirs)
     } else if (entry.isFile()) {
       result.files.push(full)
     } else if (entry.isSymbolicLink()) {
@@ -888,6 +904,23 @@ async function doRunScan(
     })
     delTx(orphanIds)
     console.log(`[scan] 删除对账：清理 ${orphanIds.length} 个已不存在于磁盘的资产`)
+  }
+
+  // ⑤.5 清理空的日期目录（icloud/YYYY/MM/DD、import/YYYY/MM/DD）
+  //
+  // 只在本轮「遍历完整」且「没有 SCAN_LIMIT 截断」时做 —— 与删除对账同一条件。
+  // 理由相同：遍历不完整时看到的「空目录」可能只是没读进去，删了就是误删。
+  // 动作本身是 rmdir（非空必失败），所以即使期间有文件写进来也删不掉东西。
+  //
+  // 副作用：删目录会触发 watcher 的 unlinkDir → 排一轮新的增量扫描。
+  // 那轮发现没有空目录就结束，幂等无害；不为它引入「忽略自己造成的变更」这类状态标志。
+  if (config.scanLimit <= 0 && traversalComplete && traversal.emptyDirs.length > 0) {
+    const pruned = pruneEmptyDateDirs(config.libraryRoot, traversal.emptyDirs)
+    if (pruned.length > 0) {
+      const head = pruned.slice(0, 5).join('、')
+      const more = pruned.length > 5 ? ` 等 ${pruned.length} 个` : ''
+      console.log(`[scan] 清理空日期目录：${head}${more}`)
+    }
   }
 
   // ⑥ 清理孤儿缩略图：缓存目录里 id 已不属于任何资产的 .webp（含 in-flight 竞态遗留）
