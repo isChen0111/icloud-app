@@ -83,7 +83,7 @@ iCloud 空间按月收费，拉回本地又只剩一堆没索引的文件；硬�
 - **Windows 10 / 11**
 - **Node.js 22 或更高**（`package.json` 的 `engines` 要求）
 - 磁盘空间：照片本身 + 缩略图缓存。网格图（最长边 480px WebP）约 40KB 一张，详情图（最长边 2560px）约 0.6~2MB 一张，都是按需生成
-- 首次安装会下载约 170MB 的 FFmpeg 压缩包与 icloudpd 可执行文件，解压后占用更大
+- 首次安装会下载约 80MB 的 FFmpeg 压缩包与 icloudpd 可执行文件，解压后占用更大
 
 ### 安装
 
@@ -147,9 +147,9 @@ http://<这台电脑的局域网 IP>:8899
 
 ### 第三方二进制下载失败时
 
-postinstall 会下载两个二进制，已存在则跳过：`ffmpeg-full.zip` 来自[项目 Release 页面](https://github.com/isChen0111/icloud-app/releases/tag/vendor-binaries)，`icloudpd` 直接取自[官方 Release](https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases)（不再走本仓库镜像）。失败时任选一种方式：
+postinstall 会下载两个二进制，已存在则跳过：`ffmpeg-lgpl-shared.zip` 来自[项目 Release 页面](https://github.com/isChen0111/icloud-app/releases/tag/vendor-binaries)，`icloudpd` 直接取自[官方 Release](https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases)（不再走本仓库镜像）。失败时任选一种方式：
 
-1. 手动下载 `ffmpeg-full.zip` 与 `icloudpd-1.35.0-windows-amd64.exe`，分别放到 `server/vendor/`，然后：
+1. 手动下载 `ffmpeg-lgpl-shared.zip` 与 `icloudpd-1.35.0-windows-amd64.exe`，分别放到 `server/vendor/`，然后：
 
    ```powershell
    Set-Location .\server

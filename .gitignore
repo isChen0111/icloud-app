@@ -18,7 +18,7 @@ node_modules/
 # 前端构建产物
 /web/dist/
 
-# 大体积二进制（163MB zip + 300MB 解压目录；scripts/install-ffmpeg-full.ps1 可从 GitHub 重新下载）
+# 大体积二进制（ffmpeg 约 80MB zip + 190MB 解压目录、icloudpd 约 15MB；scripts/install-*.ps1 可从 GitHub 重新下载）
 /server/vendor/
 
 # 日志与系统文件
