@@ -141,14 +141,12 @@ const activeLibName = computed(() => activeLib.value?.name ?? '当前库')
 /**
  * 左侧导航点击。
  *
- * 「云端对齐检查」点了就直接开窗：它是核对动作，进来就该看到上次结论或立刻能发起，
- * 停在「点一下、再点一个按钮」的中间页只会多一次点击。
+ * 「云端对齐检查」不再点了就弹窗：导航项的作用是切页面，点到一半突然盖上来一个窗口，
+ * 和其他两页（切过去、停在那儿）的行为不一致，也让人以为「这功能就是个弹窗」。
+ * 现在统一停在入口页，页里有「打开检查窗口」按钮，想开再开。
  */
 function selectTab(next: Tab): void {
   tab.value = next
-  if (next === 'clouddiff' && !cloudDiffTarget.value && activeLib.value) {
-    openCloudDiff(activeLib.value)
-  }
 }
 
 function openCloudDiff(lib: LibraryInfo): void {
@@ -599,11 +597,32 @@ onBeforeUnmount(() => {
             <div class="settings-title">
               云端对齐检查<i class="settings-title-chip">· 当前库「{{ activeLibName }}」</i>
             </div>
-            <div class="settings-sub">只读云端清单，只移动本地 icloud/ 下的副本，不会改动云端。</div>
+            <div class="settings-sub">用云端清单核对本地 <code>icloud/</code> 目录，只动本地副本，不改云端。</div>
 
-            <p class="settings-empty">
-              检查会列出三类：云端有本地没有、本地有云端没有（可清理）、同名但需要人工确认。
-            </p>
+            <!-- 三行实体清单而不是一句话罗列：这三类的处置方式完全不同，值得分开写清楚。
+                 第三类用「待确认」而不是「同名但内容不同」——对齐结果的第三种分组包含
+                 目录漂移 / 同名多份 / 实况缺件三种原因，只写「内容不同」会窄化。 -->
+            <ul class="cd-facts">
+              <li>
+                <span class="cd-dot add" aria-hidden="true" />
+                <span class="cd-k">云端有 · 本地没有</span>
+                <span class="cd-v">勾选后补下载回本机，云端不动</span>
+                <span class="cd-flag add">可补下载</span>
+              </li>
+              <li>
+                <span class="cd-dot clean" aria-hidden="true" />
+                <span class="cd-k">本地有 · 云端已删</span>
+                <span class="cd-v">移入应用内回收区，可逐条恢复</span>
+                <span class="cd-flag clean">可清理</span>
+              </li>
+              <li>
+                <span class="cd-dot hold" aria-hidden="true" />
+                <span class="cd-k">待确认</span>
+                <span class="cd-v">目录漂移 / 同名多份 / 实况缺件，只标出来交给你判断</span>
+                <span class="cd-flag hold">只读</span>
+              </li>
+            </ul>
+
             <button class="btn-ghost lib-action" type="button" @click="activeLib && openCloudDiff(activeLib)">
               <svg viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M4.5 12.3h7.2a2.5 2.5 0 0 0 .3-5 3.7 3.7 0 0 0-7-.9 3.3 3.3 0 0 0-.5 5.9Z" />
@@ -611,7 +630,7 @@ onBeforeUnmount(() => {
               </svg>
               打开检查窗口
             </button>
-            <p class="settings-hint">清理的文件会先进入应用内回收区，可以逐条恢复。</p>
+            <p class="settings-hint">检查本身只读：不改云端、不删文件；清理要你在结果里确认后才执行。</p>
           </template>
 
           <!-- 存储优化：按容量把 iCloud 视频迁到导入目录并删除云端原片 -->
@@ -983,6 +1002,22 @@ onBeforeUnmount(() => {
                   <div class="feat-d">自动按日期归置、补拍摄时间、配对实况</div>
                 </div>
               </div>
+              <!-- 2026-12 新增：云端对齐检查与存储优化。排在最后，与上面「怎么把照片弄进来」
+                   形成「进来之后怎么核对、怎么腾空间」的收尾 -->
+              <div class="feat">
+                <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M4.5 5.8h4M4.5 8.2h2.2M8.3 10.4l1.5 1.5 2.7-2.9" /></svg>
+                <div class="feat-body">
+                  <div class="feat-t">云端对齐检查</div>
+                  <div class="feat-d">用云端清单核对本地副本，补回缺失、清掉云端已删的残留</div>
+                </div>
+              </div>
+              <div class="feat">
+                <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2.5h13v3.2h-13z" /><path d="M2.5 5.7h11v7.8h-11z" /><path d="M8 7.6v3.4M6.3 9.4 8 11.1l1.7-1.7" /></svg>
+                <div class="feat-body">
+                  <div class="feat-t">存储优化</div>
+                  <div class="feat-d">按容量把云端视频搬回本机，校验通过后再删云端原片</div>
+                </div>
+              </div>
             </div>
 
             <div class="about-label">数据与隐私</div>
@@ -994,6 +1029,10 @@ onBeforeUnmount(() => {
               <li>
                 <svg class="pt-ico ok" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
                 无账号体系、无云端、无遥测
+              </li>
+              <li>
+                <svg class="pt-ico ok" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
+                删除先进应用内回收区，清理与迁移都留台账，可逐条恢复
               </li>
               <li>
                 <svg class="pt-ico warn" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14.5 13.5H1.5L8 2.5Z" /><path d="M8 6.5v3M8 11.4v.1" /></svg>
@@ -1082,7 +1121,10 @@ onBeforeUnmount(() => {
 }
 .settings-window {
   width: min(880px, 100%);
-  max-height: min(680px, 92vh);
+  /* 固定高度：各导航页内容长短不一，用 max-height 会让窗口随页面伸缩，
+     切换时整块窗口跳一下、周围遮罩也跟着变，观感很碎。固定后内容在面板内滚动。
+     小屏（92vh 不够 680）时仍按视口收缩，不会顶出屏幕。 */
+  height: min(600px, 90vh);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
@@ -1113,7 +1155,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .settings-close:hover { background: var(--bg-field-hover); color: var(--text-1); }
-.settings-body { display: flex; min-height: 0; }
+/* flex:1 必须写：窗口高度固定后，body 不拉伸就只有内容那么高，
+   面板的 overflow:auto 永远不生效（内容溢出会顶出窗口而不是内部滚动） */
+.settings-body { display: flex; flex: 1; min-height: 0; }
 /* 内容页标题右侧的「当前库」限定语：不并进主标题（库名可改、可能很长） */
 .settings-title-chip {
   margin-left: 9px;
@@ -1122,6 +1166,48 @@ onBeforeUnmount(() => {
   color: var(--text-3, #8a8f98);
   letter-spacing: 0.2px;
 }
+/* 云端对齐检查页的三类结果：一行一条，左色点 + 「类别」，中「处置」，右「能不能动手」。
+ *
+ * 用 grid 而不是「flex + 固定宽度标签」：类别名长短不一（「待确认」三字 vs 九字），
+ * 固定宽度会让短行右边空出一块、各行说明文字的起始位置对不齐；
+ * 这里 k 列按内容自适应、v 列吃掉剩余空间、标签恒贴右，三行左边缘严格对齐。
+ */
+.cd-facts {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  /* 用「下沉的底色」而不是 bg-panel：窗口本身就是 bg-panel，同色会让卡片只剩一圈描边 */
+  background: var(--bg-field);
+  overflow: hidden;
+}
+.cd-facts li {
+  display: grid;
+  grid-template-columns: 6px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 11px 14px;
+}
+.cd-facts li + li { border-top: 1px solid var(--border); }
+/* 色点只做语义锚点（蓝=能补回、琥珀=能清掉、灰=只读），不参与文字层级 */
+.cd-dot { width: 6px; height: 6px; border-radius: 50%; }
+.cd-dot.add { background: #4384ee; }
+.cd-dot.clean { background: #d29a04; }
+.cd-dot.hold { background: var(--text-3, #8a8f98); }
+.cd-k { color: var(--text-1); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.cd-v { color: var(--text-2); font-size: 11.5px; line-height: 1.5; }
+/* 右侧动作标签：直接回答「这行能不能动手」，与左侧色点同色系、但更淡 */
+.cd-flag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cd-flag.add { background: rgb(67 132 238 / 10%); color: #4384ee; }
+.cd-flag.clean { background: rgb(210 154 4 / 12%); color: #b17f04; }
+.cd-flag.hold { border: 1px solid var(--border); color: var(--text-3, #8a8f98); }
 .settings-hint {
   margin: 12px 0 0;
   font-size: 11px;
@@ -1147,11 +1233,14 @@ onBeforeUnmount(() => {
 }
 .settings-nav-label.gap { margin-top: 20px; }
 .settings-nav-item {
+  position: relative;
   display: block;
   width: 100%;
-  padding: 8px 10px;
+  /* 上下留 1px 缝：相邻两项的 hover 底色不会连成一整块 */
+  margin-bottom: 1px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-2);
   font: inherit;
@@ -1160,8 +1249,21 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
-.settings-nav-item:hover { background: rgb(67 132 238 / 8%); color: #4384ee; }
-.settings-nav-item.selected { background: rgb(67 132 238 / 12%); color: #4384ee; font-weight: 600; }
+/* hover 用中性底、选中用「左侧竖线 + 蓝字」：
+   原来两者都是淡蓝色块（8% 与 12%），几乎分不清，两项挨着时还会连成一大块蓝色。 */
+.settings-nav-item:hover { background: var(--bg-field); color: var(--text-1); }
+.settings-nav-item.selected { color: #4384ee; font-weight: 600; }
+.settings-nav-item.selected::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 13px;
+  margin-top: -6.5px;
+  border-radius: 1px;
+  background: #4384ee;
+}
 .settings-panel { flex: 1; padding: 18px 22px 24px; overflow: auto; min-width: 0; }
 .settings-title { font-size: 15px; font-weight: 700; }
 .settings-sub { margin-top: 3px; margin-bottom: 14px; color: var(--text-2); font-size: 12px; }

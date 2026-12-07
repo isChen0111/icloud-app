@@ -141,9 +141,16 @@ async function applyLibrarySwitch(activeId?: number): Promise<void> {
   await Promise.all([refreshLibraries(), tasks.refresh({ force: true })])
 }
 
-/** 切换激活库（顶栏下拉）：成功后就地重建，不再整页刷新 */
+/**
+ * 切换激活库（顶栏下拉）：成功后就地重建，不再整页刷新。
+ *
+ * 点当前库是空操作，必须提前返回：`switchLibrary` 会让后端停旧 watcher、关库、重开、重扫，
+ * 用户看到的就是「点了自己这一项，界面又加载了一下」。菜单里当前库带 ✓，本来就是用来
+ * 确认「我在哪」的，点它只该关菜单。
+ */
 async function pickLibrary(id: number): Promise<void> {
   libMenuOpen.value = false
+  if (libraries.value.find((l) => l.id === id)?.active) return
   try {
     const res = await switchLibrary(id)
     await applyLibrarySwitch(res.activeId)
