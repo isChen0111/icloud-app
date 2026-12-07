@@ -19,6 +19,7 @@ import type { LibraryInfo, SourceCounts } from '../types'
 import SyncButton from './SyncButton.vue'
 import ImportDialog from './ImportDialog.vue'
 import CloudDiffDialog from './CloudDiffDialog.vue'
+import StorageView from './StorageView.vue'
 import { version as appVersion } from '../../package.json'
 
 /**
@@ -39,6 +40,13 @@ const props = withDefaults(defineProps<{
    * （2026-11-03 修复的「认证成功仍显示未链接」就是这条）。
    */
   authEpoch?: number
+  /**
+   * 视图重建纪元（切库 +1）。
+   *
+   * 「云端对齐检查」「存储优化」两页都只对当前库有意义，切库时必须整页重来：
+   * 否则会出现「页面显示 A 库的候选、点下去写进 B 库」——迁移要删云端，这类错位代价最高。
+   */
+  libraryEpoch?: number
   /**
    * App 发来的「打开该库的导入弹窗」请求（顶栏/浮层点「查看导入详情」）。
    *
@@ -64,7 +72,7 @@ const emit = defineEmits<{
   'library-switched': [payload: { id: number; name: string }]
 }>()
 
-type Tab = 'libs' | 'about'
+type Tab = 'libs' | 'clouddiff' | 'storage' | 'about'
 const tab = ref<Tab>('libs')
 const libraries = ref<LibraryInfo[]>([])
 const loading = ref(false)
@@ -125,6 +133,23 @@ const importTarget = ref<LibraryInfo | null>(null)
  * 混在一个下拉里会让人以为清理也会动云端。
  */
 const cloudDiffTarget = ref<LibraryInfo | null>(null)
+
+/** 当前激活库（两页标题上的「当前库」chip 与对齐检查入口都用它） */
+const activeLib = computed(() => libraries.value.find((l) => l.active) ?? null)
+const activeLibName = computed(() => activeLib.value?.name ?? '当前库')
+
+/**
+ * 左侧导航点击。
+ *
+ * 「云端对齐检查」点了就直接开窗：它是核对动作，进来就该看到上次结论或立刻能发起，
+ * 停在「点一下、再点一个按钮」的中间页只会多一次点击。
+ */
+function selectTab(next: Tab): void {
+  tab.value = next
+  if (next === 'clouddiff' && !cloudDiffTarget.value && activeLib.value) {
+    openCloudDiff(activeLib.value)
+  }
+}
 
 function openCloudDiff(lib: LibraryInfo): void {
   cloudDiffTarget.value = lib
@@ -542,18 +567,63 @@ onBeforeUnmount(() => {
         <!-- 左侧导航 -->
         <nav class="settings-nav">
           <div class="settings-nav-label">照片库</div>
-          <button class="settings-nav-item" :class="{ selected: tab === 'libs' }" type="button" @click="tab = 'libs'">
+          <button class="settings-nav-item" :class="{ selected: tab === 'libs' }" type="button" @click="selectTab('libs')">
             照片库管理
           </button>
+          <button
+            class="settings-nav-item"
+            :class="{ selected: tab === 'clouddiff' }"
+            type="button"
+            @click="selectTab('clouddiff')"
+          >
+            云端对齐检查
+          </button>
+          <button
+            class="settings-nav-item"
+            :class="{ selected: tab === 'storage' }"
+            type="button"
+            @click="selectTab('storage')"
+          >
+            存储优化
+          </button>
           <div class="settings-nav-label gap">应用</div>
-          <button class="settings-nav-item" :class="{ selected: tab === 'about' }" type="button" @click="tab = 'about'">
+          <button class="settings-nav-item" :class="{ selected: tab === 'about' }" type="button" @click="selectTab('about')">
             关于
           </button>
         </nav>
 
         <!-- 右内容面板 -->
         <div ref="panelEl" class="settings-panel">
-          <template v-if="tab === 'libs'">
+          <!-- 云端对齐检查：入口页只做说明与重开，完整结果在窗口里 -->
+          <template v-if="tab === 'clouddiff'">
+            <div class="settings-title">
+              云端对齐检查<i class="settings-title-chip">· 当前库「{{ activeLibName }}」</i>
+            </div>
+            <div class="settings-sub">只读云端清单，只移动本地 icloud/ 下的副本，不会改动云端。</div>
+
+            <p class="settings-empty">
+              检查会列出三类：云端有本地没有、本地有云端没有（可清理）、同名但需要人工确认。
+            </p>
+            <button class="btn-ghost lib-action" type="button" @click="activeLib && openCloudDiff(activeLib)">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4.5 12.3h7.2a2.5 2.5 0 0 0 .3-5 3.7 3.7 0 0 0-7-.9 3.3 3.3 0 0 0-.5 5.9Z" />
+                <path d="m5.9 9.4 1.4 1.4 2.7-2.7" />
+              </svg>
+              打开检查窗口
+            </button>
+            <p class="settings-hint">清理的文件会先进入应用内回收区，可以逐条恢复。</p>
+          </template>
+
+          <!-- 存储优化：按容量把 iCloud 视频迁到导入目录并删除云端原片 -->
+          <template v-else-if="tab === 'storage'">
+            <StorageView
+              :library-epoch="libraryEpoch ?? 0"
+              :library-name="activeLibName"
+              @changed="onCloudDiffChanged"
+            />
+          </template>
+
+          <template v-else-if="tab === 'libs'">
             <div class="settings-title">照片库管理</div>
             <div class="settings-sub">每库独立照片目录、缩略图缓存、数据库与会话</div>
 
@@ -715,21 +785,9 @@ onBeforeUnmount(() => {
                     @run="runSync(lib.id)"
                     @cancel="cancelSyncRun(lib.id)"
                   />
-                  <!-- 第三个动作：不是「往库里加」，而是「核对库里多了什么」。
-                       与导入/同步并排是因为三者都要用 iCloud 会话，彼此互斥；
-                       图标用云+勾而非双向箭头——本窗口只清本地，不写云端 -->
-                  <button
-                    class="btn-ghost lib-action clouddiff"
-                    type="button"
-                    title="对比本地 icloud 目录与云端，清理云端已删除的本地副本"
-                    @click="openCloudDiff(lib)"
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M4.5 12.3h7.2a2.5 2.5 0 0 0 .3-5 3.7 3.7 0 0 0-7-.9 3 3 0 0 0-.5 5.9Z" />
-                      <path d="m5.9 9.4 1.4 1.4 2.7-2.7" />
-                    </svg>
-                    云端对齐检查
-                  </button>
+                  <!-- 云端对齐检查已移到左侧导航：它和「存储优化」都是库级功能，
+                       挤在卡片按钮行里会跟导入/同步抢位置，且卡片按钮无法表达
+                       「这是针对当前库的审计」这层语义 -->
                   <span v-if="syncError && (pick[lib.id] || thisLibBusy(lib.id))" class="sync-note err"><i class="sync-dot" aria-hidden="true" />{{ syncError }}</span>
                   <span v-else-if="thisLibBusy(lib.id)" class="sync-note" :class="syncStatusClass(stats!.sync.status)"><i class="sync-dot" aria-hidden="true" />{{ stats!.sync.message }}</span>
                   <span v-else-if="stats?.sync.status === 'done' && stats.sync.libraryId === lib.id" class="sync-note ok">
@@ -1056,6 +1114,21 @@ onBeforeUnmount(() => {
 }
 .settings-close:hover { background: var(--bg-field-hover); color: var(--text-1); }
 .settings-body { display: flex; min-height: 0; }
+/* 内容页标题右侧的「当前库」限定语：不并进主标题（库名可改、可能很长） */
+.settings-title-chip {
+  margin-left: 9px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3, #8a8f98);
+  letter-spacing: 0.2px;
+}
+.settings-hint {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-3, #8a8f98);
+}
+
 .settings-nav {
   width: 170px;
   flex-shrink: 0;

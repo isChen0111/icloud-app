@@ -51,7 +51,7 @@ function yieldToEventLoop(): Promise<void> {
  * 顺序上「先删源还是先落位」也有讲究：rename 成功之后才 unlink 源文件，
  * 任何一步失败都不会出现「源已删、副本没落位」的丢文件情形。
  */
-async function moveFileCrossSafe(src: string, dst: string): Promise<void> {
+export async function moveFileCrossSafe(src: string, dst: string): Promise<void> {
   try {
     await fs.promises.rename(src, dst)
     return

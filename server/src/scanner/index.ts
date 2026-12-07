@@ -38,7 +38,7 @@ const IMAGE_EXTS = new Set(['.heic', '.heif', '.jpg', '.jpeg', '.png', '.gif', '
 const VIDEO_EXTS = new Set(['.mov', '.mp4', '.m4v', '.avi'])
 
 /** 扫描触发来源 */
-export type ScanSource = 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 'import'
+export type ScanSource = 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 'import' | 'migrate'
 
 /** 扫描进度（内存态，简单够用） */
 export const scanProgress = {

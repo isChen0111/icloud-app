@@ -20,6 +20,10 @@ import type {
   LibrariesResult,
   LibraryInfo,
   MonthGroup,
+  MigrateCandidatesResult,
+  MigratePrecheckReport,
+  MigrateStatusResult,
+  MigrateVerdict,
   PageResult,
   SearchResult,
   Stats,
@@ -73,6 +77,29 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   })
   if (!res.ok) {
     const error = (await res.json()) as { error?: unknown }
+    throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
+  }
+  return res.json() as Promise<T>
+}
+
+/**
+ * 带自定义超时的 POST。
+ *
+ * 为什么需要：全局 20s 超时是给普通接口的兜底，而「视频迁移预检」要跑一次 icloudpd
+ * 云端核對（百级条目实测分钟级）。沿用 20s 会让前端在云端正常工作时误报「请求超时」。
+ */
+async function postWithTimeout<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
+  const res = await fetchWithTimeout(
+    `${BASE}${path}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    timeoutMs,
+  )
+  if (!res.ok) {
+    const error = (await res.json().catch(() => ({}))) as { error?: unknown }
     throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
   }
   return res.json() as Promise<T>
@@ -538,4 +565,45 @@ export function restoreTrash(batchId: string, ids?: number[]): Promise<{ ok: boo
 /** 彻底删除（不传 batchId = 清空回收区） */
 export function purgeTrash(batchId?: string): Promise<{ ok: boolean }> {
   return del('/clouddiff/trash', batchId ? { batchId } : {})
+}
+
+/* ============ 视频迁移（iCloud 瘦身） ============ */
+
+/** 候选（按容量降序；minSize 单位 MB，只接受后端白名单里的档位） */
+export function fetchMigrateCandidates(minSize = 0, limit = 100): Promise<MigrateCandidatesResult> {
+  return get(`/migrate/candidates?minSize=${minSize}&limit=${limit}`)
+}
+
+/** 预检：云端 dry-run，只读。可能要跑一两分钟，调用方要给「正在核对云端」的等待态 */
+export function precheckMigrate(ids: number[]): Promise<{ ok: boolean; report: MigratePrecheckReport }> {
+  // 预检要跑一次 icloudpd，20s 的全局超时不够，单独放宽到 5 分钟
+  return postWithTimeout('/migrate/precheck', { ids }, 5 * 60_000)
+}
+
+/**
+ * 执行（删云端 + 搬本地）：立即返回 batchId，进度靠轮询。
+ *
+ * 不再传 runId：准入条件改成后端「每个 id 都有新鲜预检结论」，
+ * 这样用户可以分几次预检、最后一起执行。
+ */
+export function applyMigrate(ids: number[]): Promise<{ ok: boolean; batchId: string }> {
+  return post('/migrate/apply', { ids })
+}
+
+/** 逐条预检结论（重开窗口恢复徽标，避免整批重跑） */
+export function fetchMigrateVerdicts(): Promise<{
+  libraryId: number
+  updatedAt: number | null
+  items: { id: number; kind: MigrateVerdict; detail?: string; at: number }[]
+}> {
+  return get('/migrate/verdicts')
+}
+
+/** 停止（云端已删的条目仍会搬完） */
+export function cancelMigrateApply(): Promise<{ ok: boolean }> {
+  return del('/migrate/apply', {})
+}
+
+export function fetchMigrateState(): Promise<MigrateStatusResult> {
+  return get('/migrate/state')
 }

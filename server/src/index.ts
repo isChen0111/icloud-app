@@ -32,6 +32,7 @@ import { registerAuthRoutes } from './routes/auth.js'
 import { registerSyncRoutes } from './routes/sync.js'
 import { registerImportRoutes } from './routes/import.js'
 import { registerCloudDiffRoutes } from './routes/clouddiff.js'
+import { registerMigrateRoutes } from './routes/migrate.js'
 import { registerEnvRoutes } from './routes/env.js'
 import { runScan, scanProgress } from './scanner/index.js'
 import { startWatcher } from './scanner/watcher.js'
@@ -124,6 +125,7 @@ async function main(): Promise<void> {
   await registerSyncRoutes(app)
   await registerImportRoutes(app)
   await registerCloudDiffRoutes(app)
+  await registerMigrateRoutes(app)
   await registerEnvRoutes(app)
 
   // ②.5 生产模式静态托管：若 web/dist 存在（已 build），把前端挂到根路径。

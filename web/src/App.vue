@@ -1262,6 +1262,7 @@ onBeforeUnmount(() => {
     <SettingsView
       v-if="settingsOpen"
       :auth-epoch="authEpoch"
+      :library-epoch="libraryEpoch"
       :import-request="importRequest"
       @close="closeSettings"
       @open-auth="openAuth"

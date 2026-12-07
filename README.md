@@ -198,7 +198,7 @@ postinstall 会下载两个二进制，已存在则跳过：`ffmpeg-full.zip` �
 
 在 iPhone 或 iCloud 网页端删掉照片后，本地 `icloud/` 目录里的副本仍然在，而且没法靠增量同步发现——增量同步只下载、从不删除。要清掉这批副本：
 
-设置中心 → 当前库的「云端对齐检查」→ 开始对比。
+设置中心 → 左侧导航「云端对齐检查」→ 开始对比。
 
 对比会跑一两分钟（取决于云端规模），完成后分三组列出差异：
 
@@ -215,6 +215,21 @@ iCloud 里同名但内容不同的文件（不同设备同一套命名规则）*
 点「清理选中项」后文件被**移入**库缓存下的 `sync-trash/<批次>/`，同时写一份清单，数据库记录最后才删。所以随时能在窗口的「回收区」里整批恢复（恢复后自动重新入库）。回收区不自动过期，占多少空间由你自己清。
 
 > 清单可信度会先校验：读取超时、icloudpd 异常退出、iCloud 还在索引、云端条目数不到本地的一成……出现任何一种，报告照常展示，但清理按钮会被禁用。宁可多一次人工复核，也不能因为清单少了一半就把本地删一半。
+
+### 把 iCloud 视频迁到本机（腾空间）
+
+iCloud 空间不够时，可以把占地方的视频搬到本机 `import/`，再删掉云端原片：
+
+设置中心 → 左侧导航「存储优化」→ 打开视频迁移。
+
+- 列表只列 `icloud/` 下的视频，**按容量从大到小**排，可用「最小容量」筛到 ≥50 / ≥100 / ≥200 MB。
+- 勾选后先**预检**：核对本地文件有没有被改过、`import/` 里有没有同名文件、云端那条还在不在（`--dry-run`，只读）。只执行预检判为「可迁移」的项，其余折叠在「需处理」里说明原因。单批上限 100 项。
+- 结论**按条目记住**：取消勾选不会丢，再勾回来直接变回「开始迁移」；只有从没核对过的项才需要补跑预检（结论 1 小时内有效）。
+- 执行顺序是**先删云端、再搬本地**。反过来会给增量同步留一个「本地没有、云端还在」的窗口，视频会被重新下载回来，还多一份。
+- 搬迁用改名（同盘原子）并**保留资产 id**，缩略图、搜索索引、忽略状态全部沿用，不会重新抽帧。
+- 删除只进 iCloud「最近删除」，**空间要你自己去 iCloud 清空后才释放**。应用不会代清，结果页与入口页都会写清楚这一点，但不会一直追着你。
+
+「云端已删但没搬成」会单独标出来：重新打开窗口可以补搬，**不会再动云端**。台账在 `cache/lib<id>/migrate-batches/`。
 
 ### 日常浏览
 
@@ -343,6 +358,7 @@ icloud-app/
 - **导入**：`POST /api/libraries/:id/import/scan`、`POST /api/libraries/:id/import/upload`、`GET|DELETE /api/libraries/:id/import`
 - **iCloud**：`POST /api/auth`、`POST /api/auth/input`、`GET /api/auth`、`POST /api/library/:id/sync`
 - **云端对齐检查**：`POST|GET|DELETE /api/clouddiff/scan`、`GET /api/clouddiff/items|ids`、`POST /api/clouddiff/apply`、`GET|POST|DELETE /api/clouddiff/trash`
+- **视频迁移**：`GET /api/migrate/candidates`、`POST /api/migrate/precheck|apply`、`DELETE /api/migrate/apply`、`GET /api/migrate/state`、`POST /api/migrate/ack`
 - **运行环境**：`GET /api/env`（`{ localAccess }`，按来源地址判定是否本机，前端据此收起「本机迁移」）
 - **状态**：`GET /api/stats`（任务进度、队列指标、库统计）、`GET|POST /api/thumbnails/failed|retry|ignore`
 
@@ -350,7 +366,7 @@ icloud-app/
 
 ## 开发与测试
 
-- 后端 255 个用例，覆盖扫描对账、数据库迁移、视频 Range 解析、导入流水线、文件监听、接口契约、纯 JS 视频元数据校验、云端清单可信度与差异匹配等；前端目前依赖手工验收。
+- 后端 305 个用例，覆盖扫描对账、数据库迁移、视频 Range 解析、导入流水线、文件监听、接口契约、纯 JS 视频元数据校验、云端清单可信度与差异匹配、delete-list 构造与日志解析、迁移台账等；前端目前依赖手工验收。
 - 扫描有端到端测试脚手架：在临时目录里用 sharp 生成真 JPEG、用 ffmpeg 生成真 MP4，直接跑完整扫描断言数据库结果。
 - 更细的架构说明见 [`docs/架构设计文档.html`](docs/架构设计文档.html)，现状与决策记录见 [`docs/CONTEXT-项目上下文快照.md`](docs/CONTEXT-项目上下文快照.md)。
 
@@ -362,7 +378,7 @@ icloud-app/
 - 不做 HEVC 按需转码缓存，能否直接播放 HEVC 取决于浏览器和系统的解码能力。
 - 不做逆地理编码：只显示 GPS 坐标，不显示地名。
 - 不做收藏、最近删除、原片下载。
-- 不做 iCloud 云端删除（`--auto-delete` 一类）：只做单向拉取。「云端对齐检查」也只清本机 `icloud/` 下的副本，清理云端空间仍要在 iCloud 里操作。
+- iCloud 云端删除只有一条受控路径：视频迁移用 `--delete-list` 定点删除（文件名 + 大小 + 日期三键唯一匹配，单批 ≤100）。**不启用 `--auto-delete`**——它会连你在其它设备删的内容一起永久清掉，所以「删了但空间没释放」是预期行为，要自己去 iCloud 清空「最近删除」。「云端对齐检查」仍然只清本机 `icloud/` 下的副本。
 - 只对 JPEG 补写 EXIF；HEIC 与视频的日期仍依赖原始元数据或文件 mtime。
 
 ## 致谢
