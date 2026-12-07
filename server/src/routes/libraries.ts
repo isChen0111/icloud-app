@@ -32,6 +32,8 @@ import { resetSyncState } from '../icloudpd/state.js'
 import { isImportBusy, importState } from '../import/state.js'
 import { stopAuth } from '../icloudpd/auth.js'
 import { isCloudDiffBusy, resetCloudDiffState } from '../clouddiff/state.js'
+import { isMigrateBusy, resetMigrateState } from '../migrate/state.js'
+import { clearPrecheck } from '../migrate/index.js'
 import { clearActiveReport } from '../clouddiff/store.js'
 import fs from 'node:fs'
 import { promises as fsp } from 'node:fs'
@@ -207,6 +209,13 @@ export function libraryBusyGuard(action: 'switch' | 'delete' | 'delete-asset'): 
     if (action === 'delete-asset') return '云端对齐检查执行中，请先等待完成或取消后再删除照片'
     return '云端对齐检查执行中，请先等待完成或取消后再删除照片库'
   }
+  // 迁移会 spawn icloudpd 删云端并 rename 本地文件：切库会让 spawn 用错 cookie 目录、
+  // rename 跨库移动，比对齐检查更危险，必须等它结束。
+  if (isMigrateBusy()) {
+    if (action === 'switch') return '视频迁移执行中，请先等待完成或停止后再切换照片库'
+    if (action === 'delete-asset') return '视频迁移执行中，请先等待完成或停止后再删除照片'
+    return '视频迁移执行中，请先等待完成或停止后再删除照片库'
+  }
   // 在途扫描未完成时拒绝切换/删除（审查 P1）：旧扫描会在切库后继续经 getDb() 代理写入新库，
   // 其删除对账会把新库资产判为孤儿批量删除 → 数据记录被清空/污染
   if (scanProgress.status === 'scanning') {
@@ -349,6 +358,9 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       // 对比报告与任务状态都绑定库：库被删/换掉后旧报告没有意义，留着只会指向不存在的资产
       clearActiveReport()
       resetCloudDiffState()
+      // 迁移的预检结论与任务状态同样绑定当前库：换库后旧结论指向不存在的资产
+      clearPrecheck()
+      resetMigrateState()
 
       // R-02 修复（2026-10-28 竞态）：closeDb() 之后 config.dbPath 仍指向被删库，
       // 而下面的 fsp.rm 是异步的（缓存目录可能有几万个缩略图，耗时数十秒），
@@ -441,6 +453,8 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     // 对比报告 / 回收区概览都按 cacheDir 归属，切库后旧报告必须丢弃（否则 runId 对不上新库）
     clearActiveReport()
     resetCloudDiffState()
+    clearPrecheck()
+    resetMigrateState()
 
     const lib = setActiveLibrary(id)
     applyLibraryPaths(lib)

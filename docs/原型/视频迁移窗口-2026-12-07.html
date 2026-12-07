@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>视频迁移 · 界面原型 2026-12-07</title>
+<style>
+/* ============ 主题：与 web/index.html 的变量一一对应 ============ */
+:root[data-theme='dark'] {
+  --bg-page: #1d1d1f;
+  --bg-panel: #1c1c1f;
+  --bg-field: rgba(255, 255, 255, 0.08);
+  --bg-field-hover: rgba(255, 255, 255, 0.12);
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-meta: rgba(255, 255, 255, 0.04);
+  --text-1: #f5f5f7;
+  --text-2: rgba(245, 245, 247, 0.55);
+  --text-3: rgba(245, 245, 247, 0.4);
+  --border: rgba(255, 255, 255, 0.08);
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --blue: #4384ee;
+  --blue-hover: #3577dc;
+  --warn-bg: rgba(255, 175, 64, 0.09);
+  --warn-line: rgba(255, 175, 64, 0.28);
+  --warn-text: #e5a548;
+  --ok: #34c759;
+}
+:root[data-theme='light'] {
+  --bg-page: #f5f5f7;
+  --bg-panel: #ffffff;
+  --bg-field: rgba(0, 0, 0, 0.06);
+  --bg-field-hover: rgba(0, 0, 0, 0.1);
+  --bg-hover: rgba(0, 0, 0, 0.04);
+  --bg-meta: rgba(0, 0, 0, 0.03);
+  --text-1: #1d1d1f;
+  --text-2: rgba(0, 0, 0, 0.55);
+  --text-3: rgba(0, 0, 0, 0.45);
+  --border: rgba(0, 0, 0, 0.1);
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  --blue: #4384ee;
+  --blue-hover: #3577dc;
+  --warn-bg: rgba(214, 132, 0, 0.08);
+  --warn-line: rgba(214, 132, 0, 0.26);
+  --warn-text: #b57300;
+  --ok: #1f9d45;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--text-1);
+  font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ============ 原型外壳 ============ */
+.topbar {
+  display: flex; align-items: center; gap: 18px;
+  height: 54px; padding: 0 22px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+.topbar .title { font-size: 12.5px; font-weight: 600; }
+.topbar .title span { margin-left: 7px; color: var(--text-3); font-weight: 400; }
+.tabs { display: flex; gap: 2px; margin-left: 8px; }
+.tab {
+  padding: 5px 11px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--text-2); font-size: 12px; cursor: pointer;
+}
+.tab:hover { background: var(--bg-hover); color: var(--text-1); }
+.tab.on { background: var(--bg-field); color: var(--text-1); font-weight: 600; }
+.spacer { flex: 1; }
+.ghost {
+  padding: 5px 11px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--bg-panel); color: var(--text-2); font-size: 11.5px; cursor: pointer;
+}
+.ghost:hover { color: var(--text-1); border-color: var(--text-3); }
+
+.stage {
+  height: calc(100vh - 54px);
+  display: grid; place-items: center; padding: 26px;
+  overflow: auto;
+}
+.view { display: none; }
+.view.on { display: block; }
+
+/* ============ 设置窗口 ============ */
+.win {
+  width: min(880px, calc(100vw - 60px));
+  height: min(600px, calc(100vh - 130px));
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.win-head {
+  display: flex; align-items: center; padding: 13px 18px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.win-head h1 { margin: 0; font-size: 13px; font-weight: 600; }
+.win-head .close {
+  margin-left: auto; width: 26px; height: 26px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text-2); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.win-body { flex: 1; display: flex; min-height: 0; }
+.nav {
+  width: 168px; flex: 0 0 168px; padding: 16px 11px;
+  border-right: 1px solid var(--border); overflow: auto;
+}
+.nav-label {
+  padding: 0 10px; margin: 0 0 6px; color: var(--text-3);
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.6px;
+}
+.nav-label.gap { margin-top: 20px; }
+.nav-item {
+  display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-2); font-size: 12.5px; text-align: left;
+  cursor: pointer;
+}
+.nav-item:hover { background: rgba(67, 132, 238, 0.08); color: var(--blue); }
+.nav-item.on { background: rgba(67, 132, 238, 0.12); color: var(--blue); font-weight: 600; }
+.nav-item .dot {
+  display: inline-block; width: 5px; height: 5px; margin-left: 6px;
+  border-radius: 50%; background: var(--blue); vertical-align: 2px;
+}
+.panel { flex: 1; min-width: 0; padding: 20px 24px 24px; overflow: auto; }
+.panel h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.lib-chip {
+  margin-left: 9px; color: var(--text-3); font-size: 11px; font-weight: 400;
+  letter-spacing: 0.2px; cursor: pointer;
+}
+.lib-chip:hover { color: var(--blue); }
+.panel .sub { margin: 4px 0 18px; color: var(--text-2); font-size: 12px; }
+
+.stat {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 11px 0; border-bottom: 1px solid var(--border);
+}
+.stat .k { flex: 0 0 108px; color: var(--text-2); font-size: 12px; }
+.stat .v { font-size: 13px; font-weight: 600; }
+.stat .v em { font-style: normal; color: var(--text-3); font-weight: 400; font-size: 11.5px; }
+.stat:first-of-type { border-top: 1px solid var(--border); }
+
+.entry-card { margin-top: 22px; }
+.entry-card p {
+  margin: 0 0 12px; color: var(--text-2); font-size: 12px; line-height: 1.65;
+}
+.btn-primary {
+  padding: 8px 16px; border: 1px solid var(--blue); border-radius: 8px;
+  background: var(--blue); color: #fff; font-size: 12.5px; cursor: pointer;
+}
+.btn-primary:hover { background: var(--blue-hover); border-color: var(--blue-hover); }
+.btn-primary:disabled,
+.btn-primary.off {
+  border-color: var(--border); background: var(--bg-field);
+  color: var(--text-3); cursor: not-allowed;
+}
+.btn-primary:disabled:hover,
+.btn-primary.off:hover { background: var(--bg-field); border-color: var(--border); }
+.note { margin-top: 16px; color: var(--text-3); font-size: 11px; line-height: 1.6; }
+.done-line { margin-top: 26px; }
+.done-line .row { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-bottom: 6px; }
+.notice {
+  display: flex; align-items: center; gap: 10px; margin-top: 14px;
+  color: var(--text-2); font-size: 11px; line-height: 1.6;
+}
+/* hidden 属性对 display:flex 无效（UA 的 [hidden]{display:none} 特异性更低），必须显式覆盖 */
+.notice[hidden] { display: none; }
+.notice b { color: var(--text-1); font-weight: 600; }
+.btn-mini {
+  flex: 0 0 auto; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: transparent; color: var(--text-2); font-size: 10.5px; cursor: pointer;
+}
+.btn-mini:hover { border-color: var(--blue); color: var(--blue); }
+.rules { margin: 22px 0 0; padding: 0; list-style: none; }
+.rules li { position: relative; padding: 3px 0 3px 13px; color: var(--text-3); font-size: 11px; line-height: 1.6; }
+.rules li::before { content: ''; position: absolute; left: 0; top: 10px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); opacity: 0.6; }
+.bar { height: 4px; border-radius: 2px; background: var(--bg-field); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--blue); border-radius: 2px; }
+
+/* ============ 迁移面板 ============ */
+.panel-win {
+  width: min(1040px, calc(100vw - 60px));
+  height: min(720px, calc(100vh - 120px));
+  position: relative;
+}
+.p-head {
+  display: flex; align-items: flex-start; padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.p-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.p-head p { margin: 4px 0 0; color: var(--text-2); font-size: 11.5px; }
+.p-head .close {
+  margin-left: auto; width: 28px; height: 28px; flex: 0 0 28px;
+  border: 0; border-radius: 7px; background: transparent;
+  color: var(--text-2); font-size: 17px; line-height: 1; cursor: pointer;
+}
+.p-head .close:hover { background: var(--bg-field); color: var(--text-1); }
+
+.p-tools {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 20px; border-bottom: 1px solid var(--border);
+}
+.field { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11.5px; }
+select {
+  padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-panel); color: var(--text-1); font: inherit; font-size: 11.5px;
+  cursor: pointer; outline: none;
+}
+select:hover { border-color: var(--text-3); }
+.btn {
+  padding: 5px 10px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--bg-panel); color: var(--text-2); font-size: 11.5px; cursor: pointer;
+}
+.btn:hover { background: var(--bg-field); color: var(--text-1); }
+.sel-count { margin-left: auto; color: var(--text-3); font-size: 11.5px; }
+.sel-count b { color: var(--text-1); font-weight: 600; font-size: 12.5px; }
+
+.p-body { flex: 1; display: flex; min-height: 0; }
+.col-list { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.thead {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 16px 7px 20px; border-bottom: 1px solid var(--border);
+  color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px;
+}
+.thead .c-chk { width: 14px; flex: 0 0 14px; }
+.thead .c-thumb { width: 36px; flex: 0 0 36px; }
+.thead .c-name { flex: 1; }
+.thead .c-size { width: 74px; flex: 0 0 74px; text-align: right; }
+.rows { flex: 1; overflow: auto; min-height: 0; }
+.row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 16px 8px 20px; border-bottom: 1px solid var(--border);
+  cursor: pointer; transition: background 0.12s;
+}
+.row:hover { background: var(--bg-hover); }
+.row.picked { background: rgba(67, 132, 238, 0.08); }
+.row.flat { opacity: 0.45; cursor: not-allowed; }
+.chk {
+  width: 14px; height: 14px; flex: 0 0 14px;
+  border: 1.5px solid var(--text-3); border-radius: 4px;
+  display: grid; place-items: center; color: transparent; font-size: 9px;
+}
+.row.picked .chk { border-color: var(--blue); background: var(--blue); color: #fff; }
+.row.flat .chk { border-color: var(--border); }
+.thumb {
+  width: 36px; height: 36px; flex: 0 0 36px; border-radius: 6px;
+  background: linear-gradient(135deg, #3c4046, #26282b);
+  display: grid; place-items: center; color: rgba(255, 255, 255, 0.5); font-size: 11px;
+}
+.row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.row-main .n {
+  display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.row-main .m { display: block; margin-top: 2px; color: var(--text-3); font-size: 10.5px; }
+.row-size { width: 74px; flex: 0 0 74px; text-align: right; color: var(--text-2); font-size: 11.5px; }
+.badge {
+  flex: 0 0 auto; padding: 2px 7px; border-radius: 10px;
+  font-size: 10px; white-space: nowrap;
+  background: var(--bg-meta); color: var(--text-3);
+}
+.badge.ok { color: var(--ok); background: rgba(52, 199, 89, 0.1); }
+.badge.warn { color: var(--warn-text); background: var(--warn-bg); }
+
+.col-cart {
+  width: 320px; flex: 0 0 320px; display: flex; flex-direction: column;
+  border-left: 1px solid var(--border); background: var(--bg-meta);
+}
+.cart-head {
+  display: flex; align-items: baseline; gap: 6px;
+  padding: 12px 16px 9px; color: var(--text-2); font-size: 11.5px;
+}
+.cart-head b { color: var(--text-1); font-size: 14px; font-weight: 700; }
+.cart-head span { color: var(--text-3); font-size: 10.5px; }
+.cart-rows { flex: 1; overflow: auto; min-height: 0; padding: 0 16px; }
+.cart-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 11.5px;
+}
+.cart-item .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cart-item .s { margin-left: 8px; color: var(--text-3); font-size: 10.5px; }
+.cart-item button {
+  width: 18px; height: 18px; flex: 0 0 18px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--text-3); cursor: pointer; line-height: 1;
+}
+.cart-item button:hover { background: var(--bg-field); color: var(--text-1); }
+.cart-empty {
+  padding: 150px 10px 0; color: var(--text-3); font-size: 11.5px; line-height: 1.7; text-align: center;
+}
+.cart-foot { padding: 12px 16px 14px; border-top: 1px solid var(--border); }
+.cart-sum { display: flex; align-items: baseline; justify-content: space-between; font-size: 11.5px; color: var(--text-2); }
+.cart-sum b { color: var(--text-1); font-size: 13px; font-weight: 600; }
+.cart-verdict { margin: 10px 0 0; font-size: 11px; color: var(--text-3); line-height: 1.6; }
+.cart-verdict .ok-n { color: var(--ok); font-weight: 600; }
+.cart-foot .btn-primary { width: 100%; margin-top: 10px; padding: 8px; }
+.issues { margin-top: 6px; }
+.issues summary {
+  color: var(--text-3); font-size: 10.5px; cursor: pointer; list-style: none;
+}
+.issues summary::before { content: '▸ '; }
+.issues[open] summary::before { content: '▾ '; }
+#issueList { margin-top: 6px; max-height: 118px; overflow: auto; }
+.issues div div { padding: 3px 0; color: var(--text-3); font-size: 10.5px; line-height: 1.55; }
+.issues div b { color: var(--text-2); font-weight: 500; }
+
+/* ============ 浮层：确认 / 进度 / 结果 ============ */
+.layer {
+  position: absolute; inset: 0; border-radius: 14px;
+  background: rgba(0, 0, 0, 0.42);
+  display: none; place-items: center; padding: 24px;
+  z-index: 5;
+}
+.layer.on { display: grid; }
+.card {
+  width: min(430px, 100%);
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--bg-panel); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  animation: pop 0.16s ease;
+}
+@keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
+.card h3 { margin: 0 0 10px; font-size: 14.5px; }
+.card ul { margin: 0 0 14px; padding: 0; list-style: none; }
+.card li {
+  display: flex; gap: 8px; padding: 4px 0; color: var(--text-2); font-size: 11.5px; line-height: 1.55;
+}
+.card li::before { content: '·'; color: var(--text-3); }
+.card li b { color: var(--text-1); font-weight: 600; }
+.warnbox {
+  display: flex; gap: 8px; padding: 10px 11px; margin-bottom: 14px;
+  border: 1px solid var(--warn-line); border-radius: 8px;
+  background: var(--warn-bg); color: var(--warn-text);
+  font-size: 11px; line-height: 1.6;
+}
+.warnbox svg { width: 14px; height: 14px; flex: 0 0 14px; margin-top: 1px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.consent {
+  display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px;
+  color: var(--text-2); font-size: 11.5px; line-height: 1.5; cursor: pointer; user-select: none;
+}
+.consent .box {
+  width: 14px; height: 14px; flex: 0 0 14px; margin-top: 1px;
+  border: 1.5px solid var(--text-3); border-radius: 4px;
+  display: grid; place-items: center; color: transparent; font-size: 9px;
+}
+.consent.on .box { border-color: var(--blue); background: var(--blue); color: #fff; }
+.actions { display: flex; gap: 9px; }
+.actions .btn { flex: 1; padding: 8px 12px; font-size: 12.5px; border-radius: 8px; }
+.actions .btn-primary { flex: 1; padding: 8px 12px; }
+.actions .btn-primary.off { cursor: not-allowed; }
+
+/* 进度浮层 */
+.progress { width: min(430px, 100%); }
+.progress .step { color: var(--text-3); font-size: 11px; }
+.progress .fname { margin: 3px 0 2px; font-size: 13px; font-weight: 600; }
+.progress .stage-txt { color: var(--text-2); font-size: 11.5px; }
+.progress .bar { margin: 14px 0 8px; height: 5px; }
+.progress .meta { display: flex; justify-content: space-between; color: var(--text-3); font-size: 10.5px; }
+.pcard { text-align: left; }
+.pcard .stop {
+  margin-top: 16px; width: 100%; padding: 7px; border: 1px solid var(--border);
+  border-radius: 8px; background: transparent; color: var(--text-2); font-size: 11.5px; cursor: pointer;
+}
+.pcard .stop:hover { color: var(--text-1); background: var(--bg-field); }
+
+/* 结果 */
+.result { width: min(470px, 100%); padding: 24px 22px 18px; }
+.result .big { font-size: 17px; font-weight: 700; }
+.result .big em { font-style: normal; color: var(--blue); }
+.result .tally { display: flex; gap: 18px; margin: 12px 0 2px; font-size: 11.5px; color: var(--text-2); }
+.result .tally b { color: var(--text-1); }
+.result .fail-line { margin: 0 0 12px; color: var(--text-3); font-size: 10.5px; }
+.result .next {
+  padding: 10px 11px; margin: 4px 0 16px;
+  border: 1px solid var(--warn-line); border-radius: 8px; background: var(--warn-bg);
+  color: var(--warn-text); font-size: 11px; line-height: 1.6;
+}
+.result .actions .btn-primary { flex: 0 0 auto; padding: 8px 16px; }
+
+/* toast */
+.toast {
+  position: fixed; left: 50%; bottom: 34px; transform: translate(-50%, 8px);
+  padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-panel); box-shadow: var(--shadow);
+  color: var(--text-1); font-size: 11.5px;
+  opacity: 0; pointer-events: none; transition: opacity 0.18s, transform 0.18s;
+  z-index: 50;
+}
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* ============ 详情页来源字段示意 ============ */
+.detail-stage {
+  display: flex; justify-content: flex-end;
+  width: min(880px, calc(100vw - 60px)); height: min(600px, calc(100vh - 130px));
+  border-radius: 14px; overflow: hidden; box-shadow: var(--shadow);
+  background: linear-gradient(160deg, #2b2f36, #17181b 60%);
+  border: 1px solid var(--border);
+}
+.detail-left {
+  flex: 1; padding: 26px; color: rgba(255, 255, 255, 0.42); font-size: 11px; line-height: 1.7;
+}
+.detail-left .fp { color: rgba(255, 255, 255, 0.72); font-size: 12px; }
+.src-tag {
+  display: inline-block; margin-left: 7px; padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px;
+  color: rgba(255, 255, 255, 0.45); font-size: 9.5px; vertical-align: 1px;
+}
+.sheet {
+  width: 340px; flex: 0 0 340px; padding: 18px 20px;
+  background: var(--bg-panel); border-left: 1px solid var(--border);
+  display: flex; flex-direction: column;
+}
+.sheet .hd { display: flex; align-items: center; margin-bottom: 14px; }
+.sheet .hd span { font-size: 13px; font-weight: 600; }
+.sheet .hd .x {
+  margin-left: auto; width: 24px; height: 24px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-2); font-size: 15px; cursor: pointer;
+}
+.sheet .tag {
+  width: fit-content; align-self: flex-start; margin-bottom: 14px; padding: 2px 8px; border-radius: 9px;
+  background: var(--bg-meta); color: var(--text-3); font-size: 10.5px;
+}
+.dl { margin: 0; }
+.dl .r { display: flex; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 11.5px; }
+.dl .r:last-child { border-bottom: 0; }
+.dl dt { flex: 0 0 70px; color: var(--text-3); }
+.dl dd { flex: 1; margin: 0; color: var(--text-1); text-align: right; word-break: break-all; }
+.dl dd.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+.switch {
+  display: flex; gap: 4px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border);
+  font-size: 10.5px; color: var(--text-3); align-items: center;
+}
+.switch .seg { display: flex; gap: 2px; margin-left: auto; }
+.switch .seg button {
+  padding: 4px 9px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-2); font-size: 10.5px; cursor: pointer;
+}
+.switch .seg button.on { background: var(--bg-field); color: var(--text-1); font-weight: 600; }
+.hintline { margin-top: 12px; color: var(--text-3); font-size: 10.5px; line-height: 1.6; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="title">视频迁移 · 界面原型<span>2026-12-07</span></div>
+  <div class="tabs">
+    <button class="tab on" data-view="settings">设置页入口</button>
+    <button class="tab" data-view="panel">迁移面板</button>
+    <button class="tab" data-view="detail">详情页来源字段</button>
+  </div>
+  <div class="spacer"></div>
+  <button class="ghost" id="themeBtn">浅色</button>
+</div>
+
+<div class="stage">
+  <!-- ========== 视图 1：设置页入口 ========== -->
+  <section class="view on" id="v-settings">
+    <div class="win">
+      <div class="win-head">
+        <h1>设置</h1>
+        <button class="close" aria-label="关闭">×</button>
+      </div>
+      <div class="win-body">
+        <aside class="nav">
+          <p class="nav-label">照片库</p>
+          <button class="nav-item">照片库管理</button>
+          <button class="nav-item">云端对齐检查</button>
+          <button class="nav-item on">存储优化<span class="dot"></span></button>
+          <p class="nav-label gap">设置</p>
+          <button class="nav-item">下载与同步</button>
+          <button class="nav-item">关于</button>
+        </aside>
+        <div class="panel">
+          <h2>存储优化<i class="lib-chip">· 当前库「我的相册」</i></h2>
+          <p class="sub">把占空间的视频迁到本机，再从 iCloud 删除原片。</p>
+
+          <div class="stat">
+            <span class="k">iCloud 视频</span>
+            <span class="v num">3,000 个<em> · 100 GB</em></span>
+          </div>
+          <div class="stat">
+            <span class="k">导入目录视频</span>
+            <span class="v num">133 个<em> · 17.6 GB</em></span>
+          </div>
+
+          <div class="entry-card">
+            <p>按容量从大到小挑，迁到导入目录后删除云端。单个从几十 MB 到三百多 MB 不等。</p>
+            <button class="btn-primary" id="openMigrate">打开视频迁移</button>
+            <p class="note">提示：删除只进「最近删除」，空间要等你在 iCloud 端清空后才释放。</p>
+          </div>
+
+          <div class="done-line">
+            <div class="row"><span>已迁移</span><span class="num">0 个 · 0 GB / 100 GB</span></div>
+            <div class="bar"><i style="width:0%"></i></div>
+          </div>
+
+          <div class="notice" id="reclaimNotice" hidden>
+            <span>有 <b id="reclaimN">0</b> 个已迁移的视频还在「最近删除」里，空间尚未释放。</span>
+            <button class="btn-mini" id="reclaimAck">我已处理</button>
+          </div>
+
+          <ul class="rules">
+            <li>只处理 iCloud 视频；实况照片的 MOV 不单独成行，天然排除</li>
+            <li>单批最多 100 项，迁完可以接着下一批</li>
+            <li>导入目录已有同名文件就停下，不改名、不覆盖</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 视图 2：迁移面板 ========== -->
+  <section class="view" id="v-panel">
+    <div class="win panel-win">
+      <div class="p-head">
+        <div>
+          <h2>视频迁移</h2>
+          <p>从 iCloud 视频里按容量挑选，删除云端原片，保留一份在本机导入目录。</p>
+        </div>
+        <button class="close" aria-label="关闭">×</button>
+      </div>
+
+      <div class="p-tools">
+        <label class="field">最小容量
+          <select id="minSize">
+            <option value="0">全部</option>
+            <option value="50">≥ 50 MB</option>
+            <option value="100">≥ 100 MB</option>
+            <option value="200">≥ 200 MB</option>
+          </select>
+        </label>
+        <button class="btn" id="selectAll">全选当前筛选</button>
+        <span class="sel-count">已选 <b id="selN">0</b> / 100</span>
+      </div>
+
+      <div class="p-body">
+        <div class="col-list">
+          <div class="thead">
+            <span class="c-chk"></span>
+            <span class="c-thumb"></span>
+            <span class="c-name">文件</span>
+            <span class="c-size">大小</span>
+          </div>
+          <div class="rows" id="rows"></div>
+        </div>
+
+        <div class="col-cart">
+          <div class="cart-head">待迁移<b id="cartN">0</b><span id="cartLimit">/ 100</span></div>
+          <div class="cart-rows" id="cartRows">
+            <div class="cart-empty" id="cartEmpty">在左侧勾选视频，会出现在这里。</div>
+          </div>
+          <div class="cart-foot">
+            <div class="cart-sum"><span>合计</span><b id="cartSum">0 MB</b></div>
+            <p class="cart-verdict" id="cartVerdict" hidden></p>
+            <details class="issues" id="issues" hidden>
+              <summary>需处理 <span id="issueN">0</span> 项</summary>
+              <div id="issueList"></div>
+            </details>
+            <button class="btn-primary" id="mainBtn" disabled>预检</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 确认 -->
+      <div class="layer" id="layerConfirm">
+        <div class="card">
+          <h3 id="cfTitle">迁移 6 个视频？</h3>
+          <ul>
+            <li>将删除 iCloud 上的 <b id="cfCount">6</b> 个原片，合计 <b id="cfSize">1.9 GB</b></li>
+            <li>搬到本机 导入目录 的 <b>2026\11\18</b> 子目录，文件名与拍摄时间不变</li>
+            <li>导入目录里的现有文件不会被覆盖或改名</li>
+            <li id="cfSkip" hidden>另有 <b id="cfSkipN">4</b> 项需处理，本次不迁移</li>
+          </ul>
+          <div class="warnbox">
+            <svg viewBox="0 0 24 24"><path d="M12 4.6 21 20H3z" /><path d="M12 10v4.2" /><path d="M12 17.3v.1" /></svg>
+            <span>删除后会进入 iCloud「最近删除」，30 天内仍占空间。空间要等你在 iCloud 网页或手机上清空「最近删除」后才真正释放，本应用不会代你清空。</span>
+          </div>
+          <label class="consent" id="consent">
+            <span class="box">✓</span>
+            <span>我了解：清空「最近删除」需要我自己在 iCloud 端操作</span>
+          </label>
+          <div class="actions">
+            <button class="btn" id="cfCancel">取消</button>
+            <button class="btn-primary off" id="cfOk" disabled>开始迁移</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 进度 -->
+      <div class="layer" id="layerProgress">
+        <div class="card pcard progress">
+          <div class="step">正在迁移 <span id="pgIndex">1</span> / <span id="pgTotal">6</span></div>
+          <div class="fname" id="pgName">IMG_4821.MOV</div>
+          <div class="stage-txt" id="pgStage">正在删除云端</div>
+          <div class="bar"><i id="pgBar" style="width:0%"></i></div>
+          <div class="meta">
+            <span id="pgDone">已完成 0 个 · 0 MB</span>
+            <span id="pgPct" class="num">0%</span>
+          </div>
+          <button class="stop" id="pgStop">停止</button>
+        </div>
+      </div>
+
+      <!-- 结果 -->
+      <div class="layer" id="layerResult">
+        <div class="card result">
+          <div class="big">已迁移 <em id="rsN">6</em> 个 · <em id="rsSize">1.9 GB</em></div>
+          <div class="tally">
+            <span>成功 <b id="rsOk">5</b></span>
+            <span>失败 <b id="rsFail">1</b></span>
+            <span>跳过 <b id="rsSkip">0</b></span>
+          </div>
+          <p class="fail-line" id="rsFailLine">失败 1：IMG_3901.MOV —— 云端大小不一致</p>
+          <div class="next">提示：去 iCloud 清空「最近删除」，空间才真正释放。</div>
+          <div class="actions">
+            <button class="btn" id="rsAck">我已处理</button>
+            <button class="btn" id="rsClose">关闭</button>
+            <button class="btn-primary" id="rsNext">继续下一批</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 视图 3：详情页来源字段 ========== -->
+  <section class="view" id="v-detail">
+    <div class="detail-stage">
+      <div class="detail-left">
+        <div class="fp"><span id="dtName">IMG_1718.MOV</span><span class="src-tag" id="dtTagTop">iCloud</span></div>
+        <span id="dtMeta">1920 × 1080 · 00:41</span><br />
+        <br />
+        这里是详情页的预览区（原型只示意右侧抽屉）。<br />
+        「信息」抽屉在文件名下方新增「来源」一行；<br />
+        照片墙混合展示时，同名的两份靠这一行区分。
+        <div class="hintline">库里已有 8 组同名但来源不同的文件，且大小各不相同 —— 是不同内容，不是副本。</div>
+      </div>
+      <div class="sheet">
+        <div class="hd"><span>信息</span><button class="x" aria-label="关闭">×</button></div>
+        <div class="tag" id="dtTag">视频</div>
+        <dl class="dl">
+          <div class="r"><dt>拍摄时间</dt><dd id="dtTaken">2024年6月3日 17:15</dd></div>
+          <div class="r"><dt>文件名</dt><dd class="mono" id="dtFile">IMG_1718.MOV</dd></div>
+          <div class="r"><dt>来源</dt><dd id="dtSource">iCloud 照片库</dd></div>
+          <div class="r"><dt>格式</dt><dd>MOV</dd></div>
+          <div class="r"><dt>分辨率</dt><dd class="num" id="dtRes">1920 × 1080</dd></div>
+          <div class="r"><dt>时长</dt><dd class="num" id="dtDur">00:41</dd></div>
+          <div class="r"><dt>文件大小</dt><dd class="num" id="dtSize">39.4 MB</dd></div>
+        </dl>
+        <div class="switch">
+          同名文件的另一份
+          <span class="seg">
+            <button class="on" data-src="icloud">iCloud 份</button>
+            <button data-src="import">导入份</button>
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ================= 模拟数据（按真实场景的形状编的：单个几十到三百多 MB） ================= */
+const DATA = [
+  { name: 'IMG_4821.MOV', date: '2026-11-18', dur: '0:52', mb: 336.3, dir: '2026\\11\\18' },
+  { name: 'IMG_4409.MOV', date: '2026-10-02', dur: '1:14', mb: 318.7, dir: '2026\\10\\02' },
+  { name: 'IMG_5193.MOV', date: '2026-09-21', dur: '0:47', mb: 302.5, dir: '2026\\09\\21' },
+  { name: 'IMG_3901.MOV', date: '2026-08-14', dur: '3:05', mb: 288.0, dir: '2026\\08\\14', verdict: 'size-mismatch' },
+  { name: 'IMG_5012.MOV', date: '2026-08-03', dur: '0:39', mb: 271.4, dir: '2026\\08\\03', verdict: 'target-diff' },
+  { name: 'IMG_2856.MOV', date: '2026-07-22', dur: '1:02', mb: 254.8, dir: '2026\\07\\22', verdict: 'cloud-missing' },
+  { name: 'IMG_4722.MOV', date: '2026-07-09', dur: '0:44', mb: 241.2, dir: '2026\\07\\09' },
+  { name: 'IMG_3380.MOV', date: '2026-06-28', dur: '2:18', mb: 228.6, dir: '2026\\06\\28', verdict: 'target-same' },
+  { name: 'IMG_5104.MOV', date: '2026-06-11', dur: '0:33', mb: 214.1, dir: '2026\\06\\11' },
+  { name: 'IMG_2617.MOV', date: '2026-05-30', dur: '1:26', mb: 203.5, dir: '2026\\05\\30' },
+  { name: 'IMG_4483.MOV', date: '2026-05-17', dur: '0:58', mb: 186.9, dir: '2026\\05\\17' },
+  { name: 'IMG_3092.MOV', date: '2026-05-02', dur: '0:41', mb: 172.4, dir: '2026\\05\\02' },
+  { name: 'IMG_4958.MOV', date: '2026-04-19', dur: '1:07', mb: 158.2, dir: '2026\\04\\19' },
+  { name: 'IMG_3645.MOV', date: '2026-04-06', dur: '0:29', mb: 143.7, dir: '2026\\04\\06' },
+  { name: 'IMG_5211.MOV', date: '2026-03-24', dur: '2:41', mb: 128.3, dir: '2026\\03\\24' },
+  { name: 'IMG_2834.MOV', date: '2026-03-08', dur: '0:36', mb: 96.5, dir: '2026\\03\\08' },
+  { name: 'IMG_2157.MOV', date: '2026-02-21', dur: '0:44', mb: 88.1, dir: '2026\\02\\21' },
+  { name: 'IMG_1890.MOV', date: '2026-02-04', dur: '0:31', mb: 74.6, dir: '2026\\02\\04' },
+];
+
+const LIMIT = 100;
+const state = { min: 0, sel: new Set(), phase: 'select', verdicts: {}, done: new Set(), running: null };
+
+const $ = (id) => document.getElementById(id);
+const fmt = (mb) => mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB';
+const sumMB = (names) => names.reduce((a, n) => a + (DATA.find((d) => d.name === n)?.mb || 0), 0);
+
+function eligible() {
+  return DATA.filter((d) => !state.done.has(d.name) && d.mb >= state.min);
+}
+
+/* ---------- 列表 ---------- */
+function renderRows() {
+  const rows = $('rows');
+  const list = DATA.filter((d) => !state.done.has(d.name));
+  rows.innerHTML = '';
+  list.forEach((d, i) => {
+    const picked = state.sel.has(d.name);
+    const flat = !picked && state.sel.size >= LIMIT;
+    const v = state.verdicts[d.name];
+    const el = document.createElement('div');
+    el.className = 'row' + (picked ? ' picked' : '') + (flat ? ' flat' : '');
+    el.style.setProperty('--h', (i * 29) % 360);
+    el.innerHTML =
+      `<span class="chk">✓</span>` +
+      `<span class="thumb">▶</span>` +
+      `<span class="row-main"><span class="n">${d.name}</span>` +
+      `<span class="m">${d.date} · ${d.dur}</span></span>` +
+      (v ? `<span class="badge ${v.cls}">${v.label}</span>` : '') +
+      `<span class="row-size num">${fmt(d.mb)}</span>`;
+    if (!flat) el.addEventListener('click', () => toggle(d.name));
+    rows.appendChild(el);
+  });
+}
+
+/* ---------- 待迁移 ---------- */
+function renderCart() {
+  const names = [...state.sel];
+  $('selN').textContent = names.length;
+  $('cartN').textContent = names.length;
+  $('cartSum').textContent = names.length ? fmt(sumMB(names)) : '0 MB';
+
+  const box = $('cartRows');
+  box.innerHTML = '';
+  if (!names.length) {
+    box.innerHTML = '<div class="cart-empty">在左侧勾选视频，会出现在这里。</div>';
+  } else {
+    names.forEach((n) => {
+      const d = DATA.find((x) => x.name === n);
+      const row = document.createElement('div');
+      row.className = 'cart-item';
+      row.innerHTML = `<span class="n">${n}</span><span class="s num">${fmt(d.mb)}</span><button aria-label="移除">×</button>`;
+      row.querySelector('button').addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.sel.delete(n);
+        resetVerdicts();
+        renderAll();
+      });
+      box.appendChild(row);
+    });
+  }
+
+  // 预检结果汇总
+  const vv = names.map((n) => state.verdicts[n]).filter(Boolean);
+  const okN = vv.filter((v) => v.kind === 'ok').length;
+  const badN = vv.length - okN;
+  const vEl = $('cartVerdict');
+  const issues = $('issues');
+  if (state.phase === 'checked' && vv.length) {
+    vEl.hidden = false;
+    vEl.innerHTML = `<span class="ok-n">${okN} 项可以迁移</span>，合计 ${fmt(
+      names.filter((n) => state.verdicts[n]?.kind === 'ok').reduce((a, n) => a + DATA.find((d) => d.name === n).mb, 0)
+    )}。${badN ? ` ${badN} 项需处理。` : ''}`;
+    issues.hidden = badN === 0;
+    $('issueN').textContent = badN;
+    $('issueList').innerHTML = names
+      .filter((n) => state.verdicts[n] && state.verdicts[n].kind !== 'ok')
+      .map((n) => `<div><b>${n}</b> —— ${state.verdicts[n].reason}</div>`)
+      .join('');
+  } else {
+    vEl.hidden = true;
+    issues.hidden = true;
+    issues.open = false;
+  }
+
+  const btn = $('mainBtn');
+  const busy = state.phase === 'checking';
+  btn.disabled = names.length === 0 || busy;
+  btn.textContent = busy ? '预检中…' : state.phase === 'checked' ? `开始迁移（${okN} 项）` : '预检';
+  btn.classList.toggle('off', names.length === 0 || busy);
+}
+
+function renderAll() {
+  renderRows();
+  renderCart();
+}
+
+function resetVerdicts() {
+  state.verdicts = {};
+  if (state.phase === 'checked') state.phase = 'select';
+}
+
+function toggle(name) {
+  if (state.phase === 'checked') state.phase = 'select';
+  if (state.sel.has(name)) state.sel.delete(name);
+  else {
+    if (state.sel.size >= LIMIT) {
+      toast('单批最多 100 项，迁完可以继续下一批');
+      return;
+    }
+    state.sel.add(name);
+  }
+  resetVerdicts();
+  renderAll();
+}
+
+/* ---------- 预检 ---------- */
+const VERDICTS = {
+  ok: { cls: 'ok', label: '可迁移', kind: 'ok' },
+  'size-mismatch': { cls: 'warn', label: '大小不符', kind: 'bad', reason: '云端同名文件大小不一致，可能已被替换' },
+  'target-diff': { cls: 'warn', label: '目标已存在', kind: 'bad', reason: '导入目录已有同名但内容不同（92.2 MB），不改名以免影响已有记录' },
+  'target-same': { cls: 'warn', label: '目标已存在', kind: 'bad', reason: '导入目录已有同名同大小文件，可能是同一份，需人工确认' },
+  'cloud-missing': { cls: 'warn', label: '云端未找到', kind: 'bad', reason: '云端清单里没有这个文件，可能已在别处删除' },
+};
+
+function precheck() {
+  const names = [...state.sel];
+  if (!names.length) return;
+  state.phase = 'checking';
+  state.verdicts = {};
+  renderCart();
+
+  let i = 0;
+  const timer = setInterval(() => {
+    if (i >= names.length) {
+      clearInterval(timer);
+      state.phase = 'checked';
+      renderAll();
+      return;
+    }
+    const n = names[i++];
+    const d = DATA.find((x) => x.name === n);
+    state.verdicts[n] = { ...(VERDICTS[d.verdict || 'ok']) };
+    renderRows();
+    renderCart();
+  }, 85);
+}
+
+/* ---------- 确认 / 执行 ---------- */
+function openConfirm() {
+  const okNames = [...state.sel].filter((n) => state.verdicts[n]?.kind === 'ok');
+  if (!okNames.length) {
+    toast('没有可以迁移的项，先处理右侧「需处理」的提示');
+    return;
+  }
+  $('cfCount').textContent = okNames.length;
+  $('cfSize').textContent = fmt(sumMB(okNames));
+  $('cfTitle').textContent = `迁移 ${okNames.length} 个视频？`;
+  const dir = DATA.find((d) => d.name === okNames[0]).dir;
+  document.querySelector('#layerConfirm li:nth-child(2) b').textContent = dir;
+  const badN = [...state.sel].filter((n) => state.verdicts[n] && state.verdicts[n].kind !== 'ok').length;
+  $('cfSkip').hidden = badN === 0;
+  $('cfSkipN').textContent = badN;
+  $('consent').classList.remove('on');
+  $('cfOk').disabled = true;
+  $('cfOk').classList.add('off');
+  $('layerConfirm').classList.add('on');
+}
+
+function run() {
+  $('layerConfirm').classList.remove('on');
+  // 新一批会重新产生「最近删除」里的条目 → 提醒重新武装（上一批的「我已处理」只针对上一批）
+  state.acked = false;
+  const okNames = [...state.sel].filter((n) => state.verdicts[n]?.kind === 'ok');
+  const total = okNames.length;
+  // 演示：≥5 项时让最后一项失败，用来呈现「部分失败」的结果页
+  const failName = total >= 5 ? okNames[total - 1] : null;
+  let i = 0, doneMB = 0;
+  const st = { stopped: false, timer: null };
+  state.running = st;
+
+  $('pgTotal').textContent = total;
+  $('pgIndex').textContent = 1;
+  $('pgName').textContent = okNames[0];
+  $('pgStage').textContent = '正在删除云端';
+  $('pgBar').style.width = '0%';
+  $('pgPct').textContent = '0%';
+  $('pgDone').textContent = '已完成 0 个 · 0 MB';
+  $('layerProgress').classList.add('on');
+
+  const finish = () => {
+    $('layerProgress').classList.remove('on');
+    const ok = st.stopped ? i : total - (failName ? 1 : 0);
+    const sizeMB = st.stopped ? doneMB : sumMB(okNames.filter((n) => n !== failName));
+    const failed = st.stopped ? 0 : (failName ? 1 : 0);
+    $('rsN').textContent = ok;
+    $('rsSize').textContent = fmt(sizeMB);
+    $('rsOk').textContent = ok;
+    $('rsFail').textContent = failed;
+    $('rsSkip').textContent = 0;
+    $('rsFailLine').hidden = failed === 0;
+    if (failed) $('rsFailLine').textContent = `失败 1：${failName} —— 写入导入目录失败`;
+    state.lastOk = ok;   // 只有成功项进了「最近删除」，提醒与进度都按这个数
+    $('layerResult').classList.add('on');
+  };
+
+  const step = () => {
+    if (st.stopped || i >= total) { finish(); return; }
+    const n = okNames[i];
+    const d = DATA.find((x) => x.name === n);
+    const pct = Math.round((i / total) * 100);
+    $('pgIndex').textContent = i + 1;
+    $('pgName').textContent = n;
+    $('pgStage').textContent = '正在删除云端';
+    $('pgBar').style.width = pct + '%';
+    $('pgPct').textContent = pct + '%';
+    setTimeout(() => {
+      if (st.stopped) { finish(); return; }
+      $('pgStage').textContent = '正在搬到导入目录…';
+      setTimeout(() => {
+        i++;
+        doneMB += d.mb;
+        $('pgDone').textContent = `已完成 ${i} 个 · ${fmt(doneMB)}`;
+        const p = Math.round((i / total) * 100);
+        $('pgBar').style.width = p + '%';
+        $('pgPct').textContent = p + '%';
+        step();
+      }, 200);
+    }, 200);
+  };
+  step();
+}
+
+/* ---------- 结果页 ---------- */
+/** 迁移成功后这些资产的 source 已变成 import，候选里自然消失；失败项留在列表 */
+function consumeOk() {
+  const moved = DATA.filter((d) => !state.done.has(d.name) && state.verdicts[d.name]?.kind === 'ok');
+  moved.forEach((d) => state.done.add(d.name));
+  state.sel = new Set();
+  state.verdicts = {};
+  state.phase = 'select';
+  renderAll();
+  const gb = moved.reduce((a, d) => a + d.mb, 0) / 1024;
+  document.querySelectorAll('.done-line .row span:last-child').forEach((e) => {
+    e.textContent = `${moved.length} 个 · ${gb.toFixed(1)} GB / 100 GB`;
+  });
+  document.querySelectorAll('.done-line .bar > i').forEach((e) => {
+    e.style.width = Math.min(100, (gb / 100) * 100).toFixed(1) + '%';
+  });
+  // 迁移过的都会进「最近删除」，空间没释放 → 入口页常驻提醒，直到「我已处理」
+  // 已点过「我已处理」的批次不再点亮：否则关窗后 consumeOk 又会把它挂回去
+  if (state.lastOk > 0 && !state.acked) {
+    state.pendingAck = (state.pendingAck || 0) + state.lastOk;
+    $('reclaimN').textContent = state.pendingAck;
+    $('reclaimNotice').hidden = false;
+    $('rsAck').disabled = false;
+    $('rsAck').classList.remove('off');
+    $('rsAck').textContent = '我已处理';
+  }
+}
+
+$('rsClose').addEventListener('click', () => {
+  $('layerResult').classList.remove('on');
+  consumeOk();
+});
+
+// 「我已处理」：只清掉提醒（对应台账写 reclaimedAckAt），不改任何数据
+function ackReclaim() {
+  state.acked = true;
+  state.pendingAck = 0;
+  $('reclaimNotice').hidden = true;
+  $('rsAck').disabled = true;
+  $('rsAck').classList.add('off');
+  $('rsAck').textContent = '已确认';
+  toast('已记录。提醒不会再出现，除非你又迁移了新的一批。');
+}
+$('rsAck').addEventListener('click', ackReclaim);
+$('reclaimAck').addEventListener('click', ackReclaim);
+
+$('rsNext').addEventListener('click', () => {
+  $('layerResult').classList.remove('on');
+  consumeOk();
+  toast('已切到下一批，失败项仍在列表里');
+});
+
+$('pgStop').addEventListener('click', () => {
+  if (state.running) state.running.stopped = true;
+  toast('当前这项做完后停止');
+});
+
+/* ---------- 事件绑定 ---------- */
+$('minSize').addEventListener('change', (e) => {
+  state.min = Number(e.target.value);
+  renderRows();
+  toast(e.target.selectedOptions[0].textContent === '全部' ? '显示全部视频' : `筛选后 ${eligible().length} 个`);
+});
+
+$('selectAll').addEventListener('click', () => {
+  const list = eligible().filter((d) => !state.sel.has(d.name));
+  const room = LIMIT - state.sel.size;
+  if (room <= 0) { toast('已选满 100 项'); return; }
+  const take = list.slice(0, room);
+  take.forEach((d) => state.sel.add(d.name));
+  resetVerdicts();
+  renderAll();
+  if (list.length > room) toast(`按上限选了 ${room} 项，剩余 ${list.length - room} 项下一批`);
+});
+
+$('mainBtn').addEventListener('click', () => {
+  if (state.phase === 'checked') openConfirm();
+  else precheck();
+});
+
+$('cfCancel').addEventListener('click', () => $('layerConfirm').classList.remove('on'));
+$('consent').addEventListener('click', () => {
+  const on = $('consent').classList.toggle('on');
+  $('cfOk').disabled = !on;
+  $('cfOk').classList.toggle('off', !on);
+});
+$('cfOk').addEventListener('click', run);
+
+document.querySelectorAll('.tab').forEach((t) => {
+  t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x === t));
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === 'v-' + t.dataset.view));
+  });
+});
+$('openMigrate').addEventListener('click', () => {
+  document.querySelector('.tab[data-view="panel"]').click();
+});
+
+/* 详情页来源切换 */
+const DETAIL = {
+  icloud: { name: 'IMG_1718.MOV', taken: '2024年6月3日 17:15', src: 'iCloud 照片库', res: '1920 × 1080', dur: '00:41', size: '39.4 MB' },
+  import: { name: 'IMG_1718.MOV', taken: '2025年3月5日 20:40', src: '导入目录', res: '3840 × 2160', dur: '01:22', size: '77.5 MB' },
+};
+document.querySelectorAll('.switch .seg button').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.switch .seg button').forEach((x) => x.classList.toggle('on', x === b));
+    const d = DETAIL[b.dataset.src];
+    $('dtName').textContent = d.name;
+    $('dtFile').textContent = d.name;
+    $('dtTaken').textContent = d.taken;
+    $('dtSource').textContent = d.src;
+    $('dtTagTop').textContent = b.dataset.src === 'icloud' ? 'iCloud' : '导入';
+    $('dtRes').textContent = d.res;
+    $('dtDur').textContent = d.dur;
+    $('dtSize').textContent = d.size;
+    $('dtMeta').textContent = d.res + ' · ' + d.dur;
+  });
+});
+
+/* 主题 */
+$('themeBtn').addEventListener('click', () => {
+  const cur = document.documentElement.dataset.theme;
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  $('themeBtn').textContent = next === 'dark' ? '浅色' : '深色';
+});
+
+/* toast */
+let toastTimer;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+}
+
+renderAll();
+</script>
+</body>
+</html>

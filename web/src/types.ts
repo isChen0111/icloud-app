@@ -439,3 +439,99 @@ export interface CloudDiffApplyResult {
   failed: { id: number; path: string; code: string }[]
   remaining: number
 }
+
+/* ============ 视频迁移（iCloud 瘦身） ============ */
+
+/** 候选：只来自 source=icloud 的视频 */
+export interface MigrateCandidate {
+  id: number
+  filename: string
+  filePath: string
+  size: number
+  dateTaken: string
+  duration: number | null
+  width: number | null
+  height: number | null
+  /** 预估落点（相对库根） */
+  targetPath: string
+  migratedBefore?: boolean
+}
+
+export interface MigrateProgress {
+  movedCount: number
+  movedBytes: number
+  totalCount: number
+  totalBytes: number
+}
+
+export interface MigrateCandidatesResult {
+  total: number
+  totalBytes: number
+  pageBytes: number
+  skippedNoDate: number
+  items: MigrateCandidate[]
+  progress: MigrateProgress
+}
+
+/** 预检结论；只有 ok 可迁移 */
+export type MigrateVerdict =
+  | 'ok'
+  | 'cloud-missing'
+  | 'cloud-size-mismatch'
+  | 'cloud-ambiguous'
+  | 'target-exists-same'
+  | 'target-exists-diff'
+  | 'local-changed'
+
+export interface MigratePrecheckItem {
+  id: number
+  filename: string
+  kind: MigrateVerdict
+  detail?: string
+}
+
+export interface MigratePrecheckReport {
+  runId: string
+  createdAt: string
+  okCount: number
+  okBytes: number
+  /** 本次真正跑了云端核对 / 直接命中已有结论 */
+  checkedCount: number
+  cachedCount: number
+  items: MigratePrecheckItem[]
+  exitCode: number | null
+  summary: { deleted: number; notFound: number; failed: number; ambiguous: number } | null
+}
+
+export interface MigrateState {
+  status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
+  phase: 'idle' | 'prechecking' | 'deleting' | 'moving' | 'scanning'
+  libraryId: number
+  runId: string | null
+  message: string
+  total: number
+  done: number
+  current: string | null
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+export interface MigrateLastBatch {
+  batchId: string
+  startedAt: string
+  finishedAt: string | null
+  moved: number
+  failed: { id: number; filename: string; reason: string }[]
+  cloudOnly: number
+}
+
+export interface MigrateStatusResult {
+  state: MigrateState
+  progress: MigrateProgress
+  /** 结论汇总（逐条明细走 /api/migrate/verdicts） */
+  verdicts: { ok: number; bad: number; total: number; updatedAt: number | null }
+  lastBatch: MigrateLastBatch | null
+  ledger: { movedCount: number; movedBytes: number; stuckCount: number; cloudDeletedCount: number }
+  canMigrate: boolean
+  libraryId: number
+}

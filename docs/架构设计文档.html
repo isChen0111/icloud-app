@@ -240,6 +240,12 @@ POST /api/clouddiff/apply                   <span class="c"># 执行清理（bod
 GET /api/clouddiff/trash                    <span class="c"># 回收区批次列表（{ batches, bytes }）</span>
 POST /api/clouddiff/trash/restore           <span class="c"># 恢复某批次（body { batchId, ids? }），恢复后自动重新入库</span>
 DELETE /api/clouddiff/trash                 <span class="c"># 彻底删除某批次或清空全部（body { batchId } / { all: true }）</span>
+GET /api/migrate/candidates?minSize=&amp;limit=  <span class="c"># 视频迁移候选：source=icloud AND type=video，容量降序；minSize=0|50|100|200，limit ≤100；带台账进度</span>
+POST /api/migrate/precheck                  <span class="c"># 预检（只读，<b>按 id 增量</b>）：本地复核每次重算，云端只核对「还没结论」的；返回逐项结论 + checked/cached</span>
+POST /api/migrate/apply                     <span class="c"># 执行（body { ids }）→ 202；要求每个 id 都有新鲜 ok 结论（60 分钟 TTL），否则整单 400</span>
+DELETE /api/migrate/apply                   <span class="c"># 停止（云端已删的条目仍会搬完，不会半途丢文件）</span>
+GET /api/migrate/state                      <span class="c"># 状态 + 进度 + 结论汇总 + 上一批失败明细 + 台账（前端 1s 轮询）</span>
+GET /api/migrate/verdicts                   <span class="c"># 逐条预检结论（重开窗口恢复徽标，避免整批重跑）</span>
 </pre>
 
 <h3>3.6.1 环境变量与路径配置（.env）</h3>
@@ -463,6 +469,108 @@ POST /api/clouddiff/apply { runId, ids }
 
 <h4>3.10.7 与其它任务的互斥</h4>
 <p>对齐检查与 sync / auth / import / scan <b>双向互斥</b>（409）：它们共用同一个 cookie 目录，两个 icloudpd 并发会互相覆盖 session token，症状是「同步突然要求重新登录」。两边的入口都要查：对齐检查启动前查 <code>libraryBusyGuard</code>；同步与认证启动前查 <code>isCloudDiffBusy()</code>。切换/删除激活库时清空 <code>activeReport</code> 并重置状态（报告与回收区都带库作用域）。</p>
+
+<h3>3.11 视频迁移 · iCloud 瘦身（2026-12-07 落地）</h3>
+<p class="muted">本项目<b>唯一会主动写云端</b>的功能：把 <code>icloud/</code> 下的大容量视频删掉云端原片、搬到 <code>import/</code>，用「本机一份」换「云端空间」。方向与 §3.10 完全相反，所以两套 icloudpd 参数白名单<b>互不引用</b>：对齐检查那边禁止一切 <code>--delete*</code>，这边只允许「带清单的定点删除」，任何一侧放宽都不会悄悄影响另一侧。</p>
+
+<h4>3.11.1 为什么必须「先删云端、再搬本地」</h4>
+<p>反过来（先搬后删）会打开一个窗口：文件已离开 <code>icloud/</code>、云端还在。这时任何一次增量同步都会认为「本地没有」，把它<b>重新下载回来</b>——用户看到「迁走的视频又回来了」，还多一份。先删就没有这个窗口；搬迁失败最坏也只是文件还在原处，数据一点不丢。</p>
+<p>代价是出现「云端已删、本地没搬成」的中间态，必须靠台账兜住（见 3.11.5）。</p>
+
+<h4>3.11.2 预检结论（决定哪一条真的会被删）</h4>
+<table>
+  <tr><th>结论</th><th>判定</th><th>能否迁移</th></tr>
+  <tr><td>可迁移</td><td>本地 size/mtime 未变、目标路径空闲、云端 dry-run 命中唯一</td><td>是</td></tr>
+  <tr><td>云端未找到</td><td>云端没有「同名 + 同大小 + 同时刻」的文件</td><td>否</td></tr>
+  <tr><td>云端有多份</td><td>同名命中多个候选（<code>Ambiguous</code>），icloudpd 自己就跳过</td><td>否</td></tr>
+  <tr><td>目标已存在（同大小）</td><td><code>import/</code> 下已有同名同大小文件（<b>只比大小</b>，mtime 差异只作备注）</td><td>否，需人工确认</td></tr>
+  <tr><td>目标已存在（不同大小）</td><td>同名但字节数不同（几乎必然是另一份内容）</td><td>否，不改名以免影响已有记录</td></tr>
+  <tr><td>本地已变动</td><td>扫描之后 size 或 mtime 变了 / 文件没了</td><td>否</td></tr>
+</table>
+<p class="muted">设计稿里原本还分「云端大小不符」，实现时<b>合并进「云端未找到」</b>：icloudpd 对三键不匹配一律只报 <code>Not found in iCloud (line N)</code>，不带上是「名字没了」还是「大小变了」；要区分得再跑一次全量清单（分钟级），不值。文案统一成「云端没有同名同大小的文件（可能已被删除或替换）」，不做猜。</p>
+
+<p class="muted"><b>结论按 assetId 缓存（<code>migrate/verdicts.ts</code>，TTL 60 分钟）</b>，不是「一次预检 = 一份报告」。原因很实际：每次云端核对都要启动一次 icloudpd（固定 9 秒起），而用户勾选是一直变的 —— 取消一项就得整批重跑、勾回来又要再跑，体验和浪费都不成立。改成按 id 存之后：<b>取消/加选只影响展示，只有从没核对过的 id 才真的去云端</b>。本地与目标占用那两项仍然每次重算（文件可能刚被动过，缓存里的 ok 不能盖过它）。换库时整体清空 —— assetId 是库内自增，串库等于拿 A 库的结论删 B 库的文件。</p>
+
+<h4>3.11.3 <code>--delete-list</code> 契约（黑盒行为，改前必读）</h4>
+<pre>
+FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab 分隔；DATE 必须带时区偏移（2026-11-18T14:22:31+08:00）</span>
+--delete-list-max N            <span class="c"># 默认上限 50，必须显式给；不清单里的第 51 条起被静默忽略</span>
+--dry-run                      <span class="c"># 只打印 [DRY RUN] Would delete ...，不动云端</span>
+</pre>
+<ul>
+  <li>匹配 = 文件名（大小写不敏感）+ 大小 + 日期（容差数分钟，实测 ±100 秒接受、±300 秒拒绝），<b>三者同时命中且唯一</b>才删；多候选直接跳过。</li>
+  <li>只有日期（<code>2026-11-18</code>）会被拒绝，裸数字会被当 Unix 秒——所以清单里的 DATE 一律取库里的 <code>date_taken</code>（本身就是带偏移的 ISO8601），并在 <code>deleteList.ts</code> 里做形态校验，不合格的条目<b>跳过而不是猜</b>。</li>
+  <li>成功日志只给文件名、不给行号（<code>Deleted X in iCloud</code>），失败才带 <code>(line N)</code>。所以「成功」要按文件名做 <b>FIFO 归位</b>（同名多份时按出现顺序依次对应），对不上的宁可按「未确认」处理，也不当成已删。</li>
+  <li>不传 <code>--auto-delete</code>（清空「最近删除」）：它会连带永久清掉用户在其它设备删的内容。本功能只删，<b>空间释放交给用户自己去 iCloud 清空</b>。</li>
+</ul>
+
+<h4>3.11.4 八步安全链</h4>
+<ol>
+  <li>与 sync / auth / clouddiff / import / scan <b>双向互斥</b>（409），并与 <code>libraryBusyGuard</code> 打通：迁移中禁止切库/删库/删照片。</li>
+  <li>只接受<b>有新鲜 <code>ok</code> 结论</b>的 assetId（结论按 id 存于 <code>verdictStore</code>，TTL 60 分钟；不再要求「同一份报告的 runId」，因此可以分几次预检再一起执行）；有不合格的 <b>整单拒绝</b>，不做「部分执行」，否则用户看到的数量和实际删掉的数量对不上。</li>
+  <li>执行前重新读 DB + 重新 <code>stat</code> 本地文件，与预检结论不一致的跳过（复检与 <code>date_taken</code> 缺失都拦在这里）。</li>
+  <li>删除清单只由服务端从 DB 生成，前端<b>永远只传 id</b>，不传文件名。</li>
+  <li>云端侧三键唯一匹配（见 3.11.3），多候选跳过。</li>
+  <li><b>删除结果先落台账、再搬迁</b>：磁盘上必须先有「云端已删」的证据，否则断电后无法判断本地这份该不该留。</li>
+  <li>搬迁用 <code>rename</code>（<code>icloud/</code> 与 <code>import/</code> 同库根同盘，原子；<code>EXDEV</code> 才退化为 copy+unlink 并保留 mtime），DB 行原地 <code>UPDATE file_path, source='import'</code>——<b>保留 assetId</b>，缩略图 / FTS / 忽略状态全部沿用，避免几千个视频重新抽帧。</li>
+  <li>收尾 <code>runScan('migrate')</code> 对账；<code>stopWatcher()</code> / <code>startWatcher()</code> 放在 <code>try/finally</code>，任何异常都不能让库处于「无监听」。</li>
+</ol>
+
+<h4>3.11.5 台账（<code>cache/lib&lt;N&gt;/migrate-batches/</code>）</h4>
+<p>一个批次一份 JSON，逐条记 <code>{ id, filename, size, dateTaken, fromPath, toPath, cloudDeleted, status, error }</code>；每搬完一条就落盘。</p>
+<ul>
+  <li><b>「云端已删、本地没搬成」是必须先记录再动手的状态</b>：进程被杀 / 断电后，下次只补搬迁，<b>不会再动云端</b>（重复执行一次删除既没用也危险）。补做集合来自 <code>collectMoveFixups()</code>。</li>
+  <li>「已迁移 X GB」的分子来自台账，<b>不能</b>用 <code>source='import'</code> 现算——那里面还有用户自己导入的视频，会把进度算虚。</li>
+  <li>坏台账（半截 JSON）逐份跳过，不让一份坏文件把整个功能拖死。</li>
+</ul>
+
+<h4>3.11.6 库作用域与切库互斥</h4>
+<ul>
+  <li>两个库级页面（<code>云端对齐检查</code> / <code>存储优化</code>）都在<b>设置中心左侧导航</b>，标题右侧带「· 当前库「名字」」chip。chip 是限定语，不并进主标题：库名用户可改且可能很长，并进去会把标题挤成两行。</li>
+  <li>切库后：<code>applyLibrarySwitch()</code> 重置四个 store 并 <code>libraryEpoch++</code>，两个页面随 KeepAlive key 重建；后端同时 <code>clearPrecheck()</code> + <code>resetMigrateState()</code>。跨库的预检结论一律当不存在（<code>report.libraryId !== lib.id</code> 即丢弃）。</li>
+  <li>迁移在跑时切库会被 409 挡住：它会 spawn icloudpd（写 cookie 目录）并 rename 本地文件，切库会让两件事同时跨库。</li>
+  <li><b>局域网可用，不做来源限制</b>（2026-12-07 定）：这台机器就是服务器，其它设备通过局域网访问是正当场景。注意不要和「本机迁移」混淆——那个之所以只允许回环，是因为它要**填主机磁盘路径**，而远程访客根本看不到主机磁盘；视频迁移没有这层路径依赖（id + 库内相对路径都由服务端解析），限制它只会误伤正当用户。代价与其它写操作一样：局域网访问下暂无身份校验，等统一权限方案（见 CONTEXT 待办）。</li>
+</ul>
+
+<h4>3.11.7 与扫描 / 缓存 / 实况配对的关系（实测）</h4>
+<p>用户在「最近删除」里恢复、再同步一次后，<code>icloud/</code> 与 <code>import/</code> 会各有一份<b>同名同大小</b>的视频。逐项核对过，<b>不会打架</b>：</p>
+<table>
+  <tr><th>环节</th><th>实现</th><th>两份并存时</th></tr>
+  <tr><td>唯一约束</td><td><code>file_path TEXT UNIQUE</code>（<code>db/schema.ts</code>），写入 <code>ON CONFLICT(file_path) DO UPDATE</code></td><td>路径不同 → 两行，不撞</td></tr>
+  <tr><td>实况配对 · UUID 轮</td><td>只做「图片 ↔ 视频」（<code>scanner/pair.ts</code>）</td><td>本库<b>数千个</b>视频的 <code>content_identifier</code> <b>全部为空</b>（实测一条都没有）→ 视频副本进不了这一轮</td></tr>
+  <tr><td>实况配对 · 文件名轮</td><td>键为 <code>目录/基名</code></td><td>目录不同 → 不同键</td></tr>
+  <tr><td>缩略图</td><td><code>thumbs/&lt;size&gt;/&lt;assetId&gt;.webp</code></td><td>迁移保留 id → 旧封面沿用；恢复件新 id → 多抽一次帧，互不覆盖</td></tr>
+  <tr><td>对齐检查</td><td>本地名单 <code>WHERE source='icloud'</code>，apply 前二次校验 source</td><td><code>import</code> 那份不参与，不会被判残留、不会被清</td></tr>
+</table>
+<p class="muted">库里本来就存在「同内容多份」：5 组资产共享同一 <code>content_identifier</code>（iCloud 重复件），扫描与配对一直正常。</p>
+
+<h4>3.11.8 已知限制</h4>
+<ul>
+  <li>恢复出来的副本<b>不会自动再瘦身</b>：再迁移会被预检的「目标已存在（同大小）」拦下（刻意不覆盖 <code>import/</code> 里的同名文件）。<b>处置路径只有一条</b>：确认两份是同一份 → 手动删掉 <code>import/</code> 那份 → 重新预检，这条就会变成「可迁移」。反过来删 <code>icloud/</code> 那份则等于放弃「本机保留一份」的初衷。应用只标注、不代删。</li>
+  <li>「同大小」的判定<b>刻意不比 mtime</b>（<code>migrate/target.ts</code>）：恢复后重新下载的那份字节数一样、但 icloudpd 会按资产时间戳重设 mtime，旧规则（size + mtime）会把它误标成「内容不同」。现在大小相同即判「已存在」，mtime 差异写进原因里。</li>
+  <li>删除只进「最近删除」，<b>30 天内仍占空间</b>；应用不会代清，只在结果页与入口页各提示一次（V1 曾设计「我已处理」按钮 + 常驻提醒，评审后移除：提示已足够，多一个按钮只是噪音）。</li>
+  <li>没有「只删云端、跳过本地」的选项：同名同大小这一步最容易把「同名但不同视频」误删。</li>
+  <li>单批 100 项。实测 iCloud 视频<b>单个最大只有几百 MB</b>，前 100 个约占总量<b>一成半</b>，所以入口保留「最低容量筛选 + 继续下一批 + 已迁移进度」。</li>
+</ul>
+
+<h4>3.11.9 耗时构成（2026-12-07 实测，回答「为什么迁移一条也要十几秒」）</h4>
+<table>
+  <tr><th>阶段</th><th>实测</th><th>说明</th></tr>
+  <tr><td>icloudpd 进程启动</td><td><b>7.6 ~ 9.3 秒</b></td><td><code>--version</code> 单项实测（连跑三次）。PyInstaller 单文件 exe，每次运行都要解包 21 MB 到临时目录再 import 一遍 Python 依赖</td></tr>
+  <tr><td>读 cookie + 校验 session</td><td>约 2.4 秒</td><td>空 delete-list 总耗时 11.5 秒 − 启动 9.1 秒；<code>Checking session token validity</code> → <code>Signed in to iCloud</code></td></tr>
+  <tr><td>枚举云端 + 三键匹配</td><td>约 4 秒</td><td>本库<b>两万级</b>云端条目，<b>与勾选条数基本无关</b></td></tr>
+  <tr><td>删除 1 条</td><td>约 1 秒</td><td>真删（进「最近删除」）</td></tr>
+  <tr><td>搬迁 rename</td><td>毫秒级</td><td>同库根同盘，原子改名</td></tr>
+  <tr><td>收尾校验</td><td><b>几十毫秒</b></td><td>只核对本批搬过的条目（文件在不在新路径、索引是否指向它、source 是否已变 import）。<b>任何一条对不上才退回全库扫描</b>（两万级文件约 14 秒）兜底</td></tr>
+</table>
+<p><b>结论：一次迁移的固定成本是 12~13 秒（进程启动）＋ 约 14 秒（收尾扫描），与勾选条数、文件大小都无关。</b>实测：1 条预检 15.8 秒、2 条预检 18.3 秒、1 条真实迁移 ≈ 30 秒（icloudpd 15.1 秒 + 收尾扫描约 14 秒；台账的 <code>finishedAt</code> 已改到扫描之后，否则会少算这 14 秒）。所以：</p>
+<ul>
+  <li>不要为 1~2 条点两次（预检 16 秒 + 执行 30 秒，其中约 40 秒是固定开销）；一次勾 20~100 条才划算——100 条约 2 分 15 秒，摊到每条 1.4 秒。</li>
+  <li>收尾校验<b>不做全库扫描</b>（2026-12-07 改）：这一单改了什么我们是清楚的——只有这批条目的 <code>file_path</code> 与 <code>source</code>。定向校验逐条核对「文件在不在新路径 / 索引是否指向它 / source 是否已变 import」，几十毫秒完事；<b>任何一条对不上才退回全库扫描</b>。不跑全库也不会留孤儿行：改的是同一条资产的路径，旧的 <code>icloud/</code> 路径没有多余的行；「文件不见了」这类问题本来就会被下一次增量扫描发现。</li>
+  <li>退回全库扫描时必须让用户看见它在动：把 <code>scanProgress</code> 的 <code>scannedFiles/totalFiles</code> 打到进度文字上，否则「正在更新索引…」+ 100% 进度条停下来就是「卡死」的观感。</li>
+  <li>界面上必须把「启动会话」单独说出来（进度条在这段时间用不确定态来回滑动），否则「正在迁移 0/1」静止十几秒看起来就是卡死。</li>
+  <li>想再快只能动 exe 本身：换成 PyInstaller onedir 构建可把启动降到 1~2 秒，或给 <code>server/vendor/</code> 加杀软排除（属系统设置，未擅自改）。<b>不要</b>为了「看起来快」去掉预检——那样确认弹窗里的数字就不再等于实际会被删的数量。</li>
+</ul>
 
 <h2>4. 前端设计（Vue 3）</h2>
 
