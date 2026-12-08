@@ -89,6 +89,48 @@ function getTools(): { ffmpegPath: string; ffprobePath: string } {
   return tools
 }
 
+/** Windows：进程因找不到依赖 DLL 而启动失败的退出码（STATUS_DLL_NOT_FOUND） */
+const STATUS_DLL_NOT_FOUND = 0xc0000135
+
+/**
+ * 把非零退出码翻译成能直接照着办的原因；无对应时返回 null。
+ *
+ * 只认一种：0xC0000135。lgpl-shared 的 ffmpeg.exe 是动态链接的，靠同目录的
+ * avcodec-63.dll 等文件；解压或分发时只拷了 exe，进程会在启动瞬间退出，
+ * stderr 一片空白，界面上只剩一个莫名其妙的数字（缩略图全部失败、原因看不出）。
+ * 导出供单测直接验证翻译结果。
+ */
+export function explainExitCode(code: number | null): string | null {
+  // Node 在 Windows 上报 32 位无符号值，部分版本会转成有符号，两种都认
+  if (code === STATUS_DLL_NOT_FOUND || code === STATUS_DLL_NOT_FOUND - 0x100000000) {
+    return '无法启动（0xC0000135 找不到依赖的 DLL）：ffmpeg/ffprobe 若是 shared 构建，压缩包里的 avcodec-*.dll、avformat-*.dll、avutil-*.dll 等必须与 exe 放在同一目录，只拷 exe 不行。'
+  }
+  return null
+}
+
+/**
+ * 启动自检：跑一次 `ffmpeg -hide_banner -version`，确认这个二进制在本机真的能起。
+ *
+ * 为什么不只校验文件存在：`resolveToolPaths` 只 stat 得到 exe 在。缺 DLL、
+ * 架构不对、解压出的文件半截损坏，都要等到第一次抽帧才暴露，而那时错误
+ * 混在「缩略图生成失败」里，看不出根因。这里提前跑一次，把版本或原因直接写进启动日志。
+ *
+ * 不抛、不阻塞：失败只 warn 一行（含处置建议），缩略图链路届时按惯例降级。
+ */
+export async function probeFfmpeg(): Promise<void> {
+  try {
+    const text = await runProcess(getTools().ffmpegPath, ['-hide_banner', '-version'], {
+      collectStdout: true,
+      timeoutMs: 15_000,
+    })
+    // 首行形如 "ffmpeg version N-129609-g8538c65284-20261206 Copyright (c) ..."
+    const first = text.split('\n')[0]?.trim()
+    console.log(`[ffmpeg] 自检通过${first ? `：${first}` : ''}`)
+  } catch (error) {
+    console.warn(`[ffmpeg] 自检失败：${(error as Error).message}`)
+  }
+}
+
 export interface RunProcessOptions {
   /** 是否收集 stdout（ffprobe -of json 需要；ffmpeg 输出不收集） */
   collectStdout?: boolean
@@ -192,6 +234,13 @@ export function runProcessBuffer(
       }
       if (code === 0) {
         resolve(Buffer.concat(stdout))
+        return
+      }
+      // 缺依赖 DLL 这类「压根没起来」的退出码单独翻译：stderr 是空的，
+      // 只留一个数字，在「缩略图生成失败」的列表里完全看不出根因。
+      const explained = explainExitCode(code)
+      if (explained) {
+        reject(new Error(`${path.basename(binaryPath)} ${explained}`))
         return
       }
       reject(new Error(`${path.basename(binaryPath)} exited with code ${code}${detail ? `: ${detail}` : ''}`))

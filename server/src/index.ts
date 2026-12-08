@@ -38,6 +38,7 @@ import { runScan, scanProgress } from './scanner/index.js'
 import { startWatcher } from './scanner/watcher.js'
 import { cleanStaleTempFiles } from './pipeline/thumbnails.js'
 import { cleanStaleImportTemp, resolveMultipartOptions } from './import/upload.js'
+import { probeFfmpeg } from './ffmpeg.js'
 import { shutdown } from './shutdown.js'
 
 /** 项目根目录（server/src/../..） */
@@ -148,6 +149,11 @@ async function main(): Promise<void> {
   app.log.info(`   照片库: ${config.libraryRoot}`)
   app.log.info(`   数据库: ${config.dbPath}`)
   app.log.info(`   API:    http://127.0.0.1:${config.port}/api/stats`)
+
+  // ③.2 二进制自检（不阻塞）：跑一次 `ffmpeg -version`，把版本写进日志。
+  //     shared 构建只拷了 exe、漏了同目录 DLL 时，进程会在启动瞬间退出且 stderr 为空，
+  //     等到第一次抽帧才报错的话，根因藏在「缩略图生成失败」里看不出来。
+  void probeFfmpeg()
 
   // ③.5 进程收尾（审查 C-16）：Ctrl+C / kill / tsx watch 重启都会走到这些信号。
   //    没有它，每次重启都留孤儿 icloudpd 与 exiftool，WAL 也不 checkpoint。

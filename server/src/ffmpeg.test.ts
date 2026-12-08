@@ -8,7 +8,22 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runProcess } from './ffmpeg.js'
+import { explainExitCode, runProcess } from './ffmpeg.js'
+
+test('explainExitCode：0xC0000135（无符号 / 有符号）→ 提示缺依赖 DLL', () => {
+  for (const code of [0xc0000135, 0xc0000135 - 0x100000000]) {
+    const msg = explainExitCode(code)
+    assert.ok(msg, `code=${code} 应被识别`)
+    assert.match(msg, /0xC0000135/)
+    assert.match(msg, /\.dll/)
+  }
+})
+
+test('explainExitCode：其它退出码 → null（仍走原始报错）', () => {
+  assert.equal(explainExitCode(1), null)
+  assert.equal(explainExitCode(0), null)
+  assert.equal(explainExitCode(3221225477), null) // 0xC0000005 访问越界，不是缺 DLL
+})
 
 test('runProcess：子进程正常完成 → resolve stdout，不误杀', async () => {
   const out = await runProcess(process.execPath, ['-e', "console.log('hello')"], {
