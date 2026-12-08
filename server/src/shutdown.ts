@@ -27,6 +27,7 @@ import { cancelCloudDiff } from './clouddiff/index.js'
 import { stopAuth } from './icloudpd/auth.js'
 import { closeExifTool } from './metadata/exifWrite.js'
 import { clearThumbnailQueue } from './pipeline/queue.js'
+import { stopDetailCacheScheduler } from './pipeline/detailCache.js'
 import { closeDb } from './db/index.js'
 
 /** 只依赖 close()，便于测试传一个假 app */
@@ -77,6 +78,8 @@ export async function shutdown(app: ClosableApp, reason: string): Promise<boolea
   await step('关闭 exiftool', () => closeExifTool())
   // ④ 丢弃内存里的缩略图队列（缓存文件是 .tmp + rename 原子写的，不会留半张图）
   await step('清空缩略图队列', () => clearThumbnailQueue())
+  // ⑤ 停掉缓存治理定时器：tsx watch 重启时不该留下空转的 setInterval
+  await step('停止缓存清理定时器', () => stopDetailCacheScheduler())
   // ⑤ 关 HTTP 与数据库（closeDb 会 checkpoint WAL）
   await step('关闭 HTTP 服务', () => app.close())
   await step('关闭数据库', () => closeDb())

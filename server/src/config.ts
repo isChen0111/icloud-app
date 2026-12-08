@@ -146,4 +146,20 @@ export const config = {
    *   @fastify/multipart 会回落到 Fastify bodyLimit 1 MiB，正常照片都会 413）。
    */
   maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES ?? 0),
+
+  /**
+   * 详情大图缓存（thumbs/detail）的保留期（天）—— **仅作为「新建照片库」的初始值**。
+   *
+   * 为什么只治理 detail、不碰 grid：
+   *   - detail 实测中位 500 KB、平均 660 KB、最大 2.3 MB（lib1 抽样），是两档里唯一「能长胖」的；
+   *   - grid 平均 40 KB，全库一万张才 400 MB 出头，删了重生成的 CPU 成本远大于省下的空间。
+   *
+   * 判据是「最后一次打开过」（路由命中缓存时 utimes 刷新 mtime），不是「最后一次生成」：
+   * 一张两年前拍的照片如果天天看，就不该被清掉。0 = 永不自动清理。
+   *
+   * 2026-12-09 起改为**按库配置**：真正的值存在 meta.db 的 libraries.detail_cache_days，
+   * 在「照片库管理 › 库卡片 › 详情大图缓存」里改，运行期实时生效。本字段只在建库时决定
+   * 列初始值（以及 meta.db 尚未就绪时的兜底），改环境变量不会影响已有库。
+   */
+  detailCacheDays: Number(process.env.DETAIL_CACHE_DAYS ?? 90),
 }

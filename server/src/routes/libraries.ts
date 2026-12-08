@@ -172,6 +172,7 @@ function toPublic(row: LibraryRow) {
     cookieDir: row.cookie_dir,
     untilFound: row.until_found,
     recentLimit: row.recent_limit,
+    detailCacheDays: row.detail_cache_days,
   }
 }
 
@@ -314,13 +315,31 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
     const target = getLibraryById(id)
     if (!target) return reply.code(404).send({ error: '库不存在' })
-    const body = (request.body ?? {}) as { untilFound?: number; recentLimit?: number }
+    const body = (request.body ?? {}) as {
+      untilFound?: number
+      recentLimit?: number
+      detailCacheDays?: number
+    }
+    if (body.detailCacheDays !== undefined) {
+      const d = Number(body.detailCacheDays)
+      if (!Number.isFinite(d) || d < 0) {
+        return reply.code(400).send({ error: 'detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）' })
+      }
+    }
     updateLibraryConfig(id, {
       untilFound: body.untilFound,
       recentLimit: body.recentLimit,
+      detailCacheDays: body.detailCacheDays,
     })
     const updated = getLibraryById(id)!
-    return reply.send({ ok: true, config: { untilFound: updated.until_found, recentLimit: updated.recent_limit } })
+    return reply.send({
+      ok: true,
+      config: {
+        untilFound: updated.until_found,
+        recentLimit: updated.recent_limit,
+        detailCacheDays: updated.detail_cache_days,
+      },
+    })
   })
 
   /**

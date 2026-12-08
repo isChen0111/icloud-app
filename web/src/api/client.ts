@@ -15,6 +15,7 @@ import type {
   CloudDiffGroup,
   CloudDiffItemsResult,
   CloudDiffStatusResult,
+  DetailCacheStats,
   EnvInfo,
   ImportState,
   LibrariesResult,
@@ -345,11 +346,14 @@ export function switchLibrary(id: number): Promise<{ ok: boolean; activeId: numb
   })
 }
 
-/** 更新单库同步参数：untilFound（增量连续 N 个已存在则停）/ recentLimit（0=全量不限） */
+/** 更新单库参数：untilFound（增量连续 N 个已存在则停）/ recentLimit（0=全量不限）/ detailCacheDays（0=永不清理） */
 export function updateLibraryConfig(
   id: number,
-  patch: { untilFound: number; recentLimit: number },
-): Promise<{ ok: boolean; config: { untilFound: number; recentLimit: number } }> {
+  patch: { untilFound?: number; recentLimit?: number; detailCacheDays?: number },
+): Promise<{
+  ok: boolean
+  config: { untilFound: number; recentLimit: number; detailCacheDays: number }
+}> {
   return fetch(`${BASE}/libraries/${id}/config`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -359,7 +363,10 @@ export function updateLibraryConfig(
       const error = (await r.json()) as { error?: unknown }
       throw new Error(typeof error.error === 'string' ? error.error : `API /libraries/${id}/config → ${r.status}`)
     }
-    return r.json() as Promise<{ ok: boolean; config: { untilFound: number; recentLimit: number } }>
+    return r.json() as Promise<{
+      ok: boolean
+      config: { untilFound: number; recentLimit: number; detailCacheDays: number }
+    }>
   })
 }
 
@@ -598,4 +605,30 @@ export function moveMigrateFixups(): Promise<{ ok: boolean; batchId: string; ski
 
 export function fetchMigrateState(): Promise<MigrateStatusResult> {
   return get('/migrate/state')
+}
+
+/* ============ 详情大图缓存治理 ============ */
+
+/** 统计（张数 / 字节 / 保留天数）。随库变化，所以调用方要在切库后重新拉。 */
+export function fetchDetailCacheStats(): Promise<DetailCacheStats> {
+  return get('/thumb-cache/detail')
+}
+
+/**
+ * 立即清理详情大图缓存。
+ *
+ * `all: true` 用于「永不自动清理」档位：那时按保留期没有可删对象，
+ * 后端会把窗口收到 1 天（今天打开过的仍保留），等价于「清掉其余所有」。
+ */
+export function cleanupDetailCache(
+  opts: { all?: boolean } = {},
+): Promise<{
+  removed: number
+  freedBytes: number
+  failed: number
+  retainDays: number
+  all: boolean
+  after: DetailCacheStats
+}> {
+  return post('/thumb-cache/detail/cleanup', { all: opts.all === true })
 }

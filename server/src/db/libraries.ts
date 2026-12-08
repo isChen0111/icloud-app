@@ -15,6 +15,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { config, projectRoot } from '../config.js'
 
+/**
+ * 新库的 `detail_cache_days` 初始值：取环境变量 `DETAIL_CACHE_DAYS`（默认 90）。
+ *
+ * 抽成常量是为了让「建表默认值」和「补列默认值」用同一个数：ALTER TABLE ADD COLUMN
+ * 的 DEFAULT 只能是字面量，没法在 SQL 里读 JS 变量。0 是合法值（永不自动清理）。
+ */
+const DETAIL_CACHE_DAYS_DEFAULT = Number.isFinite(config.detailCacheDays)
+  ? Math.max(0, Math.floor(config.detailCacheDays))
+  : 90
+
 export interface LibraryRow {
   id: number
   name: string
@@ -30,6 +40,8 @@ export interface LibraryRow {
   until_found: number
   /** 下载限量：只处理最近 N 张（0=全量不限，默认 0） */
   recent_limit: number
+  /** 详情大图缓存保留期（天）：超过 N 天没打开过就淘汰；0 = 永不自动清理 */
+  detail_cache_days: number
 }
 
 /**
@@ -72,7 +84,8 @@ export function getMetaDb(): Database.Database {
       created_at    TEXT NOT NULL,
       active        INTEGER NOT NULL DEFAULT 0,
       until_found   INTEGER NOT NULL DEFAULT 20,
-      recent_limit  INTEGER NOT NULL DEFAULT 0
+      recent_limit  INTEGER NOT NULL DEFAULT 0,
+      detail_cache_days INTEGER NOT NULL DEFAULT 90
     );
   `)
   // 老库迁移：已存在的表补列（CREATE TABLE IF NOT EXISTS 不会加新列）
@@ -80,6 +93,12 @@ export function getMetaDb(): Database.Database {
   const colNames = new Set(cols.map((c) => c.name))
   if (!colNames.has('until_found')) db.exec(`ALTER TABLE libraries ADD COLUMN until_found INTEGER NOT NULL DEFAULT 20`)
   if (!colNames.has('recent_limit')) db.exec(`ALTER TABLE libraries ADD COLUMN recent_limit INTEGER NOT NULL DEFAULT 0`)
+  // 详情大图缓存的保留期（天，0 = 永不自动清理）。
+  // 默认值取建表那一刻的 config.detailCacheDays（可由 DETAIL_CACHE_DAYS 覆盖），
+  // 之后以列值为准：环境变量只管「新库的初始值」，不再决定运行期行为。
+  if (!colNames.has('detail_cache_days')) {
+    db.exec(`ALTER TABLE libraries ADD COLUMN detail_cache_days INTEGER NOT NULL DEFAULT ${DETAIL_CACHE_DAYS_DEFAULT}`)
+  }
   _meta = db
   return db
 }
@@ -99,6 +118,7 @@ function toRow(row: Record<string, unknown>): LibraryRow {
     active: row.active as number,
     until_found: (row.until_found as number) ?? 20,
     recent_limit: (row.recent_limit as number) ?? 0,
+    detail_cache_days: (row.detail_cache_days as number) ?? DETAIL_CACHE_DAYS_DEFAULT,
   }
 }
 
@@ -263,7 +283,10 @@ export function touchLibrarySync(id: number): void {
 }
 
 /** 更新同步参数（until_found / recent_limit） */
-export function updateLibraryConfig(id: number, patch: { untilFound?: number; recentLimit?: number }): void {
+export function updateLibraryConfig(
+  id: number,
+  patch: { untilFound?: number; recentLimit?: number; detailCacheDays?: number },
+): void {
   const sets: string[] = []
   const vals: unknown[] = []
   if (patch.untilFound !== undefined) {
@@ -274,9 +297,35 @@ export function updateLibraryConfig(id: number, patch: { untilFound?: number; re
     sets.push('recent_limit = ?')
     vals.push(Math.max(0, Math.floor(patch.recentLimit)))
   }
+  if (patch.detailCacheDays !== undefined) {
+    sets.push('detail_cache_days = ?')
+    // 0 有意义（永不自动清理），只挡负数与非数字
+    const days = Math.floor(patch.detailCacheDays)
+    vals.push(Number.isFinite(days) && days >= 0 ? days : DETAIL_CACHE_DAYS_DEFAULT)
+  }
   if (sets.length === 0) return
   vals.push(id)
   getMetaDb().prepare(`UPDATE libraries SET ${sets.join(', ')} WHERE id = ?`).run(...vals)
+}
+
+/**
+ * 当前激活库的详情缓存保留期（天）。
+ *
+ * 定时器与清理接口都走它：每轮实时读，切库后自然作用于新库，不需要重排定时器。
+ * 读不到激活库（未建库 / 启动早期）时回落到环境变量默认值。
+ */
+export function activeDetailCacheDays(): number {
+  try {
+    const row = getMetaDb().prepare(`SELECT detail_cache_days FROM libraries WHERE active = 1 LIMIT 1`).get() as
+      | { detail_cache_days: number }
+      | undefined
+    if (row && Number.isFinite(row.detail_cache_days) && row.detail_cache_days >= 0) {
+      return Math.floor(row.detail_cache_days)
+    }
+  } catch {
+    // meta.db 还没就绪：用默认值
+  }
+  return DETAIL_CACHE_DAYS_DEFAULT
 }
 
 /** 删除库（仅移除注册；不删照片文件。删除前确保切到其他库） */

@@ -12,7 +12,8 @@ import fs from 'node:fs'
 import { getCurrentLibrary } from '../context.js'
 import { getDb } from '../db/index.js'
 import { registerThumbnailCancelled, runInteractiveThumbnail } from '../pipeline/queue.js'
-import { ensureThumbnail, ensureSize, isCacheUsable, type ThumbSize } from '../pipeline/thumbnails.js'
+import { ensureThumbnail, ensureSize, isCacheUsable, thumbCachePath, type ThumbSize } from '../pipeline/thumbnails.js'
+import { touchDetailCache } from '../pipeline/detailCache.js'
 
 const VALID_SIZES = new Set<ThumbSize>(['grid', 'detail'])
 
@@ -71,6 +72,17 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
       | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
 
+    // 命中已有 detail 缓存时刷新 mtime，表示「这张最近被打开过」。
+    // 只影响详情大图的淘汰判断（见 pipeline/detailCache.ts）：要是不刷新，mtime 就只是
+    // 「生成时刻」，一张天天看的旧照片也会被判成 90 天没打开而删掉。
+    // 放在 ensureThumbnail 之前，是为了只对「命中」生效：生成路径自己写文件，mtime 天然是新的。
+    // 一小时内重复命中不重复写盘（同一张图会被照片墙预取与详情页连着请求）。
+    // utimes 只改 mtime、不改 size，所以下面的 ETag 与 Content-Length 都不受影响。
+    if (size === 'detail') {
+      const hit = thumbCachePath('detail', assetId)
+      if (isCacheUsable(hit)) touchDetailCache(hit)
+    }
+
     // 懒生成（内部已处理"已存在则直接返回"）
     const outPath = await runInteractiveThumbnail<string | null>(() => {
       // F-02 轻量版：任务开始执行时客户端已断开 → 跳过生成，仅计数（快速滚动离屏请求）
@@ -109,6 +121,9 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     // 零请求，刷新时走 if-none-match 协商（ETag 基于文件 mtime+size，内容变
     // 则返回 200 新图），配合前端 thumbUrl 的 rev 版本参数（URL 变化强制
     // 重新拉取）形成完整缓存失效链路。
+    //
+    // ⚠️ 必须紧跟在 ensureThumbnail 之后取：上面「刷新访问时间」会改 mtime，
+    // 晚一步取就会把每次详情的 ETag 都变成新的，客户端永远拿不到 304。
     const etag = etagFor(outPath)
     if (req.headers['if-none-match'] === etag) {
       return reply.code(304).send()

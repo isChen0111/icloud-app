@@ -34,9 +34,11 @@ import { registerImportRoutes } from './routes/import.js'
 import { registerCloudDiffRoutes } from './routes/clouddiff.js'
 import { registerMigrateRoutes } from './routes/migrate.js'
 import { registerEnvRoutes } from './routes/env.js'
+import { registerThumbCacheRoutes } from './routes/thumbCache.js'
 import { runScan, scanProgress } from './scanner/index.js'
 import { startWatcher } from './scanner/watcher.js'
 import { cleanStaleTempFiles } from './pipeline/thumbnails.js'
+import { startDetailCacheScheduler, stopDetailCacheScheduler } from './pipeline/detailCache.js'
 import { cleanStaleImportTemp, resolveMultipartOptions } from './import/upload.js'
 import { probeFfmpeg } from './ffmpeg.js'
 import { shutdown } from './shutdown.js'
@@ -128,6 +130,7 @@ async function main(): Promise<void> {
   await registerCloudDiffRoutes(app)
   await registerMigrateRoutes(app)
   await registerEnvRoutes(app)
+  await registerThumbCacheRoutes(app)
 
   // ②.5 生产模式静态托管：若 web/dist 存在（已 build），把前端挂到根路径。
   //     开发模式下没有 dist，走 Vite 5173 + proxy，不影响。
@@ -192,6 +195,11 @@ async function main(): Promise<void> {
 
   // ⑤ 目录热监听（P2+-1）：手动拷入/删除/重命名文件 → 自动触发同步
   if (lib) startWatcher()
+
+  // ⑥ 详情大图缓存治理：启动 30 秒后淘汰一次，之后每 24 小时一次。
+  //    30 秒是为避开启动扫描的 IO 高峰；定时器内部每次触发才读 config.cacheDir，
+  //    切库后自然作用于新库，不需要重排。DETAIL_CACHE_DAYS=0 时函数内部直接返回。
+  startDetailCacheScheduler()
 }
 
 main().catch((err) => {

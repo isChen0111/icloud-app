@@ -263,6 +263,8 @@ export interface LibraryInfo {
   untilFound: number
   /** 下载限量：0=全量不限 */
   recentLimit: number
+  /** 详情大图缓存保留期（天）：超过 N 天没打开过就淘汰；0 = 永不自动清理 */
+  detailCacheDays: number
 }
 
 export interface LibrariesResult {
@@ -556,4 +558,13 @@ export interface MigrateFixupList {
   total: number
   totalBytes: number
   items: MigrateFixupItem[]
+}
+
+/** 详情大图缓存统计 */
+export interface DetailCacheStats {
+  count: number
+  bytes: number
+  /** 保留天数；0 = 自动清理已关闭 */
+  retainDays: number
+  libraryId: number | null
 }

@@ -45,6 +45,7 @@ const lib: LibraryRow = {
   active: 1,
   until_found: 20,
   recent_limit: 0,
+  detail_cache_days: 90,
 }
 
 test('handleSyncExit：正常退出 0 → done + 完成时间', () => {

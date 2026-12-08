@@ -13,7 +13,8 @@
  * 态（disabled），全局任务释放后自动恢复。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { fetchLibraries, deleteLibrary, updateLibraryConfig, switchLibrary } from '../api/client'
+import { fetchLibraries, deleteLibrary, updateLibraryConfig, switchLibrary, fetchDetailCacheStats, cleanupDetailCache } from '../api/client'
+import { formatBytes } from '../utils/format'
 import { useTaskStore } from '../stores/tasks'
 import type { LibraryInfo, SourceCounts } from '../types'
 import SyncButton from './SyncButton.vue'
@@ -43,7 +44,7 @@ const props = withDefaults(defineProps<{
   /**
    * 视图重建纪元（切库 +1）。
    *
-   * 「云端对齐检查」「存储优化」两页都只对当前库有意义，切库时必须整页重来：
+   * 「云端对齐检查」「云端空间释放」两页都只对当前库有意义，切库时必须整页重来：
    * 否则会出现「页面显示 A 库的候选、点下去写进 B 库」——迁移要删云端，这类错位代价最高。
    */
   libraryEpoch?: number
@@ -509,6 +510,145 @@ function configBriefTitle(lib: LibraryInfo): string {
   return `增量同步：往回扫描时连续遇到 ${untilFound} 个本地已存在的文件即停止。下载限量：${limitText}，全量与增量同步都生效。`
 }
 
+/* ============ 详情大图缓存（库级参数） ============ */
+
+/**
+ * 为什么放在库卡片里而不是设置页左侧导航：
+ * `thumbs/detail` 就在 `cache/lib<N>/` 下，每个库各一份；它管的是「这个库的本机派生文件
+ * 该留多久」，与「iCloud 同步设置」同属单库参数。做成导航项还得挂「· 当前库」chip 并跟着
+ * 切库重建，成本更高、也更容易误解成「全局设置」。
+ */
+const cacheOpen = ref<number | null>(null)
+/** 每库的缓存统计（展开时才拉；不展开就不会产生 readdir + 逐张 stat） */
+type CacheInfo = { count: number; bytes: number; retainDays: number; loading: boolean; error: string }
+const cacheInfo = ref<Record<number, CacheInfo>>({})
+/** 保存中的库 id（保留期改动） */
+const cacheSaving = ref<number | null>(null)
+/** 每库的清理反馈文案 */
+const cacheMsg = ref<Record<number, string>>({})
+
+/** 保留期档位：不给任意输入，避免有人填 1 天再抱怨「每次打开详情都要等」 */
+const RETAIN_OPTIONS: { days: number; label: string }[] = [
+  { days: 30, label: '30 天' },
+  { days: 90, label: '90 天' },
+  { days: 180, label: '180 天' },
+  { days: 365, label: '365 天' },
+  { days: 0, label: '永不自动清理' },
+]
+
+function retainLabel(days: number): string {
+  if (days <= 0) return '永不自动清理'
+  return `${days} 天`
+}
+
+async function openCachePanel(lib: LibraryInfo): Promise<void> {
+  cacheOpen.value = cacheOpen.value === lib.id ? null : lib.id
+  if (cacheOpen.value !== lib.id) return
+  await loadCacheInfo(lib.id)
+}
+
+async function loadCacheInfo(libId: number): Promise<void> {
+  const prev = cacheInfo.value[libId]
+  cacheInfo.value = {
+    ...cacheInfo.value,
+    [libId]: { count: prev?.count ?? 0, bytes: prev?.bytes ?? 0, retainDays: prev?.retainDays ?? 0, loading: true, error: '' },
+  }
+  try {
+    const stats = await fetchDetailCacheStats()
+    // 该库不是当前激活库时后端只统计激活库；这里用 libraryId 兜底判断
+    const active = libraries.value.find((l) => l.active)
+    if (active && active.id !== libId) {
+      cacheInfo.value = {
+        ...cacheInfo.value,
+        [libId]: { count: 0, bytes: 0, retainDays: prev?.retainDays ?? 0, loading: false, error: '只有当前激活库的缓存可以查看，切换到该库后再看' },
+      }
+      return
+    }
+    cacheInfo.value = {
+      ...cacheInfo.value,
+      [libId]: { count: stats.count, bytes: stats.bytes, retainDays: stats.retainDays, loading: false, error: '' },
+    }
+  } catch (err) {
+    cacheInfo.value = {
+      ...cacheInfo.value,
+      [libId]: {
+        count: prev?.count ?? 0,
+        bytes: prev?.bytes ?? 0,
+        retainDays: prev?.retainDays ?? 0,
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+      },
+    }
+  }
+}
+
+async function saveRetainDays(lib: LibraryInfo, days: number): Promise<void> {
+  if (cacheSaving.value !== null) return
+  cacheSaving.value = lib.id
+  cacheMsg.value = { ...cacheMsg.value, [lib.id]: '' }
+  try {
+    await updateLibraryConfig(lib.id, { detailCacheDays: days })
+    const idx = libraries.value.findIndex((l) => l.id === lib.id)
+    if (idx >= 0) libraries.value[idx] = { ...libraries.value[idx], detailCacheDays: days }
+    const cur = cacheInfo.value[lib.id]
+    if (cur) cacheInfo.value = { ...cacheInfo.value, [lib.id]: { ...cur, retainDays: days } }
+    cacheMsg.value = { ...cacheMsg.value, [lib.id]: day0Text(days) }
+  } catch (err) {
+    cacheMsg.value = { ...cacheMsg.value, [lib.id]: err instanceof Error ? err.message : String(err) }
+  } finally {
+    cacheSaving.value = null
+  }
+}
+
+function day0Text(days: number): string {
+  return days > 0 ? `已保存：超过 ${days} 天没打开过的会在下次清理时删掉` : '已保存：不再自动清理（手动按钮仍可用）'
+}
+
+/** 清理：永不自动清理档位时按「全部」处理（后端把窗口收到 1 天） */
+async function cleanCache(lib: LibraryInfo): Promise<void> {
+  if (cacheSaving.value !== null) return
+  const info = cacheInfo.value[lib.id]
+  const all = (info?.retainDays ?? lib.detailCacheDays ?? 90) <= 0
+  cacheSaving.value = lib.id
+  cacheMsg.value = { ...cacheMsg.value, [lib.id]: '' }
+  try {
+    const res = await cleanupDetailCache({ all })
+    cacheInfo.value = {
+      ...cacheInfo.value,
+      [lib.id]: {
+        count: res.after.count,
+        bytes: res.after.bytes,
+        retainDays: res.after.retainDays,
+        loading: false,
+        error: '',
+      },
+    }
+    cacheMsg.value = {
+      ...cacheMsg.value,
+      [lib.id]:
+        res.removed > 0
+          ? `已清理 ${res.removed} 张，释放 ${formatBytes(res.freedBytes)}`
+          : all
+            ? '没有可清理的图（今天打开过的会保留）'
+            : `没有超过 ${res.retainDays} 天没打开过的图，不需要清理`,
+    }
+  } catch (err) {
+    cacheMsg.value = { ...cacheMsg.value, [lib.id]: err instanceof Error ? err.message : String(err) }
+  } finally {
+    cacheSaving.value = null
+  }
+}
+
+/** 折叠态的缓存摘要：没拉过统计就只显示保留期，避免一进页面就扫全目录 */
+function cacheBrief(lib: LibraryInfo): string {
+  const days = lib.detailCacheDays ?? 90
+  const info = cacheInfo.value[lib.id]
+  if (info && !info.loading && !info.error) {
+    return `${info.count.toLocaleString('zh-CN')} 张 · ${formatBytes(info.bytes)} · 保留 ${retainLabel(days)}`
+  }
+  return `保留 ${retainLabel(days)}`
+}
+
 async function cancelSyncRun(libId: number): Promise<void> {
   syncError.value = ''
   try {
@@ -582,7 +722,7 @@ onBeforeUnmount(() => {
             type="button"
             @click="selectTab('storage')"
           >
-            存储优化
+            云端空间释放
           </button>
           <div class="settings-nav-label gap">应用</div>
           <button class="settings-nav-item" :class="{ selected: tab === 'about' }" type="button" @click="selectTab('about')">
@@ -633,7 +773,7 @@ onBeforeUnmount(() => {
             <p class="settings-hint">检查本身只读：不改云端、不删文件；清理要你在结果里确认后才执行。</p>
           </template>
 
-          <!-- 存储优化：按容量把 iCloud 视频迁到导入目录并删除云端原片 -->
+          <!-- 云端空间释放：按容量把 iCloud 视频迁到导入目录并删除云端原片 -->
           <template v-else-if="tab === 'storage'">
             <StorageView
               :library-epoch="libraryEpoch ?? 0"
@@ -804,7 +944,7 @@ onBeforeUnmount(() => {
                     @run="runSync(lib.id)"
                     @cancel="cancelSyncRun(lib.id)"
                   />
-                  <!-- 云端对齐检查已移到左侧导航：它和「存储优化」都是库级功能，
+                  <!-- 云端对齐检查已移到左侧导航：它和「云端空间释放」都是库级功能，
                        挤在卡片按钮行里会跟导入/同步抢位置，且卡片按钮无法表达
                        「这是针对当前库的审计」这层语义 -->
                   <span v-if="syncError && (pick[lib.id] || thisLibBusy(lib.id))" class="sync-note err"><i class="sync-dot" aria-hidden="true" />{{ syncError }}</span>
@@ -906,6 +1046,66 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
+                <!-- 详情大图缓存：本机派生文件，跟 iCloud 无关，所以放在库卡片而不是「云端空间释放」页。
+                     折叠态显示「张数 · 体积 · 保留期」，展开才拉统计与清理（避免一进页面就 readdir + 逐张 stat）。
+                     保留期写在 libraries.detail_cache_days，按库生效，运行期实时可改。 -->
+                <button
+                  class="config-toggle"
+                  type="button"
+                  :aria-expanded="cacheOpen === lib.id"
+                  title="详情页打开时才生成的大图（2560 长边 WebP），本机缓存，与云端无关"
+                  @click="openCachePanel(lib)"
+                >
+                  <span class="config-toggle-label">详情大图缓存</span>
+                  <svg class="chev" :class="{ open: cacheOpen === lib.id }" viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="m3 4.5 3 3 3-3" />
+                  </svg>
+                  <span class="config-brief">{{ cacheBrief(lib) }}</span>
+                </button>
+                <div v-if="cacheOpen === lib.id" class="lib-config">
+                  <p v-if="cacheInfo[lib.id]?.error" class="cache-err">{{ cacheInfo[lib.id].error }}</p>
+                  <template v-else>
+                    <div class="cache-summary">
+                      <span class="cache-k">当前占用</span>
+                      <span class="cache-v">
+                        <template v-if="cacheInfo[lib.id]?.loading">读取中…</template>
+                        <template v-else>
+                          {{ (cacheInfo[lib.id]?.count ?? 0).toLocaleString('zh-CN') }} 张 ·
+                          {{ formatBytes(cacheInfo[lib.id]?.bytes ?? 0) }}
+                        </template>
+                      </span>
+                    </div>
+                    <div class="cache-summary">
+                      <span class="cache-k">保留期</span>
+                      <span class="cache-v">
+                        <select
+                          class="cache-select"
+                          :value="lib.detailCacheDays ?? 90"
+                          :disabled="cacheSaving === lib.id"
+                          @change="saveRetainDays(lib, Number(($event.target as HTMLSelectElement).value))"
+                        >
+                          <option v-for="o in RETAIN_OPTIONS" :key="o.days" :value="o.days">{{ o.label }}</option>
+                        </select>
+                        <span class="cache-hint-inline">超过这段时间没打开过的会被清掉</span>
+                      </span>
+                    </div>
+                    <p class="cache-hint">
+                      进详情页才生成，约 0.5 MB/张；删掉后下次打开会自动重生成（HEIC 约 1 秒）。照片墙小图不清。
+                    </p>
+                    <div class="cache-actions">
+                      <button
+                        class="btn-ghost"
+                        type="button"
+                        :disabled="cacheSaving === lib.id"
+                        @click="cleanCache(lib)"
+                      >
+                        {{ cacheSaving === lib.id ? '处理中…' : (lib.detailCacheDays ?? 90) > 0 ? '立即清理' : '全部清理' }}
+                      </button>
+                      <span v-if="cacheMsg[lib.id]" class="cache-msg">{{ cacheMsg[lib.id] }}</span>
+                    </div>
+                  </template>
+                </div>
+
                 <!-- icloudpd 运行日志（该库任务输出，按钮下方独立整行，随任务快照更新） -->
                 <div v-if="stats?.sync.libraryId === lib.id && syncLogLines.length" class="lib-log">
                   <button
@@ -1002,7 +1202,7 @@ onBeforeUnmount(() => {
                   <div class="feat-d">自动按日期归置、补拍摄时间、配对实况</div>
                 </div>
               </div>
-              <!-- 2026-12 新增：云端对齐检查与存储优化。排在最后，与上面「怎么把照片弄进来」
+              <!-- 2026-12 新增：云端对齐检查与云端空间释放。排在最后，与上面「怎么把照片弄进来」
                    形成「进来之后怎么核对、怎么腾空间」的收尾 -->
               <div class="feat">
                 <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M4.5 5.8h4M4.5 8.2h2.2M8.3 10.4l1.5 1.5 2.7-2.9" /></svg>
@@ -1014,7 +1214,7 @@ onBeforeUnmount(() => {
               <div class="feat">
                 <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2.5h13v3.2h-13z" /><path d="M2.5 5.7h11v7.8h-11z" /><path d="M8 7.6v3.4M6.3 9.4 8 11.1l1.7-1.7" /></svg>
                 <div class="feat-body">
-                  <div class="feat-t">存储优化</div>
+                  <div class="feat-t">云端空间释放</div>
                   <div class="feat-d">按容量把云端视频搬回本机，校验通过后再删云端原片</div>
                 </div>
               </div>
@@ -1746,6 +1946,35 @@ onBeforeUnmount(() => {
 .btn-ghost.primary:disabled { opacity: 0.6; cursor: default; }
 /* 只读参数区 */
 .config-readonly { padding-bottom: 4px; }
+
+/* 详情大图缓存展开区：与 iCloud 同步设置共用 .lib-config 外壳，内部只需几行摘要 */
+.cache-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 11.5px;
+}
+.cache-k { flex: 0 0 62px; color: var(--text-3); }
+.cache-v { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-1); }
+.cache-select {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.cache-select:focus { outline: none; border-color: #4384ee; box-shadow: 0 0 0 2px rgb(67 132 238 / 15%); }
+.cache-select:disabled { opacity: 0.6; cursor: default; }
+.cache-hint-inline { color: var(--text-3); font-size: 10.5px; }
+.cache-hint { margin: 4px 0 0; font-size: 10.5px; line-height: 1.55; color: var(--text-3); }
+.cache-actions { display: flex; align-items: center; gap: 10px; margin-top: 9px; padding-bottom: 4px; }
+.cache-msg { font-size: 10.5px; color: var(--text-3); }
+.cache-err { margin: 2px 0 6px; font-size: 11px; color: #b07400; line-height: 1.5; }
 /* 激活库动作栏：「导入照片」与「iCloud 同步」并排——两者都是往库里加内容，
    放同一行比散落在标题行/卡片底部更容易理解。窄屏允许换行，状态说明自然落到下一步 */
 .lib-sync-row {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 存储优化（设置中心 › 左侧导航）
+ * 云端空间释放（设置中心 › 左侧导航）
  *
  * 这一页只是「入口 + 现状」，真正的操作在 VideoMigrateDialog 里。
  * 之所以拆成两层：迁移要跑一分钟以上，用户会关掉窗口去干别的；
@@ -8,9 +8,12 @@
  *
  * 库作用域：整页只对「当前激活库」有意义。切库时由父组件递增 libraryEpoch，
  * 这里 watch 到变化就重新拉一遍 —— 不做本地快照，避免出现「以为在操作 B 库」。
+ *
+ * 详情大图缓存的治理**不在本页**：那是本机派生文件、跟云端空间无关，按库参数
+ * 归到「照片库管理 › 库卡片 › 详情大图缓存」（2026-12-09 迁出）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { fetchLibraries, fetchMigrateState } from '../api/client'
+import { fetchLibraries, fetchMigrateState, moveMigrateFixups } from '../api/client'
 import { formatBytes } from '../utils/format'
 import VideoMigrateDialog from './VideoMigrateDialog.vue'
 import type { LibraryInfo, MigrateStatusResult } from '../types'
