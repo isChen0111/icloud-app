@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
               <li>
                 <span class="cd-dot clean" aria-hidden="true" />
                 <span class="cd-k">本地有 · 云端已删</span>
-                <span class="cd-v">移入应用内回收区，可逐条恢复</span>
+                <span class="cd-v">确认后直接从磁盘删除，不可恢复</span>
                 <span class="cd-flag clean">可清理</span>
               </li>
               <li>
@@ -1032,7 +1032,7 @@ onBeforeUnmount(() => {
               </li>
               <li>
                 <svg class="pt-ico ok" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
-                删除先进应用内回收区，清理与迁移都留台账，可逐条恢复
+                删除直接作用于本地文件，不进系统回收站，重要内容请自行备份
               </li>
               <li>
                 <svg class="pt-ico warn" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14.5 13.5H1.5L8 2.5Z" /><path d="M8 6.5v3M8 11.4v.1" /></svg>
@@ -1097,7 +1097,7 @@ onBeforeUnmount(() => {
       @close="importTarget = null"
     />
 
-    <!-- 云端对齐检查窗口：只读云端清单、只删本地副本，回收区在窗口内管理 -->
+    <!-- 云端对齐检查窗口：只读云端清单、只删本地副本 -->
     <CloudDiffDialog
       v-if="cloudDiffTarget"
       :library-id="cloudDiffTarget.id"

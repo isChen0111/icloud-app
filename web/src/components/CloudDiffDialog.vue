@@ -5,7 +5,7 @@
  * 单向语义：云端是事实源，本窗口**只清理本地 icloud/ 下的副本**，不写云端。
  * 三组列表：
  *   - 云端独有：只读（本地没有原图，物理上无法预览）
- *   - 本地独有：可勾选 → 移入应用内回收区（可恢复）
+ *   - 本地独有：可勾选 → 确认后直接从磁盘删除（不可恢复）
  *   - 待确认：只读 + 原因 + 「在新标签页查看」，由用户去照片墙人工处理
  *
  * 为什么列表分页而不是一次性渲染：差异可能有几千条，一次性塞进 DOM 会卡死；
@@ -18,9 +18,6 @@ import {
   fetchCloudDiffIds,
   fetchCloudDiffItems,
   fetchCloudDiffState,
-  fetchTrash,
-  purgeTrash,
-  restoreTrash,
   startCloudDiff,
   thumbUrl,
 } from '../api/client'
@@ -31,7 +28,6 @@ import type {
   CloudOnlyItem,
   LocalOnlyItem,
   ReviewItem,
-  TrashBatchSummary,
 } from '../types'
 
 const props = defineProps<{ libraryId: number; libraryName: string; active: boolean }>()
@@ -42,8 +38,6 @@ type DiffItem = CloudOnlyItem | LocalOnlyItem | ReviewItem
 /* ---------- 状态 ---------- */
 const state = ref<CloudDiffState | null>(null)
 const report = ref<CloudDiffSummary | null>(null)
-const trashCount = ref(0)
-const trashBytes = ref(0)
 /** 当前已加载的是哪份报告（用于判断「报告换了 → 重新拉列表」） */
 const loadedRunId = ref('')
 
@@ -68,13 +62,6 @@ const applying = ref(false)
 const confirmApply = ref(false)
 const actionMessage = ref('')
 const actionError = ref('')
-
-/* ---------- 回收区 ---------- */
-const view = ref<'diff' | 'trash'>('diff')
-const batches = ref<TrashBatchSummary[]>([])
-const loadingTrash = ref(false)
-const trashBusy = ref('') // 'restore:<id>' | 'purge:<id>' | 'purge:all'
-const purgeTarget = ref<string | null>(null) // null=未弹确认；''=清空全部；其它=批次 id
 
 /* ---------- 轮询 ---------- */
 let pollTimer: number | undefined
@@ -148,8 +135,6 @@ async function refreshState(): Promise<void> {
     const res = await fetchCloudDiffState()
     state.value = res.state
     report.value = res.report
-    trashCount.value = res.trash.batches
-    trashBytes.value = res.trash.bytes
     if (res.state.status === 'running') startPolling()
     else {
       stopPolling()
@@ -304,9 +289,9 @@ async function confirmClean(): Promise<void> {
   actionError.value = ''
   try {
     const res = await applyCloudDiff(report.value.runId, [...selected.value])
-    const parts = [`已移入回收区 ${res.moved} 项`]
+    const parts = [`已删除 ${res.deleted} 项`]
     if (res.skipped > 0) parts.push(`${res.skipped} 项因文件已变化跳过`)
-    if (res.failed.length > 0) parts.push(`${res.failed.length} 项失败（可能被占用）`)
+    if (res.failed.length > 0) parts.push(`${res.failed.length} 项未能删除（可能被占用）`)
     actionMessage.value = parts.join('，')
     selected.value = new Set()
     allIds.value = []
@@ -322,57 +307,6 @@ async function confirmClean(): Promise<void> {
     confirmApply.value = false
   } finally {
     applying.value = false
-  }
-}
-
-async function openTrash(): Promise<void> {
-  view.value = 'trash'
-  loadingTrash.value = true
-  actionError.value = ''
-  try {
-    const res = await fetchTrash()
-    batches.value = res.batches
-  } catch (err) {
-    actionError.value = err instanceof Error ? err.message : '加载回收区失败'
-  } finally {
-    loadingTrash.value = false
-  }
-}
-
-async function doRestore(batchId: string): Promise<void> {
-  trashBusy.value = `restore:${batchId}`
-  actionError.value = ''
-  actionMessage.value = ''
-  try {
-    const res = await restoreTrash(batchId)
-    actionMessage.value = res.restored > 0 ? `已恢复 ${res.restored} 项，正在重新入库` : '没有可恢复的项'
-    const list = await fetchTrash()
-    batches.value = list.batches
-    trashCount.value = list.batches.length
-    trashBytes.value = list.bytes
-    emit('changed')
-  } catch (err) {
-    actionError.value = err instanceof Error ? err.message : '恢复失败'
-  } finally {
-    trashBusy.value = ''
-  }
-}
-
-async function doPurge(batchId: string): Promise<void> {
-  trashBusy.value = `purge:${batchId}`
-  actionError.value = ''
-  try {
-    await purgeTrash(batchId || undefined)
-    const list = await fetchTrash()
-    batches.value = list.batches
-    trashCount.value = list.batches.length
-    trashBytes.value = list.bytes
-    purgeTarget.value = null
-    actionMessage.value = batchId ? '批次已彻底删除' : '回收区已清空'
-  } catch (err) {
-    actionError.value = err instanceof Error ? err.message : '删除失败'
-  } finally {
-    trashBusy.value = ''
   }
 }
 
@@ -394,14 +328,8 @@ onBeforeUnmount(() => stopPolling())
       <!-- 标题 -->
       <header class="cd-head">
         <div class="cd-title-wrap">
-          <h2>{{ view === 'trash' ? '回收区' : '云端对齐检查' }}</h2>
-          <p class="cd-sub">
-            {{
-              view === 'trash'
-                ? '从本地 icloud 目录移出的副本 · 永久保留，手动清空'
-                : '只清理本地 icloud 目录，不会改动 iCloud 云端'
-            }}
-          </p>
+          <h2>云端对齐检查</h2>
+          <p class="cd-sub">只清理本地 icloud 目录，不会改动 iCloud 云端</p>
         </div>
         <span class="cd-lib">◉ {{ libraryName }}</span>
         <button class="cd-close" type="button" title="关闭" @click="emit('close')">✕</button>
@@ -437,7 +365,6 @@ onBeforeUnmount(() => stopPolling())
       </div>
 
       <!-- ============ 对比视图 ============ -->
-      <template v-if="view === 'diff'">
         <!-- 不可信原因（逐条，不折叠：这正是用户需要判断的信息） -->
         <div v-if="integrity && !integrity.ok" class="cd-integrity">
           <p>本次清单没有通过完整性检查，结果仅供参考：</p>
@@ -481,11 +408,6 @@ onBeforeUnmount(() => stopPolling())
           <button type="button" class="cd-tab" :class="{ on: group === 'review' }" @click="switchGroup('review')">
             待人工确认<span class="count">{{ counts?.review ?? 0 }}</span>
           </button>
-          <div class="cd-tabs-right">
-            <button class="cd-link" type="button" @click="openTrash">
-              回收区 {{ trashCount }} 批{{ trashBytes ? ` · ${formatBytes(trashBytes)}` : '' }} →
-            </button>
-          </div>
         </div>
 
         <div class="cd-body">
@@ -600,7 +522,7 @@ onBeforeUnmount(() => stopPolling())
                 <dt>路径</dt><dd class="break">{{ preview.path }}</dd>
                 <dt>状态</dt><dd>云端已无此项</dd>
               </dl>
-              <p class="cd-hint">勾选后点右下角「清理所选」，文件会移入库内回收区，可恢复。iCloud 云端不受影响。</p>
+              <p class="cd-hint">勾选后点右下角「删除所选」，文件会从本地磁盘直接删除，不可恢复。iCloud 云端不受影响。</p>
             </template>
             <template v-else-if="preview && isReview(preview)">
               <div v-if="preview.id !== null" class="cd-big">
@@ -663,93 +585,27 @@ onBeforeUnmount(() => stopPolling())
               :title="integrity?.ok ? '' : '结果不可信时禁止清理，请重新对比'"
               @click="confirmApply = true"
             >
-              清理所选…
+              删除所选…
             </button>
           </template>
         </footer>
-      </template>
-
-      <!-- ============ 回收区视图 ============ -->
-      <template v-else>
-        <div class="cd-trash">
-          <div class="cd-trash-head">
-            <span>共 {{ batches.length }} 个批次 · {{ formatBytes(trashBytes) }}</span>
-            <div class="spacer" />
-            <button class="cd-btn" type="button" @click="view = 'diff'">← 返回对比结果</button>
-            <button
-              v-if="batches.length > 0"
-              class="cd-btn danger"
-              type="button"
-              :disabled="trashBusy !== ''"
-              @click="purgeTarget = ''"
-            >
-              清空回收区
-            </button>
-          </div>
-
-          <div v-if="loadingTrash" class="cd-empty">正在加载…</div>
-          <div v-else-if="batches.length === 0" class="cd-empty">回收区是空的。清理过的本地副本会保留在这里。</div>
-
-          <div v-for="batch in batches" :key="batch.batchId" class="cd-batch">
-            <div class="cd-batch-ico" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
-                <path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m2 0v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-              </svg>
-            </div>
-            <div class="cd-batch-meta">
-              <div class="t">{{ formatTime(batch.createdAt) }} · {{ batch.count }} 项</div>
-              <div class="s">
-                约 {{ formatBytes(batch.bytes) }} · 来自云端对齐检查
-                <template v-if="batch.partial"> · {{ batch.partial }} 项需人工处理</template>
-              </div>
-            </div>
-            <div class="cd-batch-acts">
-              <button class="cd-btn" type="button" :disabled="trashBusy !== ''" @click="doRestore(batch.batchId)">
-                {{ trashBusy === `restore:${batch.batchId}` ? '恢复中…' : '恢复本批' }}
-              </button>
-              <button class="cd-btn danger" type="button" :disabled="trashBusy !== ''" @click="purgeTarget = batch.batchId">
-                彻底删除
-              </button>
-            </div>
-          </div>
-
-          <div class="cd-warn-box">
-            <span>⚠︎</span>
-            <span>「彻底删除」不可恢复，且不进入系统回收站。确认云端确实不需要这些文件后再清空。</span>
-          </div>
-        </div>
-      </template>
 
       <!-- 清理确认 -->
       <div v-if="confirmApply" class="cd-confirm-overlay" @click.self="confirmApply = false">
         <div class="cd-confirm" role="dialog" aria-modal="true">
-          <h3>清理 {{ selectedCount }} 项本地副本？</h3>
-          <p>这些文件在 iCloud 云端已不存在，只会移动本地 icloud 目录里的副本。</p>
+          <h3>删除 {{ selectedCount }} 项本地副本？</h3>
+          <p>这些文件在 iCloud 云端已不存在。删除只作用于本地 icloud 目录，iCloud 云端不受影响。</p>
           <dl class="cd-facts">
-            <div><dt>清理项</dt><dd>{{ selectedCount }} 项</dd></div>
+            <div><dt>删除项</dt><dd>{{ selectedCount }} 项</dd></div>
             <div><dt>合计体积</dt><dd>约 {{ formatBytes(selectedBytes) }}</dd></div>
-            <div><dt>移入</dt><dd>回收区 · 可恢复</dd></div>
+            <div><dt>删除范围</dt><dd>本地 icloud 目录</dd></div>
             <div><dt>iCloud 云端</dt><dd>不受影响</dd></div>
           </dl>
-          <p class="cd-hint">清理后可在「回收区」恢复；回收区永久保留，只有手动清空才会真正删除。</p>
+          <p class="cd-hint cd-danger-note">删除后不可恢复，也不会进入系统回收站。确认这些照片在云端确实不再需要再继续。</p>
           <div class="cd-confirm-btns">
             <button class="cd-btn" type="button" :disabled="applying" @click="confirmApply = false">取消</button>
             <button class="cd-btn danger" type="button" :disabled="applying" @click="confirmClean">
-              {{ applying ? '正在移动…' : '移入回收区' }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 彻底删除确认 -->
-      <div v-if="purgeTarget !== null" class="cd-confirm-overlay" @click.self="purgeTarget = null">
-        <div class="cd-confirm" role="dialog" aria-modal="true">
-          <h3>{{ purgeTarget ? '彻底删除这个批次？' : '清空整个回收区？' }}</h3>
-          <p>文件会从磁盘上永久删除，不进入系统回收站，也不可在应用内恢复。</p>
-          <div class="cd-confirm-btns">
-            <button class="cd-btn" type="button" @click="purgeTarget = null">取消</button>
-            <button class="cd-btn danger" type="button" :disabled="trashBusy !== ''" @click="doPurge(purgeTarget ?? '')">
-              彻底删除
+              {{ applying ? '正在删除…' : '确认删除' }}
             </button>
           </div>
         </div>
@@ -1107,44 +963,6 @@ onBeforeUnmount(() => stopPolling())
 .cd-btn.danger { background: #dc2626; border-color: #dc2626; color: #fff; }
 .cd-btn.danger:hover:not(:disabled) { background: #b91c1c; }
 
-.cd-trash { flex: 1; overflow: auto; padding: 16px 22px; }
-.cd-trash-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
-.cd-trash-head .spacer { flex: 1; }
-.cd-batch {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  margin-top: 10px;
-}
-.cd-batch-ico {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: var(--bg-field);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-2);
-  flex-shrink: 0;
-}
-.cd-batch-meta { flex: 1; min-width: 0; }
-.cd-batch-meta .t { font-size: 13px; font-weight: 500; }
-.cd-batch-meta .s { font-size: 11px; color: var(--text-3); margin-top: 2px; }
-.cd-batch-acts { display: flex; gap: 6px; }
-.cd-warn-box {
-  display: flex;
-  gap: 8px;
-  margin-top: 14px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: rgba(217, 119, 6, 0.1);
-  color: #8a4c00;
-  font-size: 11.5px;
-}
-
 .cd-confirm-overlay {
   position: absolute;
   inset: 0;
@@ -1164,6 +982,7 @@ onBeforeUnmount(() => stopPolling())
 }
 .cd-confirm h3 { margin: 0 0 6px; font-size: 16px; }
 .cd-confirm > p { margin: 0 0 12px; font-size: 12.5px; color: var(--text-2); }
+.cd-confirm > p.cd-danger-note { color: #b91c1c; font-weight: 500; }
 .cd-facts { margin: 0 0 12px; padding: 10px 12px; background: var(--bg-meta); border-radius: 10px; font-size: 12px; }
 .cd-facts div { display: flex; justify-content: space-between; padding: 3px 0; }
 .cd-facts dt { color: var(--text-2); }

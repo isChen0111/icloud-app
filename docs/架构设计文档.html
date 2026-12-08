@@ -236,10 +236,7 @@ GET /api/clouddiff/state                    <span class="c"># 对比任务状态
 DELETE /api/clouddiff/scan                  <span class="c"># 取消对比（killTree 进程树 + 删探针目录）</span>
 GET /api/clouddiff/items?group=&amp;limit=&amp;offset= <span class="c"># 分组列表：cloudOnly|localOnly|review</span>
 GET /api/clouddiff/ids?group=               <span class="c"># 仅 localOnly 有 assetId（另两组空数组）+ 整组 bytes 汇总（「全选本组」不靠前端逐页拼）</span>
-POST /api/clouddiff/apply                   <span class="c"># 执行清理（body { runId, ids }）：二次校验后移入回收区</span>
-GET /api/clouddiff/trash                    <span class="c"># 回收区批次列表（{ batches, bytes }）</span>
-POST /api/clouddiff/trash/restore           <span class="c"># 恢复某批次（body { batchId, ids? }），恢复后自动重新入库</span>
-DELETE /api/clouddiff/trash                 <span class="c"># 彻底删除某批次或清空全部（body { batchId } / { all: true }）</span>
+POST /api/clouddiff/apply                   <span class="c"># 执行清理（body { runId, ids }）：二次校验后直接删本地副本</span>
 GET /api/migrate/candidates?minSize=&amp;limit=  <span class="c"># 视频迁移候选：source=icloud AND type=video，容量降序；minSize=0|50|100|200，limit ≤100；带台账进度</span>
 POST /api/migrate/precheck                  <span class="c"># 预检（只读，<b>按 id 增量</b>）：本地复核每次重算，云端只核对「还没结论」的；返回逐项结论 + checked/cached</span>
 POST /api/migrate/apply                     <span class="c"># 执行（body { ids }）→ 202；要求每个 id 都有新鲜 ok 结论（60 分钟 TTL），否则整单 400</span>
@@ -420,41 +417,41 @@ icloudpd --username &lt;acct&gt; --directory &lt;空探针目录&gt; --domain cn
 <h4>3.10.3 可信度校验：报告可看，清理禁用</h4>
 <p><code>clouddiff/integrity.ts</code> 是纯函数，命中任一条即 <code>ok:false</code>，前端禁用「清理选中项」：读取超时 / 退出码不等于 0 / stderr 出现 <code>has not finished indexing</code> / 清单为空 / 无法识别行超过 20 且占比超过 0.5% / 云端条目数不足本地的 10%（本地超过 100）。理由只有一条：<b>清单少一半再照着删，就是把本地照片删一半</b>。</p>
 
-<h4>3.10.4 对比算法：四级匹配（<code>clouddiff/match.ts</code>）</h4>
-<p>匹配键是 <code>目录 | 基名 | 类型</code>。类型只按扩展名分照片 / 视频，<b>必须进键</b>：实况的配对视频少数不带 <code>_HEVC</code> 后缀、直接沿用主图名，于是 <code>X.HEIC</code> 与 <code>X.MOV</code> 去扩展名后撞同一个基名，两侧各两条同键，明明一一对应却被判成「同名多份」（实测库里 2 例）。类型分开后照片与视频各走各的键，而「两张同名照片」照样同键、该进待确认的照旧。<b>跨目录兜底（目录漂移）的锚点也要带上类型</b>，否则「本地同名照片 + 云端同名视频」会被误判成目录漂移，而不是「云端确实删了这张照片」。</p>
+<h4>3.10.4 对比算法：同目录判定（<code>clouddiff/match.ts</code>）</h4>
+<p>匹配键是 <code>目录 | 基名 | 类型</code>，<b>判定只在同一个目录内做，不跨目录比名字</b>。<code>IMG_0001</code> 这类名字每台设备都会重来一遍，一个上万张的库里「同基名、不同目录」出现几十上百次是常态——名字出了这个目录就没有意义，拿别处的同名文件既证明不了「这份云端还在」，也只能把确定的结论降级成待确认。类型只按扩展名分照片 / 视频，<b>必须进键</b>：实况的配对视频少数不带 <code>_HEVC</code> 后缀、直接沿用主图名，于是 <code>X.HEIC</code> 与 <code>X.MOV</code> 去扩展名后撞同一个基名，两侧各两条同键，明明一一对应却被判成「同名多份」（实测库里 2 例）。类型分开后照片与视频各走各的键，而「两张同名照片」照样同键、该进待确认的照旧。</p>
 <table>
 <tr><th>层级</th><th>判据</th><th>结论</th><th>为什么这么定</th></tr>
-<tr><td>① 一致</td><td>同目录 + 同基名 + 同类型</td><td>matched</td><td>iCloudPD 与云端用同一套日期目录，正常情况的绝大多数</td></tr>
-<tr><td>② 同名但可区分</td><td>同键多份，两侧<b>数量相等</b>且本地每份<b>字节数互不相同</b>、带 <code>-数字</code> 后缀的那份<b>后缀等于自身字节数</b></td><td>matched</td><td>iCloud 里两个不同设备拍的同名文件（<code>IMG_9710.MOV</code> ×2）是两份真实的不同文件；下载时后一份被 icloudpd 改名为 <code>IMG_9710-&lt;字节数&gt;.MOV</code>。数量对得上、每份内容又能靠大小唯一区分，就不必惊动用户（实测 7 组 / 14 个文件）</td></tr>
-<tr><td>③ 目录漂移</td><td>基名 + 类型全局唯一、只差目录</td><td><b>待确认</b></td><td>iCloud 会把同一次拍摄归进不同日期目录；目录变了不等于云端删了</td></tr>
-<tr><td>④ 歧义</td><td>其余同名多份 / 实况只对上一半</td><td><b>待确认</b></td><td>删错就是永久丢照片，宁可让用户看一眼。数量不等时<b>不</b>自动对齐——云端可能删了一份，分不清留的是哪份</td></tr>
-<tr><td>余下本地</td><td>没有任何云端条目对上</td><td>可清理</td><td>这才是「云端已删」</td></tr>
+<tr><td>① 一致</td><td>同目录 + 同基名 + 同类型，两侧各一份</td><td>matched</td><td>iCloudPD 与云端用同一套日期目录，正常情况的绝大多数</td></tr>
+<tr><td>② 同名但可区分</td><td>同目录多份，两侧<b>数量相等</b>且本地每份<b>字节数互不相同</b>、带 <code>-数字</code> 后缀的那份<b>后缀等于自身字节数</b></td><td>matched</td><td>iCloud 里两个不同设备拍的同名文件（<code>IMG_9710.MOV</code> ×2）是两份真实的不同文件；下载时后一份被 icloudpd 改名为 <code>IMG_9710-&lt;字节数&gt;.MOV</code>。数量对得上、每份内容又能靠大小唯一区分，就不必惊动用户（实测 7 组 / 14 个文件）</td></tr>
+<tr><td>③ 歧义</td><td>同一目录内同名多份，份数对不上或大小也分不开；实况只对上一半</td><td><b>待确认</b></td><td>删错就是永久丢照片，宁可让用户看一眼。数量不等时<b>不</b>自动对齐——云端可能删了一份，分不清留的是哪份</td></tr>
+<tr><td>④ 本地独有</td><td>这个目录下云端没有这一份</td><td>可清理</td><td>这才是「云端已删」。<b>不去别的目录找同名文件</b>——同名照片在库里到处都是，那跟「这一份在不在云端」毫无关系</td></tr>
 <tr><td>余下云端</td><td>本地没有对应条目</td><td>仅展示</td><td>本地没有原图，物理上无法预览</td></tr>
 </table>
 <ul>
-  <li><b>归一化</b>：反斜杠变斜杠、小写、去 <code>-数字串</code> 去重后缀；<b>不剥</b> <code>_HEVC</code>（实况视频靠它成对）；<b>必须剥本地 <code>icloud/</code> 前缀</b>，否则所有条目都被判成目录漂移，整库进「待确认」。</li>
+  <li><b>已删除「目录漂移」兜底</b>（2026-12-08）：原规则是「基名 + 类型全局唯一、只差目录 → 待确认」。同名密集的库里它几乎永远不成立（本地同基名不止一份就不满足「全局唯一」），代价却是把「云端没有这一份」误升级成「同名多份」——实测库里今天拍的 <code>IMG_0085/0086</code> 只因为撞了往年同名照片，就从「可清理」变成「待确认」，而同一批的 0087–0090 正常进了可清理。跨目录按名字配对本质是猜，这个功能不允许猜。代价：iCloud 真把同一张照片换到别的日期目录时，本地这份会被标成可清理——但云端仍有副本，删了不是数据丢失。</li>
+  <li><b>归一化</b>：反斜杠变斜杠、小写、去 <code>-数字串</code> 去重后缀；<b>不剥</b> <code>_HEVC</code>（实况视频靠它成对）；<b>必须剥本地 <code>icloud/</code> 前缀</b>，否则两侧目录永远不相等，整库都会被判成「本地独有」。</li>
   <li>云端侧名字是「干净」的（探针目录为空，不触发 <code>name-size-dedup</code> 的「-字节数」后缀），本地侧可能带后缀，所以两侧都归一后再比。</li>
   <li><b>后缀的语义是「被改名那个文件自己的字节数」</b>，不是被占位那份的。所以「后缀 === 该文件真实 size」是「这份确实是 icloudpd 改名产物」的自证；反之后缀对不上自身 size 就当来路不明，退回待确认。实况视频的 size 要现 stat（assets 表只给主图存了 file_size），取不到就退化为待确认。</li>
-  <li>已经配成一对的云端条目要加进 <code>usedCloud</code> 占用集——包括 <code>matched</code> 分支。漏了这一步，同一个云端文件会在「仅目录不同」的兜底轮里再被消费一次，反而让真正的一致项变成「本地独有」（这个 bug 在单测里被抓到过）。</li>
+  <li>已经配成一对的云端条目要加进 <code>usedCloud</code> 占用集——包括 <code>matched</code> 分支。漏了这一步，同一个云端文件会被再消费一次，反而让真正的一致项变成「本地独有」（这个 bug 在单测里被抓到过）。</li>
   <li><code>usedCloud</code> <b>必须是「路径 → 占用条数」的计数表，不能是 Set</b>：云端同名不同内容的两个文件，在空探针目录下会打印成<b>两条完全相同</b>的路径（实测 7 组）。Set 只能占掉一条，另一条会漏进「云端独有」，凭空多出一项不存在的差异。</li>
 </ul>
 
-<h4>3.10.5 执行清理：安全链 + 回收区</h4>
+<h4>3.10.5 执行清理：安全链</h4>
 <pre>
 POST /api/clouddiff/apply { runId, ids }
   ① runId 必须等于当前报告（报告过期 → 409）
   ② ids 白名单：只接受报告 localOnly 组里的 id（其他组一律拒）
   ③ resolveInsideRoot：路径必须落在库根内（拒绝 .. 与绝对路径逃逸）
-  ④ 逐条 stat 复核 size + mtime 等于报告里的值（文件被换过 → 跳过并计数）
-  ⑤ 移动到 cache/lib&lt;id&gt;/sync-trash/&lt;batchId&gt;/（实况两个文件一起）
-  ⑥ 写 manifest.json（记录 from/to、原 size/mtime）
-  ⑦ 全部移动成功后，才在一个事务里删 assets 行 + FTS
-  ⑧ 报告里的分组同步收缩（同一份报告可以连续清理几批）
+  ④ 逐条 stat 复核主文件 size + mtime 等于报告里的值（文件被换过 → 跳过并计数）
+  ⑤ unlink 主文件；实况的配对视频一起删（只校验路径合法）
+  ⑥ 主文件删成功即在一个事务里删 assets 行 + FTS
+  ⑦ 报告里的分组同步收缩（同一份报告可以连续清理几批）
 </pre>
 <ul>
-  <li><b>语义是「移动」不是「删除」</b>：给用户留后悔的机会。回收区<b>永久保留、手动清空</b>（用户明确要求），占用多少由自己看着清。</li>
-  <li><b>恢复</b>：把文件按 manifest 移回原位并触发重新扫描入库，<b>不手工插库行</b>——手工插会绕过判重、日期与实况配对逻辑。</li>
-  <li>中途失败按 manifest 回滚已移动的文件；单条失败（被占用）计入 <code>failed</code> 但不中断整批。</li>
+  <li><b>语义是「删除」不是「移动」</b>（2026-12-08 起）：用户明确认为应用内回收区冗余，要求确认后直接删除。UI 在确认弹窗与设置页两处写明「不可恢复、不进系统回收站」。</li>
+  <li><b>size/mtime 只比主文件</b>：配对视频是另一个文件，大小天然不同。早先把它一起拿去和报告里的主图比，所有实况照片都被判「文件已变化」而跳过 —— 清理一次都没成功过（见 <code>removeAssetFiles</code> 及其单测）。</li>
+  <li>主图删不掉（被占用）→ 计入 <code>failed</code>，DB 行保留；主图已删、视频删不掉 → 也计入 <code>failed</code>，但 DB 行照删，否则会留下指向空主图的记录。</li>
+  <li>主图本来就已不在（上次删了一半 / 用户手动删过）→ 视为完成，DB 行照删。</li>
 </ul>
 
 <h4>3.10.6 <code>assets.source</code> 列与「来源 × 类型」双维筛选</h4>
@@ -469,7 +466,7 @@ POST /api/clouddiff/apply { runId, ids }
 </ul>
 
 <h4>3.10.7 与其它任务的互斥</h4>
-<p>对齐检查与 sync / auth / import / scan <b>双向互斥</b>（409）：它们共用同一个 cookie 目录，两个 icloudpd 并发会互相覆盖 session token，症状是「同步突然要求重新登录」。两边的入口都要查：对齐检查启动前查 <code>libraryBusyGuard</code>；同步与认证启动前查 <code>isCloudDiffBusy()</code>。切换/删除激活库时清空 <code>activeReport</code> 并重置状态（报告与回收区都带库作用域）。</p>
+<p>对齐检查与 sync / auth / import / scan <b>双向互斥</b>（409）：它们共用同一个 cookie 目录，两个 icloudpd 并发会互相覆盖 session token，症状是「同步突然要求重新登录」。两边的入口都要查：对齐检查启动前查 <code>libraryBusyGuard</code>；同步与认证启动前查 <code>isCloudDiffBusy()</code>。切换/删除激活库时清空 <code>activeReport</code> 并重置状态（报告带库作用域）。</p>
 
 <h3>3.11 视频迁移 · iCloud 瘦身（2026-12-07 落地）</h3>
 <p class="muted">本项目<b>唯一会主动写云端</b>的功能：把 <code>icloud/</code> 下的大容量视频删掉云端原片、搬到 <code>import/</code>，用「本机一份」换「云端空间」。方向与 §3.10 完全相反，所以两套 icloudpd 参数白名单<b>互不引用</b>：对齐检查那边禁止一切 <code>--delete*</code>，这边只允许「带清单的定点删除」，任何一侧放宽都不会悄悄影响另一侧。</p>
@@ -745,19 +742,19 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 │  │  ├─ icloudpd/auth.ts    <span class="c"># P0 认证：spawn webui auth-only + 轮询 8080/status + sendAuthInput（inputLock 防重）+ checkAuthValid + stopAuth</span>
 │  │  ├─ icloudpd/sync.ts, state.ts  <span class="c"># P0 同步：全量/增量（--until-found 20 / --recent N）+ waiting_retry（60s×5）+ done/error/cancelled + 全局单任务内存态</span>
 │  │  ├─ import/            <span class="c"># 导入本地目录：fsImport（落库流水线）/upload（流式上传）/resolveDate（无目录兜底的 EXIF|ffprobe→mtime 两环链）/conflict（判重）/pair（实况配对）/guard（源目录六种拒绝）/state</span>
-│  │  ├─ clouddiff/         <span class="c"># 云端对齐检查：args（只读参数白名单+禁止清单）/inventory（spawn --only-print-filenames→空探针目录）/match（四级匹配：类型进键 + 按字节数配对）/integrity（可信度）/store（报告与回收区落盘）/state/index（编排 + apply 安全链 + 恢复清空）</span>
+│  │  ├─ clouddiff/         <span class="c"># 云端对齐检查：args（只读参数白名单+禁止清单）/inventory（spawn --only-print-filenames→空探针目录）/match（同目录判定：类型进键 + 按字节数配对，不做跨目录兜底）/integrity（可信度）/store（报告落盘）/state/index（编排 + apply 安全链）</span>
 │  │  ├─ migrate/           <span class="c"># 视频迁移：args（icloudpd 参数白名单）/candidates（按容量列候选）/target（目标已存在只比大小）/verdicts（按 assetId 缓存结论，TTL 60min）/cloudDelete（先删云端）/store（台账 migrate-batches/）/state/index（预检→删→搬→定向校验 + 取消）</span>
 │  │  ├─ stats/sizeCache.ts <span class="c"># 体积缓存工厂（依赖注入）：任务期不遍历、contextKey=dbPath|libraryRoot 切库即失效、walkSize 带中止回调</span>
-│  │  └─ routes/             <span class="c"># assets/thumb/video/stats/search/info/thumbnail-errors + libraries（CRUD+active）/auth（start/input/status/cancel）/sync（post/get/delete）/import（scan/upload/get/delete）/clouddiff（scan/state/items/ids/apply/trash）/migrate（candidates/precheck/apply/state/verdicts）</span>
+│  │  └─ routes/             <span class="c"># assets/thumb/video/stats/search/info/thumbnail-errors + libraries（CRUD+active）/auth（start/input/status/cancel）/sync（post/get/delete）/import（scan/upload/get/delete）/clouddiff（scan/state/items/ids/apply）/migrate（candidates/precheck/apply/state/verdicts）</span>
 │  ├─ scripts/               <span class="c"># install-ffmpeg-full.ps1（HEIC 解码）+ install-icloudpd.ps1（同步 exe），postinstall 串联</span>
 │  ├─ vendor/                <span class="c"># ffmpeg-full/（lgpl-shared 构建）+ icloudpd-1.35.0-windows-amd64.exe（均不提交 git；npm install 时 postinstall 自动下载）</span>
-│  └─ cache/                 <span class="c"># meta.db（注册表）+ lib&lt;id&gt;/（library.db/thumbs/cookies/cloud-diff 报告/sync-trash 回收区）+ stats.json（可删重建）</span>
+│  └─ cache/                 <span class="c"># meta.db（注册表）+ lib&lt;id&gt;/（library.db/thumbs/cookies/cloud-diff 报告）+ stats.json（可删重建）</span>
 ├─ web/
 │  ├─ src/
 │  │  ├─ views/GridView.vue / DetailView.vue   <span class="c"># 照片墙（与搜索共用 GridScroller 虚拟滚动）+ 详情</span>
 │  │  ├─ components/GridScroller.vue / GridItem.vue / DateNavPanel.vue / DeleteConfirm.vue / SettingsView.vue / AuthDialog.vue  <span class="c"># 虚拟滚动主体 + 设置中心（库管理·当前库置顶高亮/照片库配置锁死只读）+ 认证分步状态机面板（步骤条/三态输入/结果动画/校验禁点/autoStart）</span>
 │  │  ├─ components/OnboardingView.vue / ImportDialog.vue / ConfirmDialog.vue / SyncButton.vue  <span class="c"># 首次引导（双卡片：iCloud 同步 / 导入本地目录）+ 导入弹窗（本机迁移·上传）+ 通用确认框 + 同步按钮（主界面与设置中心共用同一状态机）</span>
-│  │  ├─ components/CloudDiffDialog.vue  <span class="c"># 云端对齐检查窗口：三组 tab + 摘要 + 分页列表 + 预览 + 清理二次确认 + 回收区（1s 轮询任务态）</span>
+│  │  ├─ components/CloudDiffDialog.vue  <span class="c"># 云端对齐检查窗口：三组 tab + 摘要 + 分页列表 + 预览 + 删除二次确认（1s 轮询任务态）</span>
 │  │  ├─ components/StorageView.vue / VideoMigrateDialog.vue  <span class="c"># 存储优化入口页 + 视频迁移窗口（选择/预检/确认/进度/结果 + 视频预览层，1s 轮询任务态）</span>
 │  │  ├─ components/detail/LivePhoto.vue / VideoStage.vue
 │  │  ├─ composables/useLazyImage.ts / gridThumbnailScheduler.ts   <span class="c"># 懒加载（300px 预热）+ 前端缩略图调度器（并发上限跟随后端 config.thumbConcurrency，可见优先 + rAF + 拖条按速度拆开）</span>

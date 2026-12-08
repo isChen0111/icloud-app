@@ -31,7 +31,6 @@ import type {
   SyncStateLite,
   ThumbnailFailuresResult,
   ThumbSize,
-  TrashBatchSummary,
 } from '../types'
 
 const BASE = '/api'
@@ -514,7 +513,7 @@ async function del<T>(path: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>
 }
 
-/** 任务状态 + 最近报告摘要 + 回收区概览（运行中 1s 轮询） */
+/** 任务状态 + 最近报告摘要（运行中 1s 轮询） */
 export function fetchCloudDiffState(): Promise<CloudDiffStatusResult> {
   return get('/clouddiff/state')
 }
@@ -547,24 +546,9 @@ export function fetchCloudDiffIds(
   return get(`/clouddiff/ids?runId=${encodeURIComponent(runId)}&group=${group}`)
 }
 
-/** 执行清理：把选中项移入回收区（服务端会再次校验白名单 + size/mtime） */
+/** 执行清理：直接删掉选中的本地副本（服务端会再次校验白名单 + size/mtime） */
 export function applyCloudDiff(runId: string, ids: number[]): Promise<CloudDiffApplyResult> {
   return post('/clouddiff/apply', { runId, ids })
-}
-
-/** 回收区批次列表 */
-export function fetchTrash(): Promise<{ batches: TrashBatchSummary[]; bytes: number }> {
-  return get('/clouddiff/trash')
-}
-
-/** 恢复（文件移回原位，后端触发重新入库） */
-export function restoreTrash(batchId: string, ids?: number[]): Promise<{ ok: boolean; restored: number; failed: unknown[] }> {
-  return post('/clouddiff/trash/restore', ids ? { batchId, ids } : { batchId })
-}
-
-/** 彻底删除（不传 batchId = 清空回收区） */
-export function purgeTrash(batchId?: string): Promise<{ ok: boolean }> {
-  return del('/clouddiff/trash', batchId ? { batchId } : {})
 }
 
 /* ============ 视频迁移（iCloud 瘦身） ============ */

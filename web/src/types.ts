@@ -430,24 +430,14 @@ export interface CloudDiffItemsResult {
 export interface CloudDiffStatusResult {
   state: CloudDiffState
   report: CloudDiffSummary | null
-  trash: { batches: number; bytes: number }
-}
-
-/** 回收区批次 */
-export interface TrashBatchSummary {
-  batchId: string
-  createdAt: string
-  count: number
-  bytes: number
-  runId: string
-  partial: number
 }
 
 /** 清理结果 */
 export interface CloudDiffApplyResult {
   ok: boolean
-  batchId: string
-  moved: number
+  /** 磁盘文件与 DB 行都已清掉的条数 */
+  deleted: number
+  /** 报告里 size/mtime 与磁盘不一致（文件被换过）而跳过 */
   skipped: number
   failed: { id: number; path: string; code: string }[]
   remaining: number

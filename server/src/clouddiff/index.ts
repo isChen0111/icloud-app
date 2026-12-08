@@ -24,21 +24,8 @@ import { collectCloudInventory, cancelInventory, type InventoryResult } from './
 import { matchCloudDiff, type LocalAssetInput } from './match.js'
 import { evaluateIntegrity } from './integrity.js'
 import { cloudDiffState, isCloudDiffBusy, isCloudDiffCancelled, resetCloudDiffState } from './state.js'
-import {
-  clearAllTrash,
-  deleteTrashBatch,
-  getActiveReport,
-  isValidBatchId,
-  listTrashBatches,
-  newBatchId,
-  newRunId,
-  readTrashBatch,
-  saveReport,
-  trashBatchDir,
-  writeTrashBatch,
-  type TrashBatchSummary,
-} from './store.js'
-import type { DiffIntegrity, DiffReport, LocalOnlyItem, TrashBatch, TrashFile, TrashItem } from './types.js'
+import { getActiveReport, newRunId, saveReport } from './store.js'
+import type { DiffIntegrity, DiffReport, LocalOnlyItem } from './types.js'
 
 /* ============ 启动与取消 ============ */
 
@@ -246,8 +233,8 @@ export interface ApplyFailure {
 export type ApplyOutcome =
   | {
       ok: true
-      batchId: string
-      moved: number
+      /** 磁盘文件与 DB 行都已清掉的条数 */
+      deleted: number
       /** 报告里 size/mtime 与磁盘不一致（文件被换过）而跳过 */
       skipped: number
       failed: ApplyFailure[]
@@ -256,20 +243,79 @@ export type ApplyOutcome =
     }
   | { ok: false; status: number; error: string }
 
-/** 单文件移动：同盘 rename；跨盘（理论上不会）回落复制+删除 */
-function moveFile(fromAbs: string, toAbs: string): void {
-  fs.mkdirSync(path.dirname(toAbs), { recursive: true })
-  try {
-    fs.renameSync(fromAbs, toAbs)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
-    fs.copyFileSync(fromAbs, toAbs)
-    fs.unlinkSync(fromAbs)
-  }
+/** 单个资产的删除结论 */
+export type DeleteVerdict =
+  | { kind: 'deleted' }
+  /** 主文件本来就不在：DB 行照删 */
+  | { kind: 'gone' }
+  /** 主文件的 size/mtime 与报告不一致：文件已被换过，跳过 */
+  | { kind: 'skipped' }
+  /** 主图已删、配对视频没删掉（仍需删 DB 行，只是留下一个孤儿视频） */
+  | { kind: 'partial'; code: string; path: string }
+  | { kind: 'failed'; code: string; path: string }
+
+export interface DeleteIo {
+  stat: (abs: string) => { size: number; mtimeMs: number }
+  unlink: (abs: string) => void
 }
 
 /**
- * 把选中的本地独有项移进回收区，并删掉 DB 行。
+ * 删掉一个资产的文件（主文件 + 实况配对视频）。
+ *
+ * 关键点：size/mtime 只对主文件校验。配对视频是另一个文件，大小天然不同 ——
+ * 以前把它一起拿去和报告里的主图比，所有实况照片都被判「文件已变化」而跳过，
+ * 清理一次都没成功过。视频只校验路径合法，能删就删。
+ */
+export function removeAssetFiles(
+  root: string,
+  item: { size: number | null; mtime: number | null },
+  files: { main: string; live: string | null },
+  io: DeleteIo = { stat: (abs) => fs.statSync(abs), unlink: (abs) => fs.unlinkSync(abs) },
+): DeleteVerdict {
+  const mainAbs = resolveInsideRoot(root, files.main)
+  if (!mainAbs) return { kind: 'failed', code: 'INVALID_PATH', path: files.main }
+
+  let st: { size: number; mtimeMs: number }
+  try {
+    st = io.stat(mainAbs)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN'
+    return code === 'ENOENT' ? { kind: 'gone' } : { kind: 'failed', code, path: files.main }
+  }
+  if (
+    (item.size !== null && st.size !== item.size) ||
+    (item.mtime !== null && Math.trunc(st.mtimeMs) !== item.mtime)
+  ) {
+    return { kind: 'skipped' }
+  }
+
+  const liveAbs = files.live ? resolveInsideRoot(root, files.live) : null
+  if (files.live && !liveAbs) return { kind: 'failed', code: 'INVALID_PATH', path: files.live }
+
+  try {
+    io.unlink(mainAbs)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN'
+    // 已经是别人删掉了：算完成
+    if (code !== 'ENOENT') return { kind: 'failed', code, path: files.main }
+  }
+  if (liveAbs) {
+    try {
+      io.unlink(liveAbs)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN'
+      if (code !== 'ENOENT') return { kind: 'partial', code, path: files.live ?? '' }
+    }
+  }
+  return { kind: 'deleted' }
+}
+
+/**
+ * 把选中的本地独有项从磁盘删掉，并删掉 DB 行。
+ *
+ * 为什么不再进回收区：回收区要自己维护目录、manifest、恢复与清空，
+ * 而它保护的只是「刚删的这几项」；用户实际需要的是看清单、确认、删掉。
+ * 少一层中转，出错面也小（之前正是回收区的移动逻辑把实况照片全跳过了）。
  *
  * 拒绝条件（都不静默降级，返回明确文案）：
  *   - runId 不是当前报告：报告过期，可能对应的是另一批文件
@@ -294,16 +340,7 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
   const selectedSet = new Set(selected)
 
   const db = getDb()
-  const batchId = newBatchId()
-  const batchDir = trashBatchDir(batchId)
-  const batch: TrashBatch = {
-    batchId,
-    libraryId: report.libraryId,
-    runId,
-    createdAt: new Date().toISOString(),
-    items: [],
-  }
-  let moved = 0
+  let deleted = 0
   let skipped = 0
   const failed: ApplyFailure[] = []
   const deletedIds: number[] = []
@@ -321,72 +358,24 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
       continue
     }
 
-    const rels = [row.file_path, row.live_video].filter((r): r is string => !!r)
-    const verified: { rel: string; abs: string }[] = []
-    let mismatch = false
-    for (const rel of rels) {
-      const abs = resolveInsideRoot(config.libraryRoot, rel)
-      if (!abs) {
-        // DB 里的路径越界（被篡改/写入方 bug）：拒绝，绝不移动到库外
-        failed.push({ id: item.id, path: rel, code: 'INVALID_PATH' })
-        mismatch = true
-        continue
-      }
-      try {
-        const st = fs.statSync(abs)
-        // 报告过期 / 文件被覆盖：宁可跳过，也不删「已经不是当初那一份」的内容
-        if (item.size !== null && st.size !== item.size) mismatch = true
-        if (item.mtime !== null && Math.trunc(st.mtimeMs) !== item.mtime) mismatch = true
-        verified.push({ rel, abs })
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue // 已经不在了：无需移动
-        failed.push({ id: item.id, path: rel, code: (err as NodeJS.ErrnoException).code ?? 'UNKNOWN' })
-        mismatch = true
-      }
-    }
-    if (mismatch) {
+    const verdict = removeAssetFiles(
+      config.libraryRoot,
+      item,
+      { main: row.file_path, live: row.live_video },
+    )
+    if (verdict.kind === 'skipped') {
+      // 报告过期 / 文件被覆盖：宁可跳过，也不删「已经不是当初那一份」的内容
       skipped++
       continue
     }
-
-    // 逐个移动；任一失败 → 已移动的回滚，整条资产保留
-    const movedFiles: TrashFile[] = []
-    let errorCode: string | null = null
-    for (const file of verified) {
-      const toRel = file.rel.replace(/\\/g, '/')
-      const dest = resolveInsideRoot(batchDir, toRel)
-      if (!dest) {
-        errorCode = 'INVALID_PATH'
-        break
-      }
-      try {
-        moveFile(file.abs, dest)
-        movedFiles.push({ from: file.rel, to: toRel })
-      } catch (err) {
-        errorCode = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN'
-        for (const done of movedFiles) {
-          try {
-            moveFile(path.join(batchDir, done.to), path.join(config.libraryRoot, done.from))
-          } catch {
-            // 回滚失败：保留 manifest 的资产记录，交给用户手动处理
-          }
-        }
-        movedFiles.length = 0
-        break
-      }
-    }
-    if (errorCode) {
-      failed.push({ id: item.id, path: rels[0] ?? '', code: errorCode })
+    if (verdict.kind === 'failed') {
+      failed.push({ id: item.id, path: verdict.path, code: verdict.code })
       continue
     }
-
-    const trashItem: TrashItem = {
-      assetId: item.id,
-      filename: item.filename,
-      files: movedFiles,
-      size: item.size,
+    if (verdict.kind === 'partial') {
+      // 主图已删、视频没删掉：DB 行仍删，否则会留下指向空主图的记录
+      failed.push({ id: item.id, path: verdict.path, code: verdict.code })
     }
-    batch.items.push(trashItem)
     deletedIds.push(item.id)
   }
 
@@ -396,115 +385,21 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
       for (const id of list) deleteAssetById(id)
     })
     tx(deletedIds)
-    moved = deletedIds.length
+    deleted = deletedIds.length
   }
 
-  if (batch.items.length > 0) writeTrashBatch(batch)
-
   // 报告同步收缩：避免用户对着已经删掉的条目反复点
-  const deleted = new Set(deletedIds)
-  report.groups.localOnly = report.groups.localOnly.filter((item) => !deleted.has(item.id))
+  const gone = new Set(deletedIds)
+  report.groups.localOnly = report.groups.localOnly.filter((item) => !gone.has(item.id))
   report.counts.localOnly = report.groups.localOnly.length
   saveReport(report)
 
   return {
     ok: true,
-    batchId,
-    moved,
+    deleted,
     skipped,
     failed,
     remaining: report.groups.localOnly.length,
   }
 }
 
-/* ============ 回收区 ============ */
-
-export { listTrashBatches }
-export type { TrashBatchSummary }
-
-export interface RestoreOutcome {
-  ok: boolean
-  restored: number
-  failed: ApplyFailure[]
-  error?: string
-}
-
-/**
- * 恢复一个批次（或批次里的部分资产）。
- * 文件移回原位后触发一次扫描重新入库；不 await，接口先返回。
- */
-export function restoreTrash(batchId: string, ids?: number[]): RestoreOutcome {
-  if (!isValidBatchId(batchId)) return { ok: false, restored: 0, failed: [], error: 'invalid batchId' }
-  const batch = readTrashBatch(batchId)
-  if (!batch) return { ok: false, restored: 0, failed: [], error: '回收批次不存在' }
-
-  const wanted = ids && ids.length > 0 ? new Set(ids) : null
-  const failed: ApplyFailure[] = []
-  const restoredIds = new Set<number>()
-
-  for (const item of batch.items) {
-    if (wanted && !wanted.has(item.assetId)) continue
-    let errorCode: string | null = null
-    const done: TrashFile[] = []
-    for (const file of item.files) {
-      const fromAbs = resolveInsideRoot(trashBatchDir(batchId), file.to)
-      const toAbs = resolveInsideRoot(config.libraryRoot, file.from)
-      if (!fromAbs || !toAbs) {
-        errorCode = 'INVALID_PATH'
-        break
-      }
-      try {
-        if (fs.existsSync(toAbs)) throw Object.assign(new Error('target exists'), { code: 'EEXIST' })
-        moveFile(fromAbs, toAbs)
-        done.push(file)
-      } catch (err) {
-        errorCode = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN'
-        // 回滚已恢复的文件
-        for (const d of done) {
-          try {
-            moveFile(path.join(config.libraryRoot, d.from), path.join(trashBatchDir(batchId), d.to))
-          } catch {
-            // 忽略
-          }
-        }
-        break
-      }
-    }
-    if (errorCode) {
-      failed.push({ id: item.assetId, path: item.files[0]?.from ?? '', code: errorCode })
-      continue
-    }
-    restoredIds.add(item.assetId)
-  }
-
-  if (restoredIds.size > 0) {
-    batch.items = batch.items.filter((item) => !restoredIds.has(item.assetId))
-    if (batch.items.length === 0) deleteTrashBatch(batchId)
-    else writeTrashBatch(batch)
-    // 重新入库：文件已回到 icloud/，扫描会把它们以原路径加回来
-    void runScan('manual').catch((err) => console.error('[clouddiff] 恢复后扫描失败：', (err as Error).message))
-  }
-
-  return { ok: true, restored: restoredIds.size, failed }
-}
-
-/** 彻底删除（整批或清空）；不进系统回收站 —— 它本身就是应用内回收站 */
-export function purgeTrash(batchId?: string): { ok: boolean; error?: string } {
-  try {
-    if (batchId) {
-      if (!isValidBatchId(batchId)) return { ok: false, error: 'invalid batchId' }
-      deleteTrashBatch(batchId)
-    } else {
-      clearAllTrash()
-    }
-    return { ok: true }
-  } catch (err) {
-    return { ok: false, error: (err as Error).message }
-  }
-}
-
-/** 回收区总体积/批次（供状态接口顺带返回） */
-export function trashOverview(): { batches: number; bytes: number } {
-  const list = listTrashBatches()
-  return { batches: list.length, bytes: list.reduce((sum, b) => sum + b.bytes, 0) }
-}

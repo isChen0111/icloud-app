@@ -13,7 +13,12 @@
 /** 处理建议：仅展示 / 可清理 / 人工确认 */
 export type DiffGroup = 'cloudOnly' | 'localOnly' | 'review'
 
-/** 待确认的具体原因（前端据此显示短标签与说明） */
+/**
+ * 待确认的具体原因（前端据此显示短标签与说明）。
+ *
+ * `dir-drift` 已不再产生（跨目录按名字兜底在 2026-12-08 删除，见 match.ts 头注释），
+ * 保留字面量只是为了旧报告仍能正常显示——报告在 cache 里能留 10 份。
+ */
 export type ReviewReason = 'dir-drift' | 'duplicate' | 'live-pair-partial'
 
 /** 云端清单里的一项（只有路径信息，没有本地文件） */
@@ -87,30 +92,4 @@ export interface DiffReport {
     localOnly: LocalOnlyItem[]
     review: ReviewItem[]
   }
-}
-
-/** 回收区中的一个文件移动记录 */
-export interface TrashFile {
-  /** 原相对路径（相对库根） */
-  from: string
-  /** 回收区内的相对路径（相对批目录） */
-  to: string
-}
-
-/** 回收区里的一个资产（实况含 2 个文件） */
-export interface TrashItem {
-  assetId: number
-  filename: string
-  files: TrashFile[]
-  size: number | null
-}
-
-export interface TrashBatch {
-  batchId: string
-  libraryId: number
-  runId: string
-  createdAt: string
-  items: TrashItem[]
-  /** 部分文件移动失败、已在 manifest 里标记的资产数（需人工处理） */
-  partial?: number
 }

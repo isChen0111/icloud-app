@@ -3,14 +3,11 @@
  *
  * 端点一览：
  *   POST   /api/clouddiff/scan           启动对比（单任务，与同步/认证/导入/扫描互斥）
- *   GET    /api/clouddiff/state          任务状态 + 最近报告摘要 + 回收区概览（前端 1s 轮询）
+ *   GET    /api/clouddiff/state          任务状态 + 最近报告摘要（前端 1s 轮询）
  *   DELETE /api/clouddiff/scan           取消
  *   GET    /api/clouddiff/items          分组分页（cloudOnly / localOnly / review）
  *   GET    /api/clouddiff/ids            某组全部 id（「全选本组」用，避免前端逐页收集）
- *   POST   /api/clouddiff/apply          执行清理（服务端白名单 + size/mtime 复核）
- *   GET    /api/clouddiff/trash          回收区批次
- *   POST   /api/clouddiff/trash/restore  恢复
- *   DELETE /api/clouddiff/trash          彻底删除（整批 / 清空）
+ *   POST   /api/clouddiff/apply          执行清理（服务端白名单 + size/mtime 复核，直接删本地副本）
  *
  * 所有写操作都先过 libraryBusyGuard：导入/同步/扫描在跑时一律 409。
  */
@@ -20,16 +17,9 @@ import { isSyncBusy } from '../icloudpd/sync.js'
 import { authStatus } from '../icloudpd/auth.js'
 import { isImportBusy } from '../import/state.js'
 import { scanProgress } from '../scanner/index.js'
-import {
-  applyCleanup,
-  cancelCloudDiff,
-  purgeTrash,
-  restoreTrash,
-  startCloudDiff,
-  trashOverview,
-} from '../clouddiff/index.js'
+import { applyCleanup, cancelCloudDiff, startCloudDiff } from '../clouddiff/index.js'
 import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
-import { getActiveReport, listTrashBatches } from '../clouddiff/store.js'
+import { getActiveReport } from '../clouddiff/store.js'
 import type { DiffGroup } from '../clouddiff/types.js'
 import { libraryBusyGuard } from './libraries.js'
 
@@ -99,7 +89,6 @@ export async function registerCloudDiffRoutes(app: FastifyInstance): Promise<voi
             counts: report.counts,
           }
         : null,
-      trash: trashOverview(),
     })
   })
 
@@ -177,48 +166,10 @@ export async function registerCloudDiffRoutes(app: FastifyInstance): Promise<voi
     if (!outcome.ok) return reply.code(outcome.status).send({ error: outcome.error })
     return reply.code(outcome.failed.length > 0 ? 207 : 200).send({
       ok: true,
-      batchId: outcome.batchId,
-      moved: outcome.moved,
+      deleted: outcome.deleted,
       skipped: outcome.skipped,
       failed: outcome.failed,
       remaining: outcome.remaining,
     })
-  })
-
-  app.get('/api/clouddiff/trash', async (_req, reply) => {
-    const batches = listTrashBatches()
-    return reply.send({
-      batches,
-      bytes: batches.reduce((sum, b) => sum + b.bytes, 0),
-    })
-  })
-
-  app.post('/api/clouddiff/trash/restore', async (req, reply) => {
-    const busy = libraryBusyGuard('delete-asset')
-    if (busy) return reply.code(409).send({ error: busy })
-    const body = req.body as { batchId?: unknown; ids?: unknown } | null
-    const batchId = typeof body?.batchId === 'string' ? body.batchId : ''
-    if (!batchId) return reply.code(400).send({ error: 'batchId required' })
-    const ids = Array.isArray(body?.ids)
-      ? body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
-      : undefined
-    const outcome = restoreTrash(batchId, ids)
-    if (!outcome.ok) return reply.code(400).send({ error: outcome.error })
-    return reply.code(outcome.failed.length > 0 ? 207 : 200).send({
-      ok: true,
-      restored: outcome.restored,
-      failed: outcome.failed,
-      note: outcome.restored > 0 ? '文件已移回原位置，正在重新入库' : undefined,
-    })
-  })
-
-  app.delete('/api/clouddiff/trash', async (req, reply) => {
-    const busy = libraryBusyGuard('delete-asset')
-    if (busy) return reply.code(409).send({ error: busy })
-    const body = req.body as { batchId?: unknown } | null
-    const batchId = typeof body?.batchId === 'string' ? body.batchId : undefined
-    const outcome = purgeTrash(batchId)
-    if (!outcome.ok) return reply.code(400).send({ error: outcome.error })
-    return reply.send({ ok: true })
   })
 }
