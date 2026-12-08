@@ -57,7 +57,7 @@
 <div class="wrap">
 
 <h1>iCloud本地照片应用· 架构设计文档</h1>
-<p class="sub">实测数据规模（数量从略，属个人隐私）：全库媒体文件数万级、容量百 GB 级、照片/实况/视频合计万级资产（2026-10-06 scan runId 1 实测）｜ 目标：在本地还原 iCloud 网页端的浏览体验</p>
+<p class="sub">实测数据规模（数量从略，属个人隐私）：全库媒体文件数万级、容量百 GB 级、照片/实况/视频合计万级资产（2026-10-06 scan runId 1 实测）｜ 目标：把 iCloud 装不下的照片和视频搬回本机，并可以通过照片墙浏览它们（产品定位见 <code>docs/产品定位.md</code>）</p>
 
 <div class="grid">
   <div class="g stat"><div class="n">万级</div><div class="l">媒体资产总数（已全量入库，实况照片合并计数；具体从略）</div></div>
@@ -130,7 +130,7 @@
 <tr><td>元数据数据库</td><td><b>better-sqlite3</b></td><td>同步 API 快、单文件零运维；1.3 万行完全够用；SQLite FTS5 可做搜索</td></tr>
 <tr><td>EXIF 提取</td><td><b>exifr</b></td><td>解析 HEIC/JPEG 的拍摄时间、GPS、方向、尺寸，支持分段读取大文件</td></tr>
 <tr><td>图像处理</td><td><b>sharp</b>（libvips）</td><td>生成 WebP 缩略图 4~5 倍于 ImageMagick。<b>注意（实测坑）</b>：sharp 官方预编译<b>不含 HEVC 解码插件</b>（HEIC 的 metadata 可读、转码报 <code>heif: No decoding plugin installed (11.6003)</code>），需配合 ffmpeg full 版解码，见 §9</td></tr>
-<tr><td>视频抽帧 / HEIC 解码</td><td><b>BtbN ffmpeg win64-lgpl-shared + spawn</b></td><td>抽取视频封面帧；<b>同时承担 HEIC 解码</b>（实测 0.13s/张）。2026-12-07 起用 <b>lgpl-shared</b>（约 80MB / 解压 190MB）替代 full（163MB / 431MB）：该构建里没有 libheif，靠 FFmpeg <b>原生 HEIF 解析 + HEVC 解码器</b>，HEIC 解码 / ffprobe / 抽帧三条链路均实测通过，HDR 封面用的 <code>zscale</code> + <code>tonemap</code> 也在。二进制解压到 <code>server/vendor/ffmpeg-full/</code>（目录名沿用，<code>config.ffmpegDir</code> 不动），由 <code>src/ffmpeg.ts</code> 直接 spawn。</td></tr>
+<tr><td>视频抽帧 / HEIC 解码</td><td><b>BtbN ffmpeg win64-lgpl-shared + spawn</b></td><td>抽取视频封面帧；<b>同时承担 HEIC 解码</b>（实测 0.13s/张）。2026-12-07 起用 <b>lgpl-shared</b>（约 80MB / 解压 190MB）替代 full（163MB / 431MB）：该构建里没有 libheif，靠 FFmpeg <b>原生 HEIF 解析 + HEVC 解码器</b>，HEIC 解码 / ffprobe / 抽帧三条链路均实测通过，HDR 封面用的 <code>zscale</code> + <code>tonemap</code> 也在。二进制解压到 <code>server/vendor/ffmpeg-full/</code>（目录名沿用，<code>config.ffmpegDir</code> 不动），由 <code>src/ffmpeg.ts</code> 直接 spawn。<b>注意 shared 是动态链接</b>：<code>bin/</code> 下另有 7 个 <code>av*-63.dll</code> 等同目录依赖，只拷 <code>ffmpeg.exe</code> 会在启动时报 0xC0000135；而 <code>resolveToolPaths</code> 只校验 exe 存在，DLL 缺失要到 spawn 才暴露。postinstall 是整包解压，正常路径不会踩到。</td></tr>
 <tr><td>视频元数据探测</td><td><b>纯 JS box 解析（<code>mp4Probe.ts</code>）+ ffprobe 兜底</b></td><td>批量首扫（待探测视频 ≥1000）直接读 MP4/MOV 容器，一次拿 UUID/时长/宽高/拍摄时间，约 2.5ms/个（ffprobe spawn 约 219ms/个）；日常增量与解析失败一律退 ffprobe。四层防御见 §3.3.1</td></tr>
 <tr><td>任务队列</td><td><b>p-queue</b>（进程内并发控制）</td><td>缩略图生成 / 转码任务共享最多 8 个并发槽位，动态分配给后台补图和交互请求；单机无需 Redis</td></tr>
 <tr><td>静态服务</td><td><b>@fastify/static</b></td><td>自动支持 Range / ETag / Last-Modified，视频拖动进度条依赖 Range</td></tr>
@@ -189,7 +189,7 @@
 <p>生成策略：缩略图按请求惰性生成，并由后台队列补齐缓存。前端请求某张缩略图 → 后端查缓存未命中 → 生成并写入磁盘缓存（ETag 缓存到浏览器）；扫描后待生成资产只将 <code>grid</code> 档加入后台队列。后台补图与照片墙、搜索及详情触发的交互任务共享最多 8 个并发槽位：后台任务始终入队（priority=0），交互任务 priority=10 永远先出队，PQueue 一次启动 8 个任务时交互不足则用后台填满剩余槽位——<b>浏览优先调度 + 后台填满空闲槽位</b>（事件让位，2026-10-07 替换原「浏览租约 30s 挂起 + 60s 强制放行」机制，零时间参数、零槽位浪费）。运行中的任务不被抢占：首次启动大量后台任务占满槽位时，新到达的交互任务需等运行中的后台任务完成（单任务有 ffmpeg 60s 超时上限，通常几百 ms），属可接受的短期等待。照片墙慢速滚动和滚轮操作持续懒加载，浏览器侧最多并发派发 8 个网格图请求；拖动浏览器滚动条时<b>按速度拆开</b>——慢速拖动（250ms 内位移 ≤ 1/5 屏）与普通滚动同体验（rAF 合并每帧派发、始终带一行预载），快速拖动才跳过中间经过的位置（不派发，防请求风暴）；停止移动后继续派发当前位置，松开后等待 180ms，再按最终视口及一行邻近范围排序、逐张补位加载。日期导航跳转立即加载，不经过滚动条拖动延迟。扫描流程不受该调度影响。Sharp 全局并发限制为 2，视频/HEIC 后台抽帧的 FFmpeg 解码线程限制为 1（交互任务为 2）。照片墙格子接近视口时请求 grid，图片加载完成前显示稳定的底色占位，成功加载后淡入。同一资产、同一档位的并发生成由 <code>in-flight Map</code> 去重。F-03：资产表维护源文件签名（size + mtimeMs），扫描比对签名变化 → 该资产状态置待生成并删除旧缓存 → 重建，配合前端 rev（= file_mtime）联动 URL，浏览器 1 年强缓存下的旧图自动失效。</p>
 <div class="note"><b>尺寸写回（#7-A，2026-11-05）</b>：<code>generate()</code> 在解码出全尺寸帧/图时顺手把原图尺寸写回 <code>assets.width/height</code>（仅当为空）。HEIC 分支取 <code>frame.image.metadata()</code>、JPG/PNG 分支取 <code>sharp().metadata()</code>，写<b>显示方向</b>（旋转后）尺寸。放在 generate 而非 HTTP 路由的 <code>ensureSize</code>：后台预热队列不经过路由，放路由里补不到。此前约 9100 条宽高为空的资产，靠清缓存重扫时由这条路径自然补齐（详情页「像素/MP」字段与首次显示时每条一次 ffprobe 的 300~500ms 等待由此消除）。</div>
 <div class="note"><b>中间层格式演进（2026-11-05 改为 PAM 无损管道）</b>：HEIC 与视频抽帧都要先经 ffmpeg 解码成帧，再交给 sharp 缩放/编码。这个中间层的格式经历了三版：<b>① 全尺寸 PNG 落盘</b>（无损，但每张写真 10~12MB 再读回，单张 3.2s）→ <b>② mjpeg 有损管道</b>（单张 0.35s，但引入可见损失）→ <b>③ PAM 无损管道</b>（单张 0.36s，无损）。<b>为什么不继续用 mjpeg</b>：实测在细节密集的照片上，mjpeg 中间层产物与无损路径相差仅 <b>32.5dB</b>（grid）/ 37.4dB（detail），放大后叶丛发闷、边缘发虚，<code>-q:v 2</code> 与 <code>yuvj444p</code> 都救不回来（35.92 vs 36.05dB，说明损失来自 DCT 量化而非色度抽样）。<b>为什么选 PAM 而不是 rawvideo</b>：rawvideo 不带尺寸头，sharp 的 raw 输入必须显式给 width/height；PAM 的头部是纯文本，自带 WIDTH/HEIGHT/DEPTH，负载仍是未压缩原始像素，等价无损。代价是 buffer 变大（12MP 照片 36MB），且 HEIC 因内部多子图的 complex filtergraph <b>不能加 <code>-vf</code> 也不能加 <code>-map 0:v:0</code></b>（后者会拿到 512×512 子图），缩放仍交给 sharp；视频则可以先 <code>-vf scale</code> 再输出 PAM。为避免超大图撑爆内存（全景 14312×3628 单帧约 155MB），<code>runProcessBuffer</code> 新增 <code>maxStdoutBytes</code>：超 <b>80MB</b> 即 kill 并 reject，该图自动回落 PNG 落盘（慢但内存恒定）。</div>
-<div class="callout"><b>调度器实现（F-01 落地 2026-10-06 / 事件让位 2026-10-07，server/src/pipeline/thumbnailScheduler.ts）</b>：单一 p-queue 统一管理交互与后台任务——<code>priority 10 = 交互</code>（浏览中的图插队先跑）、<code>priority 0 = 后台</code>（始终入队；交互任务不足时后台填满剩余槽位，事件让位，原「浏览租约 30s 挂起 + <code>backgroundMaxDeferMs=60s</code> 强制放行」已移除）；总并发 = <code>config.thumbConcurrency</code>（默认 8），旧双队列（后台 8 + 交互 1 = 9 并发）合并后严格 ≤ 8，单元测试 <b>78 例全绿</b>（<code>thumbnailScheduler.test.ts</code> 10 例覆盖并发不变量 / 交互插队 / 后台填槽 / 积压计数 / 队列指标，其余覆盖扫描对账与端到端扫描、数据库迁移、接口、工具函数、视频 Range 解析、watcher 会话代数）。F-02 轻量版：<code>/api/thumb</code> 与 <code>/api/video/poster</code> 任务开始执行时检查 <code>req.raw.destroyed / aborted</code>，断开则跳过生成并计入「已跳过」（<code>cancelled</code>）。<code>/api/stats</code> 新增 <code>thumbConcurrency</code>（前端调度器并发上限的唯一来源，防前后端漂移）与 <code>thumbQueueMetrics { running, interactiveRunning, interactiveWaiting, cancelled }</code>（诊断指标）。前端调度器（web/src/composables/gridThumbnailScheduler.ts）挂载后从 <code>/api/stats</code> 校准并发上限，滚动触发经 rAF 合并。完整机制见 4.12。</div>
+<div class="callout"><b>调度器实现（F-01 落地 2026-10-06 / 事件让位 2026-10-07，server/src/pipeline/thumbnailScheduler.ts）</b>：单一 p-queue 统一管理交互与后台任务——<code>priority 10 = 交互</code>（浏览中的图插队先跑）、<code>priority 0 = 后台</code>（始终入队；交互任务不足时后台填满剩余槽位，事件让位，原「浏览租约 30s 挂起 + <code>backgroundMaxDeferMs=60s</code> 强制放行」已移除）；总并发 = <code>config.thumbConcurrency</code>（默认 8），旧双队列（后台 8 + 交互 1 = 9 并发）合并后严格 ≤ 8，单元测试 <b>全绿</b>（该轮 78 例，整套现已扩到 323 例；<code>thumbnailScheduler.test.ts</code> 10 例覆盖并发不变量 / 交互插队 / 后台填槽 / 积压计数 / 队列指标，其余覆盖扫描对账与端到端扫描、数据库迁移、接口、工具函数、视频 Range 解析、watcher 会话代数）。F-02 轻量版：<code>/api/thumb</code> 与 <code>/api/video/poster</code> 任务开始执行时检查 <code>req.raw.destroyed / aborted</code>，断开则跳过生成并计入「已跳过」（<code>cancelled</code>）。<code>/api/stats</code> 新增 <code>thumbConcurrency</code>（前端调度器并发上限的唯一来源，防前后端漂移）与 <code>thumbQueueMetrics { running, interactiveRunning, interactiveWaiting, cancelled }</code>（诊断指标）。前端调度器（web/src/composables/gridThumbnailScheduler.ts）挂载后从 <code>/api/stats</code> 校准并发上限，滚动触发经 rAF 合并。完整机制见 4.12。</div>
 <div class="note"><b>性能取舍：移除独立 blur 档</b>：blur 小图虽小，生成时仍需读取、解码源媒体并缩放/编码；若与 grid 到达间隔很短，额外占位的视觉收益有限。本实现已移除独立 blur 档：后台队列只预热 grid，格子先显示底色，待 grid 图片加载成功后淡入；扫描时会清理旧的 <code>cache/thumbs/blur/</code> 缓存。详情页仍可复用 grid 图并通过 CSS 模糊作为临时占位，不会额外生成或请求 blur 文件。</div>
 
 <h3>3.5 视频播放与转码（关键风险点）</h3>
@@ -312,7 +312,7 @@ CREATE VIRTUAL TABLE assets_fts USING fts5(
 <ul>
   <li><b>可执行文件</b>：<code>server/vendor/icloudpd-1.35.0-windows-amd64.exe</code>（版本锁定；<code>ICLOUDPD_EXE</code> 可覆盖；vendor 不入 git）。<b>自动安装</b>：<code>npm install</code> postinstall 串联 <code>scripts/install-ffmpeg-full.ps1</code> + <code>install-icloudpd.ps1</code>——ffmpeg 从本仓库 Release <code>vendor-binaries</code> 下载，<b>icloudpd 直连官方 Release</b>（自 2026-12-04 起不再镜像到本仓库；已存在则跳过；可用 <code>FFMPEG_FULL_URL</code> / <code>ICLOUDPD_URL</code> 覆盖源）。</li>
   <li><b>认证（自绘面板 + webui 桥接）</b>：spawn <code>--password-provider webui --mfa-provider webui --auth-only</code>（webui 监听 127.0.0.1:8080）→ 后端轮询 <code>/status</code> 判定阶段 → 前端分步面板输入 → 后端 <code>POST /api/auth/input</code> 桥接写入 webui；完成判据 = 进程退出码 0 + cookie 落盘。console 管道方案实测不可行（getpass 直读 Windows 控制台不经管道），已放弃。状态机：starting → waiting_password → submitting → waiting_code → done/error；<code>inputLock</code> 防重复提交（防手机收到两次双重验证弹窗）；10 分钟超时 taskkill 进程树。</li>
-  <li><b>同步</b>：全量 = Copy 全量校验补下载；增量 = <code>--until-found 20</code>；测试限量 <code>ICLOUDPD_RECENT</code> 已废弃（2026-10-13 起由设置中心每库 <code>recentLimit</code> 配置替代）；Apple 端索引未就绪（<code>has not finished indexing</code>）→ waiting_retry 60s×5 自动重试；<code>--set-exif-datetime</code> 默认追加。删除类命令一律不开放（云端 iCloud 永不删）。</li>
+  <li><b>同步</b>：全量 = Copy 全量校验补下载；增量 = <code>--until-found 20</code>；测试限量 <code>ICLOUDPD_RECENT</code> 已废弃（2026-10-13 起由设置中心每库 <code>recentLimit</code> 配置替代）；Apple 端索引未就绪（<code>has not finished indexing</code>）→ waiting_retry 60s×5 自动重试；<code>--set-exif-datetime</code> 默认追加。删除类命令在<b>同步流程里</b>一律不开放——删云端只有「视频迁移」这一条受控路径（<code>--delete-list</code>，文件名 + 大小 + 日期三键唯一匹配、单批 ≤100，见 §3.11），且删完只进 iCloud「最近删除」，空间要用户自己去清空。</li>
   <li><b>cookie 过期</b>：下载遇认证失败 → <code>auth_status=expired</code> → 主界面/设置中心显示「需要重新链接」，点击进入认证（已链接库固定邮箱、打开即自动开始）。</li>
 </ul>
 
@@ -325,16 +325,17 @@ ICLOUDPD_RECENT （已废弃；同步限量改由设置中心每库 recentLimit 
 <p>多库下激活库的 <code>PHOTO_LIBRARY / CACHE_DIR / DB_PATH</code> 由 <code>context.ts</code> 按激活库实时覆写（<code>applyLibraryPaths</code>）；删除最后一个库后 <code>resetLibraryPaths</code> 回默认值。</p>
 
 <h3>3.9 导入本地照片目录（2026-10-31 落地）</h3>
-<p>应用最初只服务一个场景：浏览 icloudpd 拉下来的照片（目录结构固定 <code>YYYY/MM/DD</code>，与扫描逻辑互相配套）。但用户还有自己长期维护的照片目录——结构多样（按年份、按事件、按设备混着）、体量不小、不能直接搬进项目目录。导入功能把它们按统一规范迁进库内，与 iCloud 下载的照片一起浏览。</p>
+<p>应用最初的场景是浏览 icloudpd 拉下来的照片（目录结构固定 <code>YYYY/MM/DD</code>，与扫描逻辑互相配套）；现在库内固定分两个目录，<b>云端目录 <code>icloud/</code></b> 承接同步下载，<b>导入目录 <code>import/</code></b> 承接迁移、导入与上传。用户还有自己长期维护的照片目录——结构多样（按年份、按事件、按设备混着）、体量不小、不能直接搬进项目目录。导入功能把它们按统一规范迁进库内，与 iCloud 下载的照片一起浏览。</p>
 
 <h4>3.9.1 库结构：两个子树物理隔离</h4>
 <pre>
 PhotoLib/lib&lt;id&gt;/           <span class="c"># library_root（扫描递归此根，统一浏览）</span>
-├─ icloud/                    <span class="c"># icloudpd 下载目标（--directory 已指向），YYYY/MM/DD，程序管理</span>
-└─ import/                    <span class="c"># 用户导入，YYYY/MM/DD，程序管理</span>
+├─ icloud/                    <span class="c"># 云端目录：icloudpd 下载目标（--directory 已指向），结构跟云端一致，程序管理</span>
+└─ import/                    <span class="c"># 导入目录：迁移、导入、上传的落点，YYYY/MM/DD，程序管理</span>
 </pre>
 <ul>
   <li><b>为什么必须分开</b>：icloudpd 增量同步用 <code>--until-found</code> 做对比，它只看 <code>icloud/</code>；如果把导入的照片混在同一层，增量判断会被无关文件干扰。物理隔离后，icloudpd 的世界里只有它自己下的东西。</li>
+  <li><b>两个目录的语义不同</b>：云端目录的正确状态是「和云端一致」——对齐检查只比对它、云端删了就清它；导入目录的正确状态是「东西都在」——对齐检查不碰它，迁进来和导进来的资源永远不会因为「云端没有」而被清掉。两种正确没法放进同一个目录，这才是物理隔离的根据，不只是「整理习惯」。</li>
   <li><b>为什么要用统一日期结构</b>：导入把任意源目录重排成 <code>YYYY/MM/DD</code>，扫描端就不需要为「用户目录长什么样」写一堆分支。资产表的 <code>file_path</code> 存相对库根的完整路径，天然带 <code>icloud/</code> 或 <code>import/</code> 前缀，不需要额外字段区分来源。</li>
   <li><b>库目录是程序独占数据目录</b>：设置中心把路径展示出来并给复制按钮，是为了让人自己翻找或备份，<b>不表示可以往里手放文件</b>。任何写入都要走导入，否则绕过判重、日期与补写逻辑，必然产生副本与错日期。</li>
 </ul>
@@ -724,7 +725,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 <h2>5. 项目结构（已落地）</h2>
 <pre>
 <工作区根>\icloud-app\        <span class="c"># 2026-11-04 起路径相对描述，不绑定盘符（旧 F:\iPhone\ 已废弃）</span>
-├─ PhotoLib/                 <span class="c"># 照片库根（程序独占数据目录，应用内只读；每库 lib&lt;id&gt;/ 下分 icloud/ 与 import/ 两子树，见 §3.9）</span>
+├─ PhotoLib/                 <span class="c"># 照片库根（程序独占数据目录，应用内只读；每库 lib&lt;id&gt;/ 下分云端目录 icloud/ 与导入目录 import/ 两子树，见 §3.9）</span>
 ├─ iCloudTool/               <span class="c"># iCloudPD 用户工具（bat 脚本/官方文档/说明，应用不依赖；exe 已复制到 server\vendor）</span>
 ├─ docs/                     <span class="c"># 活文档：架构设计文档 / CONTEXT 上下文快照 / 当前审查报告；archive/ 为历史快照（见 docs/README.md）</span>
 ├─ server/
@@ -745,8 +746,9 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 │  │  ├─ icloudpd/sync.ts, state.ts  <span class="c"># P0 同步：全量/增量（--until-found 20 / --recent N）+ waiting_retry（60s×5）+ done/error/cancelled + 全局单任务内存态</span>
 │  │  ├─ import/            <span class="c"># 导入本地目录：fsImport（落库流水线）/upload（流式上传）/resolveDate（无目录兜底的 EXIF|ffprobe→mtime 两环链）/conflict（判重）/pair（实况配对）/guard（源目录六种拒绝）/state</span>
 │  │  ├─ clouddiff/         <span class="c"># 云端对齐检查：args（只读参数白名单+禁止清单）/inventory（spawn --only-print-filenames→空探针目录）/match（四级匹配：类型进键 + 按字节数配对）/integrity（可信度）/store（报告与回收区落盘）/state/index（编排 + apply 安全链 + 恢复清空）</span>
+│  │  ├─ migrate/           <span class="c"># 视频迁移：args（icloudpd 参数白名单）/candidates（按容量列候选）/target（目标已存在只比大小）/verdicts（按 assetId 缓存结论，TTL 60min）/cloudDelete（先删云端）/store（台账 migrate-batches/）/state/index（预检→删→搬→定向校验 + 取消）</span>
 │  │  ├─ stats/sizeCache.ts <span class="c"># 体积缓存工厂（依赖注入）：任务期不遍历、contextKey=dbPath|libraryRoot 切库即失效、walkSize 带中止回调</span>
-│  │  └─ routes/             <span class="c"># assets/thumb/video/stats/search/info/thumbnail-errors + libraries（CRUD+active）/auth（start/input/status/cancel）/sync（post/get/delete）/import（scan/upload/get/delete）/clouddiff（scan/state/items/ids/apply/trash）</span>
+│  │  └─ routes/             <span class="c"># assets/thumb/video/stats/search/info/thumbnail-errors + libraries（CRUD+active）/auth（start/input/status/cancel）/sync（post/get/delete）/import（scan/upload/get/delete）/clouddiff（scan/state/items/ids/apply/trash）/migrate（candidates/precheck/apply/state/verdicts）</span>
 │  ├─ scripts/               <span class="c"># install-ffmpeg-full.ps1（HEIC 解码）+ install-icloudpd.ps1（同步 exe），postinstall 串联</span>
 │  ├─ vendor/                <span class="c"># ffmpeg-full/（lgpl-shared 构建）+ icloudpd-1.35.0-windows-amd64.exe（均不提交 git；npm install 时 postinstall 自动下载）</span>
 │  └─ cache/                 <span class="c"># meta.db（注册表）+ lib&lt;id&gt;/（library.db/thumbs/cookies/cloud-diff 报告/sync-trash 回收区）+ stats.json（可删重建）</span>
@@ -756,6 +758,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 │  │  ├─ components/GridScroller.vue / GridItem.vue / DateNavPanel.vue / DeleteConfirm.vue / SettingsView.vue / AuthDialog.vue  <span class="c"># 虚拟滚动主体 + 设置中心（库管理·当前库置顶高亮/照片库配置锁死只读）+ 认证分步状态机面板（步骤条/三态输入/结果动画/校验禁点/autoStart）</span>
 │  │  ├─ components/OnboardingView.vue / ImportDialog.vue / ConfirmDialog.vue / SyncButton.vue  <span class="c"># 首次引导（双卡片：iCloud 同步 / 导入本地目录）+ 导入弹窗（本机迁移·上传）+ 通用确认框 + 同步按钮（主界面与设置中心共用同一状态机）</span>
 │  │  ├─ components/CloudDiffDialog.vue  <span class="c"># 云端对齐检查窗口：三组 tab + 摘要 + 分页列表 + 预览 + 清理二次确认 + 回收区（1s 轮询任务态）</span>
+│  │  ├─ components/StorageView.vue / VideoMigrateDialog.vue  <span class="c"># 存储优化入口页 + 视频迁移窗口（选择/预检/确认/进度/结果 + 视频预览层，1s 轮询任务态）</span>
 │  │  ├─ components/detail/LivePhoto.vue / VideoStage.vue
 │  │  ├─ composables/useLazyImage.ts / gridThumbnailScheduler.ts   <span class="c"># 懒加载（300px 预热）+ 前端缩略图调度器（并发上限跟随后端 config.thumbConcurrency，可见优先 + rAF + 拖条按速度拆开）</span>
 │  │  ├─ stores/assets.ts / search.ts / tasks.ts / theme.ts / filter.ts  <span class="c"># Pinia：区间懒加载缓存 / 搜索 / 任务状态唯一轮询源（活跃 1.5s·空闲 15s + 可见性暂停）/ 深浅主题 / 来源筛选（localStorage 持久化）</span>
@@ -860,7 +863,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 </div>
 
 <h3>9.2 icloudpd 黑盒行为速查（2026-10-09 调研，结论仍有效）</h3>
-<p>以下结论来自对 v1.32.3 的真实环境实测（真实账号 + <code>--domain cn</code> + 测试目录），原始记录见 <code>docs/archive/iCloudPD照片库同步-架构功能设计.html</code> §2 / §7。代码只体现「怎么用」，不体现「为什么只能这么用」，所以单独留一份。</p>
+<p>以下结论来自对 v1.32.3 的真实环境实测（真实账号 + <code>--domain cn</code> + 测试目录），原始记录见 <code>docs/archive/iCloudPD照片库同步-架构功能设计.html</code> §2 / §7。代码只体现「怎么用」，不体现「为什么只能这么用」，所以单独留一份。当前版本已升至 <b>1.35.0</b>（升级理由与影响见 §3.8 / CONTEXT 决策记录 2026-12-04），参数名与行为差异已在那里同步。</p>
 
 <h4>账号前置条件（缺任一条都无法认证，属于用户侧最常见的失败原因）</h4>
 <table>
