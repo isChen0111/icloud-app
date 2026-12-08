@@ -732,9 +732,9 @@ onBeforeUnmount(() => {
                   <span class="count-rest">{{ fmt(lib.photos) }} 张照片 · {{ fmt(lib.videos) }} 个视频</span>
                 </div>
                 <div class="lib-card-breakdown">
-                  <span class="bd-key">iCloud</span>
+                  <span class="bd-key">云端目录 <code>icloud/</code></span>
                   <span>{{ countText(lib.icloud) }}</span>
-                  <span class="bd-key">导入目录</span>
+                  <span class="bd-key">导入目录 <code>import/</code></span>
                   <span>{{ countText(lib.imported) }}</span>
                 </div>
                 <div class="lib-card-meta">
@@ -752,7 +752,7 @@ onBeforeUnmount(() => {
                           <path d="M8 4.9v.1" />
                         </svg>
                         <span class="hint-pop" role="tooltip">
-                          此目录由程序管理。要添加自己的照片请用「导入」——直接复制进来会导致日期取错、重复照片无法识别。
+                          <code>icloud/</code> 是云端目录，跟云端保持一致，云端删了它就跟着清；<code>import/</code> 是导入目录，迁移过来和其他来源的资源都放这里。要加自己的照片请用「导入」，直接复制进去会让日期取错、重复照片认不出来。
                         </span>
                       </span>
                     </span>
@@ -1597,6 +1597,12 @@ onBeforeUnmount(() => {
 }
 .hint-wrap:hover .hint-ico,
 .hint-wrap:focus-visible .hint-ico { stroke: #4384ee; }
+/* 气泡里的路径名与正文同字号同档，只换等宽字体，避免 monospace 默认尺寸把行撑高 */
+.hint-pop code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text-1);
+}
 .hint-pop {
   position: absolute;
   left: -8px;
@@ -1640,7 +1646,7 @@ onBeforeUnmount(() => {
 .count-rest { color: var(--text-3); font-size: 11px; }
 /* 来源明细：一道 1px 竖线 + 9px 缩进，明确「这两行是上面那个数的拆解」。
  * 不画框、不上底色——竖线只是一条引导线，不是把一个区块框起来。
- * grid 的 auto 列让「iCloud」「导入目录」两个标签自然左对齐。 */
+ * grid 的 auto 列让「云端目录」「导入目录」两个标签自然左对齐。 */
 .lib-card-breakdown {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1650,6 +1656,12 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--border);
   color: var(--text-3);
   font-size: 11px;
+}
+/* 标签里的路径：中文术语在前、实际目录名在后。路径同色同档，只是等宽，
+ * 不另加底色——这里要的是「术语对应哪个目录」，不是强调路径本身 */
+.bd-key code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
 }
 
 /* iCloud 同步设置展开区 */
