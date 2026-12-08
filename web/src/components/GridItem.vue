@@ -10,6 +10,10 @@
  * 类型徽标：
  *   ▶ 视频（右下角）
  *   LIVE 实况照片（右上角，对标 iCloud 的实况徽标）
+ *
+ * 来源徽标（左下角，2026-12-08）：
+ *   只给导入目录下的资产打，因为「云端目录」是默认状态——在默认状态上全覆盖地
+ *   打标，等于把整面墙变成徽标墙，反而看不出区别。没有徽标 = 云端与本机都有。
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -40,6 +44,22 @@ const imageLoaded = ref(false)
 const placeholderBg = computed(() => {
   const hue = (props.asset.id * 37) % 360
   return `hsl(${hue}, 12%, 22%)`
+})
+
+/**
+ * 来源徽标。三态里 `cloud` 不显示（那是默认状态，见文件头注释）。
+ *
+ * 文案刻意短到 3 个字：12 列时单格只有九十来像素，再长就会盖住画面主体。
+ * 完整解释放 title（桌面悬停可见）与详情页「来源」行（点开就能读到）。
+ */
+const sourceBadge = computed<{ text: string; tip: string } | null>(() => {
+  if (props.asset.provenance === 'migrated') {
+    return { text: '已迁出', tip: '从云端迁移到本机，云端原片已删除' }
+  }
+  if (props.asset.provenance === 'local') {
+    return { text: '仅本机', tip: '本机独有：其他设备导入或上传，从未上传到云端' }
+  }
+  return null
 })
 
 
@@ -96,6 +116,10 @@ function openDetail(): void {
       <svg width="7" height="8" viewBox="0 0 7 8" fill="currentColor" aria-hidden="true"><path d="M0 0l7 4-7 4z" /></svg>
       {{ formatDuration(asset.duration) }}
     </span>
+    <!-- 来源徽标（左下）：只有导入目录下的资产需要区分，云端目录不打。
+         极密网格（12 列时单格约 60px）会和右下角时长胶囊挤到一起，此时不显示——
+         那个密度下本来也读不清三个字，详情页里有完整说明。 -->
+    <span v-if="sourceBadge && width >= 72" class="badge src" :title="sourceBadge.tip">{{ sourceBadge.text }}</span>
   </div>
 </template>
 
@@ -149,6 +173,17 @@ function openDetail(): void {
   padding: 2px 6px;
 }
 .badge.duration svg { flex-shrink: 0; }
+/* 来源徽标：比类型徽标更轻——它只说明「云端有没有」，不该跟时长/LIVE 抢注意力。
+ * 字号与字距按中文调：默认的 0.8px 字距是给拉丁字母留的，中文会显松散。 */
+.badge.src {
+  bottom: 6px;
+  left: 6px;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  padding: 1px 5px;
+  background: rgba(0, 0, 0, 0.38);
+}
 
 /* 选中态：蓝色边框 + 左上角对勾（画在缩略图内，不影响外部布局计算） */
 .select-overlay {

@@ -32,6 +32,18 @@ const emit = defineEmits<{ close: [] }>()
 
 /** 面板标题（照片/实况/视频） */
 const typeLabel: Record<string, string> = { photo: '照片', live: '实况照片', video: '视频' }
+
+/**
+ * 「来源」一行的人话版本（三态与照片墙角标同一套判据）。
+ *
+ * 角标只能放三个字，这里能把「为什么」说全；措辞跟 README 的
+ * 「云端目录跟云端走、导入目录不跟云端走」一致。
+ */
+const provenanceText: Record<string, string> = {
+  cloud: '云端目录 icloud/ · 与云端一致',
+  migrated: '导入目录 import/ · 已迁出云端',
+  local: '导入目录 import/ · 仅本机，云端没有',
+}
 </script>
 
 <template>
@@ -61,6 +73,10 @@ const typeLabel: Record<string, string> = { photo: '照片', live: '实况照片
             <div class="row">
               <dt>文件名</dt>
               <dd class="mono">{{ info.filename }}</dd>
+            </div>
+            <div class="row">
+              <dt>来源</dt>
+              <dd>{{ provenanceText[info.provenance] ?? info.provenance }}</dd>
             </div>
             <template v-if="info.device">
               <div class="row">

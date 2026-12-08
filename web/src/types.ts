@@ -14,6 +14,14 @@ export type SourceFilter = 'all' | AssetSource
 /** 照片墙类型筛选：all = 不筛选（类别本身见上面的 AssetType） */
 export type TypeFilter = 'all' | AssetType
 
+/**
+ * 「云端还有没有这份东西」——后端由本地可判据算出，不查云端（见 AssetDto.provenance）
+ *   cloud    在云端目录，云端有什么本机就有什么
+ *   migrated 在导入目录，由视频迁移从云端搬下来（云端原片已删）
+ *   local    在导入目录，从未上过云端（其他设备导入 / 上传）
+ */
+export type Provenance = 'cloud' | 'migrated' | 'local'
+
 /** 列表项（网格用） */
 export interface AssetDto {
   id: number
@@ -22,6 +30,8 @@ export interface AssetDto {
   dateTaken: string
   /** 来源子树（2026-12-05）：筛选与「云端对齐检查」只处理 icloud */
   source: AssetSource
+  /** 来源徽标三态（2026-12-08）：缩略图角标与详情「来源」行共用 */
+  provenance: Provenance
   width: number | null
   height: number | null
   duration: number | null
@@ -52,6 +62,9 @@ export interface AssetInfo {
   id: number
   type: AssetType
   filename: string
+  /** 来源子树与三态徽标：与照片墙角标同一套判据（详情里写成一句人话） */
+  source: AssetSource
+  provenance: Provenance
   /** 拍摄时间（ISO8601，可空） */
   takenAt: string | null
   /** 拍摄设备，如 "Apple iPhone X" */

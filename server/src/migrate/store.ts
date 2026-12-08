@@ -41,9 +41,17 @@ function writeJsonAtomic(file: string, data: unknown): void {
   fs.renameSync(tmp, file)
 }
 
+/**
+ * `getMovedIds()` 的缓存（见该函数）。放在这里是为了让 `writeBatch()` 能就近失效。
+ * 键里带 `dir`：切库后台账目录换了，缓存必须跟着失效。
+ */
+let movedCache: { dir: string; ids: Set<number> } | null = null
+
 export function writeBatch(batch: MigrateBatch): void {
   if (!isValidBatchId(batch.batchId)) throw new Error(`非法批次 id：${batch.batchId}`)
   writeJsonAtomic(path.join(batchDir(), `${batch.batchId}.json`), batch)
+  // 有新条目落盘 → 「已迁出云端」的 id 集合变了，让缓存下一次重新读
+  movedCache = null
 }
 
 export function readBatch(batchId: string): MigrateBatch | null {
@@ -131,4 +139,18 @@ export function collectMovedIds(): Set<number> {
     for (const e of batch.entries) if (e.status === 'moved') out.add(e.id)
   }
   return out
+}
+
+/**
+ * 带缓存的 `collectMovedIds()`。
+ *
+ * 照片墙每滚一页、每开一次详情都要问「这条是不是从云端迁出来的」，而
+ * `collectMovedIds()` 要把台账目录整个读一遍（readdir + 逐份 JSON.parse）。
+ * 台账只在迁移执行时变，所以按库缓存；`writeBatch()` 会把它置空。
+ */
+export function getMovedIds(): Set<number> {
+  if (!movedCache || movedCache.dir !== config.cacheDir) {
+    movedCache = { dir: config.cacheDir, ids: collectMovedIds() }
+  }
+  return movedCache.ids
 }

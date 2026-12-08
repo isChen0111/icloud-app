@@ -16,6 +16,7 @@ import type { MigrateBatch, MigrateLedgerEntry } from './types.js'
 import {
   collectMoveFixups,
   collectMovedIds,
+  getMovedIds,
   listBatches,
   newBatchId,
   readBatch,
@@ -115,4 +116,27 @@ test('目录不存在时返回空而不是抛错（首次使用）', () => {
   config.cacheDir = path.join(dir, 'not-created-yet')
   assert.deepEqual(listBatches(), [])
   assert.equal(summarizeLedger().movedCount, 0)
+})
+
+test('getMovedIds：缓存按目录隔离，写台账后立刻失效', () => {
+  // 照片墙每滚一页都会问一次「这条是不是迁出来的」，读盘必须被缓存掉；
+  // 但迁移刚写完台账时缓存不失效，页面就会一直显示「仅本机」。
+  const dirA = useTempCache()
+  assert.deepEqual([...getMovedIds()], [])
+
+  writeBatch(batch([entry({ id: 21, status: 'moved' })]))
+  assert.deepEqual([...getMovedIds()], [21])
+
+  // 同一目录再写一批：缓存必须被 writeBatch 置空，否则新条目看不到
+  writeBatch(batch([entry({ id: 22, status: 'moved' })]))
+  assert.deepEqual([...getMovedIds()].sort((a, b) => a - b), [21, 22])
+
+  // 换库（cacheDir 变）→ 缓存不能串到新库
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-other-'))
+  config.cacheDir = dirB
+  assert.deepEqual([...getMovedIds()], [])
+
+  // 切回 A：重新读盘，仍是 A 的台账
+  config.cacheDir = dirA
+  assert.deepEqual([...getMovedIds()].sort((a, b) => a - b), [21, 22])
 })

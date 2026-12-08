@@ -8,7 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { unlinkAssetFiles, filterDeletable } from './assets.js'
+import { unlinkAssetFiles, filterDeletable, resolveProvenance } from './assets.js'
 import { libraryBusyGuard } from './libraries.js'
 import { scanProgress } from '../scanner/index.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
@@ -78,4 +78,15 @@ test('libraryBusyGuard(delete-asset)：空闲 → 放行', () => {
   resetSyncState()
   scanProgress.status = 'idle'
   assert.equal(libraryBusyGuard('delete-asset'), null)
+})
+
+test('resolveProvenance：云端目录一律 cloud，导入目录按台账分 migrated / local', () => {
+  const moved = new Set([11557])
+  // 云端目录里不可能有迁移产物（迁移是搬出去的），台账写错也不该影响它
+  assert.equal(resolveProvenance('icloud', 11557, moved), 'cloud')
+  assert.equal(resolveProvenance('icloud', 1, moved), 'cloud')
+  // 导入目录 + 台账记着 moved → 已迁出云端
+  assert.equal(resolveProvenance('import', 11557, moved), 'migrated')
+  // 导入目录 + 台账没有 → 从未上过云端（其他设备导入 / 上传）
+  assert.equal(resolveProvenance('import', 12897, moved), 'local')
 })

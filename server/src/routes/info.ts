@@ -17,6 +17,8 @@ import { getDb } from '../db/index.js'
 import { config } from '../config.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { readImageFullMeta, readVideoFullMeta } from '../metadata/index.js'
+import { resolveProvenance } from './assets.js'
+import { getMovedIds } from '../migrate/store.js'
 
 /** 扩展名 → 用户可读格式名（iCloud 信息面板同款口径） */
 const EXT_FORMAT: Record<string, string> = {
@@ -56,6 +58,10 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
     const ext = path.extname(row.filename).replace('.', '').toUpperCase()
     const format = (EXT_FORMAT[ext] ?? ext) || null
 
+    // 来源三态：与照片墙徽标同一套判据（列表 / 详情不能各说各话）
+    const source = (row as { source?: string | null }).source === 'import' ? 'import' : 'icloud'
+    const provenance = resolveProvenance(source, row.id, getMovedIds())
+
     // 按类型走不同解析器
     if (row.type === 'video') {
       const m = await readVideoFullMeta(absPath)
@@ -63,6 +69,8 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
         id: row.id,
         type: row.type,
         filename: row.filename,
+        source,
+        provenance,
         takenAt: m.creationTime,
         device: null,
         format,
@@ -91,6 +99,8 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
       id: row.id,
       type: row.type,
       filename: row.filename,
+      source,
+      provenance,
       takenAt: m.takenAt ?? row.date_taken,
       device: m.make && m.model ? (m.make === m.model ? m.model : `${m.make} ${m.model}`) : (m.make ?? m.model ?? null),
       format,
