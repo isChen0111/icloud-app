@@ -42,16 +42,37 @@ function writeJsonAtomic(file: string, data: unknown): void {
 }
 
 /**
- * `getMovedIds()` 的缓存（见该函数）。放在这里是为了让 `writeBatch()` 能就近失效。
+ * `getMovedIds()` / `getFixups()` 的缓存（见对应函数）。放在这里是为了让 `writeBatch()` 能就近失效。
  * 键里带 `dir`：切库后台账目录换了，缓存必须跟着失效。
+ * 键里还带 `stamp`：台账目录的 mtime —— 见 `ledgerStamp()`。
  */
-let movedCache: { dir: string; ids: Set<number> } | null = null
+let movedCache: { dir: string; stamp: number; ids: Set<number> } | null = null
+let fixupCache: { dir: string; stamp: number; map: Map<number, MigrateLedgerEntry> } | null = null
+
+/**
+ * 台账目录的「指纹」：目录 mtime + 文件个数。
+ *
+ * 为什么只靠 `writeBatch()` 失效不够：台账目录里的文件是**别的代码路径**写的
+ * （手工补台账、迁移进程被杀后重启、用户自己拷来一份），这些都不会经过本进程的 writeBatch。
+ * 不加这一层，进程内的缓存就会一直返回旧值 —— 表现为「明明有 N 条待补搬，界面显示 0 条」。
+ * 一次 readdir 的 mtime 读取成本远低于逐份 JSON.parse，足够便宜。
+ */
+function ledgerStamp(): number {
+  try {
+    const dir = batchDir()
+    const files = fs.readdirSync(dir).filter((n) => n.endsWith('.json')).length
+    return fs.statSync(dir).mtimeMs + files
+  } catch {
+    return 0
+  }
+}
 
 export function writeBatch(batch: MigrateBatch): void {
   if (!isValidBatchId(batch.batchId)) throw new Error(`非法批次 id：${batch.batchId}`)
   writeJsonAtomic(path.join(batchDir(), `${batch.batchId}.json`), batch)
-  // 有新条目落盘 → 「已迁出云端」的 id 集合变了，让缓存下一次重新读
+  // 有新条目落盘 → 「已迁出云端」与「待补搬」的集合都变了，让缓存下一次重新读
   movedCache = null
+  fixupCache = null
 }
 
 export function readBatch(batchId: string): MigrateBatch | null {
@@ -100,16 +121,24 @@ export interface LedgerSummary {
 export function summarizeLedger(): LedgerSummary {
   let movedCount = 0
   let movedBytes = 0
-  let stuckCount = 0
   let cloudDeletedCount = 0
+  // 同一 id 可能出现在多个批次里（失败 → 补搬成功）。台账是追加历史，所以这里的每个
+  // 计数都必须「按 id 只认最新一条」，否则补搬成功后 stuckCount 还会挂在那里、
+  // 而 movedCount 会把同一条视频数两遍（「已迁移 X 个」比实际多）。
+  const settled = new Set<number>()
+  let stuckCount = 0
   for (const batch of listBatches()) {
     for (const e of batch.entries) {
-      if (e.cloudDeleted) cloudDeletedCount++
+      if (settled.has(e.id)) continue
+      settled.add(e.id)
       if (e.status === 'moved') {
         movedCount++
         movedBytes += e.size
+        // 搬成的一定是云端已删过的那条（补搬也记 cloudDeleted=true）
+        if (e.cloudDeleted) cloudDeletedCount++
       } else if (e.cloudDeleted) {
         stuckCount++
+        cloudDeletedCount++
       }
     }
   }
@@ -121,11 +150,21 @@ export function summarizeLedger(): LedgerSummary {
  *
  * 没有这张表，一次搬迁失败会让该视频永久卡住：云端已经没了，
  * 下次预检只会得到「云端未找到」，用户再也没法把它搬进 import/。
+ *
+ * ⚠️ 必须按**同一个 id 的最新一条记录**判定，不能「任一条非 moved 就算待补搬」：
+ * 补搬成功后会写一个新批次（该条 moved），但旧批次里那份 `failed` 仍然留在磁盘上
+ * （台账是历史证据，不删改）。只看旧记录的话，补搬完成后红条永远消失不掉，
+ * 用户会以为补搬没生效、反复去点。
+ *
+ * `listBatches()` 已按 startedAt 倒序，所以倒着遍历、每个 id 只取第一次见到的即可。
  */
 export function collectMoveFixups(): Map<number, MigrateLedgerEntry> {
   const out = new Map<number, MigrateLedgerEntry>()
+  const seen = new Set<number>()
   for (const batch of listBatches()) {
     for (const e of batch.entries) {
+      if (seen.has(e.id)) continue
+      seen.add(e.id)
       if (e.cloudDeleted && e.status !== 'moved') out.set(e.id, e)
     }
   }
@@ -149,8 +188,52 @@ export function collectMovedIds(): Set<number> {
  * 台账只在迁移执行时变，所以按库缓存；`writeBatch()` 会把它置空。
  */
 export function getMovedIds(): Set<number> {
-  if (!movedCache || movedCache.dir !== config.cacheDir) {
-    movedCache = { dir: config.cacheDir, ids: collectMovedIds() }
+  const stamp = ledgerStamp()
+  if (!movedCache || movedCache.dir !== config.cacheDir || movedCache.stamp !== stamp) {
+    movedCache = { dir: config.cacheDir, stamp, ids: collectMovedIds() }
   }
   return movedCache.ids
+}
+
+/**
+ * 带缓存的 `collectMoveFixups()`。
+ *
+ * 为什么要缓存：候选列表每换一次筛选、每重开一次窗口都会读它，而台账目录可能已经
+ * 攒了几百个批次文件。与 `getMovedIds()` 同一套失效条件（`writeBatch()` + 切库）。
+ */
+export function getFixups(): Map<number, MigrateLedgerEntry> {
+  const stamp = ledgerStamp()
+  if (!fixupCache || fixupCache.dir !== config.cacheDir || fixupCache.stamp !== stamp) {
+    fixupCache = { dir: config.cacheDir, stamp, map: collectMoveFixups() }
+  }
+  return fixupCache.map
+}
+
+/** 待补搬条目的精简视图（给前端展示「哪几条卡住了」，不含路径细节） */
+export interface FixupSummary {
+  id: number
+  filename: string
+  size: number
+  /** 该条目云端已删的时刻（台账里的 at） */
+  at: string
+  /** 上次搬迁失败的原因 */
+  error?: string
+}
+
+export function listFixups(limit = 20): { total: number; totalBytes: number; items: FixupSummary[] } {
+  const fixups = getFixups()
+  let totalBytes = 0
+  for (const e of fixups.values()) totalBytes += e.size
+  const all = [...fixups.values()].sort((a, b) => b.size - a.size)
+  return {
+    total: all.length,
+    totalBytes,
+    items: all.slice(0, Math.max(0, limit)).map((e) => ({
+      id: e.id,
+      filename: e.filename,
+      size: e.size,
+      at: e.at,
+      error: e.error,
+    })),
+  }
 }

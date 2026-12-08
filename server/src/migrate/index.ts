@@ -28,7 +28,7 @@ import { getDb } from '../db/index.js'
 import { loadAssetsForMigrate, markAsImported, type AssetForMigrate } from './candidates.js'
 import { cancelCloudDelete, currentDeletePid, runCloudDelete } from './cloudDelete.js'
 import { buildDeleteList, mapSucceededToLines, parseDeleteLog, type DeleteEntry } from './deleteList.js'
-import { collectMoveFixups, newBatchId, writeBatch } from './store.js'
+import { collectMoveFixups, getFixups, newBatchId, writeBatch } from './store.js'
 import { isMigrateCancelled, migrateState, resetMigrateState } from './state.js'
 import { verdictStore } from './verdicts.js'
 import { classifyTarget } from './target.js'
@@ -156,6 +156,11 @@ export async function runPrecheck(ids: number[]): Promise<PrecheckOutcome> {
   }
 
   // —— ① 本地校验：每次重算，剪掉的直接写结论 ——
+  // 补搬项直接判 ok：它的云端原片在**上一次**迁移里已经删掉了（台账 cloudDeleted=true），
+  // 再跑 dry-run 只会得到「云端未找到」——那不是问题，是它本来就不该再碰云端。
+  // 安全性没有让步：真正要保证的是「本地这份能安全搬进 import/」，也就是下面这两项本地校验；
+  // 执行阶段 startApply / runApplyJob 仍会再复核一遍，并按台账跳过云端步骤。
+  const fixups = getFixups()
   const needCloud: AssetForMigrate[] = []
   for (const a of found) {
     const local = verifyLocal(a)
@@ -166,6 +171,15 @@ export async function runPrecheck(ids: number[]): Promise<PrecheckOutcome> {
     const target = verifyTarget(a)
     if (target.kind !== 'ok') {
       verdictStore.set(a.id, { kind: target.kind, detail: target.detail, at: startedAt, runId })
+      continue
+    }
+    if (fixups.has(a.id)) {
+      verdictStore.set(a.id, {
+        kind: 'ok',
+        detail: '云端原片已删除，只需把本地这份搬进导入目录',
+        at: startedAt,
+        runId,
+      })
       continue
     }
     // 本地两项都过，且已有新鲜 ok 结论 → 不必再问云端
@@ -397,6 +411,153 @@ export function startApply(ids: number[]): ApplyOutcome {
   })
 
   return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
+}
+
+/**
+ * 只补搬迁：把台账里「云端已删、本地没搬成」的条目搬进导入目录，**完全不碰云端**。
+ *
+ * 为什么要单独一个入口，而不是让用户重新走「选候选 → 预检 → 执行」：
+ *   ① 补搬项的云端原片已经删了，预检去查必然得到 cloud-missing，用户会以为这些条出了错；
+ *   ② 用户并不知道是哪几条（候选按容量降序，要在几千条里翻），也没有任何提示指路。
+ *   结果是「补搬逻辑写好了，但用户走不到它」。
+ *
+ * 安全边界（刻意不做的事）：
+ *   - 不自动触发：失败就停在那里等用户再点，避免无休止重试去撞一个有问题的文件；
+ *   - 不接受前端传 id：条目一律来自服务端台账，前端只表达「要补搬」这个意图；
+ *   - 仍然写进新批次：历史可追溯，且旧批次的那条保留为失败证据。
+ *   - 不做全库扫描：补搬只动了本地路径，定向校验足够（与 apply 同一套理由）。
+ */
+export function startMoveFixups(): ApplyOutcome {
+  const lib = getCurrentLibrary()
+  const notReady = ensureReady(lib)
+  if (notReady || !lib) {
+    return { ok: false, status: 409, error: notReady ?? '', moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
+  }
+
+  const fixups = getFixups()
+  const ids = [...fixups.keys()]
+  if (ids.length === 0) {
+    return { ok: false, status: 400, error: '没有需要补搬的条目', moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
+  }
+
+  // 复核一遍「这条还在不在当前库的 iCloud 视频里」：台账可能是很久以前写的，
+  // 中间可能被改成了导入件、或者行已经被删。不在的就不再搬，但要如实告诉用户。
+  const { found, missing } = loadAssetsForMigrate(ids)
+  if (found.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: `台账里有 ${missing.length} 条待补搬，但它们已不在当前库里（可能被手动移走或改成了导入件）`,
+      moved: 0,
+      failed: [],
+      skipped: missing.length,
+      cloudOnly: 0,
+    }
+  }
+
+  const batch: MigrateBatch = {
+    batchId: newBatchId(),
+    libraryId: lib.id,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    ackAt: null,
+    entries: [],
+  }
+  writeBatch(batch)
+
+  resetMigrateState()
+  migrateState.status = 'running'
+  migrateState.phase = 'moving'
+  migrateState.libraryId = lib.id
+  migrateState.runId = null
+  migrateState.total = found.length
+  migrateState.done = 0
+  migrateState.startedAt = batch.startedAt
+  migrateState.message = '正在补搬（不涉及云端）…'
+
+  void runFixupJob(batch, found).catch((err) => {
+    migrateState.status = 'error'
+    migrateState.phase = 'idle'
+    migrateState.message = `补搬失败：${(err as Error).message}`
+    migrateState.finishedAt = new Date().toISOString()
+  })
+
+  return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: missing.length, cloudOnly: 0 }
+}
+
+/** 补搬的收尾（与 runApplyJob 的 ③④ 段同一套做法，但没有删除阶段） */
+async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Promise<void> {
+  const lib = getCurrentLibrary()
+  if (!lib) throw new Error('激活库已丢失')
+  const fixups = getFixups()
+
+  migrateState.phase = 'moving'
+  migrateState.message = '正在搬到导入目录…'
+  stopWatcher()
+  try {
+    for (const a of assets) {
+      migrateState.current = a.filename
+      const prev = fixups.get(a.id)
+      // 台账里的 toPath 是上次算好的落点。用它而不是重算 targetPathFor：
+      // 两次算之间用户可能改过文件名规则，重算会让台账记录与实际落点对不上。
+      const absTarget = prev ? path.join(lib.library_root, prev.toPath) : a.absTarget
+      const entry: MigrateLedgerEntry = {
+        id: a.id,
+        filename: a.filename,
+        size: a.file_size,
+        dateTaken: a.date_taken,
+        fromPath: a.file_path.replace(/\\/g, '/'),
+        toPath: path.relative(lib.library_root, absTarget).replace(/\\/g, '/'),
+        cloudDeleted: true,
+        status: 'pending-move',
+        at: new Date().toISOString(),
+      }
+      batch.entries.push(entry)
+      try {
+        // 与 apply 一致：DB 里的相对路径以「实际落点」为准
+        const relTarget = path.relative(lib.library_root, absTarget)
+        await moveOne(a, absTarget, relTarget)
+        entry.status = 'moved'
+        entry.error = undefined
+      } catch (err) {
+        entry.status = 'failed'
+        entry.error = (err as Error).message
+      }
+      migrateState.done++
+      // 每搬完一条落盘：下次再点补搬时，已搬成的不会重来
+      writeBatch(batch)
+    }
+  } finally {
+    startWatcher()
+  }
+
+  // 定向校验；有问题才退回全库扫描（理由同 runApplyJob ④：全库 walk 两万级文件约 14 秒）
+  const movedEntries = batch.entries.filter((e) => e.status === 'moved')
+  migrateState.phase = 'scanning'
+  migrateState.current = null
+  migrateState.message = '正在校验搬迁结果…'
+  const problems = verifyMovedEntries(movedEntries, lib.library_root)
+  if (problems.length > 0) {
+    console.warn(`[migrate] 补搬定向校验发现 ${problems.length} 处问题，退回全库扫描：`, problems.slice(0, 5).join('；'))
+    migrateState.message = '正在更新索引…'
+    try {
+      await runScan('migrate')
+    } catch (err) {
+      console.warn('[migrate] 补搬收尾扫描失败（下次增量会补上）', (err as Error).message)
+    }
+  }
+
+  batch.finishedAt = new Date().toISOString()
+  writeBatch(batch)
+
+  const moved = batch.entries.filter((e) => e.status === 'moved').length
+  const failed = batch.entries.filter((e) => e.status === 'failed').length
+  migrateState.status = isMigrateCancelled() ? 'cancelled' : 'done'
+  migrateState.phase = 'idle'
+  migrateState.done = moved + failed
+  migrateState.total = batch.entries.length
+  migrateState.message = `已补搬 ${moved} 个${failed > 0 ? `，仍有 ${failed} 个没搬成` : ''}`
+  migrateState.finishedAt = new Date().toISOString()
 }
 
 /** 取消：已进入删除的条目会尽力收尾（云端已删的必须搬完，不能半途停下） */

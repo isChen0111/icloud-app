@@ -458,6 +458,8 @@ export interface MigrateCandidate {
   /** 预估落点（相对库根） */
   targetPath: string
   migratedBefore?: boolean
+  /** 待补搬：云端原片已删，只剩本地这份没搬进导入目录（不再走云端核对） */
+  fixup?: boolean
 }
 
 export interface MigrateProgress {
@@ -535,6 +537,23 @@ export interface MigrateStatusResult {
   verdicts: { ok: number; bad: number; total: number; updatedAt: number | null }
   lastBatch: MigrateLastBatch | null
   ledger: { movedCount: number; movedBytes: number; stuckCount: number; cloudDeletedCount: number }
+  /** 待补搬明细（前 20 条，按容量降序）：云端已删、本地没搬成 */
+  fixups: MigrateFixupList
   canMigrate: boolean
   libraryId: number
+}
+
+export interface MigrateFixupItem {
+  id: number
+  filename: string
+  size: number
+  /** 该条目云端被删的时刻（台账记录） */
+  at: string
+  error?: string
+}
+
+export interface MigrateFixupList {
+  total: number
+  totalBytes: number
+  items: MigrateFixupItem[]
 }

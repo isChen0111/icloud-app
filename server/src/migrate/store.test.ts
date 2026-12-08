@@ -16,8 +16,10 @@ import type { MigrateBatch, MigrateLedgerEntry } from './types.js'
 import {
   collectMoveFixups,
   collectMovedIds,
+  getFixups,
   getMovedIds,
   listBatches,
+  listFixups,
   newBatchId,
   readBatch,
   summarizeLedger,
@@ -139,4 +141,72 @@ test('getMovedIds：缓存按目录隔离，写台账后立刻失效', () => {
   // 切回 A：重新读盘，仍是 A 的台账
   config.cacheDir = dirA
   assert.deepEqual([...getMovedIds()].sort((a, b) => a - b), [21, 22])
+})
+
+test('getFixups：与 getMovedIds 同源的缓存，写台账与切库都会失效', () => {
+  // 候选列表每换一次筛选都会读它（给「待补搬」打标签），台账目录可能上百个批次，
+  // 所以必须缓存；但刚补搬成功的条目如果不失效，界面会一直挂着红色的「待补搬」。
+  useTempCache()
+  assert.equal(getFixups().size, 0)
+
+  writeBatch(batch([entry({ id: 31, status: 'failed', cloudDeleted: true, error: 'EBUSY' })]))
+  assert.deepEqual([...getFixups().keys()], [31])
+
+  // 新批次把同一条搬成了：fixups 里必须已经没有它（否则红条永远消失不掉）
+  writeBatch(batch([entry({ id: 31, status: 'moved' })]))
+  assert.equal(getFixups().size, 0)
+
+  // 切库不串号
+  writeBatch(batch([entry({ id: 32, status: 'pending-move', cloudDeleted: true })]))
+  assert.deepEqual([...getFixups().keys()], [32])
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-fixups-'))
+  config.cacheDir = dirB
+  assert.equal(getFixups().size, 0)
+})
+
+test('同一 id 跨批次的最终状态才算数（补搬成功后 stuckCount 归零、movedCount 不重复计）', () => {
+  // 现场：一批里搬迁失败（云端已删）→ 用户点补搬 → 新批次里 moved。
+  // 台账是追加历史，旧批次那份 failed 不会被删改，所以汇总必须按 id 只认最新一条。
+  useTempCache()
+  writeBatch(batch([entry({ id: 51, status: 'failed', cloudDeleted: true, size: 100 })]))
+  assert.equal(summarizeLedger().stuckCount, 1)
+  assert.equal(summarizeLedger().movedCount, 0)
+
+  // 新批次搬成（startedAt 更晚 → listBatches 排在前面）
+  writeBatch(batch([entry({ id: 51, status: 'moved', cloudDeleted: true, size: 100 })]))
+  const sum = summarizeLedger()
+  assert.equal(sum.stuckCount, 0, '补搬成功后不该再提示「还没搬成」')
+  assert.equal(sum.movedCount, 1, '同一条视频只能算一次已迁移')
+  assert.equal(sum.movedBytes, 100)
+  assert.deepEqual([...getFixups().keys()], [])
+})
+
+test('listFixups：按容量降序、截断到 limit、给出合计字节', () => {
+  useTempCache()
+  writeBatch(
+    batch([
+      entry({ id: 41, size: 10, status: 'failed', cloudDeleted: true, error: 'x' }),
+      entry({ id: 42, size: 300, status: 'failed', cloudDeleted: true }),
+      entry({ id: 43, size: 50, status: 'pending-move', cloudDeleted: true }),
+      // 已搬成的不该出现在补搬列表里
+      entry({ id: 44, size: 999, status: 'moved' }),
+    ]),
+  )
+  const all = listFixups(20)
+  assert.equal(all.total, 3)
+  // 合计只算待补搬的三条（10 + 300 + 50）
+  assert.equal(all.totalBytes, 360)
+  assert.deepEqual(
+    all.items.map((i) => i.id),
+    [42, 43, 41],
+  )
+  const page = listFixups(2)
+  assert.equal(page.total, 3)
+  assert.equal(page.items.length, 2)
+  assert.deepEqual(
+    page.items.map((i) => i.id),
+    [42, 43],
+  )
+  // 失败原因要透传（前端要能说清「为什么卡住」）
+  assert.equal(listFixups(20).items.find((i) => i.id === 41)?.error, 'x')
 })

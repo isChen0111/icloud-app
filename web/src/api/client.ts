@@ -588,6 +588,14 @@ export function cancelMigrateApply(): Promise<{ ok: boolean }> {
   return del('/migrate/apply', {})
 }
 
+/**
+ * 补搬：把「云端已删、本地没搬成」的条目搬进导入目录，完全不碰云端。
+ * 不需要参数——条目由服务端从台账算出来（前端不该有机会指定任意 assetId）。
+ */
+export function moveMigrateFixups(): Promise<{ ok: boolean; batchId: string; skipped: number }> {
+  return post('/migrate/fixups/move', {})
+}
+
 export function fetchMigrateState(): Promise<MigrateStatusResult> {
   return get('/migrate/state')
 }

@@ -46,6 +46,31 @@ const movedPct = computed(() => {
   return denom <= 0 ? 0 : Math.min(100, (p.movedBytes / denom) * 100)
 })
 const hasStuck = computed(() => (status.value?.ledger.stuckCount ?? 0) > 0)
+/** 待补搬明细（服务端只给前 20 条，按容量降序） */
+const fixups = computed(() => status.value?.fixups ?? { total: 0, totalBytes: 0, items: [] })
+
+/** 补搬：只搬本地，完全不碰云端（不需要预检，也不会启动 iCloud 会话） */
+const fixing = ref(false)
+const fixupMsg = ref('')
+
+async function runFixups(): Promise<void> {
+  if (fixing.value || running.value) return
+  fixing.value = true
+  fixupMsg.value = ''
+  try {
+    await moveMigrateFixups()
+    // 补搬是后台任务：先给一句现状，进度继续靠 2 秒一次的轮询显示
+    fixupMsg.value = '补搬已开始，进度见上方'
+    await loadStatus()
+    emit('changed')
+  } catch (err) {
+    fixupMsg.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    fixing.value = false
+  }
+}
+
+/* ============ 详情大图缓存（已迁到照片库管理页，本页不再持有） ============ */
 
 async function loadStatus(): Promise<void> {
   try {
@@ -86,6 +111,7 @@ watch(
     status.value = null
     lib.value = null
     dialogOpen.value = false
+    fixupMsg.value = ''
     await loadStatus()
   },
 )
@@ -99,7 +125,7 @@ async function onDialogChanged(): Promise<void> {
 <template>
   <div class="sv-page">
     <div class="sv-title">
-      存储优化<i class="sv-chip">· 当前库「{{ libraryName }}」</i>
+      云端空间释放<i class="sv-chip">· 当前库「{{ libraryName }}」</i>
     </div>
     <div class="sv-sub">把占空间的视频迁到本机，再从 iCloud 删除原片。</div>
 
@@ -143,7 +169,26 @@ async function onDialogChanged(): Promise<void> {
     </div>
 
     <div v-if="hasStuck" class="sv-stuck">
-      有 {{ status?.ledger.stuckCount }} 个视频云端已删除但本地还没搬成。重新打开迁移窗口可以补搬（不会再动云端）。
+      <div class="sv-stuck-head">
+        <span>
+          有 {{ status?.ledger.stuckCount }} 个视频云端已删除但本地还没搬成<template v-if="fixups.totalBytes > 0">，合计
+            {{ formatBytes(fixups.totalBytes) }}</template>。补搬只动本机文件，不会再碰云端。
+        </span>
+        <button class="sv-btn small" type="button" :disabled="fixing || running" @click="runFixups">
+          {{ fixing ? '正在启动…' : `补搬 ${fixups.total || status?.ledger.stuckCount} 项` }}
+        </button>
+      </div>
+      <ul v-if="fixups.items.length" class="sv-stuck-list">
+        <li v-for="f in fixups.items" :key="f.id">
+          <span class="n">{{ f.filename }}</span>
+          <span class="s">{{ formatBytes(f.size) }}</span>
+          <span v-if="f.error" class="e">{{ f.error }}</span>
+        </li>
+      </ul>
+      <p v-if="fixups.total > fixups.items.length" class="sv-stuck-more">
+        还有 {{ fixups.total - fixups.items.length }} 条未列出（按容量从大到小显示前 {{ fixups.items.length }} 条）
+      </p>
+      <p v-if="fixupMsg" class="sv-stuck-msg">{{ fixupMsg }}</p>
     </div>
 
     <ul class="sv-rules">
@@ -194,6 +239,8 @@ async function onDialogChanged(): Promise<void> {
 .sv-btn.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
 .sv-btn.primary:hover:not(:disabled) { filter: brightness(1.06); color: #fff; }
 .sv-btn.primary:disabled { background: var(--bg-field); border-color: var(--border); color: var(--text-3); }
+/* 小号按钮：存储页的两处内联操作（补搬 / 清理缓存）共用 */
+.sv-btn.small { padding: 4px 10px; font-size: 11px; border-radius: 6px; }
 .sv-running {
   display: flex;
   align-items: center;
@@ -226,6 +273,25 @@ async function onDialogChanged(): Promise<void> {
   font-size: 11px;
   line-height: 1.6;
 }
+.sv-stuck-head { display: flex; align-items: flex-start; gap: 10px; }
+.sv-stuck-head > span { flex: 1 1 auto; }
+.sv-stuck-head .sv-btn { flex: 0 0 auto; margin-top: 1px; }
+.sv-stuck-list { margin: 8px 0 0; padding: 0; list-style: none; max-height: 132px; overflow: auto; }
+.sv-stuck-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 10.5px;
+  color: #8f4a47;
+}
+.sv-stuck-list .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-stuck-list .s { flex: 0 0 auto; color: #a8605c; }
+.sv-stuck-list .e { flex: 0 1 auto; color: #a8605c; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-stuck-more { margin: 6px 0 0; font-size: 10.5px; color: #a8605c; }
+.sv-stuck-msg { margin: 8px 0 0; font-size: 10.5px; color: #8f4a47; }
+
+
 
 .sv-rules { margin: 22px 0 0; padding: 0; list-style: none; }
 .sv-rules li { position: relative; padding: 3px 0 3px 13px; font-size: 11px; line-height: 1.6; color: var(--text-3); }

@@ -18,11 +18,11 @@ import { authStatus } from '../icloudpd/auth.js'
 import { isImportBusy } from '../import/state.js'
 import { scanProgress } from '../scanner/index.js'
 import { isCloudDiffBusy } from '../clouddiff/state.js'
-import { cancelMigrate, precheckWithState, startApply } from '../migrate/index.js'
+import { cancelMigrate, precheckWithState, startApply, startMoveFixups } from '../migrate/index.js'
 import { verdictStore } from '../migrate/verdicts.js'
 import { isMigrateBusy, migrateState } from '../migrate/state.js'
 import { buildProgress, listCandidates, MAX_BATCH, MIN_SIZE_OPTIONS } from '../migrate/candidates.js'
-import { listBatches, summarizeLedger } from '../migrate/store.js'
+import { listBatches, listFixups, summarizeLedger } from '../migrate/store.js'
 import { cookieExists } from '../icloudpd/auth.js'
 import { libraryBusyGuard } from './libraries.js'
 
@@ -123,6 +123,27 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
     return reply.send({ ok: true, state: publicState() })
   })
 
+  /**
+   * 补搬：把「云端已删、本地没搬成」的条目搬进导入目录，不碰云端。
+   *
+   * 不接收 ids：条目一律由服务端从台账算出来。前端只表达「我要补搬」这一个意图，
+   * 这样既不会漏掉用户看不见的条目，也不会让前端有机会指定任意 assetId。
+   */
+  app.post('/api/migrate/fixups/move', async (_req, reply) => {
+    const busy = libraryBusyGuard('delete-asset')
+    if (busy) return reply.code(409).send({ error: busy })
+    const reason = busyReason(true)
+    if (reason) return reply.code(409).send({ error: reason })
+    const outcome = startMoveFixups()
+    if (!outcome.ok) return reply.code(outcome.status ?? 400).send({ error: outcome.error })
+    return reply.code(202).send({
+      ok: true,
+      batchId: outcome.batchId,
+      skipped: outcome.skipped,
+      state: publicState(),
+    })
+  })
+
   app.get('/api/migrate/state', async (_req, reply) => {
     const counts = verdictStore.counts()
     const batches = listBatches()
@@ -151,6 +172,9 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
           }
         : null,
       ledger: summarizeLedger(),
+      // 待补搬的明细（前 20 条）：存储页红条要能说清「是哪几条」，而不是只给一个数字。
+      // 台账目录可能上百个批次文件，所以 store 层面按 cacheDir 做了缓存。
+      fixups: listFixups(20),
       canMigrate: canMigrateNow(),
       libraryId: getCurrentLibrary()?.id ?? 0,
     })

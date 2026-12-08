@@ -20,6 +20,7 @@ import {
   fetchMigrateCandidates,
   fetchMigrateState,
   fetchMigrateVerdicts,
+  moveMigrateFixups,
   precheckMigrate,
   videoStreamUrl,
 } from '../api/client'
@@ -326,6 +327,26 @@ async function nextBatch(): Promise<void> {
   await load()
 }
 
+/**
+ * 补搬：直接从结果页把「云端已删未搬成」的那几条搬掉，不回到选择页。
+ *
+ * 为什么要这个入口：走正常流程必须重新预检，而预检去查云端必然得到「云端未找到」
+ * （云端原片在上一批就已经删了），用户会以为卡住的那几条彻底没救了。
+ * 后端这条路径完全不碰云端，也就不需要任何预检结论。
+ */
+async function moveFixups(): Promise<void> {
+  if (running.value || phase.value === 'checking') return
+  error.value = ''
+  phase.value = 'running'
+  try {
+    await moveMigrateFixups()
+    startPolling()
+  } catch (err) {
+    phase.value = 'done'
+    error.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
 function close(): void {
   if (running.value) {
     // 迁移在后台继续，关窗只是收起；不在这里拦用户
@@ -405,8 +426,14 @@ void load()
         <div class="mv-tally">
           <span>成功 <b>{{ lastBatch?.moved ?? 0 }}</b></span>
           <span>失败 <b>{{ lastBatch?.failed.length ?? 0 }}</b></span>
-          <span v-if="(lastBatch?.cloudOnly ?? 0) > 0" class="danger">云端已删未搬成 <b>{{ lastBatch?.cloudOnly }}</b></span>
+          <span v-if="(lastBatch?.cloudOnly ?? 0) > 0" class="danger">
+            云端已删未搬成 <b>{{ lastBatch?.cloudOnly }}</b>
+            <button class="mv-link" type="button" :disabled="running" @click="moveFixups">
+              立即补搬（不动云端）
+            </button>
+          </span>
         </div>
+        <p v-if="error" class="mv-error">{{ error }}</p>
         <ul v-if="lastBatch?.failed.length" class="mv-fails">
           <li v-for="f in lastBatch.failed" :key="f.id">
             <strong>{{ f.filename }}</strong><span>{{ f.reason }}</span>
@@ -485,7 +512,10 @@ void load()
                     </button>
                   </span>
                   <span class="c-name">
-                    <span class="n">{{ c.filename }}</span>
+                    <span class="n">
+                      {{ c.filename }}
+                      <i v-if="c.fixup" class="n-fixup" title="云端原片已删除，只需把本地这份搬进导入目录">待补搬</i>
+                    </span>
                     <span class="m">{{ dateOf(c.dateTaken) }} · {{ formatDuration(c.duration) }}</span>
                   </span>
                   <span class="c-size">{{ formatBytes(c.size) }}</span>
@@ -829,6 +859,17 @@ void load()
   text-overflow: ellipsis;
 }
 .mv-row .m { display: block; margin-top: 2px; font-size: 10.5px; color: var(--text-3); }
+/* 「待补搬」标签：文件名后跟一个小胶囊，说明这条不再动云端（见后端 MigrateCandidate.fixup） */
+.mv-row .n-fixup {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgb(217 83 79 / 12%);
+  color: #b03a37;
+  font-size: 9.5px;
+  font-style: normal;
+  vertical-align: 1px;
+}
 .mv-row .c-size { width: 80px; text-align: right; font-size: 11.5px; color: var(--text-2); }
 .c-badge {
   flex: 0 0 auto;
@@ -909,6 +950,19 @@ void load()
 }
 .mv-issues-tip b { font-weight: 600; color: var(--text-2); }
 .mv-error { margin: 0 0 8px; font-size: 11px; color: #d9534f; line-height: 1.5; }
+/* 结果页里「立即补搬」这类内联动作：看起来像链接，但语义是按钮 */
+.mv-link {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 10.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.mv-link:hover:not(:disabled) { opacity: 0.75; }
+.mv-link:disabled { cursor: not-allowed; opacity: 0.5; }
 .mv-note { margin: 8px 0 0; font-size: 10.5px; color: var(--text-3); line-height: 1.55; }
 
 .mv-btn {

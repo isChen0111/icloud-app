@@ -13,7 +13,7 @@ import { getCurrentLibrary } from '../context.js'
 import { libraryImportDir } from '../db/libraries.js'
 import { dateToDir } from '../import/conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
-import { collectMovedIds, summarizeLedger } from './store.js'
+import { collectMovedIds, getFixups, summarizeLedger } from './store.js'
 import type { CandidatePage, MigrateCandidate, MigrateProgress } from './types.js'
 
 /** 单批硬上限（用户定：100） */
@@ -117,6 +117,10 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
   ).n
 
   const movedIds = collectMovedIds()
+  // 待补搬的条目看起来就是普通候选（source 仍是 icloud，文件还在原处），
+  // 但它已经**没有云端原片**可删了。打上标记后前端才能说清楚「这条只要搬，不会再动云端」，
+  // 否则用户会以为还要再删一次、或者预检报「云端未找到」时以为出了错。
+  const fixups = getFixups()
   const items: MigrateCandidate[] = rows.map((r) => ({
     id: r.id,
     filename: r.filename,
@@ -128,6 +132,7 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
     height: r.height,
     targetPath: toPosix(toRel(lib.library_root, targetPathFor(lib.library_root, r.date_taken, r.filename))),
     migratedBefore: movedIds.has(r.id),
+    ...(fixups.has(r.id) ? { fixup: true } : {}),
   }))
 
   return {

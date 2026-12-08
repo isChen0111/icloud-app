@@ -31,6 +31,12 @@ export interface MigrateCandidate {
   targetPath: string
   /** 已迁移过的资产 id（台账里 status=moved），前端可标「曾迁移」 */
   migratedBefore?: boolean
+  /**
+   * 待补搬：台账里「云端已删、本地没搬成」的条目。
+   * 这类候选**不再走云端核对**（云端那份早就删了，再查只会得到 cloud-missing），
+   * 只需要把本地那份搬进 import/。前端据此显示「待补搬」标签并给单独入口。
+   */
+  fixup?: boolean
 }
 
 /** 已迁移进度（分母是当前 icloud 视频总量，分子来自台账） */
