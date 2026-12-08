@@ -1,15 +1,20 @@
 /**
  * 云端对齐检查：对比算法（纯函数）
  *
- * 为什么不按「文件名」直接比对：`IMG_0001` 在不同设备、不同年份会大量重复，
- * 只有「目录 + 基名」才在同一次 iCloud 导出里唯一。但目录也不是绝对可靠
- * （历史实测约 0.4% 的文件 EXIF 日期与目录日期不一致），所以分三级：
+ * 判定只在**同一个目录内**做，不跨目录比名字。
  *
- *   ① 同目录 + 同基名 + 同类型               → 确定同一项
- *   ② 同名多份，但「两侧数量相等且按字节数能一一区分」→ 确定同一项
- *   ③ 基名全局唯一、仅目录不同                → 待确认（目录漂移）
- *   ④ 其余同名多份 / 实况只匹配一半           → 待确认
- *   剩下的本地项 → 可清理；剩下的云端项 → 仅展示
+ * `IMG_0001` 在不同设备、不同年份会大量重复，一个上万张的库里「同基名、不同目录」
+ * 出现几十上百次是常态。所以判定单位是「目录 + 基名 + 类型」，名字出了这个目录
+ * 就没有意义：
+ *
+ *   ① 同目录 + 同基名 + 同类型，两侧各一份       → 确定同一项
+ *   ② 同目录同名多份，但「两侧份数相等且按字节数能一一区分」→ 确定同一项
+ *   ③ 同目录同名多份，其余情况                   → 待确认（真歧义，只算这一个目录里的）
+ *   ④ 同目录云端没有                             → 本地独有（可清理）
+ *
+ * 曾经还有一条「基名全局唯一、仅目录不同 → 目录漂移」的跨目录兜底，已经删除：
+ * 同名密集的库里它几乎永远不成立，只会把「云端没有这一份」误升级成「同名多份」，
+ * 让真正的差异淹没在噪音里。跨目录按名字配对本质是猜，而这个功能不允许猜。
  *
  * 这个文件不读磁盘、不查库，只吃两份清单，便于把每条规则钉进单测。
  */
@@ -122,11 +127,7 @@ export function kindOf(filename: string): FileKind {
 }
 
 /** 单个本地文件的匹配结论 */
-type FileVerdict =
-  | { kind: 'matched' }
-  | { kind: 'missing' }
-  | { kind: 'duplicate' }
-  | { kind: 'drift'; cloudRel: string }
+type FileVerdict = { kind: 'matched' } | { kind: 'missing' } | { kind: 'duplicate' }
 
 interface FileRef {
   relPath: string
@@ -160,11 +161,6 @@ function compareParts(relPath: string): { dir: string; base: string; kind: FileK
   const base = baseName(filename)
   const kind = kindOf(filename)
   return { dir, base, kind, key: `${dir}|${base}|${kind}` }
-}
-
-/** 目录漂移的锚点：基名 + 类型（只差目录时才允许跨目录对上） */
-function baseKeyOf(base: string, kind: FileKind): string {
-  return `${base}|${kind}`
 }
 
 function toFileRef(relPath: string, role: 'main' | 'live', size: number | null): FileRef {
@@ -213,17 +209,11 @@ function canPairByNameSize(refs: FileRef[]): boolean {
 export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: CloudEntryInput[]): MatchResult {
   // ---------- 索引云端 ----------
   const cloudByKey = new Map<string, CloudEntryInput[]>()
-  const cloudByBase = new Map<string, CloudEntryInput[]>()
   for (const entry of cloudEntries) {
-    const { base, kind, key } = compareParts(entry.relPath)
+    const { key } = compareParts(entry.relPath)
     const byKey = cloudByKey.get(key) ?? []
     byKey.push(entry)
     cloudByKey.set(key, byKey)
-    // 跨目录兜底也按类型分开：同名照片与同名视频不是一回事
-    const baseKey = baseKeyOf(base, kind)
-    const byBase = cloudByBase.get(baseKey) ?? []
-    byBase.push(entry)
-    cloudByBase.set(baseKey, byBase)
   }
 
   // ---------- 索引本地 ----------
@@ -233,13 +223,10 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
     if (asset.liveVideo) localFiles.push(toFileRef(asset.liveVideo, 'live', asset.liveVideoSize ?? null))
   }
   const localByKey = new Map<string, FileRef[]>()
-  const localBaseCount = new Map<string, number>()
   for (const f of localFiles) {
     const list = localByKey.get(f.key) ?? []
     list.push(f)
     localByKey.set(f.key, list)
-    const baseKey = baseKeyOf(f.base, f.kind)
-    localBaseCount.set(baseKey, (localBaseCount.get(baseKey) ?? 0) + 1)
   }
 
   /**
@@ -254,8 +241,6 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
     const p = normalizePath(relPath)
     usedCloud.set(p, (usedCloud.get(p) ?? 0) + 1)
   }
-  /** 进入待确认组的 `基名|类型`：这些对应的剩余云端项不再单独列进「云端独有」 */
-  const reviewBases = new Set<string>()
   /** 已按大小配对计数过的键，避免同一键被多次 verdict 重复累计 */
   const sizePairedKeys = new Set<string>()
   let sizePaired = 0
@@ -265,13 +250,13 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
     const localRefs = localByKey.get(ref.key) ?? []
     const localSameKey = localRefs.length
 
-    // ① 一一对应
+    // ① 同目录 + 同基名 + 同类型，两侧各一份
     if (sameKey.length === 1 && localSameKey === 1) {
       markUsed(sameKey[0].relPath)
       return { kind: 'matched' }
     }
 
-    // ② 同名多份，但两侧数量相等且本地能靠字节数逐份区分 → 视为一一对应
+    // ② 同目录同名多份，但两侧份数相等且本地能靠字节数逐份区分 → 视为一一对应
     //    典型场景：iCloud 里两个不同设备拍的视频都叫 IMG_9710.MOV，下载时后一个
     //    被 icloudpd 改名为 IMG_9710-<字节数>.MOV。它们本来就是两份不同的文件，
     //    数量对得上就能配上，不必惊动用户。
@@ -284,23 +269,15 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
       return { kind: 'matched' }
     }
 
-    // ③ 其余同名多份：分不清哪一份对应哪一份（数量不等，或大小也分不开）
-    if (sameKey.length > 1 || (sameKey.length === 1 && localSameKey > 1)) {
+    // ③ 同一个目录里同名多份，双方份数对不上、或大小也分不开 → 真歧义
+    if (sameKey.length > 1 || localSameKey > 1) {
       for (const e of sameKey) markUsed(e.relPath)
       return { kind: 'duplicate' }
     }
 
-    // ④ 同目录没对上，再看「基名+类型」在别处是否唯一（目录漂移）
-    const anchor = baseKeyOf(ref.base, ref.kind)
-    const sameBase = cloudByBase.get(anchor) ?? []
-    if (sameBase.length === 1 && (localBaseCount.get(anchor) ?? 0) === 1) {
-      markUsed(sameBase[0].relPath)
-      return { kind: 'drift', cloudRel: sameBase[0].relPath }
-    }
-    if (sameBase.length > 0) {
-      for (const e of sameBase) markUsed(e.relPath)
-      return { kind: 'duplicate' }
-    }
+    // ④ 这个目录下云端没有这一份 → 云端已删（或从没上传过），本地独有。
+    //    不去其他目录找同名文件：同名照片在库里到处都是，那跟「这一份在不在云端」
+    //    毫无关系，只会把确定的结论降级成待确认。
     return { kind: 'missing' }
   }
 
@@ -323,7 +300,6 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
     // 恰好一半匹配 → 待确认。不能把整条当「云端已删除」：
     // 实况的主图与视频是同一次拍摄的两个文件，只删一半往往意味着同步中断或云端异常。
     if (liveVerdict && (mainVerdict.kind === 'matched' || liveVerdict.kind === 'matched')) {
-      reviewBases.add(baseKeyOf(mainRef.base, mainRef.kind))
       const mainOk = mainVerdict.kind === 'matched'
       review.push({
         id: asset.id,
@@ -332,48 +308,30 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
         reason: 'live-pair-partial',
         note: mainOk
           ? `实况只匹配到一半：主图在云端存在，配对视频${
-              liveVerdict.kind === 'missing' ? '已不在云端' : '对不上（目录或同名多份）'
+              liveVerdict.kind === 'missing' ? '已不在云端' : '同目录下有多份，对不上'
             }`
           : `实况只匹配到一半：配对视频在云端存在，主图${
-              mainVerdict.kind === 'missing' ? '已不在云端' : '对不上（目录或同名多份）'
+              mainVerdict.kind === 'missing' ? '已不在云端' : '同目录下有多份，对不上'
             }`,
-        cloudPath:
-          (mainOk ? liveVerdict.kind === 'drift' && liveVerdict.cloudRel : mainVerdict.kind === 'drift' && mainVerdict.cloudRel) ||
-          null,
+        cloudPath: null,
       })
       continue
     }
 
-    // 主文件与配对视频都没有精确命中：有歧义进待确认，否则才允许清理
-    const hasAmbiguity =
-      mainVerdict.kind === 'duplicate' ||
-      mainVerdict.kind === 'drift' ||
-      liveVerdict?.kind === 'duplicate' ||
-      liveVerdict?.kind === 'drift'
-    if (hasAmbiguity) {
-      reviewBases.add(baseKeyOf(mainRef.base, mainRef.kind))
-      const cloudRel =
-        mainVerdict.kind === 'drift'
-          ? mainVerdict.cloudRel
-          : liveVerdict?.kind === 'drift'
-            ? liveVerdict.cloudRel
-            : null
-      const duplicate =
-        mainVerdict.kind === 'duplicate' || liveVerdict?.kind === 'duplicate'
+    // 同一个目录里同名多份、分不清哪一份对应哪一份 → 待确认
+    if (mainVerdict.kind === 'duplicate' || liveVerdict?.kind === 'duplicate') {
       review.push({
         id: asset.id,
         path: asset.path,
         filename: asset.filename,
-        reason: duplicate ? 'duplicate' : 'dir-drift',
-        note: duplicate
-          ? '同名文件存在多份（本地或云端），无法确定哪一份被删除'
-          : `本地有同名文件，但目录与云端不同（云端在 ${normalizeDir(cloudRel ?? '')}）`,
-        cloudPath: cloudRel,
+        reason: 'duplicate',
+        note: '所在目录里有同名同类型的多份文件，无法确定哪一份被删除',
+        cloudPath: null,
       })
       continue
     }
 
-    // 两侧都没有：本地独有
+    // 这个目录下云端没有（主文件与配对视频都没有）：本地独有
     localOnly.push({
       id: asset.id,
       path: asset.path,
@@ -398,7 +356,6 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
     }
     const filename = normalized.slice(normalized.lastIndexOf('/') + 1)
     const dir = normalizeDir(normalized)
-    if (reviewBases.has(baseKeyOf(baseName(filename), kindOf(filename)))) continue
     cloudOnly.push({
       path: normalized,
       filename,

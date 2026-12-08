@@ -2,7 +2,7 @@
  * 云端对齐检查：对比算法单测
  *
  * 这套规则是「能不能删本地文件」的唯一依据，每一条分支都必须有名字对得上的用例：
- * 目录漂移、同名多份、按字节数配对、实况缺一半、去重后缀、类型键、大小写。
+ * 同目录判定、同名多份、按字节数配对、实况缺一半、去重后缀、类型键、大小写。
  * 改规则时先看这里。
  */
 import test from 'node:test'
@@ -37,19 +37,20 @@ test('同目录 + 同基名 → 一致，不产生任何待处理项', () => {
   assert.equal(result.counts.review, 0)
 })
 
-test('基名唯一但目录不同 → 待确认（目录漂移），绝不进可清理组', () => {
+test('同名但目录不同 → 各归各的：本地独有 + 云端独有，不当成同一项', () => {
+  // 同名不同目录在库里是常态（每台设备的编号都会从 IMG_0001 重新开始），
+  // 名字出了目录就没有意义，不能拿别处的同名文件来证明「这份云端还在」。
   const result = matchCloudDiff(
     [asset({ id: 7, path: 'icloud\\2026\\08\\14\\IMG_9.HEIC' })],
     cloud('2026/08/15/IMG_9.HEIC'),
   )
-  assert.equal(result.counts.localOnly, 0, '目录漂移不能当「云端已删除」')
-  assert.equal(result.counts.review, 1)
-  assert.equal(result.groups.review[0].reason, 'dir-drift')
-  assert.equal(result.groups.review[0].cloudPath, '2026/08/15/IMG_9.HEIC')
-  assert.equal(result.counts.cloudOnly, 0, '已归入待确认的云端项不再重复出现在云端独有')
+  assert.equal(result.counts.matched, 0, '目录不同就是两个不同的文件')
+  assert.equal(result.counts.localOnly, 1, '这个目录下云端没有 → 本地独有（可清理）')
+  assert.equal(result.counts.cloudOnly, 1, '云端那份本地没有 → 云端独有')
+  assert.equal(result.counts.review, 0, '同名不同目录不是歧义，不进待确认')
 })
 
-test('本地同名多份、云端只有一份：同目录那条确定一致，另一条进待确认', () => {
+test('本地同名多份、云端只有一份：按目录各判各的', () => {
   const result = matchCloudDiff(
     [
       asset({ id: 1, path: 'icloud\\2026\\08\\14\\IMG_9.HEIC' }),
@@ -57,10 +58,23 @@ test('本地同名多份、云端只有一份：同目录那条确定一致，�
     ],
     cloud('2026/08/14/IMG_9.HEIC'),
   )
-  assert.equal(result.counts.matched, 1, '同目录 + 同基名 = 同一项，不该因为别处有同名文件就一起变可疑')
-  assert.equal(result.counts.review, 1)
-  assert.equal(result.groups.review[0].reason, 'duplicate')
-  assert.equal(result.counts.localOnly, 0)
+  assert.equal(result.counts.matched, 1, '同目录 + 同基名 = 同一项')
+  assert.equal(result.counts.localOnly, 1, '08/15 那份云端没有，不该因为 08/14 有同名就进待确认')
+  assert.equal(result.groups.localOnly[0].id, 2)
+  assert.equal(result.counts.review, 0)
+  assert.equal(result.counts.cloudOnly, 0)
+})
+
+test('同一目录内云端没有、本地却有两份同名 → 待确认（分不清删了哪一份）', () => {
+  const result = matchCloudDiff(
+    [
+      asset({ id: 11, path: 'icloud\\2026\\08\\14\\IMG_9.HEIC', size: 1000 }),
+      asset({ id: 12, path: 'icloud\\2026\\08\\14\\IMG_9-2000.HEIC', size: 2000 }),
+    ],
+    cloud(),
+  )
+  assert.equal(result.counts.localOnly, 0, '两份都留着，不能自作主张全清掉')
+  assert.equal(result.groups.review[0]?.reason, 'duplicate')
 })
 
 test('云端已无同名项 → 进本地独有（可清理），并保留实况配对路径', () => {
@@ -255,7 +269,7 @@ test('云端同路径两条、本地只有一份 → 待确认（缺一份，不
   assert.equal(result.counts.localOnly, 0)
 })
 
-test('跨目录兜底也按类型分开：同名照片不会因为云端有同名视频被判目录漂移', () => {
+test('同名照片与同名视频各算各的：HEIC 不能拿云端的 MOV 顶替', () => {
   const result = matchCloudDiff(
     [asset({ id: 71, path: 'icloud\\2026\\08\\14\\IMG_5.HEIC' })],
     cloud('2026/08/20/IMG_5.MOV'),
