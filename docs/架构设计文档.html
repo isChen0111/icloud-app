@@ -241,8 +241,11 @@ GET /api/migrate/candidates?minSize=&amp;limit=  <span class="c"># 视频迁移�
 POST /api/migrate/precheck                  <span class="c"># 预检（只读，<b>按 id 增量</b>）：本地复核每次重算，云端只核对「还没结论」的；返回逐项结论 + checked/cached</span>
 POST /api/migrate/apply                     <span class="c"># 执行（body { ids }）→ 202；要求每个 id 都有新鲜 ok 结论（60 分钟 TTL），否则整单 400</span>
 DELETE /api/migrate/apply                   <span class="c"># 停止（云端已删的条目仍会搬完，不会半途丢文件）</span>
-GET /api/migrate/state                      <span class="c"># 状态 + 进度 + 结论汇总 + 上一批失败明细 + 台账（前端 1s 轮询）</span>
+GET /api/migrate/state                      <span class="c"># 状态 + 进度 + 结论汇总 + 上一批失败明细 + 台账 + 待补搬明细（前端轮询）</span>
 GET /api/migrate/verdicts                   <span class="c"># 逐条预检结论（重开窗口恢复徽标，避免整批重跑）</span>
+POST /api/migrate/fixups/move               <span class="c"># 补搬（不接 ids）：只把台账里「云端已删、本地没搬成」的条目搬进 import/，<b>完全不碰云端</b>，也不需要预检</span>
+GET /api/thumb-cache/detail                 <span class="c"># 详情大图缓存统计：张数 / 字节 / 保留天数（保留期读 libraries.detail_cache_days）</span>
+POST /api/thumb-cache/detail/cleanup        <span class="c"># 按保留期立即淘汰一次；body {all:true} = 全部清理（1 天窗口，今天打开过的保留）</span>
 </pre>
 
 <h3>3.6.1 环境变量与路径配置（.env）</h3>
@@ -524,7 +527,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 
 <h4>3.11.6 库作用域与切库互斥</h4>
 <ul>
-  <li>两个库级页面（<code>云端对齐检查</code> / <code>存储优化</code>）都在<b>设置中心左侧导航</b>，标题右侧带「· 当前库「名字」」chip。chip 是限定语，不并进主标题：库名用户可改且可能很长，并进去会把标题挤成两行。</li>
+  <li>两个库级页面（<code>云端对齐检查</code> / <code>云端空间释放</code>）都在<b>设置中心左侧导航</b>，标题右侧带「· 当前库「名字」」chip。chip 是限定语，不并进主标题：库名用户可改且可能很长，并进去会把标题挤成两行。</li>
   <li>切库后：<code>applyLibrarySwitch()</code> 重置四个 store 并 <code>libraryEpoch++</code>，两个页面随 KeepAlive key 重建；后端同时 <code>clearPrecheck()</code> + <code>resetMigrateState()</code>。跨库的预检结论一律当不存在（<code>report.libraryId !== lib.id</code> 即丢弃）。</li>
   <li>迁移在跑时切库会被 409 挡住：它会 spawn icloudpd（写 cookie 目录）并 rename 本地文件，切库会让两件事同时跨库。</li>
   <li><b>局域网可用，不做来源限制</b>（2026-12-07 定）：这台机器就是服务器，其它设备通过局域网访问是正当场景。注意不要和「本机迁移」混淆——那个之所以只允许回环，是因为它要**填主机磁盘路径**，而远程访客根本看不到主机磁盘；视频迁移没有这层路径依赖（id + 库内相对路径都由服务端解析），限制它只会误伤正当用户。代价与其它写操作一样：局域网访问下暂无身份校验，等统一权限方案（见 CONTEXT 待办）。</li>
@@ -755,7 +758,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 │  │  ├─ components/GridScroller.vue / GridItem.vue / DateNavPanel.vue / DeleteConfirm.vue / SettingsView.vue / AuthDialog.vue  <span class="c"># 虚拟滚动主体 + 设置中心（库管理·当前库置顶高亮/照片库配置锁死只读）+ 认证分步状态机面板（步骤条/三态输入/结果动画/校验禁点/autoStart）</span>
 │  │  ├─ components/OnboardingView.vue / ImportDialog.vue / ConfirmDialog.vue / SyncButton.vue  <span class="c"># 首次引导（双卡片：iCloud 同步 / 导入本地目录）+ 导入弹窗（本机迁移·上传）+ 通用确认框 + 同步按钮（主界面与设置中心共用同一状态机）</span>
 │  │  ├─ components/CloudDiffDialog.vue  <span class="c"># 云端对齐检查窗口：三组 tab + 摘要 + 分页列表 + 预览 + 删除二次确认（1s 轮询任务态）</span>
-│  │  ├─ components/StorageView.vue / VideoMigrateDialog.vue  <span class="c"># 存储优化入口页 + 视频迁移窗口（选择/预检/确认/进度/结果 + 视频预览层，1s 轮询任务态）</span>
+│  │  ├─ components/StorageView.vue / VideoMigrateDialog.vue  <span class="c"># 云端空间释放入口页 + 视频迁移窗口（选择/预检/确认/进度/结果 + 视频预览层，1s 轮询任务态）</span>
 │  │  ├─ components/detail/LivePhoto.vue / VideoStage.vue
 │  │  ├─ composables/useLazyImage.ts / gridThumbnailScheduler.ts   <span class="c"># 懒加载（300px 预热）+ 前端缩略图调度器（并发上限跟随后端 config.thumbConcurrency，可见优先 + rAF + 拖条按速度拆开）</span>
 │  │  ├─ stores/assets.ts / search.ts / tasks.ts / theme.ts / filter.ts  <span class="c"># Pinia：区间懒加载缓存 / 搜索 / 任务状态唯一轮询源（活跃 1.5s·空闲 15s + 可见性暂停）/ 深浅主题 / 来源筛选（localStorage 持久化）</span>
@@ -777,7 +780,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 <tr><td><span class="tag blue">P2+-1 同步与热更新（2026-09-17 部分落地；一键拉取 2026-10-12 由 P0 承接）</span></td><td>目录热监听（chokidar 防抖合并 + 扫描互斥 + 忽略初始事件）✅<br>完整扫描后删除对账；遍历不完整则保留数据库记录 ✅<br>启动同步 + 扫描结束后刷新照片墙 ✅<br>客户端删除 + 磁盘删除失败反馈 ✅<br>一键拉取：前端按钮 → 后端 spawn <b>icloudpd 官方 exe</b>（<code>icloudpd-1.35.0-windows-amd64.exe</code>，约 15MB，<b>免 Python</b>；exe 放 <code>server\vendor\</code>，gitignore 排除；自 2026-12-04 起从官方 Release 直链下载，本仓库不再镜像）——<b>✅ 已由 P0 落地</b>（§3.8.2：webui 桥接认证 + 全量/增量同步模块，网页端全量拉取/增量同步按钮）</td><td>手动拷文件自动入库；手动删文件自动清资产+缓存；点按钮拉取 iCloud → 增量入库</td><td><span class="tag green">✅ 热监听/对账/启动同步/客户端删除已合并</span><br><span class="tag green">✅ 一键拉取已由 P0 同步模块落地（feat/icloudpd-sync）</span></td></tr>
 <tr><td><span class="tag blue">P2+-2 冷启动体验（部分完成）</span></td><td>按目录日期新到旧处理媒体；扫描期间只轮询状态、不自动刷新照片墙，结束或失败后最终刷新一次；顶栏以单行摘要 + 浮层详情显示扫描及预览图任务口径</td><td>较新照片尽早入库；避免扫描中刷新造成已加载缩略图反复重载；状态计数口径一致，扫描结束后照片墙自动更新</td><td><span class="tag green">✅ 扫描顺序/刷新策略/状态 API 与 UI 已实现并验收</span></td></tr>
 <tr><td><span class="tag gray">P2+-3 语义搜索（已评估，暂缓）</span></td><td>语义搜索（人物/地点/场景任意组合，如「邓州 2023 年 陈咏新」）：<b>不连大模型</b>——face-api.js + tfjs-node 本地人脸检测/embedding → 特征聚类成 person → 一次性命名；地点/场景由 EXIF GPS（逆地理作为语义搜索的组成部分）+ 标签表补充；查询解析器把「时间/地点/人物」分词组合检索。视频抽帧入人脸库。语义标签写入独立 asset_tags 表（<b>不写文件元数据</b>，避免污染原片）</td><td>搜索"陈咏新" / "1岁的陈咏新" / "邓州2023年陈咏新" 命中正确子集</td><td><span class="tag gray">⏸ 用户已确认暂缓</span></td></tr>
-<tr><td><span class="tag gray">P2+-4 详情缓存治理（可选项，已列入）</span></td><td>detail 档大图（~250KB/张，全浏览约 2.7GB）是永久缓存无自动清理。两个可选治理：<b>① 保留最近 N 个月浏览过的 detail 图</b>——按 detail 档的最近访问时间（新增字段或 mtime）定期清理更旧的缓存；<b>② 一键清空 detail 缓存</b>——前端按钮/脚本删 <code>server/cache/thumbs/detail/</code>，下次浏览按需重新生成。grid 档缓存体积较小</td><td>detail 缓存体积可控；清空后浏览正常（懒生成自动重建）</td><td><span class="tag orange">已列入，待排期</span></td></tr>
+<tr><td><span class="tag green">P2+-4 详情缓存治理（已实现 2026-12-09）</span></td><td>detail 档大图（~250KB/张，全浏览约 2.7GB）是永久缓存无自动清理。两个可选治理：<b>① 保留最近 N 个月浏览过的 detail 图</b>——按 detail 档的最近访问时间（新增字段或 mtime）定期清理更旧的缓存；<b>② 一键清空 detail 缓存</b>——前端按钮/脚本删 <code>server/cache/thumbs/detail/</code>，下次浏览按需重新生成。grid 档缓存体积较小</td><td>detail 缓存体积可控；清空后浏览正常（懒生成自动重建）</td><td><span class="tag green">已实现</span></td></tr>
 <tr><td><span class="tag blue">2026-09-17 / 2026-10-01 / 2026-10-06 代码审查与稳健性修复</span></td><td>既有 B1–B5 修复已合并 main；2026-10-01 补充：目录遍历不完整时跳过删除对账、扫描完成后刷新照片墙、删除失败明确反馈、分页 limit 校验、开发 CORS 来源白名单、视频封面缓存版本、启动时清理过期临时帧；2026-10-06 F-01~F-07 全部修复（单调度器/断开检测/签名失效+rev 联动/Origin 校验（2026-10-18 修订：dev 白名单 ∪ 同源判定）/搜索错误态/FTS 版本化/ffmpeg 超时+失败清单系列）</td><td>不完整扫描不误清数据库；新增/移除文件无需手动刷新；删除反馈反映源文件状态；并发与缓存失效链路闭环</td><td><span class="tag green">✅ 已合并验证</span></td></tr>
 <tr><td><span class="tag blue">P0 照片库同步与多库（2026-10-09~12，feat/icloudpd-sync）</span></td><td>① meta.db 库注册表 + 单活跃库上下文（目录分离 iCloudPhoto/lib&lt;id&gt; + cache/lib&lt;id&gt;，新建不自动激活）② icloudpd webui 桥接认证（自绘分步面板 + inputLock 防重）③ 全量拉取/增量同步（--until-found 20，waiting_retry 60s×5）④ 设置中心（库管理/链接/删除/每库同步四态/照片库配置锁死只读）⑤ 前端首次引导/右上角库切换/认证过期重新链接。详见 §3.8 与 <code>docs/archive/iCloudPD照片库同步-架构功能设计.html</code></td><td>网页端完成：多库创建/切换/删除 → 链接（邮箱/密码/验证码）→ 全量拉取 → 增量同步；cookie 过期可重新链接；多库同步全局单任务、等待执行排队</td><td><span class="tag green">✅ 已合并 main（6ba85ae，2026-10-13）</span></td></tr>
 <tr><td><span class="tag blue">局域网访问 + P0 复审（2026-10-18，feat/lan-access）</span></td><td>生产 build 模式 403 回归修复（F-04 Origin 白名单漏生产同源）——index.ts 改 dev 白名单 ∪ 同源判定（Origin host == 请求 Host）；config 新增 <code>HOST</code>（默认 0.0.0.0，局域网设备可访问）。随后 P0 复审修复 8 项：切库/删除时在途扫描 409 守卫、删库 rmSync→fsp.rm 异步化、sync/auth 状态机与进程清理（exit 不覆盖 error、重试耗尽杀进程、正则去 /g、killProcess 同步、超时文案死代码、taskkill /T）等。</td><td>本机与局域网浏览器写请求全通；跨站 403 保留</td><td><span class="tag orange">5db8137 已提交；8 项修复待验收提交</span></td></tr>
