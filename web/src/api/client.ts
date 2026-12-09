@@ -288,23 +288,36 @@ export function videoPosterUrl(id: number, size: ThumbSize = 'grid', mtime: numb
   return `${BASE}/video/${id}/poster?size=${size}&rev=${revParam(mtime)}${libParam()}`
 }
 
-/** 批量删除资产（客户端删除：DB 行 + 缓存 + 磁盘源文件，不可逆）
+/** 批量删除资产（客户端删除：DB 行 + 缓存 + 磁盘源文件；可选同时删云端原片）
  * 详情页删除单张 = 传 [id]；照片墙多选删除 = 传选中集合 */
 export interface DeleteAssetsResult {
   /** 已连 DB 记录一起删除的资产数 */
   deleted: number
+  /** 云端确认删除的条数（deleteCloud=false 时恒为 0） */
+  cloudDeleted: number
   missing: number
   /** 数据库记录未删除、源文件因权限/占用等原因未能删除的文件数（R-15：这些资产保留） */
   unlinkFail: number
   /** 删除失败明细（id 与文件路径），前端据此只从本地列表移除真正删掉的那些 */
   failed?: { id: number; path: string; code: string }[]
+  /** 逐条的本地 / 云端结果，前端据此分项提示「哪几张没删干净、为什么」 */
+  outcomes?: DeleteAssetOutcome[]
 }
 
-export function deleteAssets(ids: number[]): Promise<DeleteAssetsResult> {
+export interface DeleteAssetOutcome {
+  id: number
+  filename: string
+  source: 'icloud' | 'import'
+  local: 'deleted' | 'failed' | 'skipped'
+  cloud: 'deleted' | 'missing' | 'ambiguous' | 'failed' | 'skipped'
+  note?: string
+}
+
+export function deleteAssets(ids: number[], deleteCloud = false): Promise<DeleteAssetsResult> {
   return fetch(`${BASE}/assets`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids }),
+    body: JSON.stringify({ ids, deleteCloud }),
   }).then(async (r) => {
     if (!r.ok) {
       // 后端会返回可读文案（如「照片库扫描进行中，请稍候再删除照片」），优先透出

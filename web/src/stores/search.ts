@@ -18,6 +18,7 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { searchAssets } from '../api/client'
 import { useFilterStore } from './filter'
+import { findAssetsByIds } from '../utils/asset-index'
 import type { AssetDto, MonthGroup } from '../types'
 
 /** 缓存页大小（条）。与 assets store 一致：120 一条，页起点 = PAGE 整数倍 */
@@ -217,6 +218,11 @@ export const useSearchStore = defineStore('search', () => {
     if (query.value.trim().length >= 3) ensureRange(minPage, minPage + PAGE)
   }
 
+  /** 按 id 找已加载资产（删除确认弹窗统计云端数量用，口径同 assets.findByIds） */
+  function findByIds(ids: number[]): Map<number, AssetDto> {
+    return findAssetsByIds(pages, ids)
+  }
+
   return {
     months,
     totalCount,
@@ -231,5 +237,6 @@ export const useSearchStore = defineStore('search', () => {
     init,
     resetResults,
     clearSearchError,
+    findByIds,
   }
 })

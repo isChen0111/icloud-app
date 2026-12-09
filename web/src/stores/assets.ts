@@ -15,6 +15,7 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { fetchAssets, fetchDates } from '../api/client'
+import { findAssetsByIds } from '../utils/asset-index'
 import { useFilterStore } from './filter'
 import type { AssetDto, MonthGroup } from '../types'
 
@@ -258,6 +259,18 @@ export const useAssetStore = defineStore('assets', () => {
 
     for (const p of retryPages) ensureRange(p, p + PAGE)
   }
+  /**
+   * 按 id 找已加载的资产。
+   *
+   * 用途：删除确认弹窗要统计「选中项里有几个在云端目录」，而 `source` 是**打开那一刻**
+   * 快照里的字段，没有别的查询途径。选中项必然都在已加载页里（用户只能选看得见的），
+   * 所以遍历 pages 就够；找不到的不计入（调用方按「未知来源」处理，保守按云端算）。
+   * 实现见 utils/asset-index.ts（与搜索结果共用同一口径）。
+   */
+  function findByIds(ids: number[]): Map<number, AssetDto> {
+    return findAssetsByIds(pages, ids)
+  }
+
   return {
     months,
     totalCount,
@@ -272,5 +285,6 @@ export const useAssetStore = defineStore('assets', () => {
     init,
     refresh,
     reset,
+    findByIds,
   }
 })

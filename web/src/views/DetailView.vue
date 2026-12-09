@@ -117,8 +117,11 @@ async function openInfo(): Promise<void> {
   }
 }
 
-/** 详情页删除：确认 → API → store 同步 → 导航到相邻资产（先下一张，再上一张） */
-async function onConfirmDelete(): Promise<void> {
+/** 详情页删除：确认 → API → store 同步 → 导航到相邻资产（先下一张，再上一张）
+ *
+ * 当前这张在云端目录（source=icloud）时，弹窗会出现「同时从 iCloud 云端删除」的二次确认，
+ * 回传 deleteCloud=true。在导入目录（含迁移过来的视频）时保持原来的纯本地删除。 */
+async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
     const id = currentId.value
     const d = detail.value
     if (!d) return
@@ -126,12 +129,19 @@ async function onConfirmDelete(): Promise<void> {
     const prev = d.prevId
     deleting.value = true
     try {
-      const result = await deleteAssets([id])
+      const result = await deleteAssets([id], deleteCloud)
       // R-15：文件删不掉时后端保留 DB 行 → 本地也不移除，停留在当前页并提示重试
       const failedIds = new Set((result.failed ?? []).map((f) => f.id))
       if (failedIds.has(id)) {
         confirmDeleteOpen.value = false
         alert(`这张照片的源文件被占用或权限不足，未能删除。文件仍在原处，可稍后重试。`)
+        return
+      }
+      // 云端没删成功时后端刻意保留了本地文件（否则下次同步又拉回来）
+      const cloudBad = (result.outcomes ?? []).find((o) => o.cloud === 'failed' || o.cloud === 'ambiguous')
+      if (cloudBad) {
+        confirmDeleteOpen.value = false
+        alert(`云端原片未能删除：${cloudBad.note ?? '原因未知'}。\n为了不让它下次同步又回来，本地文件已保留。`)
         return
       }
       assetStore.removeAssets([id])
@@ -245,6 +255,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <DeleteConfirm
       v-if="confirmDeleteOpen"
       :count="1"
+      :cloud-count="detail?.source === 'icloud' ? 1 : 0"
       :deleting="deleting"
       @confirm="onConfirmDelete"
       @cancel="confirmDeleteOpen = false"

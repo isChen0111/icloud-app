@@ -46,6 +46,27 @@ const emit = defineEmits<{ deleted: [] }>()
 /** 防抖计时器句柄 */
 let debounceTimer: number | undefined
 
+/**
+ * 选中项里有几项在云端目录——决定删除确认弹窗要不要出现云端二次确认。
+ *
+ * 为什么按 `source` 判断而不是「有没有进过云端」：source 就是「文件现在放在哪」。
+ * 迁移过的视频 source 已变成 import（云端那份早删了），导入目录的照片同理，
+ * 它们都不该进云端删除流程。找不到的（极端情况下页缓存已失效）按云端算，保守。
+ *
+ * 不报体积：AssetDto 不带 file_size（列表用不上），弹窗只报条数，
+ * 配合「这 N 项会同时从 iCloud 云端删除」已经足够让用户判断。
+ */
+const selectedStats = computed(() => {
+  const ids = [...selectionStore.selectedIds]
+  const found = searchActive.value ? searchStore.findByIds(ids) : assetStore.findByIds(ids)
+  let cloudCount = 0
+  for (const id of ids) {
+    const a = found.get(id)
+    if (!a || a.source === 'icloud') cloudCount++
+  }
+  return { cloudCount }
+})
+
 /** 输入框里是否有内容（决定 ✕ 清除按钮与过短提示是否显示，与「是否切到搜索数据源」解耦） */
 const hasInput = computed(() => query.value.trim().length > 0)
 
@@ -152,17 +173,23 @@ watch(query, (q) => {
   }, 300)
 })
 
-/** 删除确认 → API → store 同步 → 通知 App 刷新顶栏统计 */
-async function onConfirmDelete(): Promise<void> {
+/** 删除确认 → API → store 同步 → 通知 App 刷新顶栏统计
+ *
+ * `deleteCloud` 由弹窗回传：只在选中项含云端目录时才为 true（弹窗已要求二次勾选）。
+ * 后端会再按 source 分一次流，所以即使这里传 true，import 组的项也不会碰云端。 */
+async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
   const ids = [...selectionStore.selectedIds]
   if (ids.length === 0) return
   deleting.value = true
   try {
-    const result = await deleteAssets(ids)
+    const result = await deleteAssets(ids, deleteCloud)
     // R-15：源文件删不掉的资产后端保留了 DB 行，本地也只移除真正删掉的那些，
     // 否则刷新后会"复活"，看起来像删除失败又像没删
     const failedIds = new Set((result.failed ?? []).map((f) => f.id))
-    const removed = ids.filter((id) => !failedIds.has(id))
+    const cloudFailedIds = new Set(
+      (result.outcomes ?? []).filter((o) => o.cloud === 'failed' || o.cloud === 'ambiguous').map((o) => o.id),
+    )
+    const removed = ids.filter((id) => !failedIds.has(id) && !cloudFailedIds.has(id))
     if (removed.length > 0) {
       // 两个数据源都同步缓存（各自 removeAssets 内部判断「找到→增量 / 找不到→整体失效」）
       assetStore.removeAssets(removed)
@@ -170,9 +197,24 @@ async function onConfirmDelete(): Promise<void> {
       selectionStore.clearSelection()
     }
     confirmDeleteOpen.value = false
-    if (result.unlinkFail > 0) {
-      alert(`已删除 ${removed.length} 项，${failedIds.size} 项因源文件被占用或权限不足未删除（文件仍在原处，可稍后重试）。`)
+    const parts: string[] = []
+    if (removed.length > 0) parts.push(`已删除 ${removed.length} 项`)
+    if (result.cloudDeleted > 0) parts.push(`其中 ${result.cloudDeleted} 项的云端原片也已删除`)
+    if (failedIds.size > 0) {
+      parts.push(`${failedIds.size} 项因源文件被占用或权限不足未删除（文件仍在原处，可稍后重试）`)
     }
+    if (cloudFailedIds.size > 0) {
+      // 云端没删掉的，本地文件被刻意保留（否则下次同步又拉回来）——必须说清楚
+      const notes = (result.outcomes ?? [])
+        .filter((o) => o.cloud === 'failed' || o.cloud === 'ambiguous')
+        .slice(0, 3)
+        .map((o) => o.note)
+        .filter(Boolean)
+      parts.push(
+        `${cloudFailedIds.size} 项云端未删除成功，本地文件已保留（${notes[0] ?? '原因见详情'}）`,
+      )
+    }
+    if (parts.length > 0) alert(`${parts.join('；')}。`)
     emit('deleted')
   } catch (err) {
     alert(err instanceof Error ? err.message : '删除失败，请检查后端服务')
@@ -322,10 +364,11 @@ function onKeydown(e: KeyboardEvent): void {
       </div>
     </div>
 
-    <!-- 删除确认弹框（照片墙多选删除） -->
+    <!-- 删除确认弹框（照片墙多选删除）。cloudCount>0 时弹窗会展开云端二次确认 -->
     <DeleteConfirm
       v-if="confirmDeleteOpen"
       :count="selectionStore.selectedCount"
+      :cloud-count="selectedStats.cloudCount"
       :deleting="deleting"
       @confirm="onConfirmDelete"
       @cancel="confirmDeleteOpen = false"

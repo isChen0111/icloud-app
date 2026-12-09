@@ -23,6 +23,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { deleteAssetById } from '../scanner/index.js'
 import { getMovedIds } from '../migrate/store.js'
+import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from '../assets/cloudRemoval.js'
+import { isMigrateBusy } from '../migrate/state.js'
 import { libraryBusyGuard } from './libraries.js'
 
 /** 输出给前端的资产结构（不含内部状态字段） */
@@ -149,6 +151,29 @@ export function unlinkAssetFiles(
 /** 过滤出「文件已处理干净、可以删 DB 行」的资产（R-15 的另一半不变量） */
 export function filterDeletable<T extends { id: number }>(rows: T[], failedIds: Set<number>): T[] {
   return rows.filter((r) => !failedIds.has(r.id))
+}
+
+/**
+ * 决定「哪些资产的 DB 行可以删」——**两个条件缺一不可**：
+ *   ① 在 `allowed` 里：云端已确认删除，或本来就是 import 组
+ *   ② 不在 `unlinkFailedIds` 里：本地文件确实处理干净了
+ *
+ * 为什么单独抽成函数而不是在路由里过滤两次：
+ *   这里是数据安全的分水岭，也是最容易被改坏的一行。抽出来才能用单测钉死：
+ *   「云端没删成的条目，即使 unlink 阶段被跳过（因此不在 unlinkFailedIds 里），
+ *    也绝不能进 deletable」。
+ *   2026-12-09 的实测事故就是漏了 ①：云端失败 → 跳过 unlink → 不在 unlinkFailedIds
+ *   → 被判成可删 → DB 行被删而磁盘文件还在 → 文件变孤儿，下次扫描以新 id 复活。
+ */
+export function selectDeletable<T extends { id: number }>(
+  rows: T[],
+  allowed: Set<number>,
+  unlinkFailedIds: Set<number>,
+): T[] {
+  return filterDeletable(
+    rows.filter((r) => allowed.has(r.id)),
+    unlinkFailedIds,
+  )
 }
 
 /**
@@ -333,40 +358,104 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /**
-   * DELETE /api/assets —— 批量删除资产（客户端删除功能，不可逆）
-   * body: { ids: number[] }
+   * DELETE /api/assets —— 批量删除资产
+   * body: { ids: number[], deleteCloud?: boolean }
+   *
+   * 为什么要碰云端（2026-12-09）：云端目录（`icloud/`）里的照片只删本机没有意义——
+   * 下次同步会把它拉回来，对齐检查也会把它标成「云端独有」。用户在电脑前顺手删掉
+   * 不要的东西，云端那份必须一起删，否则等于没删。
+   *
+   * 这个功能**不是为了腾空间**：删除进 iCloud「最近删除」，30 天内仍占配额、可恢复，
+   * 想立刻释放配额得用户自己去清空最近删除（本接口绝不代劳，见 args.ts 禁用 --auto-delete）。
+   *
    * 流程：
-   *   ① 守卫：扫描 / 同步在途 → 409（R-16）
-   *   ② 查 DB 拿 file_path / live_video（磁盘源文件位置）
-   *   ③ 删磁盘源文件 —— 不存在（ENOENT）视为已删；其他失败（占用 / 权限）保留该资产 DB 行（R-15）
-   *   ④ 事务删 DB 行 + FTS 索引 + 缩略图缓存（deleteAssetById）
-   * 返回：全部成功 200；有文件删不掉 207 + failed 清单（前端据此提示"文件可能被占用"）
-   * 联动：磁盘 unlink 会触发热监听 → 自动对账（幂等空转，秒级无害）
+   *   ① 守卫：扫描 / 同步 / 迁移在途 → 409（R-16）
+   *   ② 查 DB，按 source 分流：import 组直接删本地；icloud 组先问云端
+   *   ③ deleteCloud 且存在 icloud 组 → 预检 + 真删（见 assets/cloudRemoval.ts）
+   *   ④ **只删「云端已确认删除」与「import 组」的本地文件**（安全底线，见下）
+   *   ⑤ 事务删 DB 行 + FTS + 缩略图缓存（deleteAssetById）
+   *
+   * 安全底线：云端没删成功的条目，本地文件与 DB 行一律保留。
+   * 否则会留下「本地没了、云端还在」，下次同步又拉回来——比不删更糟。
+   *
+   * deleteCloud 缺省为 false：详情页等旧调用方不传时行为与以前完全一致（只删本地），
+   * 不会因为升级而突然开始删云端。
    */
   app.delete('/api/assets', async (req, reply) => {
     // ① 守卫（R-16）：扫描在途时删除会与删除对账互相踩（对账基于本轮遍历快照），
     //    同步在途时 icloudpd 正在写同一目录 —— 两者都等结束后再删。
     const busy = libraryBusyGuard('delete-asset')
     if (busy) return reply.code(409).send({ error: busy })
+    // 迁移会删云端并搬文件，与本接口共用同一个 iCloud 账号与 cookie：并发会互相打乱清单
+    if (isMigrateBusy()) return reply.code(409).send({ error: '视频迁移正在进行，请结束后再删除' })
 
-    const body = req.body as { ids?: unknown } | null
+    const body = req.body as { ids?: unknown; deleteCloud?: unknown } | null
     const ids = Array.isArray(body?.ids)
       ? [...new Set(body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 1000)
       : []
     if (ids.length === 0) return reply.code(400).send({ error: 'ids required' })
+    const wantCloud = body?.deleteCloud === true
 
-    // ② 查磁盘路径（IN 占位符防注入）
+    // ② 查行（IN 占位符防注入）。filename / size / date_taken 是云端三键匹配的全部依据
     const placeholders = ids.map(() => '?').join(',')
     const rows = db
-      .prepare(`SELECT id, file_path, live_video FROM assets WHERE id IN (${placeholders})`)
-      .all(...ids) as { id: number; file_path: string; live_video: string | null }[]
+      .prepare(
+        `SELECT id, file_path, live_video, filename, file_size, date_taken, source
+           FROM assets WHERE id IN (${placeholders})`,
+      )
+      .all(...ids) as {
+      id: number
+      file_path: string
+      live_video: string | null
+      filename: string
+      file_size: number
+      date_taken: string
+      source: string
+    }[]
 
-    // ③ 删磁盘源文件（严格语义，R-15）：任一文件删除失败（非 ENOENT）→ 保留该资产的 DB 行。
-    //    旧实现「文件删不掉也删记录」，结果是文件残留、记录消失，下次扫描以新 id 复活，
-    //    用户的忽略/失败状态随之丢失；且照片墙看不出"其实没删干净"。
+    const removal: RemovalAsset[] = rows.map((r) => ({
+      id: r.id,
+      filename: r.filename,
+      filePath: r.file_path,
+      liveVideo: r.live_video,
+      size: r.file_size,
+      dateTaken: r.date_taken,
+      source: r.source === 'import' ? 'import' : 'icloud',
+    }))
+
+    // ③ 云端那一半（只对 icloud 组生效；import 组在函数内直接判 skipped）
+    let outcomes: RemovalOutcome[] = removal.map((a) => ({
+      id: a.id,
+      filename: a.filename,
+      source: a.source,
+      local: a.source === 'import' ? 'deleted' : 'skipped',
+      cloud: 'skipped',
+    }))
+    let cloudDeleted = 0
+    let localAllowed = removal.filter((a) => a.source === 'import').map((a) => a.id)
+
+    if (wantCloud) {
+      const res = await removeCloudCopies(removal)
+      outcomes = res.outcomes
+      cloudDeleted = res.cloudDeleted
+      localAllowed = res.localDeletable
+      if (res.error) {
+        // 一条都没动：整体报错。needAuth 时给 409，前端据此引导去设置中心登录
+        return reply
+          .code(res.needAuth ? 409 : 502)
+          .send({ error: res.error, cloudFailed: true, outcomes: res.outcomes })
+      }
+    } else {
+      // 不碰云端：只删本地（含 icloud 组，与升级前行为一致）
+      localAllowed = removal.map((a) => a.id)
+    }
+
+    // ④ 只删允许删的那部分本地文件（严格语义，R-15：删不掉就保留 DB 行）
+    const allowed = new Set(localAllowed)
     const unlinkFailedIds = new Set<number>()
     const failed: { id: number; path: string; code: string }[] = []
     for (const r of rows) {
+      if (!allowed.has(r.id)) continue
       const fails = unlinkAssetFiles(config.libraryRoot, r.id, [r.file_path, r.live_video])
       if (fails.length > 0) {
         unlinkFailedIds.add(r.id)
@@ -375,18 +464,43 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    // ④ 事务删 DB + FTS + 缓存（仅删文件确实处理干净的行）
-    const deletable = filterDeletable(rows, unlinkFailedIds)
+    // ⑤ 事务删 DB + FTS + 缓存（仅删「允许删」且「文件处理干净」的行）
+    //
+    // 必须走 selectDeletable：`rows` 是全部选中行，里面既有「云端没删成、刻意保留」
+    // 的条目，也有「清单构造失败、整条不动」的条目。它们在上面的循环里被
+    // `if (!allowed.has(r.id)) continue` 跳过了 unlink，因此**不会**出现在
+    // `unlinkFailedIds` 里；若直接拿 `rows` 过滤，它们就会被判成「可删」，
+    // DB 行被删而磁盘文件还在——文件变孤儿，下次扫描以新 id 复活。
+    // 这正是 2026-12-09 实测里「云端失败、本地却被删」的成因，别再只改上半截。
+    const deletable = selectDeletable(rows, allowed, unlinkFailedIds)
     const delTx = db.transaction((existIds: number[]) => {
       for (const id of existIds) deleteAssetById(id)
     })
     delTx(deletable.map((r) => r.id))
 
-    return reply.code(failed.length > 0 ? 207 : 200).send({
+    // 把本地结果回填进逐条结论，前端一次拿到两半的状态
+    const unlinkFailBy = new Map<number, string>()
+    for (const f of failed) if (!unlinkFailBy.has(f.id)) unlinkFailBy.set(f.id, f.code)
+    const keptIds = new Set(deletable.map((r) => r.id))
+    for (const o of outcomes) {
+      if (o.local === 'skipped' && allowed.has(o.id)) {
+        o.local = keptIds.has(o.id) ? 'deleted' : 'failed'
+        if (!keptIds.has(o.id)) o.note = `本地文件删除失败（${unlinkFailBy.get(o.id) ?? '未知错误'}），文件仍在原处`
+      } else if (o.local === 'deleted' && !keptIds.has(o.id)) {
+        // import 组预填的 deleted 与实际结果对齐（例如被占用）
+        o.local = 'failed'
+        o.note = `本地文件删除失败（${unlinkFailBy.get(o.id) ?? '未知错误'}），文件仍在原处`
+      }
+    }
+
+    const anyFailure = failed.length > 0 || outcomes.some((o) => o.cloud === 'failed')
+    return reply.code(anyFailure ? 207 : 200).send({
       deleted: deletable.length,
+      cloudDeleted,
       missing: ids.length - rows.length,
       unlinkFail: failed.length,
       failed,
+      outcomes,
     })
   })
 }
