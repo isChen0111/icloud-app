@@ -605,6 +605,7 @@ onBeforeUnmount(() => {
                 :asset="asset"
                 :width="itemWidth"
                 :selected="selectionStore.selectedIds.has(asset.id)"
+                :pending="props.dataSource.pendingIds.has(asset.id)"
                 :select-only="selectionStore.selectOnly"
                 :toggle-select="selectionStore.toggleSelect"
                 :clear-selection="selectionStore.clearSelection"

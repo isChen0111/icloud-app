@@ -28,6 +28,7 @@ import OnboardingView from './components/OnboardingView.vue'
 import AuthDialog from './components/AuthDialog.vue'
 import SettingsView from './components/SettingsView.vue'
 import SyncButton from './components/SyncButton.vue'
+import ToastHost from './components/ToastHost.vue'
 
 /** 全局任务状态（stats / 扫描 / 同步 / 导入）由 tasks store 统一持有与轮询 */
 const tasks = useTaskStore()
@@ -1148,6 +1149,9 @@ onBeforeUnmount(() => {
         </KeepAlive>
       </RouterView>
     </main>
+
+    <!-- 全局通知层：fixed 浮在顶栏下方，不参与布局（否则会压矮 .view-host 触发照片墙重算） -->
+    <ToastHost />
 
     <div
       v-if="failureDialogOpen"

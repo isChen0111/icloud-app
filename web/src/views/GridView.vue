@@ -22,6 +22,7 @@ import { useAssetStore } from '../stores/assets'
 import { useFilterStore } from '../stores/filter'
 import { useSearchStore } from '../stores/search'
 import { useSelectionStore } from '../stores/selection'
+import { toast } from '../stores/toast'
 import DeleteConfirm from '../components/DeleteConfirm.vue'
 import GridScroller from '../components/GridScroller.vue'
 
@@ -177,49 +178,116 @@ watch(query, (q) => {
  *
  * `deleteCloud` 由弹窗回传：只在选中项含云端目录时才为 true（弹窗已要求二次勾选）。
  * 后端会再按 source 分一次流，所以即使这里传 true，import 组的项也不会碰云端。 */
+/**
+ * 打开删除确认弹窗；上一批还在删时给明确解释，而不是把按钮灰掉让人猜。
+ *
+ * 后端删除有 libraryBusyGuard，并发发起会直接 409；提前拦住比让用户看到报错好。
+ */
+function openDeleteConfirm(): void {
+  if (deleting.value) {
+    toast.info('上一批还在删除中，完成后才能继续删除。')
+    return
+  }
+  confirmDeleteOpen.value = true
+}
+
+/**
+ * 确认删除：选中项原地转成「删除中」，把页面还给用户，再等后端结果。
+ *
+ * 为什么不再让弹窗转圈等：后端是「云端删成功才删本地」的安全顺序，一批可能要十几秒
+ * 到几分钟（实况要走 icloudpd 一趟）。现在点完立即关弹窗 + 底部进度条，
+ * 页面照常可滚动、可点开别的照片，结果回来再把进度条原地改成成功/失败。
+ *
+ * 为什么是「变暗」而不是「消失」：两者都不能真的从缓存删（后端还没删完，一重拉就复活，
+ * 这就是「删完还在、刷新才消失」的成因）；而如果只从渲染里过滤，行内格子数由
+ * rows[i] 的区间决定，缺几个就在那一行露白，整行被删时是一条贯穿的白带。
+ * 所以位置一律不动，只改外观，等后端确认后再由 removeAssets 一次性收缩。
+ *
+ * 失败要恢复：后端没删掉的必须还原成正常外观 + 重载回真实数据，
+ * 否则用户会以为删了。失败是低频事件，直接重载当前数据源比逐项插回更稳。
+ */
 async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
   const ids = [...selectionStore.selectedIds]
   if (ids.length === 0) return
+
+  confirmDeleteOpen.value = false
   deleting.value = true
+  selectionStore.clearSelection()
+  // 只打「删除中」标记，不动缓存也不动位置：后端还在删，此时重拉会拿到「删除前」的数据，
+  // 被删项会复活；而从渲染里摘掉又会让该行露空白（整行被删是一条白带）
+  assetStore.hideAssets(ids)
+  searchStore.hideAssets(ids)
+  const progress = toast.loading(
+    deleteCloud
+      ? `正在删除 ${ids.length} 项（含 iCloud 云端原片）…`
+      : `正在删除 ${ids.length} 项…`,
+  )
+
   try {
     const result = await deleteAssets(ids, deleteCloud)
-    // R-15：源文件删不掉的资产后端保留了 DB 行，本地也只移除真正删掉的那些，
-    // 否则刷新后会"复活"，看起来像删除失败又像没删
     const failedIds = new Set((result.failed ?? []).map((f) => f.id))
-    const cloudFailedIds = new Set(
-      (result.outcomes ?? []).filter((o) => o.cloud === 'failed' || o.cloud === 'ambiguous').map((o) => o.id),
+    const cloudBad = (result.outcomes ?? []).filter(
+      (o) => o.cloud === 'failed' || o.cloud === 'ambiguous',
     )
-    const removed = ids.filter((id) => !failedIds.has(id) && !cloudFailedIds.has(id))
-    if (removed.length > 0) {
-      // 两个数据源都同步缓存（各自 removeAssets 内部判断「找到→增量 / 找不到→整体失效」）
-      assetStore.removeAssets(removed)
-      searchStore.removeAssets(removed)
-      selectionStore.clearSelection()
+    const cloudBadIds = new Set(cloudBad.map((o) => o.id))
+    // 后端刻意保留的两种：本地文件删不掉（failedIds）、云端没删成（cloudBadIds）
+    const keptIds = ids.filter((id) => failedIds.has(id) || cloudBadIds.has(id))
+    const keptSet = new Set(keptIds)
+    const removedCount = ids.length - keptIds.length
+    // 后端已确认落定的那部分才对齐缓存；保留项解除隐藏、原样回到墙上
+    const removedIds = ids.filter((id) => !keptSet.has(id))
+
+    if (keptIds.length > 0) {
+      assetStore.removeAssets(removedIds)
+      searchStore.removeAssets(removedIds)
+      // 整批清标记，不能只清 keptIds：成功项的 id 会永久留在集合里，
+      // 而且下面的 refresh 会把保留项按真实数据重新拉回来，标记已无意义
+      assetStore.clearHidden()
+      searchStore.clearHidden()
+      // 重载失败不能让流程掉进 catch——那会被误报成「整体失败」，而实际是部分成功
+      await (searchActive.value ? searchStore.init() : assetStore.refresh()).catch(() => {})
+      const reasons = [
+        ...cloudBad.map((o) => o.note),
+        ...(result.failed ?? []).map((f) => `${f.path}（${f.code}）`),
+      ]
+        .filter((x): x is string => Boolean(x))
+        .slice(0, 8)
+      toast.update(progress, {
+        kind: 'warn',
+        message: `已删除 ${removedCount} 项；${keptIds.length} 项未删成，文件与原片均已保留。`,
+        detail: reasons.length > 0 ? reasons.join('\n') : undefined,
+      })
+    } else {
+      // 全成功：后端已删完，此刻重拉拿到的一定是删除后的数据，不会再复活
+      assetStore.removeAssets(ids)
+      searchStore.removeAssets(ids)
+      assetStore.clearHidden()
+      searchStore.clearHidden()
+      toast.update(progress, {
+        kind: 'success',
+        message:
+          deleteCloud && (result.cloudDeleted ?? 0) > 0
+            ? `已删除 ${removedCount} 项，其中 ${result.cloudDeleted} 项的 iCloud 云端原片也已删除。`
+            : `已删除 ${removedCount} 项。`,
+      })
     }
-    confirmDeleteOpen.value = false
-    const parts: string[] = []
-    if (removed.length > 0) parts.push(`已删除 ${removed.length} 项`)
-    if (result.cloudDeleted > 0) parts.push(`其中 ${result.cloudDeleted} 项的云端原片也已删除`)
-    if (failedIds.size > 0) {
-      parts.push(`${failedIds.size} 项因源文件被占用或权限不足未删除（文件仍在原处，可稍后重试）`)
-    }
-    if (cloudFailedIds.size > 0) {
-      // 云端没删掉的，本地文件被刻意保留（否则下次同步又拉回来）——必须说清楚
-      const notes = (result.outcomes ?? [])
-        .filter((o) => o.cloud === 'failed' || o.cloud === 'ambiguous')
-        .slice(0, 3)
-        .map((o) => o.note)
-        .filter(Boolean)
-      parts.push(
-        `${cloudFailedIds.size} 项云端未删除成功，本地文件已保留（${notes[0] ?? '原因见详情'}）`,
-      )
-    }
-    if (parts.length > 0) alert(`${parts.join('；')}。`)
     emit('deleted')
   } catch (err) {
-    alert(err instanceof Error ? err.message : '删除失败，请检查后端服务')
+    // 整体失败（扫描/同步占用、登录失效等）：后端一条都没动，把隐藏的全部放回去。
+    // 重载本身失败就吞掉——再抛只会让用户看到一个和真正原因无关的错误。
+    assetStore.clearHidden()
+    searchStore.clearHidden()
+    await (searchActive.value ? searchStore.init() : assetStore.refresh()).catch(() => {})
+    toast.update(progress, {
+      kind: 'error',
+      message: err instanceof Error ? err.message : '删除失败，请检查后端服务',
+      detail: '照片和云端原片都还在原处，可以稍后重试。',
+    })
   } finally {
     deleting.value = false
+    // 兜底：任何分支漏掉都不会让照片永久隐身
+    assetStore.clearHidden()
+    searchStore.clearHidden()
   }
 }
 
@@ -329,9 +397,9 @@ function onKeydown(e: KeyboardEvent): void {
       <span v-if="selectionStore.selectedCount > 0" class="sel-count">已选 {{ selectionStore.selectedCount }} 项</span>
       <button
         class="del-btn"
-        :disabled="selectionStore.selectedCount === 0 || deleting"
+        :disabled="selectionStore.selectedCount === 0"
         :title="selectionStore.selectedCount > 0 ? `删除选中的 ${selectionStore.selectedCount} 个项目` : '未选中项目'"
-        @click="confirmDeleteOpen = true"
+        @click="openDeleteConfirm"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -364,12 +432,12 @@ function onKeydown(e: KeyboardEvent): void {
       </div>
     </div>
 
-    <!-- 删除确认弹框（照片墙多选删除）。cloudCount>0 时弹窗会展开云端二次确认 -->
+    <!-- 删除确认弹框（照片墙多选删除）。cloudCount>0 时弹窗会展开云端二次确认。
+         注意：确认后弹窗立即关闭（乐观移除 + 顶部进度条），所以不需要「删除中」态 -->
     <DeleteConfirm
       v-if="confirmDeleteOpen"
       :count="selectionStore.selectedCount"
       :cloud-count="selectedStats.cloudCount"
-      :deleting="deleting"
       @confirm="onConfirmDelete"
       @cancel="confirmDeleteOpen = false"
     />

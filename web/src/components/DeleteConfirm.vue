@@ -20,14 +20,13 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 const props = withDefaults(
   defineProps<{
     count: number
-    deleting?: boolean
     /** 选中项里位于云端目录（icloud/）的数量；>0 才出现云端确认 */
     cloudCount?: number
     /** 合计体积（字节），可选；给了就在对应行后面显示 */
     totalBytes?: number
     cloudBytes?: number
   }>(),
-  { deleting: false, cloudCount: 0 },
+  { cloudCount: 0 },
 )
 
 const emit = defineEmits<{ confirm: [deleteCloud: boolean]; cancel: [] }>()
@@ -38,11 +37,14 @@ const emit = defineEmits<{ confirm: [deleteCloud: boolean]; cancel: [] }>()
  * 刻意不做持久化：调用方都用 `v-if` 挂载本组件，每次打开都是新实例，`ref` 天然是 false。
  * 早先写过 `watch(count)` 来重置，但它漏掉了「连续两次删除项数相同」的情况
  * （count 没变化就不会触发），反而不如依赖挂载可靠。
+ *
+ * 也没有「删除中」态：确认后调用方立即关闭弹窗、改由顶部通知条显示进度，
+ * 弹窗不再需要在原地转圈。
  */
 const ackCloud = ref(false)
 
 const withCloud = computed(() => (props.cloudCount ?? 0) > 0)
-const canConfirm = computed(() => !props.deleting && (!withCloud.value || ackCloud.value))
+const canConfirm = computed(() => !withCloud.value || ackCloud.value)
 
 function fmt(bytes?: number): string {
   if (!bytes || bytes <= 0) return ''
@@ -99,7 +101,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
           想立刻释放需要你自己去 iCloud 清空最近删除。
         </p>
         <label class="ack">
-          <input v-model="ackCloud" type="checkbox" :disabled="deleting" />
+          <input v-model="ackCloud" type="checkbox" />
           <span>我知道这会从 iCloud 云端删除原片</span>
         </label>
       </template>
@@ -108,7 +110,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
       <div class="actions">
         <button type="button" class="btn cancel" @click="emit('cancel')">取消</button>
         <button type="button" class="btn danger" :disabled="!canConfirm" @click="emit('confirm', withCloud)">
-          {{ deleting ? '删除中…' : '删除' }}
+          删除
         </button>
       </div>
     </div>

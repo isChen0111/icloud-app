@@ -48,6 +48,22 @@ export const useAssetStore = defineStore('assets', () => {
   let requestSequence = 0
   const activeRequests = new Map<number, number>()
 
+  /**
+   * 删除进行中的标记集合：这些 id **照常占用网格位置**，只是渲染成「删除中」的样子。
+   *
+   * 为什么不能像早先那样直接调 removeAssets：removeAssets 会清掉受影响页并
+   * **立刻重拉**（这是 R-01 的要求：页内少 k 条而页起点仍对齐，位置流会错位）。
+   * 但删除请求这时还在后端跑（icloudpd 一趟十几秒），重拉 300ms 就回来了，
+   * 拿到的还是**删除前**的数据 —— 被删的照片重新写回缓存，之后再没人清它，
+   * 于是「删完还在，刷新才消失」，复活的还能被再次勾选，连删就乱套了。
+   *
+   * 为什么也不从渲染里过滤掉（2026-12-09 修正）：过滤会让该行少几格。行内是
+   * flex 从左往右排、格子数由 `rows[i].end - rows[i].start` 决定，少了就露出空白，
+   * 整行被删时就是一条贯穿的白带 —— 比「照片还在」更难看，而且用户会以为坏了。
+   * 正确的做法是原地标记：位置不动，视觉上变暗 + 「删除中」，删完再一次性收缩。
+   */
+  const pendingIds = ref(new Set<number>())
+
   /** 当前已加载资产数（调试信息） */
   const loadedCount = computed(() => {
     let n = 0
@@ -159,6 +175,7 @@ export const useAssetStore = defineStore('assets', () => {
     pages.clear()
     loading.value = false
     months.value = []
+    pendingIds.value = new Set() // 换库了，旧库的隐藏 id 没有任何意义
   }
 
   /** 扫描完成后刷新骨架和已缓存页，保留用户当前滚动位置。 */
@@ -260,7 +277,32 @@ export const useAssetStore = defineStore('assets', () => {
     for (const p of retryPages) ensureRange(p, p + PAGE)
   }
   /**
-   * 按 id 找已加载的资产。
+   * 标记为「删除中」（删除开始时调用）：照片原地变暗，位置不动、缓存不动、不触发重拉。
+   *
+   * 与 removeAssets 的分工：本函数只影响**渲染样式**，位置流、骨架计数、缓存全都不变，
+   * 所以后端还在删的时候重拉数据也不会让它「复活」；等后端确认后再调 removeAssets
+   * 做真正的对齐（收缩）。删失败则 clearHidden 让它们恢复正常外观。
+   */
+  function hideAssets(ids: number[]): void {
+    if (ids.length === 0) return
+    const next = new Set(pendingIds.value)
+    for (const id of ids) next.add(id)
+    pendingIds.value = next
+  }
+
+  /** 解除「删除中」标记（不传参 = 全部解除）。删除失败 / 结果落定后调用 */
+  function clearHidden(ids?: number[]): void {
+    if (ids === undefined) {
+      if (pendingIds.value.size > 0) pendingIds.value = new Set()
+      return
+    }
+    if (ids.length === 0 || pendingIds.value.size === 0) return
+    const next = new Set(pendingIds.value)
+    for (const id of ids) next.delete(id)
+    pendingIds.value = next
+  }
+
+  /** 按 id 找已加载的资产。
    *
    * 用途：删除确认弹窗要统计「选中项里有几个在云端目录」，而 `source` 是**打开那一刻**
    * 快照里的字段，没有别的查询途径。选中项必然都在已加载页里（用户只能选看得见的），
@@ -277,10 +319,13 @@ export const useAssetStore = defineStore('assets', () => {
     pages,
     loading,
     loadedCount,
+    pendingIds,
     initMonths,
     getRange,
     ensureRange,
     removeAssets,
+    hideAssets,
+    clearHidden,
     loadFirstPage,
     init,
     refresh,

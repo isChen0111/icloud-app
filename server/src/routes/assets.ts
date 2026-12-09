@@ -27,6 +27,19 @@ import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from '../as
 import { isMigrateBusy } from '../migrate/state.js'
 import { libraryBusyGuard } from './libraries.js'
 
+/**
+ * 删除互斥：同一时刻只允许一个 DELETE 在跑。
+ *
+ * `libraryBusyGuard` 只管「扫描 / 同步 / 云端对齐 / 迁移 / 导入」那几种忙碌，管不到
+ * 删除自己。两个删除并发进来会各自构造清单、各自 spawn 一个 icloudpd、共用同一个
+ * cookie 目录和会话，清单与令牌都会互相打乱。前端虽有 `deleting` 拦截，但那只是
+ * UI 层的一道门，接口必须自己守住。
+ *
+ * 释放挂在 reply 的 finish/close 上，而不是在每个 return 前手动解锁——后者迟早会
+ * 被新加的提前返回漏掉，一旦漏掉这个库就再也删不了照片了。
+ */
+let assetDeleteInFlight = false
+
 /** 输出给前端的资产结构（不含内部状态字段） */
 export interface AssetDto {
   id: number
@@ -388,6 +401,10 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     if (busy) return reply.code(409).send({ error: busy })
     // 迁移会删云端并搬文件，与本接口共用同一个 iCloud 账号与 cookie：并发会互相打乱清单
     if (isMigrateBusy()) return reply.code(409).send({ error: '视频迁移正在进行，请结束后再删除' })
+    // 上一批还没删完（同一份清单文件、同一个 icloudpd 会话），并发会互相打乱
+    if (assetDeleteInFlight) {
+      return reply.code(409).send({ error: '上一批删除还在进行中，请等它完成后再删' })
+    }
 
     const body = req.body as { ids?: unknown; deleteCloud?: unknown } | null
     const ids = Array.isArray(body?.ids)
@@ -395,6 +412,14 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       : []
     if (ids.length === 0) return reply.code(400).send({ error: 'ids required' })
     const wantCloud = body?.deleteCloud === true
+
+    // 参数校验通过后才上锁（400 不该占住锁），响应结束即释放
+    assetDeleteInFlight = true
+    const releaseDelete = (): void => {
+      assetDeleteInFlight = false
+    }
+    reply.raw.once('finish', releaseDelete)
+    reply.raw.once('close', releaseDelete)
 
     // ② 查行（IN 占位符防注入）。filename / size / date_taken 是云端三键匹配的全部依据
     const placeholders = ids.map(() => '?').join(',')
