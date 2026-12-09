@@ -171,9 +171,12 @@ test('云端多出的项 → 云端独有（含目录日期与类型推断）', 
     cloud('2026/08/14/IMG_1.HEIC', '2026/08/20/IMG_NEW.MOV', 'albums/旅行/IMG_X.JPG'),
   )
   assert.equal(result.counts.cloudOnly, 2)
-  const mov = result.groups.cloudOnly.find((i) => i.filename === 'img_new.mov')
+  const mov = result.groups.cloudOnly.find((i) => i.filename === 'IMG_NEW.MOV')
   assert.equal(mov?.kind, 'video')
   assert.equal(mov?.dirDate, '2026-08-20')
+  // 展示路径保留云端真实大小写；path 仍是小写匹配键（两者不能混用，否则界面显示成小写）
+  assert.equal(mov?.displayPath, '2026/08/20/IMG_NEW.MOV')
+  assert.equal(mov?.path, '2026/08/20/img_new.mov')
   const album = result.groups.cloudOnly.find((i) => i.path === 'albums/旅行/img_x.jpg')
   assert.equal(album?.dirDate, null, '非 YYYY/MM/DD 目录不推断日期')
 })

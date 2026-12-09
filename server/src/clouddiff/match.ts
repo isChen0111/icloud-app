@@ -354,10 +354,17 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
       usedCloud.set(normalized, remaining - 1)
       continue
     }
-    const filename = normalized.slice(normalized.lastIndexOf('/') + 1)
+    /**
+     * 展示用的原始路径：`normalized` 是小写化的**匹配键**，不能拿去显示。
+     * 用户看到的必须是云端/磁盘上真实的大小写（`IMG_0108.HEIC`），否则
+     * 会以为这个应用把文件名改了，而且和本地那份同一个文件看起来像两个。
+     */
+    const displayPath = entry.relPath.replace(/\\/g, '/').replace(/^\/+/, '')
+    const filename = displayPath.slice(displayPath.lastIndexOf('/') + 1)
     const dir = normalizeDir(normalized)
     cloudOnly.push({
       path: normalized,
+      displayPath,
       filename,
       dir,
       kind: kindOf(filename),

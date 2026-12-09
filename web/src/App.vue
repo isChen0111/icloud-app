@@ -28,6 +28,7 @@ import OnboardingView from './components/OnboardingView.vue'
 import AuthDialog from './components/AuthDialog.vue'
 import SettingsView from './components/SettingsView.vue'
 import SyncButton from './components/SyncButton.vue'
+import ToastHost from './components/ToastHost.vue'
 
 /** 全局任务状态（stats / 扫描 / 同步 / 导入）由 tasks store 统一持有与轮询 */
 const tasks = useTaskStore()
@@ -794,7 +795,7 @@ onBeforeUnmount(() => {
   <div class="app-shell">
     <!-- 顶栏：紧凑资源状态摘要，展开卡片不改变照片墙布局高度 -->
     <header class="topbar">
-      <span class="brand">iCloud本地照片</span>
+      <span class="brand">iCloud 本地库</span>
       <div ref="statusRoot" class="resource-status" @pointerdown.stop>
         <button
           class="status-trigger"
@@ -1148,6 +1149,9 @@ onBeforeUnmount(() => {
         </KeepAlive>
       </RouterView>
     </main>
+
+    <!-- 全局通知层：fixed 浮在顶栏下方，不参与布局（否则会压矮 .view-host 触发照片墙重算） -->
+    <ToastHost />
 
     <div
       v-if="failureDialogOpen"

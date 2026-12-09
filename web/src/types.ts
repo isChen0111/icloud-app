@@ -215,6 +215,13 @@ export interface GridDataSource {
   totalCount: number
   /** 已加载资产数（调试信息） */
   loadedCount: number
+  /**
+   * 正在删除的资产 id（渲染成「删除中」而不是从流里摘掉）。
+   *
+   * 刻意不影响 getRange 的返回长度：行内格子数由 rows[i] 的区间决定，
+   * 少返回几个就会在那一行露出空白（整行被删时是一条贯穿的白带）。
+   */
+  pendingIds: ReadonlySet<number>
   /** 是否有请求进行中（工具栏提示） */
   loading: boolean
   /** 取 [start, end) 区间资产；缺页返回 null（渲染占位） */
@@ -392,7 +399,10 @@ export interface CloudDiffSummary {
 }
 
 export interface CloudOnlyItem {
+  /** 归一化匹配键（小写），不要直接显示 */
   path: string
+  /** 展示用路径（保留云端真实大小写）；旧报告没有这个字段，回落到 path */
+  displayPath?: string
   filename: string
   dir: string
   kind: 'photo' | 'video'

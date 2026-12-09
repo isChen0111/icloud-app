@@ -302,7 +302,7 @@ onBeforeUnmount(() => {
   <div class="onboard-backdrop" role="presentation">
     <section class="onboard-card" aria-label="新建照片库">
       <header class="onboard-header">
-        <span class="onboard-brand">iCloud本地照片</span>
+        <span class="onboard-brand">iCloud 本地库</span>
         <h1>新建照片库</h1>
         <p>把 iCloud 照片或你已有的本地照片归置进来，离线浏览、永不丢失。</p>
         <button class="onboard-close" type="button" aria-label="关闭" title="关闭（已创建的库会保留，可稍后在设置中心继续）" @click="emit('close')">×</button>

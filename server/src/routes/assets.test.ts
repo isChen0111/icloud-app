@@ -8,7 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { unlinkAssetFiles, filterDeletable, resolveProvenance } from './assets.js'
+import { unlinkAssetFiles, filterDeletable, selectDeletable, resolveProvenance } from './assets.js'
 import { libraryBusyGuard } from './libraries.js'
 import { scanProgress } from '../scanner/index.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
@@ -57,6 +57,27 @@ test('filterDeletable：文件删除失败的资产被排除在 DB 删除之外�
   const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
   const deletable = filterDeletable(rows, new Set([2]))
   assert.deepEqual(deletable.map((r) => r.id), [1, 3])
+})
+
+test('selectDeletable：不在 allowed 里的条目绝不能删 DB 行（2026-12-09 事故回归）', () => {
+  // 现场：云端删除失败 → 该条被跳过 unlink（所以不在 unlinkFailedIds）→
+  // 旧实现直接拿全部 rows 过滤，于是 DB 行被删、磁盘文件还在，文件变孤儿。
+  const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
+  const allowed = new Set([1, 3]) // 2 是云端失败的，只允许删 1 和 3
+  const deletable = selectDeletable(rows, allowed, new Set())
+  assert.deepEqual(deletable.map((r) => r.id), [1, 3], '2 必须保留，否则文件成孤儿')
+})
+
+test('selectDeletable：allowed 与 unlink 失败同时成立时，两个条件都要满足', () => {
+  const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
+  const allowed = new Set([1, 2])
+  const deletable = selectDeletable(rows, allowed, new Set([2]))
+  assert.deepEqual(deletable.map((r) => r.id), [1], '2 文件没删掉，3 云端没删成，都保留')
+})
+
+test('selectDeletable：全部通过时才全部删', () => {
+  const rows = [{ id: 1 }, { id: 2 }]
+  assert.deepEqual(selectDeletable(rows, new Set([1, 2]), new Set()).map((r) => r.id), [1, 2])
 })
 
 test('libraryBusyGuard(delete-asset)：扫描中 → 409，文案指向「删除照片」', () => {

@@ -1,0 +1,251 @@
+<script setup lang="ts">
+/**
+ * ToastHost —— 全局通知的渲染层（挂在 App.vue 根部，只负责画，不含业务）。
+ *
+ * 定位必须是 fixed：早期 App.vue 的提示条做过顶栏下方的流内元素，一出现就把
+ * .view-host 压矮，触发 GridScroller 的 ResizeObserver 重算行高，照片墙会抖一下。
+ * 这里沿用 fixed + 居中，完全不参与布局流。
+ *
+ * z-index 取 60：高于顶栏(10)、资源状态浮层(30)与旧的 top-error(50)，
+ * 低于确认弹窗(100)和设置中心(105)——弹窗打开时不该被通知条盖住。
+ */
+import { ref } from 'vue'
+import { toast, toastItems } from '../stores/toast'
+import type { ToastKind } from '../stores/toast'
+
+/** 展开了详情的通知 id（默认折叠，长文案才不会糊住照片墙） */
+const expanded = ref<Set<number>>(new Set())
+
+function toggleDetail(id: number): void {
+  const next = new Set(expanded.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expanded.value = next
+}
+
+function close(id: number): void {
+  toast.dismiss(id)
+  if (expanded.value.has(id)) {
+    const next = new Set(expanded.value)
+    next.delete(id)
+    expanded.value = next
+  }
+}
+
+/** 无障碍读屏用的语义标签 */
+const LABEL: Record<ToastKind, string> = {
+  success: '成功',
+  warn: '注意',
+  error: '失败',
+  loading: '进行中',
+  info: '提示',
+}
+</script>
+
+<template>
+  <div class="toast-host" aria-live="polite">
+    <TransitionGroup name="toast-pop">
+      <div
+        v-for="t in toastItems"
+        :key="t.id"
+        class="toast-item"
+        :class="t.kind"
+        role="status"
+      >
+        <span class="toast-icon" aria-hidden="true">
+          <!-- loading：旋转圆环（不确定进度，绝不显示百分比——icloudpd 不吐逐条进度，谎报更糟） -->
+          <svg v-if="t.kind === 'loading'" class="spin" width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2" opacity="0.25" />
+            <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+          <!-- success -->
+          <svg v-else-if="t.kind === 'success'" width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" />
+            <path d="m8 12.3 2.7 2.7L16 9.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <!-- warn -->
+          <svg v-else-if="t.kind === 'warn'" width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3.6 21.2 19.8H2.8L12 3.6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            <path d="M12 9.5v4.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <circle cx="12" cy="16.6" r="1.1" fill="currentColor" />
+          </svg>
+          <!-- error -->
+          <svg v-else-if="t.kind === 'error'" width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" />
+            <path d="m9 9 6 6M15 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+          <!-- info -->
+          <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" />
+            <path d="M12 11v5.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <circle cx="12" cy="7.8" r="1.1" fill="currentColor" />
+          </svg>
+        </span>
+
+        <div class="toast-body">
+          <span class="toast-msg">{{ t.message }}</span>
+          <p v-if="t.detail && expanded.has(t.id)" class="toast-detail">{{ t.detail }}</p>
+        </div>
+
+        <button
+          v-if="t.detail"
+          type="button"
+          class="toast-link"
+          @click="toggleDetail(t.id)"
+        >{{ expanded.has(t.id) ? '收起' : '详情' }}</button>
+
+        <!-- loading 不给关闭按钮：它代表一个正在进行的操作，关掉之后结果就无处汇报了 -->
+        <button
+          v-if="t.timeout === 0 && t.kind !== 'loading'"
+          type="button"
+          class="toast-close"
+          :aria-label="`关闭${LABEL[t.kind]}提示`"
+          @click="close(t.id)"
+        >×</button>
+      </div>
+    </TransitionGroup>
+  </div>
+</template>
+
+<style scoped>
+/*
+ * 位置放在**底部居中**，不再贴顶。
+ *
+ * 放在 top:56px 时正好压在照片墙的「全部 / 实况 / 视频」筛选条上——一条通知
+ * 盖住一排可点的控件，比它本身长什么样更难看。顶部往下就是照片墙的日期分组，
+ * 也没有空隙。底部悬浮是系统级通知的通行位置（Google Photos / Apple Photos 都这样），
+ * 既避开导航，又落在视线自然停留的地方。
+ */
+.toast-host {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  pointer-events: none; /* 空白区域不挡照片墙的点击 */
+}
+/*
+ * 宽度随内容走（早些时候写死 560px + width:100%，一句「正在删除 1 项」被拉成
+ * 一条横贯屏幕的白膏药，右侧全是空）。上限 420px，长文案自己换行。
+ */
+.toast-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 12px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  /* 实色不透明：浮在照片上看时半透明背景会被照片颜色污染，边框也就形同虚设 */
+  background: var(--bg-panel);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.07),
+    var(--shadow);
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow: hidden; /* 裁掉 loading 走条的溢出 */
+  pointer-events: auto; /* 条本身可点（关闭/详情） */
+}
+/* 图标做成带色底的小方块：既是视觉锚点，也把语义交给底色而不是那根 2px 细线 */
+.toast-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: -2px; /* 24px 方块与 19px 文字行视觉对齐 */
+  border-radius: 7px;
+}
+.toast-item.success .toast-icon { color: #2f9e63; background: rgba(48, 164, 108, 0.14); }
+.toast-item.warn .toast-icon { color: #c1711a; background: rgba(217, 130, 43, 0.16); }
+.toast-item.error .toast-icon { color: #cf4a3d; background: rgba(208, 82, 69, 0.14); }
+.toast-item.info .toast-icon,
+.toast-item.loading .toast-icon { color: var(--accent); background: rgba(10, 132, 255, 0.13); }
+
+/* 不确定进度的走条：比单看一个转圈更能表达「还在跑」，且不谎报百分比 */
+.toast-item.loading::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: toast-sweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.toast-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.toast-msg {
+  display: block;
+  word-break: break-word;
+}
+/* 详情：等宽留白 + 可滚动，失败原因逐条列出时不撑爆通知条 */
+.toast-detail {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--bg-field);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.toast-link,
+.toast-close {
+  flex: 0 0 auto;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 1px 2px;
+  line-height: 1.4;
+}
+.toast-link:hover,
+.toast-close:hover { text-decoration: underline; }
+.toast-close {
+  color: var(--text-3);
+  font-size: 15px;
+  padding: 0 2px;
+}
+
+/* 进出场：下方 8px 滑入 + 淡入（位置在底部，从下往上更符合方向感） */
+.toast-pop-enter-active,
+.toast-pop-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.toast-pop-enter-from,
+.toast-pop-leave-to {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+}
+.toast-pop-move {
+  transition: transform 0.18s ease;
+}
+
+.spin {
+  animation: toast-spin 0.9s linear infinite;
+}
+@keyframes toast-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes toast-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(320%); }
+}
+</style>

@@ -57,6 +57,82 @@ export function throttleWait(now: number, lastDispatchAt: number, minIntervalMs:
   return Math.max(0, minIntervalMs - (now - lastDispatchAt))
 }
 
+/**
+ * 路径归一化（自删白名单比对用）
+ *
+ * chokidar 上报的是绝对路径，与本机 `path.join(root, rel)` 的结果平时一字不差；
+ * 但 Windows 上盘符/大小写/尾部分隔符都可能出现不同写法，所以统一 resolve + 小写
+ * 后再当键。实测（临时目录 + 含空格子目录）归一后完全一致。
+ */
+export function normalizeWatchPath(p: string): string {
+  return path.resolve(p).toLowerCase()
+}
+
+/**
+ * 从白名单里消费一个路径：命中则计数 -1（减到 0 删键）并返回 true。
+ *
+ * 抽成纯函数是为了能直接钉住「命中/不命中/多次标记」三种情形——真 watcher 测不动
+ * （2s awaitWriteFinish + 1.5s 防抖 + 全库扫描）。
+ */
+export function consumeSelfUnlink(map: Map<string, number>, absPath: string): boolean {
+  const key = normalizeWatchPath(absPath)
+  const left = map.get(key)
+  if (left === undefined) return false
+  if (left <= 1) map.delete(key)
+  else map.set(key, left - 1)
+  return true
+}
+
+/**
+ * 自删白名单：删除接口自己 unlink 的那些路径，其 unlink 事件不该再触发一轮全库扫描。
+ *
+ * 依据：`/api/assets/delete` 在同一个请求里删了文件 + DB 行 + FTS + 缩略图，
+ * 返回时库与 DB 已经一致；紧随其后那轮扫描必然「新增 0 / 孤儿 0」，纯空转
+ * （约 10s，期间还 409 拦掉删照片、切库、删库）。删 5 张就是 5 轮空转。
+ *
+ * 只吞 `unlink` / `unlinkDir` 且路径命中白名单的事件；`add` / `change` 与任何未命中
+ * 的事件一律照旧触发扫描——用户在资源管理器里拷入、改名、删除仍然即时生效。
+ *
+ * **失败方向是安全的**：标记没匹配上、事件没来、TTL 过期，都退化成旧行为（多扫一轮），
+ * 不会因为漏吞而漏扫。
+ */
+const SELF_UNLINK_TTL_MS = 30_000
+const selfUnlinks = new Map<string, number>()
+let selfUnlinkTimer: NodeJS.Timeout | null = null
+
+/** 登记「这批路径是我自己删的」（删除接口在 unlink 前调用，传绝对路径） */
+export function markSelfUnlinks(paths: readonly (string | null | undefined)[]): void {
+  let marked = 0
+  for (const p of paths) {
+    if (!p) continue
+    const key = normalizeWatchPath(p)
+    selfUnlinks.set(key, (selfUnlinks.get(key) ?? 0) + 1)
+    marked++
+  }
+  if (marked === 0) return
+  if (selfUnlinkTimer) clearTimeout(selfUnlinkTimer)
+  selfUnlinkTimer = setTimeout(() => {
+    selfUnlinkTimer = null
+    selfUnlinks.clear()
+  }, SELF_UNLINK_TTL_MS)
+  // 定时器不该吊住进程退出
+  selfUnlinkTimer.unref?.()
+}
+
+/** 清空白名单（换库/停监听）：跨库的路径没有意义，也避免停太久后误吞同路径事件 */
+function clearSelfUnlinks(): void {
+  if (selfUnlinkTimer) {
+    clearTimeout(selfUnlinkTimer)
+    selfUnlinkTimer = null
+  }
+  selfUnlinks.clear()
+}
+
+/** 当前白名单条目数（供测试与诊断，不对外承诺语义） */
+export function selfUnlinkCount(): number {
+  return selfUnlinks.size
+}
+
 /** 事件到达：重置防抖窗口（gen = 注册该监听器时的会话代数） */
 function scheduleScan(gen: number): void {
   if (gen !== watcherGeneration) return // 会话已结束：迟到事件直接丢弃
@@ -149,10 +225,20 @@ export function startWatcher(): void {
   // 任一文件事件（新增/变化/删除/目录删除）都触发防抖同步
   // 事件回调统一带上本会话代数：stopWatcher 之后到达的回调会被 scheduleScan 丢弃
   const onFsEvent = (): void => scheduleScan(gen)
+  /**
+   * 删除事件单独一条路：命中自删白名单的直接吞掉。
+   *
+   * 只有 unlink 的两个事件走这里——`add` / `change` 永远要扫（那才是"有新东西进来"）。
+   * 白名单没命中说明是用户/外部程序删的，照旧派发扫描。
+   */
+  const onUnlinkEvent = (p: string): void => {
+    if (consumeSelfUnlink(selfUnlinks, p)) return
+    scheduleScan(gen)
+  }
   watcher.on('add', onFsEvent)
   watcher.on('change', onFsEvent)
-  watcher.on('unlink', onFsEvent)
-  watcher.on('unlinkDir', onFsEvent)
+  watcher.on('unlink', onUnlinkEvent)
+  watcher.on('unlinkDir', onUnlinkEvent)
 
   watcher.on('error', (err: unknown) => {
     console.error('[watcher] 监听错误:', err instanceof Error ? err.message : String(err))
@@ -180,6 +266,7 @@ export function stopWatcher(): void {
   // 闸门是「会话内」的约束：换库/重开会话不该继承上一个库的派发时刻
   lastScanDispatchAt = 0
   dirty = false
+  clearSelfUnlinks()
   if (watcher) {
     const w = watcher
     watcher = null

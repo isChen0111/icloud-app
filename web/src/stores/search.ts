@@ -18,6 +18,7 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { searchAssets } from '../api/client'
 import { useFilterStore } from './filter'
+import { findAssetsByIds } from '../utils/asset-index'
 import type { AssetDto, MonthGroup } from '../types'
 
 /** 缓存页大小（条）。与 assets store 一致：120 一条，页起点 = PAGE 整数倍 */
@@ -59,6 +60,13 @@ export const useSearchStore = defineStore('search', () => {
     return n
   })
 
+  /**
+   * 删除进行中的标记集合（与 assets store 同义）：这些 id 照常占位，仅渲染成「删除中」。
+   * 这里同样不能直接 removeAssets —— 它会立刻重拉，而后端还在删，重拉拿到的是
+   * 删除前的数据，被删项会「复活」。详见 assets.pendingIds 的注释。
+   */
+  const pendingIds = ref(new Set<number>())
+
   /** 查询词版本守卫：换词后一切在途响应作废（防止串结果） */
   let searchSeq = 0
   /** 数据版本守卫：删除后使在途分页响应作废（防止旧数据回写缓存，与 assets store 的 dataVersion 同义） */
@@ -72,6 +80,7 @@ export const useSearchStore = defineStore('search', () => {
     failedAt.clear()
     totalCount.value = 0
     months.value = []
+    pendingIds.value = new Set() // 换词/重检了，旧的隐藏 id 不再有意义
     loading.value = false
     searchError.value = null
   }
@@ -217,6 +226,31 @@ export const useSearchStore = defineStore('search', () => {
     if (query.value.trim().length >= 3) ensureRange(minPage, minPage + PAGE)
   }
 
+  /** 乐观隐藏（删除开始时调用）：只影响渲染，不碰缓存、不重拉 */
+  function hideAssets(ids: number[]): void {
+    if (ids.length === 0) return
+    const next = new Set(pendingIds.value)
+    for (const id of ids) next.add(id)
+    pendingIds.value = next
+  }
+
+  /** 解除乐观隐藏（不传参 = 全部解除） */
+  function clearHidden(ids?: number[]): void {
+    if (ids === undefined) {
+      if (pendingIds.value.size > 0) pendingIds.value = new Set()
+      return
+    }
+    if (ids.length === 0 || pendingIds.value.size === 0) return
+    const next = new Set(pendingIds.value)
+    for (const id of ids) next.delete(id)
+    pendingIds.value = next
+  }
+
+  /** 按 id 找已加载资产（删除确认弹窗统计云端数量用，口径同 assets.findByIds） */
+  function findByIds(ids: number[]): Map<number, AssetDto> {
+    return findAssetsByIds(pages, ids)
+  }
+
   return {
     months,
     totalCount,
@@ -224,12 +258,16 @@ export const useSearchStore = defineStore('search', () => {
     loading,
     searchError,
     loadedCount,
+    pendingIds,
     getRange,
     ensureRange,
     removeAssets,
+    hideAssets,
+    clearHidden,
     setQuery,
     init,
     resetResults,
     clearSearchError,
+    findByIds,
   }
 })

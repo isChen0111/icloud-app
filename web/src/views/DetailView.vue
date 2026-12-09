@@ -22,6 +22,7 @@ import { useAssetStore } from '../stores/assets'
 import { useSearchStore } from '../stores/search'
 import { useFilterStore } from '../stores/filter'
 import { deleteAssets } from '../api/client'
+import { toast } from '../stores/toast'
 import DeleteConfirm from '../components/DeleteConfirm.vue'
 
 const route = useRoute()
@@ -117,35 +118,87 @@ async function openInfo(): Promise<void> {
   }
 }
 
-/** 详情页删除：确认 → API → store 同步 → 导航到相邻资产（先下一张，再上一张） */
-async function onConfirmDelete(): Promise<void> {
-    const id = currentId.value
-    const d = detail.value
-    if (!d) return
-    const next = d.nextId
-    const prev = d.prevId
-    deleting.value = true
-    try {
-      const result = await deleteAssets([id])
-      // R-15：文件删不掉时后端保留 DB 行 → 本地也不移除，停留在当前页并提示重试
-      const failedIds = new Set((result.failed ?? []).map((f) => f.id))
-      if (failedIds.has(id)) {
-        confirmDeleteOpen.value = false
-        alert(`这张照片的源文件被占用或权限不足，未能删除。文件仍在原处，可稍后重试。`)
-        return
-      }
-      assetStore.removeAssets([id])
-      searchStore.removeAssets([id])
-      confirmDeleteOpen.value = false
-      if (next != null) void router.push({ name: 'detail', params: { id: String(next) } })
-      else if (prev != null) void router.push({ name: 'detail', params: { id: String(prev) } })
-      else void router.push({ name: 'grid' })
-    } catch (err) {
-      alert(err instanceof Error ? err.message : '删除失败，请检查后端服务')
-    } finally {
-      deleting.value = false
-    }
+/** 打开删除确认；上一张还在删时给解释，而不是让按钮灰着不说话 */
+function openDeleteConfirm(): void {
+  if (deleting.value) {
+    toast.info('上一张还在删除中，完成后才能继续删除。')
+    return
   }
+  confirmDeleteOpen.value = true
+}
+
+/**
+ * 详情页删除：确认 → 立即跳相邻张 → 后端跑完用通知条汇报结果。
+ *
+ * 为什么不等结果再跳：走云端删除要 icloudpd 一趟（十几秒起），停在这一页转圈
+ * 体验比批量删除还差——用户已经决定删了，没必要盯着它。跳走后顶部通知条会
+ * 说明成功还是「没删成、文件仍在」，用户想重试可以再回来。
+ */
+async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
+  const id = currentId.value
+  const d = detail.value
+  if (!d) return
+  const next = d.nextId
+  const prev = d.prevId
+
+  confirmDeleteOpen.value = false
+  deleting.value = true
+  // 与照片墙同一套：删除期间只打「删除中」标记，等后端确认后再对齐缓存（否则重拉会把这张塞回来）
+  assetStore.hideAssets([id])
+  searchStore.hideAssets([id])
+  if (next != null) void router.push({ name: 'detail', params: { id: String(next) } })
+  else if (prev != null) void router.push({ name: 'detail', params: { id: String(prev) } })
+  else void router.push({ name: 'grid' })
+
+  const progress = toast.loading(
+    deleteCloud ? '正在删除这张照片（含 iCloud 云端原片）…' : '正在删除这张照片…',
+  )
+
+  try {
+    const result = await deleteAssets([id], deleteCloud)
+    // R-15：文件删不掉时后端保留 DB 行 → 本地也不移除，提示可重试
+    const failedIds = new Set((result.failed ?? []).map((f) => f.id))
+    if (failedIds.has(id)) {
+      toast.update(progress, {
+        kind: 'error',
+        message: '这张照片未能删除：源文件被占用或权限不足。',
+        detail: '文件仍在原处，可以稍后重试。',
+      })
+      return
+    }
+    // 云端没删成功时后端刻意保留了本地文件（否则下次同步又拉回来）
+    const cloudBad = (result.outcomes ?? []).find(
+      (o) => o.cloud === 'failed' || o.cloud === 'ambiguous',
+    )
+    if (cloudBad) {
+      toast.update(progress, {
+        kind: 'error',
+        message: '云端原片未能删除，本地文件已保留。',
+        detail: cloudBad.note ?? '原因未知',
+      })
+      return
+    }
+    assetStore.removeAssets([id])
+    searchStore.removeAssets([id])
+    assetStore.clearHidden()
+    searchStore.clearHidden()
+    toast.update(progress, {
+      kind: 'success',
+      message: deleteCloud ? '已删除，iCloud 云端原片也已删除。' : '已删除。',
+    })
+  } catch (err) {
+    toast.update(progress, {
+      kind: 'error',
+      message: err instanceof Error ? err.message : '删除失败，请检查后端服务',
+      detail: '照片和云端原片都还在原处。',
+    })
+  } finally {
+    deleting.value = false
+    // 兜底：失败或异常分支都不能让这张永久隐身
+    assetStore.clearHidden()
+    searchStore.clearHidden()
+  }
+}
 function closeInfo(): void {
   infoSeq++
   infoOpen.value = false
@@ -201,7 +254,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       </div>
 
       <div class="tb-right">
-        <button class="del-btn" :disabled="deleting" title="删除此项目" @click="confirmDeleteOpen = true">
+        <button class="del-btn" title="删除此项目" @click="openDeleteConfirm">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -245,7 +298,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <DeleteConfirm
       v-if="confirmDeleteOpen"
       :count="1"
-      :deleting="deleting"
+      :cloud-count="detail?.source === 'icloud' ? 1 : 0"
       @confirm="onConfirmDelete"
       @cancel="confirmDeleteOpen = false"
     />

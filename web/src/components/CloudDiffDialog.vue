@@ -331,7 +331,10 @@ onBeforeUnmount(() => stopPolling())
           <h2>云端对齐检查</h2>
           <p class="cd-sub">只清理本地 icloud 目录，不会改动 iCloud 云端</p>
         </div>
-        <span class="cd-lib">◉ {{ libraryName }}</span>
+        <span class="cd-lib" :title="`当前相册：${libraryName}`">
+          <span class="cd-lib-dot" aria-hidden="true" />
+          <span class="cd-lib-name">{{ libraryName }}</span>
+        </span>
         <button class="cd-close" type="button" title="关闭" @click="emit('close')">✕</button>
       </header>
 
@@ -439,7 +442,7 @@ onBeforeUnmount(() => stopPolling())
                   </div>
                   <div class="cd-meta">
                     <div class="cd-name">{{ item.filename }}</div>
-                    <div class="cd-path">{{ item.path }}</div>
+                    <div class="cd-path">{{ item.displayPath ?? item.path }}</div>
                   </div>
                   <span class="cd-tag">{{ item.kind === 'video' ? '视频' : '照片' }}</span>
                   <span class="cd-tag date">{{ item.dirDate ?? '日期未知' }}</span>
@@ -647,17 +650,34 @@ onBeforeUnmount(() => stopPolling())
 }
 .cd-title-wrap h2 { margin: 0; font-size: 17px; }
 .cd-sub { margin: 3px 0 0; font-size: 12px; color: var(--text-2); }
+/* 当前库 chip：透明底 + 描边 + 主题色圆点。
+   早先用的是 bg-field 灰底 + 次文字色 + ◉ 字符，在深色主题里读起来像「设备离线」——
+   它是「这是哪个库」的标识，不是状态，所以不做成灰控件。 */
 .cd-lib {
   margin-left: auto;
   height: 24px;
   display: inline-flex;
   align-items: center;
-  padding: 0 10px;
-  border-radius: 12px;
-  background: var(--bg-field);
-  color: var(--text-2);
+  gap: 6px;
+  max-width: 240px;
+  padding: 0 10px 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-1);
   font-size: 12px;
   white-space: nowrap;
+}
+.cd-lib-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.cd-lib-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cd-close {
   width: 28px;

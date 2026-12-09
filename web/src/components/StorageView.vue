@@ -146,7 +146,7 @@ async function onDialogChanged(): Promise<void> {
     <div class="sv-entry">
       <p>按容量从大到小挑，迁到导入目录后删除云端。</p>
       <button class="sv-btn primary" type="button" :disabled="running || !status?.canMigrate" @click="dialogOpen = true">
-        {{ running ? '迁移进行中…' : '打开视频迁移' }}
+        {{ running ? '迁移进行中…' : '打开空间释放窗口' }}
       </button>
       <p class="sv-note">提示：删除只进「最近删除」，空间要等你在 iCloud 端清空后才释放。</p>
       <p v-if="!status?.canMigrate" class="sv-note warn">
@@ -200,7 +200,12 @@ async function onDialogChanged(): Promise<void> {
       <li>导入目录已有同名文件就停下，不改名、不覆盖</li>
     </ul>
 
-    <VideoMigrateDialog v-if="dialogOpen" @close="dialogOpen = false" @changed="onDialogChanged" />
+    <VideoMigrateDialog
+      v-if="dialogOpen"
+      :library-name="props.libraryName"
+      @close="dialogOpen = false"
+      @changed="onDialogChanged"
+    />
   </div>
 </template>
 

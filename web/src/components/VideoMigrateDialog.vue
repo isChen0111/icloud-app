@@ -28,6 +28,11 @@ import { formatBytes, formatDuration } from '../utils/format'
 import { thumbUrl } from '../api/client'
 import type { MigrateCandidate, MigrateState, MigrateVerdict } from '../types'
 
+const props = defineProps<{
+  /** 当前库名（窗口标题右侧的「当前相册」chip，与云端对齐检查窗口同款） */
+  libraryName?: string
+}>()
+
 const emit = defineEmits<{
   close: []
   changed: []
@@ -409,12 +414,16 @@ void load()
 
 <template>
   <div class="mv-backdrop" role="presentation" @click.self="close">
-    <section class="mv-window" role="dialog" aria-modal="true" aria-label="视频迁移">
+    <section class="mv-window" role="dialog" aria-modal="true" aria-label="云端空间释放">
       <header class="mv-head">
         <div>
-          <h2>视频迁移</h2>
+          <h2>云端空间释放</h2>
           <p>从 iCloud 视频里按容量挑选，删除云端原片，保留一份在本机导入目录。</p>
         </div>
+        <span v-if="props.libraryName" class="mv-lib" :title="`当前相册：${props.libraryName}`">
+          <span class="mv-lib-dot" aria-hidden="true" />
+          <span class="mv-lib-name">{{ props.libraryName }}</span>
+        </span>
         <button class="mv-close" type="button" aria-label="关闭" @click="close">×</button>
       </header>
 
@@ -717,8 +726,34 @@ void load()
 .mv-head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
+  gap: 12px;
   padding: 18px 20px 0;
+}
+/* 与 CloudDiffDialog 的 .cd-lib 同款：透明底 + 描边 + 主题色圆点 */
+.mv-lib {
+  margin-left: auto;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 0 10px 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-1);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mv-lib-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.mv-lib-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mv-head h2 {
   margin: 0;

@@ -25,6 +25,14 @@ const props = defineProps<{
   asset: AssetDto
   width: number
   selected: boolean
+  /**
+   * 正在删除（后端请求还没回来）。
+   *
+   * 不能把这一格从 DOM 里摘掉：行内格子数由 rows[i] 的区间决定，摘掉就会在
+   * 那一行露出空白，整行被删时是一条贯穿的白带。所以原地变暗 + 盖一个转圈，
+   * 等后端确认后再由 store 收缩。
+   */
+  pending?: boolean
   /** 选中动作由全局 selection store 提供（照片墙/搜索同用一套，审查 C-17）：
    *  组件不硬编码任何数据源 store，避免搜索结果点选写进照片墙选中集导致误删。
    *  注意选中的「生命周期」由 GridView 的 datasetKey 统一管理——切换数据集即清空，
@@ -66,12 +74,14 @@ const sourceBadge = computed<{ text: string; tip: string } | null>(() => {
 /** 单击 = 单选；Ctrl/⌘+单击 = 追加多选（stop 冒泡防触发空白清空） */
 function onSelect(e: MouseEvent): void {
   e.stopPropagation()
+  if (props.pending) return // 正在删除的那张不接受选中，否则会被塞进下一批清单
   if (e.ctrlKey || e.metaKey) props.toggleSelect(props.asset.id)
   else props.selectOnly(props.asset.id)
 }
 
 /** 双击 = 进详情（先清空选中，避免返回后误删） */
 function openDetail(): void {
+  if (props.pending) return
   props.clearSelection()
   router.push({ name: 'detail', params: { id: String(props.asset.id) } })
 }
@@ -80,6 +90,7 @@ function openDetail(): void {
 <template>
   <div
     class="grid-item"
+    :class="{ pending }"
     :style="{
       width: `${width}px`,
       height: `${width}px`,
@@ -120,6 +131,11 @@ function openDetail(): void {
          极密网格（12 列时单格约 60px）会和右下角时长胶囊挤到一起，此时不显示——
          那个密度下本来也读不清三个字，详情页里有完整说明。 -->
     <span v-if="sourceBadge && width >= 72" class="badge src" :title="sourceBadge.tip">{{ sourceBadge.text }}</span>
+
+    <!-- 删除中：不摘掉这一格（摘掉会让行内出现空白），只压低存在感 + 转圈 -->
+    <div v-if="pending" class="pending-veil" aria-hidden="true">
+      <span class="pending-ring" />
+    </div>
   </div>
 </template>
 
@@ -134,6 +150,40 @@ function openDetail(): void {
   transition: transform 0.12s ease;
 }
 .grid-item:hover { transform: scale(1.02); z-index: 2; }
+
+/* 删除中：整格压低存在感，但不留空、不位移 */
+.grid-item.pending { cursor: default; }
+.grid-item.pending:hover { transform: none; }
+.grid-item.pending .thumb-layer,
+.grid-item.pending .badge {
+  opacity: 0.45;
+  transition: opacity 0.16s ease;
+}
+.pending-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 压一层暗色：既让转圈在亮色照片上也看得清，也让整格读起来是「已按下」 */
+  background: rgba(0, 0, 0, 0.3);
+  z-index: 3;
+}
+.pending-ring {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: grid-item-spin 0.8s linear infinite;
+}
+@keyframes grid-item-spin {
+  to { transform: rotate(360deg); }
+}
+/* 系统降低动效：不转圈，改为静态半透明格（仍然不是空白） */
+@media (prefers-reduced-motion: reduce) {
+  .pending-ring { animation: none; opacity: 0.7; }
+}
 .thumb-layer {
   position: absolute;
   inset: 0;
