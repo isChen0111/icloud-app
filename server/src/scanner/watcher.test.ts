@@ -13,8 +13,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { config } from '../config.js'
 import {
+  consumeSelfUnlink,
   currentWatcherGeneration,
   isIgnored,
+  markSelfUnlinks,
+  normalizeWatchPath,
+  selfUnlinkCount,
   startWatcher,
   stopWatcher,
   throttleWait,
@@ -102,4 +106,51 @@ test('isIgnored：原子写的 .part 中间文件不触发扫描，正常媒体�
   // 目录不能被误杀：否则目录内事件全部丢失
   assert.equal(isIgnored(path.join('lib', 'import')), false)
   assert.equal(isIgnored(path.join('lib', '.DS_Store')), true)
+})
+
+/**
+ * 自删白名单（删除接口 → 热监听）
+ *
+ * 为什么要有它：`/api/assets/delete` 在同一请求里删了文件 + DB 行 + FTS + 缩略图，
+ * 返回时库与 DB 已一致；紧随其后那轮扫描必然「新增 0 / 孤儿 0」，纯空转约 10s，
+ * 期间还 409 拦掉删照片、切库、删库。删 5 张就是 5 轮。
+ *
+ * 这里只钉消费语义与登记入口；「吞掉后不再派发扫描」依赖真 chokidar + 2s
+ * awaitWriteFinish，手工验证（删一张照片后日志不应出现 [watcher] 全量扫描）。
+ */
+test('consumeSelfUnlink：命中消费一次，重复标记按计数递减，路径需归一后比对', () => {
+  const abs = path.join(os.tmpdir(), 'Lib', '2024', '09', 'IMG_1.HEIC')
+
+  const m = new Map<string, number>([[normalizeWatchPath(abs), 1]])
+  assert.equal(consumeSelfUnlink(m, abs), true, '命中应吞掉事件')
+  assert.equal(m.size, 0, '计数归零后必须删键，否则白名单只涨不清')
+  assert.equal(consumeSelfUnlink(m, abs), false, '已消费过 → 视为外部删除，照旧派发扫描')
+
+  const m2 = new Map<string, number>([[normalizeWatchPath(abs), 2]])
+  assert.equal(consumeSelfUnlink(m2, abs), true)
+  assert.equal(m2.get(normalizeWatchPath(abs)), 1, '同一路径标记两次要能各消费一次')
+  assert.equal(consumeSelfUnlink(m2, abs), true)
+  assert.equal(m2.size, 0)
+
+  // Windows 上 chokidar 上报的盘符/大小写可能与本机写法不同，归一后必须仍能命中
+  const m3 = new Map<string, number>([[normalizeWatchPath(abs), 1]])
+  assert.equal(consumeSelfUnlink(m3, abs.toUpperCase()), true, '大小写不同仍应命中')
+  assert.equal(consumeSelfUnlink(m3, path.join(os.tmpdir(), 'Lib', 'other.HEIC')), false, '未登记路径不命中')
+})
+
+test('markSelfUnlinks：忽略空值、同一路径只占一个键，stopWatcher 清空', () => {
+  stopWatcher() // 清掉上一例可能留下的状态
+  const abs = path.join(os.tmpdir(), 'Lib', '2024', 'IMG_2.HEIC')
+
+  markSelfUnlinks([abs, abs, null, undefined])
+  assert.equal(selfUnlinkCount(), 1, '同一路径只占一个键；null/undefined 不登记')
+
+  markSelfUnlinks([path.join(os.tmpdir(), 'Lib', '2024', 'IMG_3.HEIC')])
+  assert.equal(selfUnlinkCount(), 2)
+
+  markSelfUnlinks([null, undefined])
+  assert.equal(selfUnlinkCount(), 2, '整批都是空值时不应新建/清空任何状态')
+
+  stopWatcher()
+  assert.equal(selfUnlinkCount(), 0, '换库/停监听必须清空：跨库路径无意义，停久了也会误吞')
 })

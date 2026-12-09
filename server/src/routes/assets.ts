@@ -22,6 +22,7 @@ import { type AssetSource, type AssetType, parseSourceParam, parseTypeParam } fr
 import fs from 'node:fs'
 import path from 'node:path'
 import { deleteAssetById } from '../scanner/index.js'
+import { markSelfUnlinks } from '../scanner/watcher.js'
 import { getMovedIds } from '../migrate/store.js'
 import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from '../assets/cloudRemoval.js'
 import { isMigrateBusy } from '../migrate/state.js'
@@ -477,6 +478,17 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
 
     // ④ 只删允许删的那部分本地文件（严格语义，R-15：删不掉就保留 DB 行）
     const allowed = new Set(localAllowed)
+    // 先登记「这批文件是我自己删的」：下面 unlink 出来的事件会被热监听吞掉，
+    // 不再触发一轮必然空转的全库扫描（⑤ 在同一请求里已同步删掉 DB 行 + FTS +
+    // 缩略图，删完库与 DB 就是一致的）。只登记、不预判成败：删失败的文件不会
+    // 产生事件，计数留给白名单 TTL 自己过期。
+    markSelfUnlinks(
+      rows
+        .filter((r) => allowed.has(r.id))
+        .flatMap((r) =>
+          [r.file_path, r.live_video].map((rel) => (rel ? path.join(config.libraryRoot, rel) : null)),
+        ),
+    )
     const unlinkFailedIds = new Set<number>()
     const failed: { id: number; path: string; code: string }[] = []
     for (const r of rows) {
