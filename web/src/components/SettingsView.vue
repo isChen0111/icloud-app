@@ -13,10 +13,10 @@
  * 态（disabled），全局任务释放后自动恢复。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { fetchLibraries, deleteLibrary, updateLibraryConfig, switchLibrary, fetchDetailCacheStats, cleanupDetailCache } from '../api/client'
+import { fetchLibraries, deleteLibrary, updateLibraryConfig, switchLibrary, fetchDetailCacheStats, cleanupDetailCache, fetchCloudDiffState, startCloudDiff, cancelCloudDiff } from '../api/client'
 import { formatBytes } from '../utils/format'
 import { useTaskStore } from '../stores/tasks'
-import type { LibraryInfo, SourceCounts } from '../types'
+import type { LibraryInfo, SourceCounts, CloudDiffSummary } from '../types'
 import SyncButton from './SyncButton.vue'
 import ImportDialog from './ImportDialog.vue'
 import CloudDiffDialog from './CloudDiffDialog.vue'
@@ -154,6 +154,127 @@ function openCloudDiff(lib: LibraryInfo): void {
   cloudDiffTarget.value = lib
 }
 
+function closeCloudDiff(): void {
+  cloudDiffTarget.value = null
+  // 窗口里可能刚跑完一次对比，摘要必须跟上，否则这里显示的还是上一次的。
+  // 窗口关闭不等于任务取消（后端仍在跑），所以若还在跑就得把页面轮询接回来
+  void loadDiffStatus().then((running) => {
+    if (running && tab.value === 'clouddiff') beginDiffPolling()
+  })
+}
+
+/**
+ * 最近一次云端对比的摘要（状态条 + 报告）。
+ *
+ * 为什么在设置页也显示：这些数字原先只在检查窗口里，用户为了看「上次什么时候比的、
+ * 有没有差异」得先点开窗口再扫一眼。摘要放在入口旁边，等于把「要不要进去」的判断依据
+ * 提到前面来 —— 全一致的话多数人不需要进去。
+ */
+const diffReport = ref<CloudDiffSummary | null>(null)
+const diffRunning = ref(false)
+/** 运行中的阶段文案（后端给的，如「正在读取云端清单… 已解析 N 项」），比固定一句话准 */
+const diffMessage = ref('')
+/** 拉过一次（成功或失败都算）：用来区分「还没查」和「确实没有记录」 */
+const diffLoaded = ref(false)
+/** 本页发起的请求还在路上（按钮进入「正在发起…」，兼防连点） */
+const diffStarting = ref(false)
+/** 发起失败的文案（后端 409 的互斥原因就地显示，不弹窗） */
+const diffError = ref('')
+
+/**
+ * 轮询句柄（1 秒，与检查窗口同频）。
+ *
+ * 为什么本页也要轮询：对比是本页发起的，按钮点完就得有反馈；不轮询的话
+ * 摘要会一直停在「正在对比」，直到用户切页才刷新。只在「云端对齐检查」页停留期间跑，
+ * 切走或关设置页立即停——任务本身在服务端继续，回来时 loadDiffStatus 会重新接上。
+ */
+let diffPollTimer: number | undefined
+
+function stopDiffPolling(): void {
+  if (diffPollTimer !== undefined) {
+    window.clearInterval(diffPollTimer)
+    diffPollTimer = undefined
+  }
+}
+
+function beginDiffPolling(): void {
+  stopDiffPolling()
+  diffPollTimer = window.setInterval(() => {
+    void loadDiffStatus().then((running) => {
+      if (!running) stopDiffPolling()
+    })
+  }, 1000)
+}
+
+/** 返回「拉完之后是否仍在跑」，调用方据此决定是否继续轮询 */
+async function loadDiffStatus(): Promise<boolean> {
+  try {
+    const res = await fetchCloudDiffState()
+    diffReport.value = res.report
+    diffRunning.value = res.state?.status === 'running'
+    diffMessage.value = diffRunning.value ? (res.state?.message ?? '') : ''
+  } catch {
+    // 摘要拿不到不影响本页主体（库列表 / 入口按钮照用）
+    diffRunning.value = false
+  } finally {
+    diffLoaded.value = true
+  }
+  return diffRunning.value
+}
+
+/**
+ * 入口页直接发起对比（不打开窗口）。
+ *
+ * 这是「对齐按钮放外面」的那颗按钮：入口页本身就是发起面板，窗口只负责看结果与处置。
+ * 失败（同步/导入/扫描在跑 → 409）把后端原话贴在按钮下方——这类冲突都是「等一会儿再点」，
+ * 弹窗反而要用户多点一次关闭。
+ */
+async function startDiffHere(): Promise<void> {
+  if (diffStarting.value || diffRunning.value) return
+  diffStarting.value = true
+  diffError.value = ''
+  try {
+    await startCloudDiff()
+    diffRunning.value = true
+    diffMessage.value = '已开始对比，正在校准本地索引…'
+    beginDiffPolling()
+  } catch (err) {
+    diffError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    diffStarting.value = false
+  }
+}
+
+async function cancelDiffHere(): Promise<void> {
+  try {
+    await cancelCloudDiff()
+  } catch {
+    // 取消失败多半是任务刚好结束：下面重新拉一次状态即可，不额外报错
+  }
+  stopDiffPolling()
+  diffRunning.value = false
+  diffMessage.value = ''
+  await loadDiffStatus()
+}
+
+/** 报告里的时间戳转成「2026/12/9 19:45」，不用 toLocaleString 是因为各语区格式不一 */
+function formatWhen(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+watch(tab, (t) => {
+  // 切页先停掉上一页的轮询；回到对齐检查页时若任务还在跑，立刻接上
+  stopDiffPolling()
+  if (t === 'clouddiff') {
+    void loadDiffStatus().then((running) => {
+      if (running && tab.value === 'clouddiff') beginDiffPolling()
+    })
+  }
+})
+
 /**
  * 对齐检查执行清理后的回调。
  *
@@ -163,6 +284,7 @@ function openCloudDiff(lib: LibraryInfo): void {
  */
 function onCloudDiffChanged(): void {
   void loadLibraries()
+  void loadDiffStatus()
   void tasks.refresh({ force: true })
 }
 
@@ -687,6 +809,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   releaseTasks?.()
+  stopDiffPolling()
   window.clearTimeout(reloadTimer)
   window.clearTimeout(pulseTimer)
   window.removeEventListener('click', closeMenu)
@@ -739,6 +862,46 @@ onBeforeUnmount(() => {
             </div>
             <div class="settings-sub">用云端清单核对本地 <code>icloud/</code> 目录，只动本地副本，不改云端。</div>
 
+            <!-- 最近一次对比的摘要：把「要不要进去看」的判断依据提到入口之前 -->
+            <div class="cd-summary" :class="{ running: diffRunning }">
+              <template v-if="diffRunning">
+                <span class="cd-sum-dot busy" aria-hidden="true" />
+                <span>{{ diffMessage || '正在对比云端清单…' }}</span>
+              </template>
+              <template v-else-if="diffReport">
+                <span
+                  class="cd-sum-dot"
+                  :class="diffReport.integrity.ok ? 'ok' : 'bad'"
+                  aria-hidden="true"
+                />
+                <span>上次对比 {{ formatWhen(diffReport.createdAt) }}</span>
+                <span class="cd-sum-sep">·</span>
+                <span>
+                  本地 {{ diffReport.counts.localFiles }} 文件 / 云端
+                  {{ diffReport.counts.cloudFiles }} 项
+                </span>
+                <span class="cd-sum-sep">·</span>
+                <span>两侧一致 {{ diffReport.counts.matched }}</span>
+                <span class="cd-sum-sep">·</span>
+                <span :class="{ emph: diffReport.counts.cloudOnly > 0 }">
+                  云端独有 {{ diffReport.counts.cloudOnly }}
+                </span>
+                <span class="cd-sum-sep">·</span>
+                <span :class="{ emph: diffReport.counts.localOnly > 0 }">
+                  本地独有 {{ diffReport.counts.localOnly }}
+                </span>
+                <span class="cd-sum-sep">·</span>
+                <span>待确认 {{ diffReport.counts.review }}</span>
+                <span class="cd-sum-result" :class="diffReport.integrity.ok ? 'ok' : 'bad'">
+                  {{ diffReport.integrity.ok ? '结果可用' : '结果不可信' }}
+                </span>
+              </template>
+              <template v-else-if="diffLoaded">
+                <span class="cd-sum-dot" aria-hidden="true" />
+                <span>还没有对比记录，点「开始对齐检查」跑一次就能看到结果。</span>
+              </template>
+            </div>
+
             <!-- 三行实体清单而不是一句话罗列：这三类的处置方式完全不同，值得分开写清楚。
                  第三类用「待确认」而不是「同名但内容不同」——对齐结果的第三种分组包含
                  目录漂移 / 同名多份 / 实况缺件三种原因，只写「内容不同」会窄化。 -->
@@ -763,13 +926,62 @@ onBeforeUnmount(() => {
               </li>
             </ul>
 
-            <button class="btn-ghost lib-action" type="button" @click="activeLib && openCloudDiff(activeLib)">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4.5 12.3h7.2a2.5 2.5 0 0 0 .3-5 3.7 3.7 0 0 0-7-.9 3.3 3.3 0 0 0-.5 5.9Z" />
-                <path d="m5.9 9.4 1.4 1.4 2.7-2.7" />
-              </svg>
-              打开检查窗口
-            </button>
+            <!-- 动作行：发起在本页，看结果才进窗口。以前只有一颗「打开检查窗口」，
+                 真正的「开始对比」藏在窗口底部 —— 等于为了跑一次检查要先开一个窗口。 -->
+            <div class="cd-actions">
+              <!-- 发起中 / 执行中：按钮原地变转圈态，位置不动。
+                   不用「把按钮换成取消」的做法：换成取消后按钮宽度会跳，而且看不出
+                   「它在跑」——转圈 + 文案才说明任务在推进，取消另起一颗在旁边。 -->
+              <button
+                v-if="diffStarting || diffRunning"
+                class="btn-ghost lib-action accent running"
+                type="button"
+                disabled
+                :title="diffMessage || '正在对齐检查…'"
+              >
+                <span class="cd-spin" aria-hidden="true" />
+                {{ diffRunning ? '对齐检查中…' : '正在发起…' }}
+              </button>
+              <button
+                v-else
+                class="btn-ghost lib-action accent"
+                type="button"
+                :disabled="!activeLib"
+                :title="activeLib ? '读取云端清单并与本地 icloud/ 目录比对（只读，不改云端）' : '当前没有激活的照片库'"
+                @click="startDiffHere()"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2.6 6.4A5.4 5.4 0 0 1 12 4.9" />
+                  <path d="M12.4 2.7v2.6H9.8" />
+                  <path d="M13.4 9.6A5.4 5.4 0 0 1 4 11.1" />
+                  <path d="M3.6 13.3v-2.6h2.6" />
+                </svg>
+                {{ diffReport ? '重新对齐检查' : '开始对齐检查' }}
+              </button>
+              <button
+                v-if="diffRunning"
+                class="btn-ghost lib-action"
+                type="button"
+                title="中断本次对比（云端清单读取会停，本地不受影响）"
+                @click="cancelDiffHere()"
+              >
+                取消
+              </button>
+              <button
+                class="btn-ghost lib-action"
+                type="button"
+                :disabled="!activeLib"
+                :title="activeLib ? '查看三类清单，勾选补下载或清理本地副本' : '当前没有激活的照片库'"
+                @click="activeLib && openCloudDiff(activeLib)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M4.5 12.3h7.2a2.5 2.5 0 0 0 .3-5 3.7 3.7 0 0 0-7-.9 3.3 3.3 0 0 0-.5 5.9Z" />
+                  <path d="m5.9 9.4 1.4 1.4 2.7-2.7" />
+                </svg>
+                打开检查窗口
+              </button>
+            </div>
+            <p v-if="diffError" class="cd-error" role="alert">{{ diffError }}</p>
             <p class="settings-hint">检查本身只读：不改云端、不删文件；清理要你在结果里确认后才执行。</p>
           </template>
 
@@ -1134,14 +1346,14 @@ onBeforeUnmount(() => {
             <!-- 关于页：身份卡式排版。标签承载功能概览，图标清单承载安全承诺，避免大段纯文字 -->
             <div class="about-hero">
               <div class="about-app">
-                <span class="about-app-name">本地照片库</span>
+                <span class="about-app-name">iCloud 本地库</span>
                 <span class="about-ver">v{{ appVersion }}</span>
               </div>
-              <div class="about-tagline">部署在个人电脑或家庭局域网的照片管理应用</div>
+              <div class="about-tagline">把 iCloud 装不下的照片和视频搬回本机，还能照常翻看</div>
             </div>
 
             <p class="about-intro">
-              把 iCloud 拉取的照片和本地目录导入的照片收进同一个库，统一归置、检索、浏览。
+              iCloud 同步先把云端照片在本机留一份；对齐检查清掉云端已删的残留，视频迁移把占空间的大件搬进导入目录、释放云端。两处合起来是一个库，在照片墙上照常翻看。
             </p>
 
             <div class="about-label">功能</div>
@@ -1303,7 +1515,7 @@ onBeforeUnmount(() => {
       :library-id="cloudDiffTarget.id"
       :library-name="cloudDiffTarget.name"
       :active="cloudDiffTarget.active"
-      @close="cloudDiffTarget = null"
+      @close="closeCloudDiff"
       @changed="onCloudDiffChanged"
     />
   </div>
@@ -1366,6 +1578,48 @@ onBeforeUnmount(() => {
   color: var(--text-3, #8a8f98);
   letter-spacing: 0.2px;
 }
+/* 最近一次对比摘要：一行读完「什么时候比的 / 两侧各多少 / 有没有差异 / 结果能不能用」。
+ * 放在入口按钮上方，用户不必先打开检查窗口才知道该不该进去。 */
+.cd-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.cd-sum-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3, #8a8f98);
+}
+.cd-sum-dot.ok { background: var(--ok, #30a46c); }
+.cd-sum-dot.bad { background: var(--bad, #d05245); }
+.cd-sum-dot.busy { background: var(--accent); animation: cd-sum-pulse 1.1s ease-in-out infinite; }
+@keyframes cd-sum-pulse { 50% { opacity: 0.35; } }
+.cd-sum-sep { color: var(--text-3, #8a8f98); opacity: 0.7; }
+/* 有差异的两项加粗：这是用户真正要找的信息 */
+.cd-summary .emph { color: var(--text-1); font-weight: 600; }
+.cd-sum-result {
+  margin-left: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.cd-sum-result.ok { background: rgb(48 164 108 / 12%); color: var(--ok, #30a46c); }
+.cd-sum-result.bad { background: rgb(208 82 69 / 12%); color: var(--bad, #d05245); }
+@media (prefers-reduced-motion: reduce) {
+  .cd-sum-dot.busy { animation: none; }
+}
+
 /* 云端对齐检查页的三类结果：一行一条，左色点 + 「类别」，中「处置」，右「能不能动手」。
  *
  * 用 grid 而不是「flex + 固定宽度标签」：类别名长短不一（「待确认」三字 vs 九字），
@@ -1378,8 +1632,9 @@ onBeforeUnmount(() => {
   list-style: none;
   border: 1px solid var(--border);
   border-radius: 10px;
-  /* 用「下沉的底色」而不是 bg-panel：窗口本身就是 bg-panel，同色会让卡片只剩一圈描边 */
-  background: var(--bg-field);
+  /* 只用描边、不铺底色：早先填了 bg-field（下沉灰），在深色主题下整块读起来像
+     「暂时不可用」的禁用区。这三行是能力说明，不是被禁用的控件。 */
+  background: transparent;
   overflow: hidden;
 }
 .cd-facts li {
@@ -1408,6 +1663,37 @@ onBeforeUnmount(() => {
 .cd-flag.add { background: rgb(67 132 238 / 10%); color: #4384ee; }
 .cd-flag.clean { background: rgb(210 154 4 / 12%); color: #b17f04; }
 .cd-flag.hold { border: 1px solid var(--border); color: var(--text-3, #8a8f98); }
+/* 动作行：发起（主）在左、看结果（次）在右，窄屏自然换行。
+ * 主按钮用淡蓝底的理由见下方 .btn-ghost.lib-action.accent —— 整页只有这一个动作。 */
+.cd-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* 发起失败（多为 409：同步/导入/扫描占着）：就地一行说明，不弹窗。
+ * 这类冲突都是「等一会儿再点」，弹窗只会多一次关闭动作 */
+.cd-error {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--bad, #d05245);
+}
+/* 执行中的转圈：用 currentColor，主按钮是蓝字就转蓝圈。
+ * 和 .lib-inactive-bar .spinner 同款，但去掉 margin-right —— 这里靠父级 gap 排版 */
+.cd-spin {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: cd-spin 0.8s linear infinite;
+}
+@keyframes cd-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .cd-spin { animation-duration: 3s; }
+}
 .settings-hint {
   margin: 12px 0 0;
   font-size: 11px;
@@ -2020,6 +2306,25 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
 }
 .btn-ghost.lib-action:disabled { opacity: 0.6; cursor: not-allowed; }
+/* 入口页主动作「开始对齐检查」：这一页只有发起对比这一个动作，淡蓝底表达主次。
+ * 它不在「导入 / 同步」那条三按钮行里，不违反上面「一行统一中性外观」的约定 ——
+ * 那条说的是并排三颗按钮各上各的色会分不清主次，不是禁止单独一颗做主按钮。 */
+.btn-ghost.lib-action.accent {
+  border-color: rgb(67 132 238 / 40%);
+  background: rgb(67 132 238 / 8%);
+  color: #3577dc;
+}
+.btn-ghost.lib-action.accent:hover {
+  border-color: #4384ee;
+  background: rgb(67 132 238 / 15%);
+  color: #2f6ed0;
+}
+/* 执行中的主按钮虽然 disabled，但不该被压暗：它表达的是「正在进行」，
+ * 沿用 :disabled 的 0.6 透明度读起来像「这功能坏了/不可用」。转圈本身就说明不能点。 */
+.btn-ghost.lib-action.running:disabled {
+  opacity: 1;
+  cursor: default;
+}
 .btn-ghost.lib-action svg {
   width: 12px;
   height: 12px;

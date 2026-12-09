@@ -795,7 +795,7 @@ onBeforeUnmount(() => {
   <div class="app-shell">
     <!-- 顶栏：紧凑资源状态摘要，展开卡片不改变照片墙布局高度 -->
     <header class="topbar">
-      <span class="brand">iCloud本地照片</span>
+      <span class="brand">iCloud 本地库</span>
       <div ref="statusRoot" class="resource-status" @pointerdown.stop>
         <button
           class="status-trigger"

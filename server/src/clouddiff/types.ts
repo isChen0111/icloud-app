@@ -23,8 +23,12 @@ export type ReviewReason = 'dir-drift' | 'duplicate' | 'live-pair-partial'
 
 /** 云端清单里的一项（只有路径信息，没有本地文件） */
 export interface CloudOnlyItem {
-  /** 归一化后的相对路径（正斜杠、小写），如 `2026/08/14/img_4821.heic` */
+  /** 归一化后的相对路径（正斜杠、小写），如 `2026/08/14/img_4821.heic`
+   *  —— 这是**匹配键**，不要直接拿去显示（见 displayPath） */
   path: string
+  /** 展示用路径（正斜杠、保留云端真实大小写），如 `2026/08/14/IMG_4821.HEIC` */
+  displayPath: string
+  /** 展示用文件名（保留真实大小写） */
   filename: string
   /** 相对目录，如 `2026/08/14` */
   dir: string
