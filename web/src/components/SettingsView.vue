@@ -17,6 +17,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchLibraries, deleteLibrary, updateLibraryConfig, switchLibrary, fetchDetailCacheStats, cleanupDetailCache, fetchCloudDiffState, startCloudDiff, cancelCloudDiff } from '../api/client'
 import { formatBytes } from '../utils/format'
+import {
+  canSync,
+  libAuthAction,
+  libAuthHint,
+  libAuthLabel,
+  libAuthState,
+  libAuthTone,
+} from '../utils/libAuth'
 import { useTaskStore } from '../stores/tasks'
 import type { LibraryInfo, SourceCounts, CloudDiffSummary } from '../types'
 import SyncButton from './SyncButton.vue'
@@ -379,14 +387,16 @@ function thisLibBusy(id: number): boolean {
 function otherBusy(id: number): boolean {
   return globalBusy() && stats.value?.sync.libraryId !== id
 }
-/** 本库能否发起同步：未链接 / 会话过期一律前端锁死（后端也会 409，但没必要让用户白点） */
+/** 本库的 iCloud 链接状态（四态；判断统一走 utils/libAuth，见那里的注释） */
+function authState(lib: LibraryInfo): ReturnType<typeof libAuthState> {
+  return libAuthState(lib)
+}
+/** 本库能否发起同步：纯本地 / 待完成登录 / 会话过期一律前端锁死（后端也会 409，但没必要让用户白点） */
 function authLocked(lib: LibraryInfo): boolean {
-  return lib.authStatus !== 'authed'
+  return !canSync(authState(lib))
 }
 function authLockHint(lib: LibraryInfo): string {
-  return lib.authStatus === 'expired'
-    ? 'iCloud 会话已过期，请重新登录后再同步'
-    : '尚未链接 iCloud，请先登录后再同步'
+  return libAuthHint(authState(lib))
 }
 /** 状态行颜色：蓝=进行中 黄=等待 绿=完成 红=失败 */
 function syncStatusClass(status?: string): string {
@@ -1019,21 +1029,21 @@ onBeforeUnmount(() => {
                     <!-- 两个状态维度并列：是否当前库 / iCloud 是否已链接。
                          两边都有底色，多个库之间扫一眼就能比出差异 -->
                     <span class="pill" :class="lib.active ? 'current' : 'idle'">{{ lib.active ? '当前' : '未激活' }}</span>
-                    <span class="pill" :class="lib.authStatus === 'authed' ? 'ok' : 'warn'">
-                      {{ lib.authStatus === 'authed' ? '已链接' : lib.authStatus === 'expired' ? '会话过期' : '未链接' }}
+                    <span class="pill" :class="libAuthTone(authState(lib))">
+                      {{ libAuthLabel(authState(lib)) }}
                     </span>
                   </div>
                   <div class="lib-card-actions">
-                    <!-- 从未链接 / 会话过期都把入口放在标题行：这两种状态下同步按钮是锁死的，
-                         必须有一个就近的出口。已链接后的低频重登才收进「更多」 -->
+                    <!-- 三种「还不能同步」都有入口，但文案不同：纯本地库是「绑定 iCloud」（可稍后），
+                         未完登录是「继续登录」，过期是「重新登录」。已链接后的低频重登收进「更多」 -->
                     <button
-                      v-if="lib.authStatus !== 'authed'"
+                      v-if="libAuthAction(authState(lib))"
                       class="btn-ghost accent"
                       type="button"
-                      :title="lib.authStatus === 'expired' ? 'iCloud 会话已过期，重新登录后才能继续同步' : '登录 Apple ID，之后才能从 iCloud 同步照片'"
+                      :title="authLockHint(lib)"
                       @click="emit('open-auth', { id: lib.id, name: lib.name, account: lib.account })"
                     >
-                      {{ lib.authStatus === 'expired' ? '重新登录' : '登录 iCloud' }}
+                      {{ libAuthAction(authState(lib)) }}
                     </button>
                     <div class="more-wrap">
                       <button
@@ -1053,7 +1063,7 @@ onBeforeUnmount(() => {
                       <div v-if="menuLibId === lib.id" class="more-menu" role="menu">
                         <!-- 未链接/过期已经在标题行放了按钮，这里只留「已链接库的重登」入口 -->
                         <button
-                          v-if="lib.authStatus === 'authed'"
+                          v-if="authState(lib) === 'authed'"
                           type="button"
                           role="menuitem"
                           @click.stop="emit('open-auth', { id: lib.id, name: lib.name, account: lib.account }); closeMenu()"

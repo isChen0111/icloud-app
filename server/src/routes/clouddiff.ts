@@ -21,7 +21,7 @@ import { applyCleanup, cancelCloudDiff, startCloudDiff } from '../clouddiff/inde
 import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
 import { getActiveReport } from '../clouddiff/store.js'
 import type { DiffGroup } from '../clouddiff/types.js'
-import { libraryBusyGuard } from './libraries.js'
+import { busyLibraryName, libraryBusyGuard } from './libraries.js'
 
 const GROUPS: DiffGroup[] = ['cloudOnly', 'localOnly', 'review']
 
@@ -150,7 +150,7 @@ export async function registerCloudDiffRoutes(app: FastifyInstance): Promise<voi
   })
 
   app.post('/api/clouddiff/apply', async (req, reply) => {
-    const busy = libraryBusyGuard('delete-asset')
+    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     if (isCloudDiffBusy()) return reply.code(409).send({ error: '对比任务执行中，请等待完成后再清理' })
 

@@ -29,7 +29,11 @@ import { runScan, scanProgress } from '../scanner/index.js'
 import { getThumbnailProgress, getQueueMetrics, queueSize } from '../pipeline/queue.js'
 import { getCurrentLibrary } from '../context.js'
 import { syncState } from '../icloudpd/state.js'
-import { publicImportState, isImportBusy } from '../import/state.js'
+import { isSyncBusy } from '../icloudpd/sync.js'
+import { publicImportState, isImportBusy, importState } from '../import/state.js'
+import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
+import { migrateState, isMigrateBusy } from '../migrate/state.js'
+import { getLibraryById } from '../db/libraries.js'
 import { createSizeCache } from '../stats/sizeCache.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 
@@ -106,6 +110,71 @@ export function countThumbFailures(db: ReturnType<typeof getDb>): {
     else active += row.count
   }
   return { active, ignored }
+}
+
+/**
+ * 当前正在跑的长任务（五个模块互斥，同一时刻最多一个）。
+ *
+ * 为什么放进 /api/stats：顶栏要显示「正在同步 · 库名」，而这个接口本来就在轮询，
+ * 多带一个字段不增加请求数。没有它，用户只看到「忙」，不知道该等哪个库、也不知道
+ * 该去哪儿取消；多库之后这个信息是必需的，单库时代靠「只有一个库」蒙过去了。
+ *
+ * 判定顺序与 `libraryBusyGuard` 一致（导入 → 同步 → 对齐检查 → 迁移 → 扫描），
+ * 避免同一时刻两处说法不同。
+ */
+interface CurrentTask {
+  kind: 'import' | 'sync' | 'clouddiff' | 'migrate' | 'scan'
+  libraryId: number | null
+  libraryName: string | null
+  message: string
+}
+
+function currentTask(): CurrentTask | null {
+  const nameOf = (id: number | null): string | null => {
+    const lib = id != null ? getLibraryById(id) : getCurrentLibrary()
+    return lib?.name ?? null
+  }
+  if (isImportBusy()) {
+    return {
+      kind: 'import',
+      libraryId: getCurrentLibrary()?.id ?? null,
+      libraryName: nameOf(null),
+      message: importState.message,
+    }
+  }
+  if (isSyncBusy()) {
+    return {
+      kind: 'sync',
+      libraryId: syncState.libraryId,
+      libraryName: nameOf(syncState.libraryId),
+      message: syncState.message,
+    }
+  }
+  if (isCloudDiffBusy()) {
+    return {
+      kind: 'clouddiff',
+      libraryId: cloudDiffState.libraryId || null,
+      libraryName: nameOf(cloudDiffState.libraryId || null),
+      message: cloudDiffState.message,
+    }
+  }
+  if (isMigrateBusy()) {
+    return {
+      kind: 'migrate',
+      libraryId: migrateState.libraryId || null,
+      libraryName: nameOf(migrateState.libraryId || null),
+      message: migrateState.message,
+    }
+  }
+  if (scanProgress.status === 'scanning') {
+    return {
+      kind: 'scan',
+      libraryId: getCurrentLibrary()?.id ?? null,
+      libraryName: nameOf(null),
+      message: scanProgress.message,
+    }
+  }
+  return null
 }
 
 export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
@@ -211,6 +280,8 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       },
       // 导入本地目录任务状态（前端 ImportDialog 轮询展示进度/失败清单）
       import: publicImportState(),
+      // 当前长任务（顶栏「正在同步 · 库名」用；null = 空闲）
+      task: currentTask(),
     })
   })
 

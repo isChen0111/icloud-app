@@ -97,8 +97,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
           </li>
         </ul>
         <p class="note">
-          iCloud 那份会进入「最近删除」，30 天内可以找回；这段时间里它仍占用云端配额，
-          想立刻释放需要你自己去 iCloud 清空最近删除。
+          两边后果不一样：<b>本机</b>这份删了不进回收站，无法恢复；<b>iCloud</b> 那份会进入「最近删除」，
+          30 天内可以找回，但这段时间里仍占用云端配额——想立刻释放需要你自己去 iCloud 清空最近删除。
         </p>
         <label class="ack">
           <input v-model="ackCloud" type="checkbox" />

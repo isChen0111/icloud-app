@@ -20,7 +20,7 @@
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
 import { cleanupDetailCache, detailCacheStats } from '../pipeline/detailCache.js'
-import { libraryBusyGuard } from './libraries.js'
+import { busyLibraryName, libraryBusyGuard } from './libraries.js'
 
 export async function registerThumbCacheRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/thumb-cache/detail', async (_req, reply) => {
@@ -31,7 +31,7 @@ export async function registerThumbCacheRoutes(app: FastifyInstance): Promise<vo
   })
 
   app.post('/api/thumb-cache/detail/cleanup', async (req, reply) => {
-    const busy = libraryBusyGuard('delete-asset')
+    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
 
     const body = (req.body ?? {}) as { all?: boolean }

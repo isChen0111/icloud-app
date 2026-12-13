@@ -23,6 +23,7 @@ import { useFilterStore } from './stores/filter'
 import { useTaskStore } from './stores/tasks'
 import { useThemeStore } from './stores/theme'
 import type { ThumbnailFailure, LibraryInfo } from './types'
+import { canSync, libAuthAction, libAuthState, type LibAuthState } from './utils/libAuth'
 import { useRoute, useRouter } from 'vue-router'
 import OnboardingView from './components/OnboardingView.vue'
 import AuthDialog from './components/AuthDialog.vue'
@@ -332,17 +333,39 @@ function landingSentence(withPercent: boolean): string {
   return withPercent ? importSummary.value : importPhaseText.value
 }
 
+/**
+ * 当前长任务的库名后缀：` · 我的相册`。
+ * 顶栏摘要原本只说「正在同步」，多库之后这句话缺主语——用户不知道该等哪个库，
+ * 也不知道去哪个库取消。库名为空时返回空串，退回旧文案。
+ */
+const taskLibSuffix = computed(() => {
+  const name = stats.value?.task?.libraryName
+  return name ? ` · ${name}` : ''
+})
 const statusSummary = computed(() => {
   if (!stats.value) return tasks.online ? '资源状态暂不可用' : '正在连接照片库…'
 
   const { scan, thumbnails } = stats.value
   if (scan.status === 'scanning') {
-    return `正在扫描 · 已检查 ${numberFormat.format(scan.scannedFiles)} 个文件`
+    return `正在扫描${taskLibSuffix.value} · 已检查 ${numberFormat.format(scan.scannedFiles)} 个文件`
   }
   if (scan.status === 'error') return '照片库扫描失败'
   // 落库优先于「已同步」：搬运文件时图库在变，不能显示成静止的已完成状态。
   // 导入要说清进度（关掉导入弹窗后，这行是唯一的常驻可见位置）
-  if (landingBusy.value) return landingSentence(true)
+  if (landingBusy.value) return `${landingSentence(true)}${taskLibSuffix.value}`
+  // 对齐检查 / 迁移不落进上面两支（它们既不扫描也不搬运），但同样在占着库
+  const task = stats.value.task
+  if (task && task.kind !== 'scan') {
+    const label =
+      task.kind === 'sync'
+        ? '正在同步'
+        : task.kind === 'import'
+          ? '正在导入'
+          : task.kind === 'clouddiff'
+            ? '云端对齐检查'
+            : '视频迁移'
+    return `${label}${taskLibSuffix.value}`
+  }
   if (scan.status === 'idle') return '等待照片库检查'
   if (scan.status === 'done' && thumbnails.status === 'preparing') {
     const percent = thumbnails.total > 0
@@ -366,6 +389,8 @@ const statusTone = computed(() => {
   if (scan.status === 'scanning' || landingBusy.value || thumbnails.status === 'preparing') {
     return 'active'
   }
+  // 对齐检查 / 迁移也在占库：圆点不能是静止的勾，否则用户以为可以随便切库
+  if (stats.value.task) return 'active'
   if (scan.status === 'idle') return 'idle'
   if (thumbnails.status === 'done' && thumbnails.failed > 0) return 'warning'
   return 'done'
@@ -520,13 +545,28 @@ const syncRowTitle = computed(() =>
  * icloudpd —— 拿着半截 cookie 直接要验证码。后端已改为校验 auth_status，
  * 这里再堵住入口，用户不用先收到一条 409 才知道。
  */
-const syncLocked = computed(() => stats.value?.library?.authStatus !== 'authed')
+/**
+ * 当前库的 iCloud 链接状态（四态，判断统一走 utils/libAuth）。
+ *
+ * 旧写法是 `authStatus !== 'authed'` 一维判断，对「纯本地库」是错的：
+ * 那种库本来就没有账号，界面却永远显示「未链接 iCloud + 登录按钮」，
+ * 用户以为自己漏了一步。四态把「没绑过」和「绑了但没成功/过期」分开。
+ */
+const libAuth = computed<LibAuthState>(() => libAuthState(stats.value?.library))
+/** 同步按钮锁定态 */
+const syncLocked = computed(() => !canSync(libAuth.value))
 const syncLockHint = computed(() => {
-  const lib = stats.value?.library
-  if (!lib) return '还没有可同步的照片库'
-  return lib.authStatus === 'expired'
-    ? 'iCloud 会话已过期，请重新登录后再同步'
-    : '尚未链接 iCloud，请先登录后再同步'
+  if (!stats.value?.library) return '还没有可同步的照片库'
+  switch (libAuth.value) {
+    case 'local':
+      return '这个库没有绑定 iCloud，只用于导入和浏览本机照片'
+    case 'expired':
+      return 'iCloud 会话已过期，请重新登录后再同步'
+    case 'pending':
+      return 'iCloud 登录尚未完成，请继续登录后再同步'
+    default:
+      return 'iCloud 已链接，可以同步'
+  }
 })
 
 /** 等待重试倒计时（后端 60 秒后自动重试，前端倒数让用户知道还要等多久） */
@@ -567,11 +607,13 @@ const syncStatusClass = computed(() => {
     default: return ''
   }
 })
-/** 当前库是否需要重新链接 iCloud（文档「未链接/已过期」提示按钮） */
+/** 当前库是否需要「去登录/去重登」的出口：纯本地库不给（它本来就不需要 iCloud） */
 const authNeedsLink = computed(() => {
-  const lib = stats.value?.library
-  return lib != null && lib.authStatus !== 'authed'
+  const s = libAuth.value
+  return s === 'pending' || s === 'expired'
 })
+/** 出口按钮文案：继续登录 / 重新登录 */
+const authActionText = computed(() => libAuthAction(libAuth.value) ?? '')
 
 /** 选择全量/增量后进入「执行」态（菜单开合由 SyncButton 内部管理） */
 function pickSync(kind: 'full' | 'inc'): void {
@@ -861,15 +903,16 @@ onBeforeUnmount(() => {
                     <i class="sync-dot" aria-hidden="true" />
                     {{ syncDisplayText }}
                   </span>
-                  <!-- 同步按钮被锁时，这里就是出口：未链接 → 「登录 iCloud」，过期 → 「需要重新链接」。
-                       以前统一写「需要重新链接」，对从未登录过的库是错的措辞 -->
+                  <!-- 同步按钮被锁时，这里就是出口：未完登录 → 「继续登录」，过期 → 「重新登录」。
+                       纯本地库不出现这个按钮（authNeedsLink），以前统一写「需要重新链接」，
+                       对从未登录过的库是错的措辞，对纯本地库更是凭空多一个「差一步」的暗示 -->
                   <button
                     v-if="authNeedsLink && stats?.library"
                     class="relink-btn"
                     type="button"
                     @click="openAuth({ id: stats.library.id, name: stats.library.name, account: stats.library.account })"
                   >
-                    {{ stats.library.authStatus === 'expired' ? '需要重新链接' : '登录 iCloud' }}
+                    {{ authActionText }}
                   </button>
                 </div>
               </div>

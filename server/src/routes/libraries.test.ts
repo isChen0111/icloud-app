@@ -70,6 +70,40 @@ test('libraryBusyGuard：扫描结束（error/done 态）→ 放行', () => {
   assert.equal(libraryBusyGuard('delete'), null)
 })
 
+/**
+ * 库名注入（2026-12-13，1.5-4）：多库之后「正在同步」不说是哪个库，
+ * 用户看到 409 不知道该等哪一边。守卫本身保持纯函数，名字由路由注入 ——
+ * 不注入时必须退回旧文案（否则单测会读到本机真实库名，文案断言全碎）。
+ */
+test('libraryBusyGuard：注入库名 → 文案带库名；不注入 → 保持旧文案', () => {
+  resetBusyState()
+  syncState.status = 'running'
+  syncState.libraryId = 7
+
+  // 不注入：旧文案（单测与无库场景）
+  assert.equal(
+    libraryBusyGuard('switch'),
+    '同步任务执行中，请先等待完成或取消后再切换照片库',
+  )
+
+  // 注入：前缀带「照片库「名」」，且解析器收到的是**同步任务所属库**的 id
+  const seen: (number | null)[] = []
+  const named = libraryBusyGuard('switch', {
+    libraryName: (id) => {
+      seen.push(id)
+      return '家庭相册'
+    },
+  })
+  assert.equal(named, '照片库「家庭相册」同步任务执行中，请先等待完成或取消后再切换照片库')
+  assert.deepEqual(seen, [7], '同步守卫应把 syncState.libraryId 交给解析器')
+
+  // 解析器返回 null（库已删/查不到）→ 不能出现空括号
+  const unnamed = libraryBusyGuard('delete', { libraryName: () => null })
+  assert.equal(unnamed, '同步任务执行中，请先等待完成或取消后再删除照片库')
+
+  resetBusyState()
+})
+
 /* ============ countAssetsCached：库计数缓存 ============ */
 
 /** 造一个有 assets 表的临时 library.db，返回路径 */

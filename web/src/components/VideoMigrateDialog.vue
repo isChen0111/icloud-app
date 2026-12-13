@@ -676,6 +676,7 @@ void load()
           <h3>迁移 {{ okIds.length }} 个视频？</h3>
           <ul>
             <li>将删除 iCloud 上的 {{ okIds.length }} 个原片，合计 {{ formatBytes(okBytes) }}</li>
+            <li>删的是<b>云端</b>那一份；本机这份搬进导入目录后继续保留，随时能看</li>
             <li>搬到本机 <b>导入目录</b> 的拍摄日期子目录，文件名与拍摄时间不变</li>
             <li>导入目录里的现有文件不会被覆盖或改名</li>
             <li v-if="selected.length - okIds.length > 0">

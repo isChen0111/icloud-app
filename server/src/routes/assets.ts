@@ -26,7 +26,7 @@ import { markSelfUnlinks } from '../scanner/watcher.js'
 import { getMovedIds } from '../migrate/store.js'
 import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from '../assets/cloudRemoval.js'
 import { isMigrateBusy } from '../migrate/state.js'
-import { libraryBusyGuard } from './libraries.js'
+import { busyLibraryName, libraryBusyGuard } from './libraries.js'
 
 /**
  * 删除互斥：同一时刻只允许一个 DELETE 在跑。
@@ -398,7 +398,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/assets', async (req, reply) => {
     // ① 守卫（R-16）：扫描在途时删除会与删除对账互相踩（对账基于本轮遍历快照），
     //    同步在途时 icloudpd 正在写同一目录 —— 两者都等结束后再删。
-    const busy = libraryBusyGuard('delete-asset')
+    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     // 迁移会删云端并搬文件，与本接口共用同一个 iCloud 账号与 cookie：并发会互相打乱清单
     if (isMigrateBusy()) return reply.code(409).send({ error: '视频迁移正在进行，请结束后再删除' })

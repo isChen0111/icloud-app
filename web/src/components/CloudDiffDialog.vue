@@ -604,7 +604,7 @@ onBeforeUnmount(() => stopPolling())
             <div><dt>删除范围</dt><dd>本地 icloud 目录</dd></div>
             <div><dt>iCloud 云端</dt><dd>不受影响</dd></div>
           </dl>
-          <p class="cd-hint cd-danger-note">删除后不可恢复，也不会进入系统回收站。确认这些照片在云端确实不再需要再继续。</p>
+          <p class="cd-hint cd-danger-note">删除后不可恢复，也不会进入系统回收站——删的是<b>本机</b>这一份（云端副本早就不在了）。确认这些照片确实不再需要再继续。</p>
           <div class="cd-confirm-btns">
             <button class="cd-btn" type="button" :disabled="applying" @click="confirmApply = false">取消</button>
             <button class="cd-btn danger" type="button" :disabled="applying" @click="confirmClean">

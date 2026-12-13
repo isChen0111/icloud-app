@@ -164,6 +164,17 @@ export interface Stats {
   sync: SyncState
   /** 导入本地目录任务状态（ImportDialog 驱动源） */
   import: ImportState
+  /**
+   * 当前长任务（对齐检查 / 迁移 / 同步 / 导入 / 扫描里**最多一个**）。
+   * `null` = 空闲。顶栏据此显示「正在同步 · 库名」——不提库名的话，
+   * 多库环境下用户不知道该等哪一边。
+   */
+  task: {
+    kind: 'import' | 'sync' | 'clouddiff' | 'migrate' | 'scan'
+    libraryId: number | null
+    libraryName: string | null
+    message: string
+  } | null
 }
 
 export interface ThumbnailFailure {

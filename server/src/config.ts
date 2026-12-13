@@ -12,6 +12,7 @@
  * - 库路径统一由建库时按项目根派生并写入 meta.db，运行期再读回来（applyLibraryPaths）。
  * 端口、vendor 二进制、调试开关等与库无关的参数仍支持环境变量覆盖。
  */
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -22,6 +23,20 @@ const projectRoot = path.resolve(__dirname, '../..')
 
 /** 导出项目根（建库/路径派生等场景直接引用，避免按 metaDb 层级推导出错） */
 export { projectRoot }
+
+/**
+ * 缩略图并发的默认值：核数的一半，夹在 2~6。
+ * 为什么不是「等于核数」：sharp/libvips 内部已经按 CPU 并行，外面再开满核数等于超订，
+ * 表现为整机响应变慢而吞吐并不提高。
+ */
+const defaultThumbConcurrency = Math.min(6, Math.max(2, Math.floor(os.cpus().length / 2)))
+
+/** 允许 THUMB_CONCURRENCY 覆盖；非法值（0 / 负数 / NaN）回落默认，不把队列卡死 */
+const thumbConcurrency = (() => {
+  const raw = Number(process.env.THUMB_CONCURRENCY ?? '')
+  if (!Number.isFinite(raw) || raw < 1) return defaultThumbConcurrency
+  return Math.min(16, Math.floor(raw))
+})()
 
 export const config = {
   /** 后端监听端口 */
@@ -85,8 +100,17 @@ export const config = {
    */
   thumbQuality: { grid: 90, detail: 92 } as const,
 
-  /** 后台补图与用户请求共享的预览图最大并发数 */
-  thumbConcurrency: 8,
+  /**
+   * 后台补图与用户请求共享的预览图最大并发数。
+   *
+   * 8 是硬编码老值，对家用机偏激进：libvips 自己还有一层多线程，8 个 sharp 任务同时上，
+   * 批量补图时风扇明显、界面发涩。改成「核数的一半」并夹在 2~6：
+   * 老笔记本（4 核→2）与台式机（16 核→6）差一个档次，这个值必须能调，
+   * 所以留 `THUMB_CONCURRENCY` 覆盖（改了要重启，调度器在模块加载时定型）。
+   *
+   * 注意这个预算是**全局**的，不按库分：单机应用的瓶颈是这台电脑，不是哪个库。
+   */
+  thumbConcurrency,
 
   /** 视频封面抽取时间点（秒） */
   videoPosterSeek: 1,
