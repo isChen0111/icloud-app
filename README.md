@@ -96,7 +96,7 @@ iCloud 的免费额度装不下手机拍的视频，扩容是一笔长期的月�
 | -------- | ------------------------------------------------------------------------------------------------------------ |
 | 前端     | Vue 3.5 + Vite 6 + TypeScript + Pinia + `@tanstack/vue-virtual`；自研懒加载与缩略图调度器                  |
 | 后端     | Node.js 22+ + TypeScript + Fastify 5 + better-sqlite3（SQLite）                                              |
-| 媒体处理 | sharp（缩略图，WebP）、FFmpeg full（HEIC 解码、视频抽帧与探测）、exiftool（补写 EXIF）                       |
+| 媒体处理 | sharp（缩略图，WebP）、FFmpeg **lgpl-shared** 构建（HEIC 解码、视频抽帧与探测；目录名仍叫 `vendor/ffmpeg-full`，历史原因）、exiftool（补写 EXIF） |
 | 视频元数据 | 纯 JS box 解析（批量首扫快路径，约 2.5ms/个）+ ffprobe 兜底（增量与解析失败）                              |
 | 检索     | SQLite FTS5，`trigram` 分词器                                                                              |
 | 取图     | [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) 1.35.0，黑盒 spawn，版本锁定 |
@@ -219,7 +219,7 @@ postinstall 会下载两个二进制，已存在则跳过：`ffmpeg-lgpl-shared.
 
 **之后**：隔一段时间点一次增量同步，只补新增的。
 
-**在手机上删过东西之后**：跑一次云端对齐检查。增量同步只下载、不删除，云端删掉的副本会留在 `icloud/` 里；对齐检查把它们列出来，勾选后移入回收区。
+**在手机上删过东西之后**：跑一次云端对齐检查。增量同步只下载、不删除，云端删掉的副本会留在 `icloud/` 里；对齐检查把它们列出来，勾选后**直接删除本机副本**（不进回收，删了不可恢复）。
 
 **空间不够时**：迁移视频。挑大的搬进 `import/`，搬完记得去 iCloud「最近删除」里清空，空间才真的释放。
 
@@ -300,14 +300,14 @@ postinstall 会下载两个二进制，已存在则跳过：`ffmpeg-lgpl-shared.
 | 分组 | 含义 | 能做什么 |
 |---|---|---|
 | 云端有、本地没有 | 云端存在但本机没下载 | 仅展示（没有原图，没法预览） |
-| 云端没有、本地有 | 云端已删、本地残留 | 有路径、可预览、可勾选 → 移入回收区 |
+| 云端没有、本地有 | 云端已删、本地残留 | 有路径、可预览、可勾选 → 直接删除本机副本（不进回收） |
 | 待确认 | 真正分不清的：同名多份但份数对不上、目录变了、实况只对上一半 | 只看不删，自己判断 |
 
 iCloud 里同名但内容不同的文件（不同设备同一套命名规则）**不会**出现在待确认里：只要两侧份数相等、每份大小又各不相同，就能一一对上，直接算一致。判断依据是 icloudpd 改名后缀里的字节数 —— 后缀就是那个文件自己的大小，能对上就说明是它。
 
 对比范围只有 `icloud/` 子树：`import/` 的照片本来就不在云端，不参与对比，也不会被清理。
 
-点「清理选中项」后文件被**移入**库缓存下的 `sync-trash/<批次>/`，同时写一份清单，数据库记录最后才删。所以随时能在窗口的「回收区」里整批恢复（恢复后自动重新入库）。回收区不自动过期，占多少空间由你自己清。
+点「清理选中项」后逐个复核 `size` + `mtime`，再直接删除文件，数据库记录最后才删（「DB 行最后删」是硬不变量：文件没处理干净，绝不动记录）。**这条删除不可恢复**——2026-12-08 已定案不做回收区。
 
 > 清单可信度会先校验：读取超时、icloudpd 异常退出、iCloud 还在索引、云端条目数不到本地的一成……出现任何一种，报告照常展示，但清理按钮会被禁用。宁可多一次人工复核，也不能因为清单少了一半就把本地删一半。
 
@@ -348,7 +348,7 @@ icloud-app/
 │   │   ├── scanner/         # 扫描、对账、热监听
 │   │   ├── import/          # 导入流水线（日期链、判重、配对、上传）
 │   │   ├── icloudpd/        # 认证桥接与同步
-│   │   ├── clouddiff/       # 云端对齐检查（清单采集、差异对比、回收区）
+│   │   ├── clouddiff/       # 云端对齐检查（清单采集、差异对比、清理本机残留）
 │   │   ├── pipeline/        # 缩略图调度器与队列
 │   │   ├── metadata/        # EXIF / ffprobe 读取与补写
 │   │   └── db/              # schema、迁移、库注册表
@@ -446,21 +446,23 @@ icloud-app/
 <summary>展开接口清单</summary>
 
 - **浏览**：`GET /api/assets`（游标或 offset 分页）、`GET /api/assets/:id`、`GET /api/assets/:id/info`、`GET /api/dates`
-- **媒体**：`GET /api/thumb/:id?size=grid|detail`、`GET /api/video/:id/stream`（Range）、`GET /api/video/:id/poster`
+- **删除**：`DELETE /api/assets`，body `{ ids: number[], deleteCloud?: boolean }`（`deleteCloud` 缺省 `false`，只删本地）
+- **媒体**：`GET /api/thumb/:id?size=grid|detail`、`GET /api/video/:id/stream`（Range）、`GET /api/video/:id/poster`、`GET /api/thumb-cache/detail`、`POST /api/thumb-cache/detail/cleanup`
 - **搜索**：`GET /api/search?q=&limit=&offset=`
+- **扫描**：`POST /api/scan`（重扫当前库）
 - **库管理**：`GET|POST /api/libraries`、`PATCH /api/libraries/:id/active`、`PATCH /api/libraries/:id/config`、`DELETE /api/libraries/:id`
 - **导入**：`POST /api/libraries/:id/import/scan`、`POST /api/libraries/:id/import/upload`、`GET|DELETE /api/libraries/:id/import`
-- **iCloud**：`POST /api/auth`、`POST /api/auth/input`、`GET /api/auth`、`POST /api/library/:id/sync`
-- **云端对齐检查**：`POST|GET|DELETE /api/clouddiff/scan`、`GET /api/clouddiff/items|ids`、`POST /api/clouddiff/apply`、`GET|POST|DELETE /api/clouddiff/trash`
-- **视频迁移**：`GET /api/migrate/candidates`、`POST /api/migrate/precheck|apply`、`DELETE /api/migrate/apply`、`GET /api/migrate/state`、`POST /api/migrate/ack`
+- **iCloud**：`POST /api/auth`、`POST /api/auth/input`、`POST /api/auth/cancel`、`GET /api/auth`、`POST|GET|DELETE /api/library/:id/sync`
+- **云端对齐检查**：`POST|DELETE /api/clouddiff/scan`、`GET /api/clouddiff/state`、`GET /api/clouddiff/items|ids`、`POST /api/clouddiff/apply`
+- **视频迁移**：`GET /api/migrate/candidates`、`POST /api/migrate/precheck|apply`、`DELETE /api/migrate/apply`、`POST /api/migrate/fixups/move`、`GET /api/migrate/state`、`GET /api/migrate/verdicts`
 - **运行环境**：`GET /api/env`（`{ localAccess }`，按来源地址判定是否本机，前端据此收起「本机迁移」）
-- **状态**：`GET /api/stats`（任务进度、队列指标、库统计）、`GET|POST /api/thumbnails/failed|retry|ignore`
+- **状态**：`GET /api/stats`（任务进度、队列指标、库统计）、`GET /api/thumbnails/failed`、`POST /api/thumbnails/retry|ignore`
 
 </details>
 
 ## 开发与测试
 
-- 后端 305 个用例，覆盖扫描对账、数据库迁移、视频 Range 解析、导入流水线、文件监听、接口契约、纯 JS 视频元数据校验、云端清单可信度与差异匹配、delete-list 构造与日志解析、迁移台账等；前端目前依赖手工验收。
+- 后端 367 个用例（另有 2 例 skip，实际通过 365），覆盖扫描对账、数据库迁移、视频 Range 解析、导入流水线、文件监听、接口契约、纯 JS 视频元数据校验、云端清单可信度与差异匹配、delete-list 构造与日志解析、迁移台账等；前端目前依赖手工验收。
 - 扫描有端到端测试脚手架：在临时目录里用 sharp 生成真 JPEG、用 ffmpeg 生成真 MP4，直接跑完整扫描断言数据库结果。
 - 更细的架构说明见 [`docs/架构设计文档.html`](docs/架构设计文档.html)，现状与决策记录见 [`docs/CONTEXT-项目上下文快照.md`](docs/CONTEXT-项目上下文快照.md)。
 
@@ -472,7 +474,7 @@ icloud-app/
 - 不做 HEVC 按需转码缓存，能否直接播放 HEVC 取决于浏览器和系统的解码能力。
 - 不做逆地理编码：只显示 GPS 坐标，不显示地名。
 - 不做收藏、最近删除、原片下载。
-- iCloud 云端删除只有一条受控路径：视频迁移用 `--delete-list` 定点删除（文件名 + 大小 + 日期三键唯一匹配，单批 ≤100）。**不启用 `--auto-delete`**——它会连你在其它设备删的内容一起永久清掉，所以「删了但空间没释放」是预期行为，要自己去 iCloud 清空「最近删除」。「云端对齐检查」仍然只清本机 `icloud/` 下的副本。
+- iCloud 云端删除有**两条**受控路径，都不启用 `--auto-delete`（它会连你在其它设备删的内容一起永久清掉）：① 照片墙/详情页删除时勾选「同时从云端删除」；② 视频迁移用 `--delete-list` 定点删除（文件名 + 大小 + 日期三键唯一匹配，单批 ≤100）。删掉的只进 iCloud「最近删除」，所以「删了但空间没释放」是预期行为，要自己去 iCloud 清空「最近删除」。**云端对齐检查方向相反**：它删的是本机 `icloud/` 下「云端已不存在」的副本，不碰云端。
 - 只对 JPEG 补写 EXIF；HEIC 与视频的日期仍依赖原始元数据或文件 mtime。
 
 ## 致谢

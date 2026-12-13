@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 /** 当前文件（config.ts）所在目录 → server/src */
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-/** 项目根：server/src/../.. = F:\iPhone\icloud-app */
+/** 项目根：server/src/../.. = 仓库根。刻意不写死盘符——工作区迁移过，路径一律从本文件推导 */
 const projectRoot = path.resolve(__dirname, '../..')
 
 /** 导出项目根（建库/路径派生等场景直接引用，避免按 metaDb 层级推导出错） */

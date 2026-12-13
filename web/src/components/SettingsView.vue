@@ -2,15 +2,17 @@
 /**
  * 设置中心（设计稿 ④）
  *
- * 左侧导航：照片库管理（默认）/ 下载与同步 / 关于
+ * 左侧导航：照片库管理（默认）/ 云端对齐检查 / 云端空间释放 / 关于
  * - 照片库管理：每库一张卡片（库名、「当前」、链接状态、账号/目录/缓存、重新链接、
  *   删除按钮[仅样式，功能待定]、每库同步四态按钮——与主界面共享全局单任务状态）
- * - 下载与同步：icloudpd 默认参数只读展示（按官方默认值锁死，代码预留、暂不可编辑；
- *   删除类参数不提供）
+ * - 云端对齐检查：入口页只做说明与「重新对比」，完整结果在 CloudDiffDialog。删的是本机
+ *   `icloud/` 下「云端已不存在」的副本，**不进回收、删了不可恢复**，所以删除前有可信度闸门
+ * - 云端空间释放：视频迁移的候选 / 预检 / 执行（VideoMigrateDialog）。删的是**云端**，
+ *   30 天内可从 iCloud「最近删除」恢复
  * - 关于：应用信息
  *
- * 多库约束：icloudpd 同步全局单任务——某库执行时其他库点「执行」→ 后端 409 → 提示等待已有任务完成（不排队）；
- * 态（disabled），全局任务释放后自动恢复。
+ * 多库约束：icloudpd 同步全局单任务——某库执行时其他库点「执行」→ 后端 409 → 提示等待已有
+ * 任务完成（不排队）；态（disabled），全局任务释放后自动恢复。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchLibraries, deleteLibrary, updateLibraryConfig, switchLibrary, fetchDetailCacheStats, cleanupDetailCache, fetchCloudDiffState, startCloudDiff, cancelCloudDiff } from '../api/client'
