@@ -1,0 +1,298 @@
+/**
+ * 库作用域与权限矩阵（阶段 3.5-B）
+ *
+ * 这一组用例守的是整个多用户功能唯一真正要命的东西：**两个请求不能看到同一个库**。
+ * 越权与串台在这套代码里有三种典型形态，所以分三层测：
+ *   ① 解析层：`?lib=` / 路径里的库 id / cookie 的优先级，以及「不是成员」要回 404
+ *   ② 传导层：作用域解析后，handler 里的 `libraryPaths()` 与 `getDb()` 真的指向该库
+ *   ③ 并发层：两个请求同时在飞（各自 await 睡着），谁也不会读到对方的库
+ *
+ * ③ 是重点。AsyncLocalStorage 的 enterWith 一旦失效，①② 全绿而线上串台——
+ * 那是「测试通过、用户看到别人的照片」的经典错法。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import Fastify from 'fastify'
+import { config } from '../config.js'
+import { getDb } from '../db/index.js'
+import { closeMetaDb, getMetaDb } from '../db/libraries.js'
+import { bootstrapOwner } from '../core/registry/bootstrap.js'
+import { issueSession } from '../core/registry/sessions.js'
+import { createUser } from '../core/registry/users.js'
+import { addMember } from '../core/registry/members.js'
+import { enterLibraryScope, libraryPaths } from '../core/libraryRuntime.js'
+import { registerSession } from './session.js'
+import { canWrite, registerLibraryScope, resolveLibraryScope, type LibraryScope } from './library-scope.js'
+
+interface Harness {
+  app: Awaited<ReturnType<typeof buildApp>>
+  ownerToken: string
+  guestToken: string
+  /** 库 1（owner）、库 2（owner + guest 只读成员） */
+  tmp: string
+  done: () => void
+}
+
+/** 两个临时库，各自 cache 里一个 library.db，db 内插一行标记用来证明「读的是哪个库」 */
+function seedTwoLibraries(tmp: string, ownerUserId: number): void {
+  const meta = getMetaDb()
+  const now = new Date().toISOString()
+  for (const id of [1, 2]) {
+    const cacheDir = path.join(tmp, `lib${id}`)
+    const cookieDir = path.join(cacheDir, 'cookies')
+    fs.mkdirSync(cookieDir, { recursive: true })
+    meta
+      .prepare(
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?, ?)`,
+      )
+      .run(id, `库${id}`, path.join(tmp, `photos${id}`), cacheDir, cookieDir, now, id === 1 ? 1 : 0, ownerUserId)
+  }
+  // 每个库的 library.db 各写一行标记（getDb 首次访问会建表并跑迁移）
+  const paths = (id: number) => ({
+    libraryId: id,
+    root: path.join(tmp, `photos${id}`),
+    cacheDir: path.join(tmp, `lib${id}`),
+    dbPath: path.join(tmp, `lib${id}`, 'library.db'),
+    cookieDir: path.join(tmp, 'cookies'),
+  })
+  for (const id of [1, 2]) {
+    enterLibraryScope(paths(id))
+    const db = getDb()
+    db.exec(`CREATE TABLE IF NOT EXISTS probe (v TEXT)`)
+    db.prepare(`DELETE FROM probe`).run()
+    db.prepare(`INSERT INTO probe (v) VALUES (?)`).run(`lib${id}`)
+  }
+}
+
+async function buildApp() {
+  const app = Fastify({ logger: false })
+  await registerSession(app)
+  await registerLibraryScope(app)
+
+  // 探针：故意 await 一次，给并发用例制造交错窗口
+  app.get('/probe', async (req) => {
+    await new Promise((r) => setTimeout(r, 15))
+    const probe = getDb().prepare(`SELECT v FROM probe LIMIT 1`).get() as { v: string } | undefined
+    return {
+      scopedId: libraryPaths().libraryId,
+      dbMarker: probe?.v ?? null,
+      role: req.libraryScope?.role ?? null,
+    }
+  })
+
+  // 写操作探针：走 canWrite，回 403/409 与错误码
+  app.post('/write', async (req, reply) => {
+    const scope = req.libraryScope
+    if (!scope) return reply.code(400).send({ error: 'no scope' })
+    const verdict = canWrite(scope as LibraryScope, '删除照片')
+    if (verdict.ok === false) return reply.code(verdict.status).send({ error: verdict.message, code: verdict.code })
+    return { ok: true }
+  })
+
+  await app.ready()
+  return app
+}
+
+function setup(): Harness {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'libscope-'))
+  const original = config.metaDbPath
+  closeMetaDb()
+  config.metaDbPath = path.join(tmp, 'meta.db')
+
+  const owner = bootstrapOwner().owner
+  const guest = createUser({ username: 'guest', role: 'member' })
+  seedTwoLibraries(tmp, owner.id)
+  // 归属（owner_user_id）与可见范围（library_members）成对写——少一条就是「库是我的，我却进不去」
+  addMember(1, owner.id, 'owner')
+  addMember(2, owner.id, 'owner')
+  addMember(2, guest.id, 'member')
+
+  const ownerToken = issueSession(owner.id, 'test').token
+  const guestToken = issueSession(guest.id, 'test').token
+
+  return {
+    app: null as unknown as Harness['app'],
+    ownerToken,
+    guestToken,
+    tmp,
+    done: () => {
+      closeMetaDb()
+      config.metaDbPath = original
+      try {
+        fs.rmSync(tmp, { recursive: true, force: true })
+      } catch {
+        // Windows 偶发占用
+      }
+    },
+  }
+}
+
+/** 建 app 并补上 token（setup 里还开不了 app，要先把库造好） */
+async function setupWithApp(): Promise<Harness> {
+  const h = setup()
+  h.app = await buildApp()
+  return h
+}
+
+test('指定 ?lib=2：作用域、libraryPaths() 与 getDb() 三者一致落在库 2', async () => {
+  const h = await setupWithApp()
+  try {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/probe?lib=2',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(res.json(), { scopedId: 2, dbMarker: 'lib2', role: 'member' })
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('不是成员：?lib=1 对 guest 回 404（与「库不存在」同一句，不提供库 id 探测器）', async () => {
+  const h = await setupWithApp()
+  try {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/probe?lib=1',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.equal(res.statusCode, 404)
+    assert.equal((res.json() as { code: string }).code, 'LIBRARY_NOT_FOUND')
+
+    // 顺带：不存在的库 id 得到完全相同的响应，无法据此判断「存在但无权」
+    const missing = await h.app.inject({
+      method: 'GET',
+      url: '/probe?lib=999',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.equal(missing.statusCode, 404)
+    assert.deepEqual(missing.json(), res.json())
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('未指定库：落到该用户可见的激活库；可见库为空则视为「无库」而非报错', async () => {
+  const h = await setupWithApp()
+  try {
+    // owner 可见两个库，active=1 → 库 1
+    const asOwner = await h.app.inject({
+      method: 'GET',
+      url: '/probe',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.ownerToken },
+    })
+    assert.deepEqual(asOwner.json(), { scopedId: 1, dbMarker: 'lib1', role: 'owner' })
+
+    // guest 只可见库 2（库 1 不是他的），激活库 1 不可见 → 落到他可见的第一个库
+    const asGuest = await h.app.inject({
+      method: 'GET',
+      url: '/probe',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.deepEqual(asGuest.json(), { scopedId: 2, dbMarker: 'lib2', role: 'member' })
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('并发隔离：两个请求同时在飞，各读各的库，不会读到对方的连接', async () => {
+  const h = await setupWithApp()
+  try {
+    // 两个请求都 await 15ms，事件循环必然交错——若作用域是靠「模块当前库」实现的，
+    // 后进入的那个会把 share 的全局状态改成库 2，前一个醒来就读到 lib2
+    const [a, b] = await Promise.all([
+      h.app.inject({
+        method: 'GET',
+        url: '/probe?lib=1',
+        remoteAddress: '192.168.1.23',
+        cookies: { plib_sid: h.ownerToken },
+      }),
+      h.app.inject({
+        method: 'GET',
+        url: '/probe?lib=2',
+        remoteAddress: '192.168.1.23',
+        cookies: { plib_sid: h.guestToken },
+      }),
+    ])
+    assert.deepEqual(a.json(), { scopedId: 1, dbMarker: 'lib1', role: 'owner' })
+    assert.deepEqual(b.json(), { scopedId: 2, dbMarker: 'lib2', role: 'member' })
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('权限矩阵：只读成员写 403，owner 写未挂载的库 409', async () => {
+  const h = await setupWithApp()
+  try {
+    // guest 对库 2 是 member → 只读
+    const readOnly = await h.app.inject({
+      method: 'POST',
+      url: '/write?lib=2',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.equal(readOnly.statusCode, 403)
+    const body = readOnly.json() as { code: string; error: string }
+    assert.equal(body.code, 'LIBRARY_READONLY')
+    assert.match(body.error, /只读/)
+
+    // owner 对库 2 有写权限，但库 2 不是后台挂载库（挂载的是 active=1 的库 1）→ 409
+    const notMounted = await h.app.inject({
+      method: 'POST',
+      url: '/write?lib=2',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.ownerToken },
+    })
+    assert.equal(notMounted.statusCode, 409)
+    assert.equal((notMounted.json() as { code: string }).code, 'LIBRARY_NOT_MOUNTED')
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('解析纯函数：路径里的库 id 优先于 ?lib=（操作某库的路由不该被查询串带偏）', () => {
+  // 这里只测优先级与拒绝分支，不建 app：resolveLibraryScope 的输入就是 request 的三个字段
+  const make = (url: string, lib?: string) =>
+    ({
+      url,
+      query: lib === undefined ? {} : { lib },
+      cookies: {},
+      currentUser: { id: 1, username: 'u', display_name: null, password_hash: null, role: 'owner' },
+    }) as never
+
+  const h = setup()
+  try {
+    const fromPath = resolveLibraryScope(make('/api/library/2/sync'))
+    assert.equal(fromPath?.ok, true)
+    assert.equal(fromPath?.ok === true ? fromPath.library.id : null, 2)
+
+    const queryOnly = resolveLibraryScope(make('/api/assets', '2'))
+    assert.equal(queryOnly?.ok === true ? queryOnly.library.id : null, 2)
+
+    // 未登录且未指定 → 无库（不抛错，让首次引导窗口正常显示）
+    const anon = resolveLibraryScope({
+      url: '/api/assets',
+      query: {},
+      cookies: {},
+      currentUser: null,
+    } as never)
+    assert.equal(anon, null)
+  } finally {
+    h.done()
+  }
+})

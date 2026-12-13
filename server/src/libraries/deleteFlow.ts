@@ -9,8 +9,9 @@
  * 会经 getDb() 在正在被删的目录里重建文件，Windows 上直接 EPERM、库只删一半。
  */
 import { promises as fsp } from 'node:fs'
+import path from 'node:path'
 import { getCurrentLibrary, applyLibraryPaths, resetLibraryPaths } from '../context.js'
-import { getDb } from '../db/index.js'
+import { closeDb, closeDbFor, getDb } from '../db/index.js'
 import {
   deleteLibrary,
   getLibraryById,
@@ -41,6 +42,12 @@ const fail = (message: string): DeleteResult => ({ status: 500, body: { error: m
 export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean): Promise<DeleteResult> {
   // 走到这里必然无运行中任务；删除后清全局同步状态残留
   resetSyncState()
+
+  // 阶段 3.5-B：连接按库池化后，**被删库自己**的连接也必须显式关掉。
+  // 以前池里只有「当前库」一个连接，删非激活库时它本来就没打开过，不关也没事；
+  // 现在它可能正挂在池里（另一个用户刚浏览过），Windows 上会直接让 fsp.rm 报 EBUSY。
+  // 放在任何 await 之前：一旦开始删目录，再关就来不及了。
+  closeDbFor(path.join(lib.cache_dir, 'library.db'))
 
   const isActive = lib.active === 1
   /** 删除后要接管的库（删除前算好；无剩余库则为 null） */

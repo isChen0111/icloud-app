@@ -9,19 +9,29 @@
  *   停旧库 watcher → 关闭旧库 DB 连接 → 覆写 config → 启动新库 watcher → 触发新库增量扫描。
  * 任务队列为全局单队列（P1 才带 library_id），P0 保持单库上下文、切库前任务清空。
  */
-import { applyLibrary, resetLibrary } from './core/libraryRuntime.js'
+import { applyLibrary, libraryPaths, resetLibrary } from './core/libraryRuntime.js'
 import type { LibraryRow } from './db/libraries.js'
-import { ensureDirs, getActiveLibrary, libraryIcloudDir, libraryImportDir } from './db/libraries.js'
+import { ensureDirs, getActiveLibrary, getLibraryById, libraryIcloudDir, libraryImportDir } from './db/libraries.js'
 import { createLogger } from './core/logger.js'
 
 const log = createLogger('context')
 
 /**
- * 当前激活库（实时读 meta.db 的 active 标记）。
- * 注意：不缓存内存快照——认证状态（auth_status）、库信息变更后立即反映到 stats/路由，
- *       避免出现「meta.db 已更新但接口返回旧值」的不一致。
+ * 当前「可见」的库（阶段 3.5-B 起按请求作用域解析）。
+ *
+ * 不在请求内（后台任务、启动、CLI）时，作用域为空 → 读模块挂载库，行为与以前一致。
+ * 在请求内则返回该请求解析出的库——A 看库 1、B 看库 2，各自拿到自己的那一行。
+ *
+ * 为什么仍回落 getActiveLibrary()：无作用域时 `libraryPaths().libraryId` 为 null
+ * （例如刚删完最后一个库），此时返回 null 才是对的；但启动早期的一小段窗口里
+ * 路径还没挂上而 meta.db 已有激活库，回落一次能让 stats/thumb 少一次 404。
  */
 export function getCurrentLibrary(): LibraryRow | null {
+  const id = libraryPaths().libraryId
+  if (id !== null) {
+    const scoped = getLibraryById(id)
+    if (scoped) return scoped
+  }
   return getActiveLibrary()
 }
 

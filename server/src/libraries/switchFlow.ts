@@ -9,7 +9,7 @@
  * 先切路径再关，`closeDb()` 关的会是「新库那个还没打开的连接」，旧句柄泄漏。
  */
 import { applyLibraryPaths } from '../context.js'
-import { closeDb, getDb } from '../db/index.js'
+import { closeDbFor, getDb } from '../db/index.js'
 import { setActiveLibrary } from '../db/libraries.js'
 import { stopWatcher, startWatcher } from '../scanner/watcher.js'
 import { runScan, scanProgress } from '../scanner/index.js'
@@ -20,6 +20,7 @@ import { resetCloudDiffState } from '../clouddiff/state.js'
 import { resetMigrateState } from '../migrate/state.js'
 import { clearPrecheck } from '../migrate/index.js'
 import { clearActiveReport } from '../clouddiff/store.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('libraries')
@@ -29,9 +30,11 @@ export function prepareLibrarySwitch(): void {
   stopAuth()
   stopWatcher()
   clearThumbnailQueue()
-  closeDb()
+  // 只关「旧库那一个」：池里可能还挂着其他用户正在看的库，clear 全部会让那些连接白白重开
+  closeDbFor(libraryPaths().dbPath)
 }
-  /**
+
+/**
  * 热切换激活库（共用逻辑）：
  * 停 watcher → 清缩略图队列 → 关旧 DB → 覆写 config → 重开新 DB → 增量扫描 → 启 watcher
  */

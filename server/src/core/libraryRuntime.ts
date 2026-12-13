@@ -23,6 +23,7 @@
  * 它改为按本模块的 `dbPath` 判断是否需要重开。
  */
 import path from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { projectRoot } from './projectRoot.js'
 
 /** 当前激活库的路径集合。`libraryId = null` 表示「没有激活库」（首次引导前的占位状态） */
@@ -53,20 +54,83 @@ function defaults(): LibraryPaths {
 /** 唯一可变状态。不导出变量本身，只导出读写函数，避免又被绕过去直接赋值 */
 let current: LibraryPaths = defaults()
 
-/** 当前激活库路径（只读用途；需要改请走 applyLibrary / resetLibrary） */
+/**
+ * 请求级作用域（阶段 3.5-B）。
+ *
+ * 为什么用 AsyncLocalStorage 而不是把 paths 一层层传进 handler：
+ * 阶段 3-4 已经把 `LibraryPaths` 显式传给了 thumbs / scan / watcher / clouddiff / migrate，
+ * 但路由内部还有几十处 `libraryPaths()` 与 `getDb()`（13 个文件、约 30 处）。
+ * 多用户要求「这条请求看哪个库」必须逐请求决定 —— 若改成显式传参，这些地方全要动，
+ * 且以后新增一处忘记传就会静默退回「全局当前库」，正是这次要消灭的串台。
+ *
+ * 这里把作用域做成**读时的覆盖层**：
+ *   - 不在请求内（后台任务、启动、CLI）→ 读模块当前库，行为与 3-4 前完全一致；
+ *   - 在请求内（`http/library-scope.ts` 解析完归属后 enterWith）→ 读该请求的库。
+ * `getDb()` 的 Proxy 每次属性访问都经 `libraryPaths()`，于是一个库一条连接（`core/runtime-pool.ts`），
+ * 两个用户同时看两个库不会互相顶掉连接。
+ *
+ * 用 enterWith 而不是 run：Fastify 的 onRequest 钩子返回后，handler 在**另一段**
+ * 代码里执行，`run(..., done)` 的回调已经退栈。enterWith 会把 store 挂到当前异步资源上，
+ * 钩子之后同一请求链上的 handler 都读得到；不同请求是不同的异步资源，互不污染
+ * （`http/library-scope.test.ts` 有并发隔离用例守着这一点）。
+ */
+const requestScope = new AsyncLocalStorage<LibraryPaths>()
+
+/** 当前可见的库路径（只读用途；需要改请走 applyLibrary / resetLibrary） */
 export function libraryPaths(): LibraryPaths {
+  return requestScope.getStore() ?? current
+}
+
+/**
+ * 后台任务挂载的库（**忽略请求作用域**）。
+ *
+ * 与 `libraryPaths()` 的区别只有一个，但这个区别很容易踩：
+ *   - `libraryPaths()` 在请求内回答「这次请求看哪个库」；
+ *   - `mountedLibraryPaths()` 永远回答「扫描/同步/导入/迁移这些后台任务在哪个库上」。
+ *
+ * 判断「能不能对这个库发起写操作」必须用后者。用前者会得到一个恒真的比较
+ * （作用域里的库永远是作用域自己），于是「对未挂载的库写」这条护栏形同不存在——
+ * `http/library-scope.test.ts` 的权限矩阵用例就是被这一步卡住的。
+ */
+export function mountedLibraryPaths(): LibraryPaths {
   return current
 }
 
-/** 切到某个库（启动激活、切库、建库后激活都走这里） */
-export function applyLibrary(lib: { id: number; library_root: string; cache_dir: string; cookie_dir: string }): void {
-  current = {
+/** 从注册表行构造路径集合（纯函数，池与作用域都靠它，避免两处各写一份拼法） */
+export function libraryPathsOf(lib: {
+  id: number
+  library_root: string
+  cache_dir: string
+  cookie_dir: string
+}): LibraryPaths {
+  return {
     libraryId: lib.id,
     root: lib.library_root,
     cacheDir: lib.cache_dir,
     dbPath: path.join(lib.cache_dir, 'library.db'),
     cookieDir: lib.cookie_dir,
   }
+}
+
+/**
+ * 进入某个库的作用域（**只给请求用**）。
+ *
+ * 后台任务不要调：它们是全局单队列、绑在「当前挂载库」上的，进作用域反而会让
+ * 一次扫描在一轮中途换了归属（`scanner/index.ts` 的归属保护会发现并整段放弃，
+ * 表现成「扫描莫名其妙没生效」）。
+ */
+export function enterLibraryScope(paths: LibraryPaths): void {
+  requestScope.enterWith(paths)
+}
+
+/** 当前是否在请求作用域内（诊断与测试用） */
+export function inRequestScope(): boolean {
+  return requestScope.getStore() !== undefined
+}
+
+/** 切到某个库（启动激活、切库、建库后激活都走这里） */
+export function applyLibrary(lib: { id: number; library_root: string; cache_dir: string; cookie_dir: string }): void {
+  current = libraryPathsOf(lib)
 }
 
 /** 回到无库状态（删除最后一个库后；前端整页刷新走首次引导） */

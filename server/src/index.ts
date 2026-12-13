@@ -21,6 +21,7 @@ import { backupMetaDbOncePerDay } from './db/metaBackup.js'
 import { bootstrapOwner } from './core/registry/bootstrap.js'
 import { purgeExpiredSessions } from './core/registry/sessions.js'
 import { registerSession } from './http/session.js'
+import { registerLibraryScope } from './http/library-scope.js'
 import { libraryPaths } from './core/libraryRuntime.js'
 import { registerErrorHandler } from './core/errors.js'
 import { registerValidation } from './core/validation.js'
@@ -98,6 +99,10 @@ async function main(): Promise<void> {
   //     必须在所有业务路由之前注册，onRequest 钩子才会作用到它们。
   await registerSession(app)
   purgeExpiredSessions()
+  // ①.8 库作用域与权限（阶段 3.5-B）：解析「这次请求看哪个库 + 能不能写」。
+  //     必须在 registerSession 之后（要用 currentUser）、所有业务路由之前（钩子只作用于其后注册的路由）。
+  //     解析通过后 enterLibraryScope()，之后 handler 里的 libraryPaths() / getDb() 都指向该库。
+  await registerLibraryScope(app)
 
   // 上传（导入本地目录的远程上传）：@fastify/multipart 流式写盘，避免大文件整块进内存。
   // limits.fileSize 用 config.maxUploadBytes（0 = 不设上限）。⚠️ 不能传 undefined：@fastify/multipart
