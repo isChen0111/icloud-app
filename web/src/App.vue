@@ -9,9 +9,6 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  fetchThumbnailFailures,
-  retryThumbnailFailures,
-  setThumbnailFailuresIgnored,
   fetchLibraries,
   switchLibrary,
   setThumbLibrary,
@@ -22,7 +19,7 @@ import { useSelectionStore } from './stores/selection'
 import { useFilterStore } from './stores/filter'
 import { useTaskStore } from './stores/tasks'
 import { useThemeStore } from './stores/theme'
-import type { ThumbnailFailure, LibraryInfo } from './types'
+import type { LibraryInfo } from './types'
 import { canSync, libAuthAction, libAuthState, type LibAuthState } from './utils/libAuth'
 import { useRoute, useRouter } from 'vue-router'
 import OnboardingView from './components/OnboardingView.vue'
@@ -30,6 +27,7 @@ import AuthDialog from './components/AuthDialog.vue'
 import SettingsView from './components/SettingsView.vue'
 import SyncButton from './components/SyncButton.vue'
 import ToastHost from './components/ToastHost.vue'
+import ThumbFailuresDialog from './components/ThumbFailuresDialog.vue'
 import ModalShell from './components/base/ModalShell.vue'
 import ErrorBox from './components/base/ErrorBox.vue'
 import { Z } from './utils/layers'
@@ -216,21 +214,14 @@ function openAuth(lib: { id: number; name: string; account?: string | null }): v
 
 const statusDetailsOpen = ref(false)
 const statusRoot = ref<HTMLElement | null>(null)
+/**
+ * 失败清单的开关留在这里：它的入口在顶栏浮层（「失败 N 项 >」），而清单本身
+ * （10 个状态 + 加载/重试/忽略）已抽成 ThumbFailuresDialog。
+ */
 const failureDialogOpen = ref(false)
-const failureItems = ref<ThumbnailFailure[]>([])
-const failureActiveCount = ref(0)
-const failureIgnoredCount = ref(0)
-const failureFilter = ref<'active' | 'ignored'>('active')
-const failureLoading = ref(false)
-const failureLoaded = ref(false)
-const failureActionRunning = ref(false)
-const failureDialogError = ref('')
 const numberFormat = new Intl.NumberFormat('zh-CN')
 const photoCount = computed(() => (stats.value ? stats.value.photos + stats.value.livePhotos : 0))
 const videoCount = computed(() => stats.value?.videos ?? 0)
-const visibleFailures = computed(() =>
-  failureItems.value.filter((item) => (failureFilter.value === 'ignored' ? item.ignored === 1 : item.ignored === 0)),
-)
 /** 预览图行图标配色：跟随 thumbPhase（不是 scan.status）——同步期间批次照常在跑时
  *  要亮成活跃蓝，否则「正在生成」配一个静默灰点，正是本次要修的错位感。
  *  ready 走 done（绿底）：完成态若还是灰点，右侧却是绿色对勾，两个信号自相矛盾 */
@@ -747,59 +738,15 @@ function closeStatusDetailsOnOutsideClick(event: PointerEvent): void {
 }
 
 function closeStatusDetailsOnEscape(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    if (failureDialogOpen.value) failureDialogOpen.value = false
-    else statusDetailsOpen.value = false
-  }
+  // 失败弹窗打开时这里收不到 Esc：ThumbFailuresDialog 的 ModalShell 已在 window 捕获阶段
+  // 响应并 stopImmediatePropagation（原先是「自己判断 failureDialogOpen 再关哪一层」）
+  if (event.key === 'Escape') statusDetailsOpen.value = false
 }
 
-async function loadThumbnailFailures(): Promise<void> {
-  if (!failureLoaded.value) failureLoading.value = true
-  failureDialogError.value = ''
-  try {
-    const result = await fetchThumbnailFailures()
-    failureItems.value = result.items
-    failureActiveCount.value = result.activeCount
-    failureIgnoredCount.value = result.ignoredCount
-    failureLoaded.value = true
-  } catch (err) {
-    failureDialogError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    failureLoading.value = false
-  }
-}
-
-async function openFailureDialog(): Promise<void> {
+/** 打开失败清单：关掉浮层，弹窗自己负责加载（见 ThumbFailuresDialog.vue） */
+function openFailureDialog(): void {
   statusDetailsOpen.value = false
-  failureFilter.value = 'active'
   failureDialogOpen.value = true
-  await loadThumbnailFailures()
-}
-
-async function retryFailures(ids?: number[]): Promise<void> {
-  failureActionRunning.value = true
-  failureDialogError.value = ''
-  try {
-    await retryThumbnailFailures(ids ? { ids } : { all: true })
-    await Promise.all([loadThumbnailFailures(), tasks.refresh({ force: true })])
-  } catch (err) {
-    failureDialogError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    failureActionRunning.value = false
-  }
-}
-
-async function updateFailureIgnored(ids: number[], ignored: boolean): Promise<void> {
-  failureActionRunning.value = true
-  failureDialogError.value = ''
-  try {
-    await setThumbnailFailuresIgnored({ ids }, ignored)
-    await Promise.all([loadThumbnailFailures(), tasks.refresh({ force: true })])
-  } catch (err) {
-    failureDialogError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    failureActionRunning.value = false
-  }
 }
 
 /** 详情页删除照片后：强制刷新统计（顶栏计数/体积要立刻反映，不能等下一轮） */
@@ -1196,101 +1143,12 @@ onBeforeUnmount(() => {
     <!-- 全局通知层：fixed 浮在顶栏下方，不参与布局（否则会压矮 .view-host 触发照片墙重算） -->
     <ToastHost />
 
-    <ModalShell v-if="failureDialogOpen" :z="Z.modal" name="thumb-failures" @close="failureDialogOpen = false">
-      <section
-        class="failure-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="failure-dialog-title"
-      >
-        <header class="failure-dialog-header">
-          <div>
-            <h2 id="failure-dialog-title">预览图失败</h2>
-            <p>这只影响照片墙预览，不会删除或修改原始照片、视频。</p>
-          </div>
-          <button class="dialog-close" type="button" aria-label="关闭" @click="failureDialogOpen = false">×</button>
-        </header>
-        <div class="failure-toolbar">
-          <div class="failure-tabs" role="tablist" aria-label="失败项目筛选">
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="failureFilter === 'active'"
-              :class="{ selected: failureFilter === 'active' }"
-              @click="failureFilter = 'active'"
-            >
-              失败 {{ numberFormat.format(failureActiveCount) }}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="failureFilter === 'ignored'"
-              :class="{ selected: failureFilter === 'ignored' }"
-              @click="failureFilter = 'ignored'"
-            >
-              已忽略 {{ numberFormat.format(failureIgnoredCount) }}
-            </button>
-          </div>
-          <button
-            v-if="failureFilter === 'active' && failureActiveCount > 0"
-            class="action-button primary"
-            type="button"
-            :disabled="failureActionRunning"
-            @click="retryFailures()"
-          >
-            全部重试
-          </button>
-        </div>
-        <ErrorBox v-if="failureDialogError" :text="failureDialogError" boxed />
-        <div class="failure-list" aria-live="polite">
-          <p v-if="failureLoading" class="failure-empty">正在读取失败项目…</p>
-          <p v-else-if="visibleFailures.length === 0" class="failure-empty">
-            {{ failureFilter === 'active' ? '没有失败项目。' : '没有已忽略的项目。' }}
-          </p>
-          <article v-for="failure in visibleFailures" v-else :key="failure.id" class="failure-item">
-            <div class="failure-item-copy">
-              <strong>{{ failure.filename }}</strong>
-              <code>{{ failure.filePath }}</code>
-              <span class="failure-reason">
-                {{ failure.error || '失败时未记录详细原因；可以尝试重新生成预览图。' }}
-              </span>
-            </div>
-            <div class="failure-item-actions">
-              <template v-if="failure.ignored === 0">
-                <button
-                  class="action-button primary"
-                  type="button"
-                  :disabled="failureActionRunning"
-                  @click="retryFailures([failure.id])"
-                >
-                  重试
-                </button>
-                <button
-                  class="action-button"
-                  type="button"
-                  :disabled="failureActionRunning"
-                  @click="updateFailureIgnored([failure.id], true)"
-                >
-                  忽略提醒
-                </button>
-              </template>
-              <button
-                v-else
-                class="action-button"
-                type="button"
-                :disabled="failureActionRunning"
-                @click="updateFailureIgnored([failure.id], false)"
-              >
-                恢复提醒
-              </button>
-            </div>
-          </article>
-        </div>
-        <footer class="failure-dialog-footer">
-          忽略只会从失败提醒中移除该项目，不会删除文件；仍可在“已忽略”中恢复提醒。
-        </footer>
-      </section>
-    </ModalShell>
+    <!-- 预览图失败清单：入口在顶栏「资源状态」浮层里 -->
+    <ThumbFailuresDialog
+      v-if="failureDialogOpen"
+      @close="failureDialogOpen = false"
+      @changed="tasks.refresh({ force: true })"
+    />
 
     <!-- P0：无照片库时首次引导 / 手动新建照片库 -->
     <OnboardingView v-if="onboardingOpen" @close="onOnboardingClose" @switched="onOnboardingSwitch" />
@@ -1676,107 +1534,6 @@ onBeforeUnmount(() => {
 .failure-link b { font: inherit; font-weight: 650; }
 .failure-link:hover { text-decoration: underline; }
 
-.failure-dialog {
-  display: flex;
-  flex-direction: column;
-  width: min(660px, 100%);
-  max-height: min(720px, 90vh);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  box-shadow: 0 18px 54px rgb(0 0 0 / 28%);
-}
-.failure-dialog-header,
-.failure-toolbar,
-.failure-dialog-footer { flex: 0 0 auto; }
-.failure-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 19px 20px 14px;
-}
-.failure-dialog-header h2 { margin: 0 0 4px; font-size: 16px; }
-.failure-dialog-header p,
-.failure-dialog-footer { color: var(--text-2); font-size: 11px; line-height: 1.5; }
-.dialog-close {
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 7px;
-  background: var(--bg-field);
-  color: var(--text-2);
-  font-size: 21px;
-  line-height: 1;
-  cursor: pointer;
-}
-.failure-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 20px 12px;
-  border-bottom: 1px solid var(--border);
-}
-.failure-tabs { display: flex; gap: 6px; }
-.failure-tabs button {
-  padding: 6px 9px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.failure-tabs button.selected {
-  border-color: var(--border);
-  background: var(--bg-field);
-  color: var(--text-1);
-}
-.action-button {
-  padding: 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.action-button.primary { border-color: #4384ee; background: #4384ee; color: #fff; }
-.action-button:disabled { opacity: 0.55; cursor: wait; }
-.failure-error {
-  flex: 0 0 auto;
-  margin: 10px 20px 0;
-  color: #d05245;
-  font-size: 11px;
-}
-.failure-list { min-height: 100px; overflow: auto; overscroll-behavior: contain; }
-.failure-empty { padding: 28px 20px; color: var(--text-2); font-size: 12px; text-align: center; }
-.failure-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-}
-.failure-item-copy { display: grid; min-width: 0; gap: 4px; }
-.failure-item-copy strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.failure-item-copy code,
-.failure-reason {
-  overflow-wrap: anywhere;
-  color: var(--text-2);
-  font-size: 10px;
-  line-height: 1.45;
-}
-.failure-item-copy code { font-family: ui-monospace, Consolas, monospace; }
-.failure-item-actions { display: flex; flex: 0 0 auto; gap: 6px; }
-.failure-dialog-footer { padding: 11px 20px; border-top: 1px solid var(--border); }
 
 /* ===== P0 同步按钮：按钮本体样式已移入共享组件 SyncButton.vue；此处仅保留状态提示行 ===== */
 /* 状态/提示行：按钮下方独立一行，不再跟按钮横向挤 */
