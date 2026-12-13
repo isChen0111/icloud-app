@@ -35,9 +35,26 @@ export async function fetchWithTimeout(
   }
 }
 
-export async function get<T>(path: string): Promise<T> {
-  const res = await fetchWithTimeout(`${BASE}${path}`)
+/**
+ * 唯一出站口：带超时的 fetch + 401 兜底。
+ *
+ * 所有请求都必须从这里出去。手写 `fetch()` 的调用点会同时丢掉两件事：
+ *   - 20s 超时（后端假死时前端会一直 pending，把「关弹窗」等动作卡住）
+ *   - 401 兜底（被踢下线后不跳登录页，用户只看到一堆失败提示）
+ * 这不是「风格问题」，是漏一处就少一层保护，所以 `scripts/check.sh` 里有 grep 守卫。
+ */
+export async function request(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const res = await fetchWithTimeout(`${BASE}${path}`, init, timeoutMs)
   noteUnauthorized(path, res)
+  return res
+}
+
+export async function get<T>(path: string): Promise<T> {
+  const res = await request(path)
   if (!res.ok) throw new Error(`API ${path} → ${res.status}`)
   return res.json() as Promise<T>
 }
@@ -58,12 +75,11 @@ function noteUnauthorized(path: string, res: Response): void {
 }
 
 export async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetchWithTimeout(`${BASE}${path}`, {
+  const res = await request(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  noteUnauthorized(path, res)
   if (!res.ok) {
     const error = (await res.json()) as { error?: unknown }
     throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
@@ -78,12 +94,11 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
  * 切库、改库配置、管理台三处出现，第四处开始就该收进底座了。
  */
 export async function patch<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetchWithTimeout(`${BASE}${path}`, {
+  const res = await request(path, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  noteUnauthorized(path, res)
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown }
     throw new Error(typeof payload.error === 'string' ? payload.error : `API ${path} → ${res.status}`)
@@ -98,8 +113,10 @@ export async function patch<T>(path: string, body: unknown): Promise<T> {
  * 云端核对（百级条目实测分钟级）。沿用 20s 会让前端在云端正常工作时误报「请求超时」。
  */
 export async function postWithTimeout<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
-  const res = await fetchWithTimeout(
-    `${BASE}${path}`,
+  // 这里原来漏了 noteUnauthorized：预检跑几分钟，中途被踢下线的话
+  // 用户会看到「迁移预检失败」而不是回登录页
+  const res = await request(
+    path,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -116,12 +133,11 @@ export async function postWithTimeout<T>(path: string, body: unknown, timeoutMs:
 
 /** DELETE + JSON body：Fastify 支持 DELETE 带 body，这里统一处理错误文案 */
 export async function del<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetchWithTimeout(`${BASE}${path}`, {
+  const res = await request(path, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body ?? {}),
   })
-  noteUnauthorized(path, res)
   if (!res.ok) {
     let message = `API ${path} DELETE → ${res.status}`
     try {

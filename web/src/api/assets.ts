@@ -11,7 +11,7 @@ import type {
   PageResult,
   SearchResult,
 } from '../types'
-import { BASE, fetchWithTimeout, get } from './http.js'
+import { del, get, request } from './http.js'
 
 /** 照片墙分页：游标续载（滚动）或 offset 跳页（日期定位） */
 export function fetchAssets(
@@ -71,7 +71,7 @@ export async function searchAssets(
   if (opts.offset != null && opts.offset > 0) path += `&offset=${opts.offset}`
   if (opts.source) path += `&source=${opts.source}`
   if (opts.type) path += `&type=${opts.type}`
-  const res = await fetch(`${BASE}${path}`)
+  const res = await request(path)
   if (!res.ok) {
     // R-18：后端对「索引/库文件损坏」返回 code=DB_CORRUPT + 可操作文案（如「请重建索引」），
     // 直接透出给用户，否则用户会把损坏当成「没搜到这个关键词」。
@@ -118,24 +118,10 @@ export interface DeleteAssetOutcome {
 }
 
 export function deleteAssets(ids: number[], deleteCloud = false): Promise<DeleteAssetsResult> {
-  return fetch(`${BASE}/assets`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids, deleteCloud }),
-  }).then(async (r) => {
-    if (!r.ok) {
-      // 后端会返回可读文案（如「照片库扫描进行中，请稍候再删除照片」），优先透出
-      let message = `API /assets DELETE → ${r.status}`
-      try {
-        const body = (await r.json()) as { error?: unknown }
-        if (typeof body.error === 'string') message = body.error
-      } catch {
-        // 非 JSON 响应，用状态码兜底
-      }
-      throw new Error(message)
-    }
-    return r.json() as Promise<DeleteAssetsResult>
-  })
+  // 后端会返回可读文案（如「照片库扫描进行中，请稍候再删除照片」），del() 已按
+  // error 字段透出——这也是它必须走统一出口的原因：手写 fetch 既没有超时，
+  // 也不触发 401 兜底，删到一半被踢下线会停在「删除失败」上
+  return del('/assets', { ids, deleteCloud })
 }
 
 export type { AssetDto }

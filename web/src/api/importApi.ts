@@ -6,7 +6,7 @@
  * 解析得很别扭，而且阅读时一眼容易误读成语法错。
  */
 import type { ImportState } from '../types'
-import { BASE, get, post } from './http.js'
+import { BASE, del, get, post } from './http.js'
 
 /* ============ 导入本地照片目录 ============ */
 
@@ -26,7 +26,7 @@ export function fetchImport(libraryId: number): Promise<{ import: ImportState }>
 
 /** 取消导入 */
 export function cancelImport(libraryId: number): Promise<{ ok: boolean; import: ImportState }> {
-  return fetch(`${BASE}/libraries/${libraryId}/import`, { method: 'DELETE' }).then((r) => r.json())
+  return del(`/libraries/${libraryId}/import`, {})
 }
 
 /**

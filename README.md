@@ -166,6 +166,18 @@ npm start
 
 访问 [http://127.0.0.1:8899](http://127.0.0.1:8899)。
 
+### 提交前自检
+
+改完代码跑这一条，全绿再提交：
+
+```bash
+bash scripts/check.sh
+```
+
+它依次做四件事：两条 grep 守卫（所有 HTTP 必须经 `web/src/api/http.ts`；组件只能从 `api/client` 取接口）、后端 `typecheck` + 全量测试、前端 `vue-tsc` + `vitest`、前端 `npm run build`。任一项红了都会打 ✗ 并给出失败摘要，退出码非 0。
+
+只想跑单个部分时：`cd server && npm test`、`cd web && npm test`、`cd web && npm run build`。
+
 ### 局域网访问
 
 后端默认监听 `0.0.0.0`，同一网络下的其他设备可以直接访问：

@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+#
+# 一键闸门（阶段 5-2）：提交前跑这一条，全绿再提交。
+#
+#   bash scripts/check.sh
+#
+# 它做四件事，顺序按「越便宜越先」排：
+#   1. 两条 grep 守卫——这两种退化用测试抓不到，但代码里一眼能看出来
+#   2. 后端 typecheck + 全量测试
+#   3. 前端 typecheck（vue-tsc）+ vitest
+#   4. 前端 build（打包能过，才算依赖图与样式都完整）
+#
+# 为什么不用 GitHub Actions：server 的 postinstall 要 PowerShell 下载 Windows 版
+# ffmpeg / icloudpd（HEIC 解码与同步的硬依赖），Linux runner 上 `npm ci` 直接失败；
+# 换 windows-latest 能跑，但每次要装两份二进制、跑十几分钟，而本仓库目前只有
+# 一个开发者在 Windows 上用——云端 CI 的收益不抵这个成本。等真需要多人协作时，
+# 直接把本脚本接到 `windows-latest` 上即可（`bash scripts/check.sh`）。
+#
+# 注意：脚本只读不写，不跑格式化。Prettier 只约束新文件（阶段 5-3），
+# 不在这里做「全量格式化」，否则一次提交会被整库 diff 淹没。
+
+set -u
+cd "$(dirname "$0")/.." || exit 1
+
+FAILED=0
+step() { printf '\n\033[1m▸ %s\033[0m\n' "$1"; }
+# vitest / vite 的输出带 ANSI 色码（即使重定向也带），grep 之前先剥掉，
+# 否则「Tests 27 passed」这种行会因为中间夹着转义序列而永远匹配不上
+ansi() { sed -r 's/\x1b\[[0-9;]*[A-Za-z]//g'; }
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+bad()  { printf '  \033[31m✗\033[0m %s\n' "$1"; FAILED=1; }
+
+# ---------------------------------------------------------------- 1. grep 守卫
+step "守卫：出站口与门面"
+
+# R1 所有 HTTP 必须走 api/http.ts。手写 fetch 会同时丢掉 20s 超时与 401 兜底，
+#    漏一处就是「被踢下线后停在一屏失败提示上」。
+hits=$(grep -rn 'fetch(' --include='*.ts' --include='*.vue' web/src \
+        | grep -v '^web/src/api/http.ts:' \
+        | grep -v 'fetchWithTimeout' \
+        | grep -v 'XMLHttpRequest' \
+        | grep -v '\.test\.ts:' || true)
+if [ -n "$hits" ]; then
+  bad "有请求绕过了 api/http.ts（会丢超时与 401 兜底）："
+  printf '%s\n' "$hits" | sed 's/^/      /'
+else
+  ok "全部请求都经 api/http.ts"
+fi
+
+# R2 组件只能从 api/client 取接口（阶段 4-3 定下的门面）。直接引 api/<域>.ts
+#    会让「换客户端实现」时的替换范围从 1 处变成 N 处。
+hits=$(grep -rEn "from '\.\./api/[a-zA-Z]+\.js'" --include='*.vue' --include='*.ts' \
+        web/src/views web/src/components web/src/stores web/src/composables web/src/router web/src/utils 2>/dev/null \
+        | grep -v "api/client\.js" || true)
+if [ -n "$hits" ]; then
+  bad "有组件绕过了 api/client 门面："
+  printf '%s\n' "$hits" | sed 's/^/      /'
+else
+  ok "组件只经 api/client 取接口"
+fi
+
+# ---------------------------------------------------------------- 2. 后端
+step "后端"
+if (cd server && npm run typecheck --silent >/tmp/plib-check-server-tsc.log 2>&1); then
+  ok "typecheck"
+else
+  bad "typecheck 失败："
+  tail -20 /tmp/plib-check-server-tsc.log | sed 's/^/      /'
+fi
+
+if (cd server && npm test --silent >/tmp/plib-check-server-test.log 2>&1); then
+  ok "npm test $(ansi < /tmp/plib-check-server-test.log | grep -E '^# (tests|pass|fail|skipped)' | tr '\n' ' ' | tr -s ' ')"
+else
+  bad "测试失败："
+  grep -E '^not ok' /tmp/plib-check-server-test.log | head -10 | sed 's/^/      /'
+  grep -E '^# (pass|fail)' /tmp/plib-check-server-test.log | sed 's/^/      /'
+fi
+
+# ---------------------------------------------------------------- 3. 前端
+step "前端"
+if (cd web && npx vue-tsc -b --force >/tmp/plib-check-web-tsc.log 2>&1); then
+  ok "typecheck（vue-tsc -b）"
+else
+  bad "typecheck 失败："
+  tail -20 /tmp/plib-check-web-tsc.log | sed 's/^/      /'
+fi
+
+if (cd web && npm test --silent >/tmp/plib-check-web-test.log 2>&1); then
+  ok "$(ansi < /tmp/plib-check-web-test.log | grep -E 'Tests +[0-9]+ passed' | tail -1 | sed 's/^ *//')"
+else
+  bad "vitest 失败："
+  ansi < /tmp/plib-check-web-test.log | grep -E 'FAIL|AssertionError|Expected|Received' | head -12 | sed 's/^/      /'
+fi
+
+# ---------------------------------------------------------------- 4. 构建
+step "构建"
+if (cd web && npm run build >/tmp/plib-check-web-build.log 2>&1); then
+  ok "$(ansi < /tmp/plib-check-web-build.log | grep -E 'dist/assets/index-.*\.js' | tail -1 | sed 's/^ *//')"
+else
+  bad "build 失败："
+  tail -20 /tmp/plib-check-web-build.log | sed 's/^/      /'
+fi
+
+# ---------------------------------------------------------------- 汇总
+printf '\n'
+if [ "$FAILED" -eq 0 ]; then
+  printf '\033[32m全部通过\033[0m\n'
+else
+  printf '\033[31m有失败项，逐条看上面的 ✗\033[0m\n'
+fi
+exit "$FAILED"
