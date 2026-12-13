@@ -39,29 +39,11 @@ import { yieldEvery, yieldToEventLoop } from '../core/async.js'
 
 const log = createLogger('scanner')
 
-/** 扫描触发来源 */
-export type ScanSource = 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 'import' | 'migrate'
+// 扫描状态迁到 ./state.ts（阶段 3-1）：core/jobs.ts 只依赖叶子模块。
+// 这里重新导出，既有 `import { scanProgress } from '../scanner/index.js'` 全部照旧可用。
+import { scanProgress, type ScanSource } from './state.js'
 
-/** 扫描进度（内存态，简单够用） */
-export const scanProgress = {
-  status: 'idle' as 'idle' | 'scanning' | 'done' | 'error',
-  /** 本次扫描触发来源：手动 / 热监听 / 启动 / 切库 / 导入 */
-  source: 'idle' as ScanSource,
-  runId: 0,
-  totalFiles: 0,
-  scannedFiles: 0,
-  assetsFound: 0,
-  /**
-   * 本轮**新增**入库的资产数（DB 里原本没有这个 file_path）。
-   * 用来回答「这次扫描进去了多少」——`assetsFound` 是「本轮处理了多少」（含签名未变
-   * 直接跳过的老资产），两者口径不同，别混用。
-   * 已知小瑕疵：Windows 下纯大小写改名会让同一物理文件被算 1 个新增（旧行随后被
-   * 删除对账清掉，净数量正确）。
-   */
-  assetsAdded: 0,
-  livePairs: 0,
-  message: '',
-}
+export { scanProgress, type ScanSource }
 
 /** 单个待入库文件 */
 interface RawFile {

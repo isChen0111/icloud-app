@@ -30,14 +30,12 @@ import { runScan, scanProgress } from '../scanner/index.js'
 import { getThumbnailProgress, getQueueMetrics, queueSize } from '../pipeline/queue.js'
 import { getCurrentLibrary } from '../context.js'
 import { syncState } from '../icloudpd/state.js'
-import { isSyncBusy } from '../icloudpd/sync.js'
-import { publicImportState, isImportBusy, importState } from '../import/state.js'
-import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
-import { migrateState, isMigrateBusy } from '../migrate/state.js'
+import { publicImportState, isImportBusy } from '../import/state.js'
 import { getLibraryById } from '../db/libraries.js'
 import { createSizeCache } from '../stats/sizeCache.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
+import { activeJob, type JobInfo } from '../core/jobs.js'
 
 const log = createLogger('stats')
 
@@ -117,68 +115,17 @@ export function countThumbFailures(db: ReturnType<typeof getDb>): {
 }
 
 /**
- * 当前正在跑的长任务（五个模块互斥，同一时刻最多一个）。
+ * 当前正在跑的长任务（顶栏「正在同步 · 库名」用；null = 空闲）。
  *
- * 为什么放进 /api/stats：顶栏要显示「正在同步 · 库名」，而这个接口本来就在轮询，
- * 多带一个字段不增加请求数。没有它，用户只看到「忙」，不知道该等哪个库、也不知道
- * 该去哪儿取消；多库之后这个信息是必需的，单库时代靠「只有一个库」蒙过去了。
- *
- * 判定顺序与 `libraryBusyGuard` 一致（导入 → 同步 → 对齐检查 → 迁移 → 扫描），
- * 避免同一时刻两处说法不同。
+ * 判定口径已收进 `core/jobs.ts`（阶段 3-1）：`routes/libraries.ts` 的忙碌守卫用的是
+ * 同一份优先级，两处不会再出现「顶栏说在同步、守卫说在扫描」这种自相矛盾。
+ * 这里只负责把任务快照换成前端的响应形状。
  */
-interface CurrentTask {
-  kind: 'import' | 'sync' | 'clouddiff' | 'migrate' | 'scan'
-  libraryId: number | null
-  libraryName: string | null
-  message: string
-}
-
-function currentTask(): CurrentTask | null {
-  const nameOf = (id: number | null): string | null => {
-    const lib = id != null ? getLibraryById(id) : getCurrentLibrary()
-    return lib?.name ?? null
-  }
-  if (isImportBusy()) {
-    return {
-      kind: 'import',
-      libraryId: getCurrentLibrary()?.id ?? null,
-      libraryName: nameOf(null),
-      message: importState.message,
-    }
-  }
-  if (isSyncBusy()) {
-    return {
-      kind: 'sync',
-      libraryId: syncState.libraryId,
-      libraryName: nameOf(syncState.libraryId),
-      message: syncState.message,
-    }
-  }
-  if (isCloudDiffBusy()) {
-    return {
-      kind: 'clouddiff',
-      libraryId: cloudDiffState.libraryId || null,
-      libraryName: nameOf(cloudDiffState.libraryId || null),
-      message: cloudDiffState.message,
-    }
-  }
-  if (isMigrateBusy()) {
-    return {
-      kind: 'migrate',
-      libraryId: migrateState.libraryId || null,
-      libraryName: nameOf(migrateState.libraryId || null),
-      message: migrateState.message,
-    }
-  }
-  if (scanProgress.status === 'scanning') {
-    return {
-      kind: 'scan',
-      libraryId: getCurrentLibrary()?.id ?? null,
-      libraryName: nameOf(null),
-      message: scanProgress.message,
-    }
-  }
-  return null
+function currentTask(): JobInfo | null {
+  // 解析器留在本文件：`busyLibraryName` 在 routes/libraries.ts，两处互不 import 才好读
+  const nameOf = (id: number | null): string | null =>
+    (id != null ? getLibraryById(id) : getCurrentLibrary())?.name ?? null
+  return activeJob({ nameOf, currentLibraryId: () => getCurrentLibrary()?.id ?? null })
 }
 
 export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
