@@ -10,7 +10,15 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ensureDirs, validateLibraryName } from './libraries.js'
+import {
+  AccountTakenError,
+  ensureDirs,
+  findLibraryByAccount,
+  getMetaDb,
+  updateLibraryAuth,
+  validateLibraryName,
+} from './libraries.js'
+import { config } from '../config.js'
 
 const ILLEGAL_CHARS = ['\\', '/', ':', '*', '?', '"', '<', '>', '|']
 
@@ -105,4 +113,50 @@ test('ensureDirs：父级路径是文件时记入失败列表且不抛错', () =
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+/**
+ * D-3：一个 Apple ID 只能绑一个库，**全库范围校验**。
+ *
+ * 为什么这条必须硬拦：两个库指向同一个云端资产。库 A 删掉云端原片后，库 B 的副本
+ * 变成「云端已不存在、本地还在」，下次在 B 跑对齐检查会被列为可清理 —— 用户一确认，
+ * B 那份也没了。多用户下损失还会落在别人身上。
+ *
+ * 这里直接往 meta.db 插行、不走 createLibrary：后者会真的创建 PhotoLib/lib<id>
+ * 目录，测试不该在仓库里留垃圾。
+ */
+test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大小写不同也算同一个）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-acct-'))
+  // getMetaDb 是懒加载 + 模块级缓存，本文件此前没有碰过它，改路径后第一次打开就生效
+  config.metaDbPath = path.join(dir, 'meta.db')
+  const meta = getMetaDb()
+  const ins = meta.prepare(
+    `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  )
+  const ts = '2026-12-13T00:00:00.000Z'
+  ins.run(1, '库A', '/a/photos', '/a/cache', '/a/cache/cookies', 'a@example.com', ts)
+  ins.run(2, '库B', '/b/photos', '/b/cache', '/b/cache/cookies', null, ts)
+
+  // 大小写不同 = 同一个账号（Apple ID 是邮箱，本身大小写不敏感）
+  assert.throws(
+    () => updateLibraryAuth(2, { account: 'A@Example.com' }),
+    (err: unknown) =>
+      err instanceof AccountTakenError && /已绑定到库「库A」/.test((err as Error).message),
+    '同账号绑第二个库必须被拒，且报错要点名占用它的库',
+  )
+
+  // 只有状态变更（不带 account）不受这条约束——同步到期、认证成功都会走这条路径
+  updateLibraryAuth(2, { auth_status: 'expired' })
+  // 自己重复写自己的账号不算冲突（刷新链接时会带同一个账号）
+  updateLibraryAuth(1, { account: 'a@example.com' })
+  // 换一个没被占用的账号正常
+  updateLibraryAuth(2, { account: 'b@example.com' })
+
+  assert.equal(findLibraryByAccount('b@example.com')?.name, '库B')
+  assert.equal(findLibraryByAccount('B@EXAMPLE.COM')?.id, 2, '查找同样大小写不敏感')
+  assert.equal(findLibraryByAccount('b@example.com', 2), undefined, 'excludeId 排除自身')
+  assert.equal(findLibraryByAccount('nobody@example.com'), undefined)
+
+  // meta.db 没有关闭入口（模块级单例），删目录在 Windows 上会 EBUSY；临时目录交给系统清理
 })

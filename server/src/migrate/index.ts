@@ -25,6 +25,7 @@ import { runScan, scanProgress } from '../scanner/index.js'
 import { startWatcher, stopWatcher } from '../scanner/watcher.js'
 import { moveFileCrossSafe } from '../import/fsImport.js'
 import { getDb } from '../db/index.js'
+import { verifyLocalFile } from '../media/localVerify.js'
 import { loadAssetsForMigrate, markAsImported, type AssetForMigrate } from './candidates.js'
 import { cancelCloudDelete, currentDeletePid, runCloudDelete } from './cloudDelete.js'
 import { buildDeleteList, mapSucceededToLines, parseDeleteLog, type DeleteEntry } from './deleteList.js'
@@ -70,22 +71,13 @@ function ensureReady(lib: ReturnType<typeof getCurrentLibrary>): string | null {
 /**
  * 本地校验：文件还在、大小没变、mtime 没变。
  * 三项任一不符都判 `local-changed` —— 说明扫描之后有东西动过它，此时删云端风险不可控。
+ *
+ * 判据实现搬到 `media/localVerify.ts`，与照片墙删除共用一份：两处必须用同一套规则，
+ * 否则会出现「同一个文件，迁移说不能删、删除说能删」这种没法解释的分歧。
  */
 function verifyLocal(a: AssetForMigrate): { kind: VerdictKind; detail?: string } {
-  let st: fs.Stats
-  try {
-    st = fs.statSync(a.absPath)
-  } catch {
-    return { kind: 'local-changed', detail: '本地文件不存在（可能已被移动或删除）' }
-  }
-  if (st.size !== a.file_size) {
-    return { kind: 'local-changed', detail: `本地大小已变（索引 ${a.file_size} → 实际 ${st.size}）` }
-  }
-  // 1ms 容差与 import/conflict.ts 同源：Windows 保留时间戳按 100ns 单位进位
-  if (a.file_mtime != null && Math.abs(Math.trunc(st.mtimeMs) - Math.trunc(a.file_mtime)) > 1) {
-    return { kind: 'local-changed', detail: '本地文件在扫描后被修改过，请先重新扫描再迁移' }
-  }
-  return { kind: 'ok' }
+  const v = verifyLocalFile({ absPath: a.absPath, size: a.file_size, mtime: a.file_mtime })
+  return v.ok ? { kind: 'ok' } : { kind: 'local-changed', detail: v.reason }
 }
 
 /**

@@ -261,10 +261,43 @@ export function ensureDefaultLibrary(): LibraryRow | null {
 }
 
 /** 认证状态更新（认证成功 / 过期标记） */
+/**
+ * 同一个 Apple ID 绑到了第二个库（D-3）。
+ *
+ * 为什么必须禁止而不是只提示：两个库指向的是**同一个云端资产**。库 A 删掉云端原片后，
+ * 库 B 的 `icloud/` 副本就变成「云端已不存在、本地还在」；下次在库 B 跑对齐检查，
+ * 它会出现在「可清理」里，用户一确认，B 的那份也没了。多用户下这条更硬：
+ * 两个用户各绑同账号，损失会落在别人身上，连「他自己知道」这个前提都没有。
+ */
+export class AccountTakenError extends Error {
+  constructor(readonly libraryName: string) {
+    super(`该 Apple ID 已绑定到库「${libraryName}」`)
+    this.name = 'AccountTakenError'
+  }
+}
+
+/**
+ * 按账号找库，排除自身。**全库范围、不看 owner** —— 这正是 D-3 的口径。
+ * 用 `lower()` 比较：Apple ID 是邮箱，大小写不敏感，`a@x.com` 与 `A@X.com` 是同一个账号。
+ * 表里最多几十行，用不上索引。
+ */
+export function findLibraryByAccount(
+  account: string,
+  excludeId = 0,
+): { id: number; name: string } | undefined {
+  return getMetaDb()
+    .prepare(`SELECT id, name FROM libraries WHERE id <> ? AND lower(account) = lower(?) LIMIT 1`)
+    .get(excludeId, account) as { id: number; name: string } | undefined
+}
+
 export function updateLibraryAuth(id: number, patch: { account?: string; auth_status?: LibraryRow['auth_status'] }): void {
   const sets: string[] = []
   const vals: unknown[] = []
   if (patch.account !== undefined) {
+    // 兜底守卫：路由层已提前拦（为了不起 icloudpd 进程），这里再判一次，
+    // 防止将来新增的写入方绕过路由直接调 db。
+    const taken = findLibraryByAccount(patch.account, id)
+    if (taken) throw new AccountTakenError(taken.name)
     sets.push('account = ?')
     vals.push(patch.account)
   }

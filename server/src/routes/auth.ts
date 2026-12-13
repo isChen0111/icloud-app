@@ -9,7 +9,7 @@
  * 安全：密码/验证码只经 127.0.0.1 回环进入 icloudpd 内存；不写日志、不落盘、不做任何持久化。
  */
 import type { FastifyInstance } from 'fastify'
-import { getLibraryById, updateLibraryAuth } from '../db/libraries.js'
+import { findLibraryByAccount, getLibraryById, updateLibraryAuth } from '../db/libraries.js'
 import { startAuth, sendAuthInput, authStatus, stopAuth } from '../icloudpd/auth.js'
 import { isCloudDiffBusy } from '../clouddiff/state.js'
 
@@ -26,6 +26,20 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     const lib = getLibraryById(libraryId)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
+
+    /**
+     * D-3：一个 Apple ID 只能绑一个库，**全库范围校验**（不看属于谁）。
+     *
+     * 校验必须放在 `startAuth` 之前：否则 icloudpd 会真的登录一次、库的 account
+     * 被改成新账号，而另一个库仍然指着同一个账号 —— 删云端时两边连坐。
+     * 先拦下来，用户拿到的是一句能看懂的话，且没有副作用。
+     */
+    const taken = findLibraryByAccount(username, lib.id)
+    if (taken) {
+      return reply.code(409).send({
+        error: `该 Apple ID 已绑定到库「${taken.name}」，一个账号只能绑定一个库。若确实要换绑，请先在原库解除绑定。`,
+      })
+    }
 
     // 与云端对齐检查互斥：两者都跑 icloudpd 并写同一个 cookie 目录，
     // 并发时 session token 会被后写的覆盖，表现为「刚登录又要验证码」。

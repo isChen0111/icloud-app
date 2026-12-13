@@ -166,15 +166,21 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
       })
       return
     }
-    // 云端没删成功时后端刻意保留了本地文件（否则下次同步又拉回来）
+    // 云端没删成功时后端刻意保留了本地文件（否则下次同步又拉回来）。
+    // skipped-local-missing 是另一类：本机这份对不上，后端**没发请求给云端**。
     const cloudBad = (result.outcomes ?? []).find(
-      (o) => o.cloud === 'failed' || o.cloud === 'ambiguous',
+      (o) => o.cloud === 'failed' || o.cloud === 'ambiguous' || o.cloud === 'skipped-local-missing',
     )
     if (cloudBad) {
+      const untrusted = cloudBad.cloud === 'skipped-local-missing'
       toast.update(progress, {
         kind: 'error',
-        message: '云端原片未能删除，本地文件已保留。',
-        detail: cloudBad.note ?? '原因未知',
+        message: untrusted
+          ? '本机这份照片不在或已变化，云端原片没有删除。'
+          : '云端原片未能删除，本地文件已保留。',
+        detail: untrusted
+          ? `${cloudBad.note ?? '本机副本不可信'}。先确认照片盘已挂载、再重新扫描，之后可以重试。`
+          : (cloudBad.note ?? '原因未知'),
       })
       return
     }

@@ -422,11 +422,12 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     reply.raw.once('finish', releaseDelete)
     reply.raw.once('close', releaseDelete)
 
-    // ② 查行（IN 占位符防注入）。filename / size / date_taken 是云端三键匹配的全部依据
+    // ② 查行（IN 占位符防注入）。filename / size / date_taken 是云端三键匹配的全部依据；
+    //    file_mtime 只用于「删云端前确认本机这份没被换过」（见 media/localVerify.ts）
     const placeholders = ids.map(() => '?').join(',')
     const rows = db
       .prepare(
-        `SELECT id, file_path, live_video, filename, file_size, date_taken, source
+        `SELECT id, file_path, live_video, filename, file_size, file_mtime, date_taken, source
            FROM assets WHERE id IN (${placeholders})`,
       )
       .all(...ids) as {
@@ -435,6 +436,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       live_video: string | null
       filename: string
       file_size: number
+      file_mtime: number | null
       date_taken: string
       source: string
     }[]
@@ -443,8 +445,10 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       id: r.id,
       filename: r.filename,
       filePath: r.file_path,
+      absPath: path.join(config.libraryRoot, r.file_path),
       liveVideo: r.live_video,
       size: r.file_size,
+      mtime: r.file_mtime,
       dateTaken: r.date_taken,
       source: r.source === 'import' ? 'import' : 'icloud',
     }))

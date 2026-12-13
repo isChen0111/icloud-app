@@ -32,6 +32,7 @@ import path from 'node:path'
 import { config } from '../config.js'
 import { getCurrentLibrary } from '../context.js'
 import { cookieExists } from '../icloudpd/auth.js'
+import { verifyLocalFile, type LocalVerdict } from '../media/localVerify.js'
 import { runCloudDelete } from '../migrate/cloudDelete.js'
 import { buildDeleteList, parseDeleteLog, type DeleteEntry } from '../migrate/deleteList.js'
 
@@ -41,9 +42,13 @@ export interface RemovalAsset {
   filename: string
   /** 相对库根的路径（反斜杠），含 `icloud/` 前缀 */
   filePath: string
+  /** 绝对路径（路由按 `config.libraryRoot` 拼好）。删云端前必须 stat 它，见文件头 P0-1 */
+  absPath: string
   /** 实况配对视频的相对路径；非实况为 null（**不进云端清单**，理由见文件头） */
   liveVideo: string | null
   size: number
+  /** 索引里的 mtime（ms）；null = 索引没记，只校验存在与大小 */
+  mtime: number | null
   dateTaken: string
   source: 'icloud' | 'import'
 }
@@ -58,8 +63,9 @@ export interface RemovalOutcome {
   /**
    * deleted=云端确认删除 | missing=云端本来就没有 | ambiguous=同名多份分不清
    * | failed=删失败或结果不可信 | skipped=不涉及云端
+   * | skipped-local-missing=本机副本不可信，**没有向云端发出请求**
    */
-  cloud: 'deleted' | 'missing' | 'ambiguous' | 'failed' | 'skipped'
+  cloud: 'deleted' | 'missing' | 'ambiguous' | 'failed' | 'skipped' | 'skipped-local-missing'
   /** 给人看的原因（云端未删 / 本地未删） */
   note?: string
 }
@@ -150,6 +156,11 @@ export async function removeCloudCopies(
     cloudEnv?: CloudEnv
     /** 临时目录根；默认 config.cacheDir（单测注入临时目录，不写真实缓存） */
     tmpRoot?: string
+    /**
+     * 本机副本校验（单测注入口）。默认真实 stat。
+     * 注入点放在这一层而不是 stat：测试要能指定「第几条不可信」，而不是伪造整个文件系统。
+     */
+    verify?: (a: RemovalAsset) => LocalVerdict
   } = {},
 ): Promise<CloudRemovalResult> {
   const run = opts.runner ?? runCloudDelete
@@ -163,8 +174,6 @@ export async function removeCloudCopies(
   }))
   const outcomeOf = new Map(outcomes.map((o) => [o.id, o]))
 
-  /** 云端组：只有这些才可能进清单 */
-  const cloudGroup = assets.filter((a) => a.source === 'icloud')
   /**
    * 本地能删的 id。
    *
@@ -186,10 +195,17 @@ export async function removeCloudCopies(
     }
   }
 
-  if (cloudGroup.length === 0) {
+  const cloudAssets = assets.filter((a) => a.source === 'icloud')
+  if (cloudAssets.length === 0) {
     return { checked: 0, cloudDeleted: 0, localDeletable, outcomes }
   }
 
+  /**
+   * 登录态先于逐项校验。
+   *
+   * 链接过期时用户要做的是「去重新登录」；这时若先把每一条标成「本机副本不可信」，
+   * 提示会把真正的原因盖掉。
+   */
   const ready = (opts.ready ?? cloudReady)()
   if (!ready.ok) {
     // 一条都没动：整体报错，由前端提示「先登录」。此时返回可删列表没有意义
@@ -206,6 +222,36 @@ export async function removeCloudCopies(
   const env = opts.cloudEnv ?? readEnvFromActiveLibrary()
   if (!env) {
     return { checked: 0, cloudDeleted: 0, localDeletable: [], outcomes, error: '当前没有激活的照片库' }
+  }
+
+  /**
+   * 云端组：只有这些才可能进清单。
+   *
+   * **造清单之前先确认本机那份真的在**（P0-1）。这是整条链路唯一的准入条件：
+   * 照片盘没挂载时，DB 行与缩略图都还在，界面看不出异常，云端删掉就两端都没了。
+   * 不合格的条目直接判 `skipped-local-missing`——**一个字节都不发给云端**，
+   * 本地文件与 DB 行全部保留（路由按 localDeletable 决定 unlink，不含它们）。
+   */
+  const verify =
+    opts.verify ?? ((a: RemovalAsset) => verifyLocalFile({ absPath: a.absPath, size: a.size, mtime: a.mtime }))
+  const cloudGroup: RemovalAsset[] = []
+  for (const a of cloudAssets) {
+    const v = verify(a)
+    if (v.ok) {
+      cloudGroup.push(a)
+      continue
+    }
+    const o = outcomeOf.get(a.id)
+    if (o) {
+      o.cloud = 'skipped-local-missing'
+      o.note = `${v.reason}（云端原片未删除）`
+    }
+  }
+
+  if (cloudGroup.length === 0) {
+    // 一条都不可信（典型是照片盘没挂载）：不是整体失败，逐条原因已经写在 outcomes 里，
+    // 前端按「本机副本不可信」展示，比一个笼统的 502 有用。
+    return { checked: 0, cloudDeleted: 0, localDeletable, outcomes }
   }
 
   const runId = `delete-${Date.now()}`

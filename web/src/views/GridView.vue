@@ -227,9 +227,11 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
     const result = await deleteAssets(ids, deleteCloud)
     const failedIds = new Set((result.failed ?? []).map((f) => f.id))
     const cloudBad = (result.outcomes ?? []).filter(
-      (o) => o.cloud === 'failed' || o.cloud === 'ambiguous',
+      (o) => o.cloud === 'failed' || o.cloud === 'ambiguous' || o.cloud === 'skipped-local-missing',
     )
     const cloudBadIds = new Set(cloudBad.map((o) => o.id))
+    // 本机副本不可信 ≠ 删失败：后端一个请求都没发给云端，本地与 DB 行都原样保留
+    const localUntrusted = cloudBad.filter((o) => o.cloud === 'skipped-local-missing').length
     // 后端刻意保留的两种：本地文件删不掉（failedIds）、云端没删成（cloudBadIds）
     const keptIds = ids.filter((id) => failedIds.has(id) || cloudBadIds.has(id))
     const keptSet = new Set(keptIds)
@@ -254,7 +256,10 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
         .slice(0, 8)
       toast.update(progress, {
         kind: 'warn',
-        message: `已删除 ${removedCount} 项；${keptIds.length} 项未删成，文件与原片均已保留。`,
+        message:
+          localUntrusted > 0
+            ? `已删除 ${removedCount} 项；${keptIds.length} 项未删成，其中 ${localUntrusted} 项因本机副本不可信，云端原片没有删除。`
+            : `已删除 ${removedCount} 项；${keptIds.length} 项未删成，文件与原片均已保留。`,
         detail: reasons.length > 0 ? reasons.join('\n') : undefined,
       })
     } else {

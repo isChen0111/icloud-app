@@ -309,7 +309,12 @@ export interface DeleteAssetOutcome {
   filename: string
   source: 'icloud' | 'import'
   local: 'deleted' | 'failed' | 'skipped'
-  cloud: 'deleted' | 'missing' | 'ambiguous' | 'failed' | 'skipped'
+  /**
+   * skipped-local-missing = 本机副本不可信（不在 / 大小或 mtime 变了），
+   * 后端**没有向云端发出删除请求**，本地文件与 DB 行都保留。
+   * 与 failed 分开是因为它对用户的意义不同：这不是「删失败了」，是「本机这份对不上，先别动云端」。
+   */
+  cloud: 'deleted' | 'missing' | 'ambiguous' | 'failed' | 'skipped' | 'skipped-local-missing'
   note?: string
 }
 

@@ -18,12 +18,16 @@ import type { CloudDeleteResult } from '../migrate/cloudDelete.js'
 
 /** 构造一条资产；默认是云端目录的普通照片 */
 function asset(over: Partial<RemovalAsset> = {}): RemovalAsset {
+  const filePath = over.filePath ?? `icloud/2026/10/01/${over.filename ?? 'IMG_0001.HEIC'}`
   return {
     id: over.id ?? 1,
     filename: over.filename ?? 'IMG_0001.HEIC',
-    filePath: over.filePath ?? `icloud/2026/10/01/${over.filename ?? 'IMG_0001.HEIC'}`,
+    filePath,
+    // 默认给个假绝对路径：默认 verify 被注入成「永远可信」，这里不会被 stat
+    absPath: over.absPath ?? path.join('C:/fake-lib', filePath),
     liveVideo: over.liveVideo ?? null,
     size: over.size ?? 1000,
+    mtime: over.mtime ?? null,
     dateTaken: over.dateTaken ?? '2026-10-01T10:00:00+08:00',
     source: over.source ?? 'icloud',
   }
@@ -92,12 +96,56 @@ async function runIn(assets: RemovalAsset[], runner: RemovalOpts['runner'], over
       ready: () => ({ ok: true }),
       cloudEnv: { account: 'test@example.com', cookieDir: path.join(tmpRoot, 'cookie') },
       tmpRoot,
+      // 这些用例测的是「云端日志怎么判」，默认本机副本可信；本机不可信的用例自己覆盖这一项
+      verify: () => ({ ok: true }),
       ...over,
     })
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true })
   }
 }
+
+/**
+ * 本机副本不可信 → 一个请求都不该发给云端（P0-1 的回归防线）。
+ *
+ * 真实事故链：照片盘没挂载 → DB 行与缩略图都还在 → 用户勾「同时删云端」→
+ * 云端删掉 → 本地 unlink 抛 ENOENT 被当成成功 → 30 天后两端都没有。
+ * 所以这里断言的不是「有没有报错」，而是 **icloudpd 有没有被调用过**。
+ */
+test('本机副本不可信 → 不发云端请求、本地也不删，判 skipped-local-missing', async () => {
+  const { runner, calls } = fakeRunner()
+  const res = await runIn([asset({ id: 7 })], runner, {
+    verify: () => ({ ok: false, reason: '本机文件不存在（可能未挂载、已被移动或删除）' }),
+  })
+  assert.equal(calls.length, 0, '本机不可信时不允许调用 icloudpd')
+  assert.equal(res.checked, 0)
+  assert.equal(res.cloudDeleted, 0)
+  assert.deepEqual(res.localDeletable, [], '不可删本地：否则会变成「本地没了、云端还在」')
+  assert.equal(res.outcomes[0].cloud, 'skipped-local-missing')
+  assert.match(res.outcomes[0].note ?? '', /云端原片未删除/)
+  assert.equal(res.error, undefined, '单条不可信不是整体失败，不阻塞同批其它条目')
+})
+
+test('部分不可信：可信的照常删，不可信的单独标出（不因一条整批放弃）', async () => {
+  const { runner, calls } = fakeRunner()
+  const res = await runIn([asset({ id: 1 }), asset({ id: 2, filename: 'IMG_0002.HEIC' })], runner, {
+    verify: (a) =>
+      a.id === 2
+        ? { ok: false, reason: '本机文件大小已变（索引 1000 → 实际 999）' }
+        : { ok: true },
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(
+    calls[0].listText.split('\n').filter(Boolean).length,
+    1,
+    '清单里只能有可信的那一条',
+  )
+  assert.ok(!calls[0].listText.includes('IMG_0002.HEIC'))
+  assert.equal(res.checked, 1)
+  assert.equal(res.cloudDeleted, 1)
+  assert.deepEqual(res.localDeletable, [1])
+  assert.equal(res.outcomes.find((o) => o.id === 2)?.cloud, 'skipped-local-missing')
+})
 
 test('import 组：完全不进云端流程，本地照常可删', async () => {
   const { runner, calls } = fakeRunner()
