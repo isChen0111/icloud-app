@@ -474,6 +474,9 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       localAllowed = res.localDeletable
       if (res.error) {
         // 一条都没动：整体报错。needAuth 时给 409，前端据此引导去设置中心登录
+        // 云端这一半失败时前端只弹一次提示，关掉就没了；日志里留一份原始原因，
+        // 含 icloudpd 的 stderr 尾巴（超时 / 拒绝清单 / 没有汇总行都在这里）
+        log.warn(`[delete] 云端未删除（选了 ${ids.length} 条，本机未动）：${res.error}`)
         return reply
           .code(res.needAuth ? 409 : 502)
           .send({ error: res.error, cloudFailed: true, outcomes: res.outcomes })
