@@ -275,8 +275,14 @@ export interface LibraryInfo {
   libraryRoot: string | null
   /** 缓存目录（展示用） */
   cacheDir: string | null
-  /** icloudpd 会话 cookie 目录（展示用） */
+  /**
+   * icloudpd 会话 cookie 目录（展示用）。
+   * 阶段 4-C 起：只有库的主人能拿到值，共享给成员的库这里是 `null`
+   * （凭据目录没有「给看一眼」的正当用途）。
+   */
   cookieDir: string | null
+  /** 这个库是不是当前账号自己建的（决定卡片显示「共享」标记） */
+  ownedByMe?: boolean
   /** 库内照片数量（只读统计，来自该库 library.db；含实况照片） */
   photos: number
   /** 库内视频数量（不含实况附带视频） */
@@ -596,4 +602,65 @@ export interface DetailCacheStats {
   /** 保留天数；0 = 自动清理已关闭 */
   retainDays: number
   libraryId: number | null
+}
+
+/* ============ 应用账号（阶段 4-C） ============ */
+
+/** 可以安全回给前端的用户信息（后端永远不含口令哈希） */
+export interface SessionUser {
+  id: number
+  username: string
+  displayName: string | null
+  role: 'owner' | 'member'
+  /** 是否设了口令；false 的账号只能在本机自动登录时使用 */
+  hasPassword: boolean
+}
+
+export interface SessionInfo {
+  /** null = 未登录（远程设备且没有有效 cookie） */
+  user: SessionUser | null
+  /** 请求来自本机回环：前端据此显示「这台是主机」并隐藏登录表单 */
+  local: boolean
+  /** 已设口令的账号数。0 时登录页要提示「去电脑上设置口令」，而不是让人反复试 */
+  passwordAccounts: number
+}
+
+/** 一条登录设备（会话） */
+export interface DeviceInfo {
+  /** token 的 sha256：只用于踢下线，不能当凭据使用 */
+  key: string
+  /** 是不是当前这台设备 */
+  current: boolean
+  createdAt: string
+  lastSeenAt: string
+  expiresAt: string
+  userAgent: string | null
+}
+
+export interface DevicesResult {
+  devices: DeviceInfo[]
+}
+
+/** 管理台里的用户行：公开信息 + 聚合数 */
+export interface AdminUser extends SessionUser {
+  createdAt: string
+  lastLoginAt: string | null
+  libraryCount: number
+  deviceCount: number
+}
+
+/** 管理台里的库行：只有聚合与状态，没有文件名、没有 cookie 目录 */
+export interface AdminLibrary {
+  id: number
+  name: string
+  account: string | null
+  authStatus: 'none' | 'authed' | 'expired'
+  lastSyncAt: string | null
+  active: boolean
+  photos: number
+  videos: number
+  /** 库内文件总占用（字节）：管理台按库汇总，不涉及文件名 */
+  totalBytes: number
+  icloud: SourceCounts
+  imported: SourceCounts
 }

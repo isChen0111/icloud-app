@@ -174,6 +174,20 @@ export function countUsers(): number {
   return row.n
 }
 
+/**
+ * 有多少账号设了口令。
+ *
+ * 登录页要用它回答一个必须回答的问题：「这台设备为什么登录不了」。
+ * 全库 0 个口令账号时，远程设备无论输什么都进不来，这不是口令错——
+ * 提示「用户名或口令不正确」会让人反复重试，必须单独说「去电脑上设一个口令」。
+ */
+export function countPasswordUsers(): number {
+  const row = getMetaDb().prepare(`SELECT COUNT(*) AS n FROM users WHERE password_hash IS NOT NULL`).get() as {
+    n: number
+  }
+  return row.n
+}
+
 /** 超管（首个 owner）。多 owner 也只会返回最早那个，够用 */
 export function findOwner(): UserRow | null {
   const row = getMetaDb().prepare(`SELECT * FROM users WHERE role = 'owner' ORDER BY id ASC LIMIT 1`).get() as
@@ -240,6 +254,32 @@ export function setPassword(userId: number, password: string | null): void {
 /** 登录成功后记一笔（只用于「上次登录时间」展示） */
 export function touchLogin(userId: number): void {
   getMetaDb().prepare(`UPDATE users SET last_login_at = ? WHERE id = ?`).run(new Date().toISOString(), userId)
+}
+
+/**
+ * 改显示名 / 角色（管理台用）。
+ *
+ * 不在这里判「最后一个超管不能降级」——那是管理台的口径，不是数据层的约束：
+ * 数据层允许「没有 owner」（启动时 bootstrapOwner 会自己修回来），
+ * 让本函数静默拒绝只会让调用方以为改成功了。
+ */
+export function updateUser(
+  userId: number,
+  patch: { displayName?: string | null; role?: UserRole },
+): UserRow | null {
+  if (patch.displayName !== undefined && patch.displayName !== null) {
+    const err = validateDisplayName(patch.displayName)
+    if (err) throw new Error(err)
+  }
+  if (patch.role !== undefined) {
+    getMetaDb().prepare(`UPDATE users SET role = ? WHERE id = ?`).run(patch.role, userId)
+  }
+  if (patch.displayName !== undefined) {
+    getMetaDb()
+      .prepare(`UPDATE users SET display_name = ? WHERE id = ?`)
+      .run(patch.displayName?.trim() || null, userId)
+  }
+  return getUserById(userId)
 }
 
 export function deleteUser(userId: number): void {

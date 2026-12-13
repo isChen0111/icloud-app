@@ -49,6 +49,8 @@ import { registerMigrateRoutes } from './routes/migrate.js'
 import { registerEnvRoutes } from './routes/env.js'
 import { registerThumbCacheRoutes } from './routes/thumbCache.js'
 import { registerTaskRoutes } from './routes/tasks.js'
+import { registerSessionRoutes } from './routes/session.js'
+import { registerUserRoutes } from './routes/users.js'
 import { runScan, scanProgress } from './scanner/index.js'
 import { startWatcher } from './scanner/watcher.js'
 import { cleanStaleTempFiles } from './pipeline/thumbnails.js'
@@ -177,6 +179,8 @@ async function main(): Promise<void> {
   await registerEnvRoutes(app)
   await registerThumbCacheRoutes(app)
   await registerTaskRoutes(app)
+  await registerSessionRoutes(app)
+  await registerUserRoutes(app)
 
   // ②.5 生产模式静态托管：若 web/dist 存在（已 build），把前端挂到根路径。
   //     开发模式下没有 dist，走 Vite 5173 + proxy，不影响。

@@ -200,11 +200,32 @@ interface WriteRule {
  *   在「刚建完库还没切过去就点绑定 iCloud」时误伤。
  * - `POST /api/libraries`（精确匹配）：建库。新库此刻还不属于任何人，
  *   没有「对哪个库做写操作」可言；建出来的库的归属由 handler 按请求身份写。
+ * - `/api/session*`：应用账号登录/登出/设备列表。它们回答的是「你是谁」，
+ *   而库作用域的前提正是「已经知道你是谁」——放进钩子会形成循环
+ *   （未登录 → 作用域 401 → 永远调不到登录接口）。
+ * - `/api/users*`：管理台。它管的是账号与聚合，不属于任何单个库；
+ *   归属校验（只认 role=owner）在 handler 里，比库作用域更严格。
  */
-function isExemptWrite(method: string, url: string): boolean {
-  const pathOnly = url.split('?')[0]!
-  if (pathOnly === '/api/auth' || pathOnly.startsWith('/api/auth/')) return true
-  if (method === 'POST' && pathOnly === '/api/libraries') return true
+function exemptWriteAction(method: string, pathOnly: string): string | null {
+  if (pathOnly === '/api/auth' || pathOnly.startsWith('/api/auth/')) return 'iCloud 登录'
+  if (method === 'POST' && pathOnly === '/api/libraries') return '新建照片库'
+  if (pathOnly === '/api/session/login') return '登录'
+  if (pathOnly === '/api/session/logout') return '登出'
+  if (pathOnly.startsWith('/api/session/devices')) return '踢下线设备'
+  if (pathOnly.startsWith('/api/users')) return '管理账号'
+  return null
+}
+
+/**
+ * 跳过库作用域解析的路径。
+ *
+ * 与 `exemptWriteAction` 不同：那个只放行**写**，读操作该不该按库判是另一件事。
+ * 会话与管理接口的读也必须跳过——否则一个带着过期 `plib_lib` cookie 的远程设备
+ * 会在 `GET /api/session` 上收到 401，前端连「去登录」都渲染不出来。
+ */
+function isScopeExempt(pathOnly: string): boolean {
+  if (pathOnly === '/api/session' || pathOnly.startsWith('/api/session/')) return true
+  if (pathOnly === '/api/users' || pathOnly.startsWith('/api/users/')) return true
   return false
 }
 
@@ -234,8 +255,9 @@ export function resolveWriteRule(
 ): { action: string; requireMount: boolean; exempt: boolean } | null {
   const m = method.toUpperCase()
   if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return null
-  if (isExemptWrite(m, url)) return { action: 'iCloud 登录或建库', requireMount: false, exempt: true }
   const pathOnly = url.split('?')[0]!
+  const exemptAction = exemptWriteAction(m, pathOnly)
+  if (exemptAction !== null) return { action: exemptAction, requireMount: false, exempt: true }
   const matched = WRITE_RULES.find((r) => r.test.test(pathOnly))
   const rule = matched?.rule ?? { action: '修改照片库', requireMount: true }
   return { ...rule, exempt: false }
@@ -301,6 +323,12 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
   app.decorateRequest('libraryScope', null)
 
   app.addHook('onRequest', async (request, reply) => {
+    // 会话与管理接口不属于任何照片库：跳过作用域解析（理由见 isScopeExempt）。
+    // 放在钩子最前面，避免这些路径被 cookie 里的库带着一起判。
+    if (isScopeExempt(request.url.split('?')[0]!)) {
+      request.libraryScope = null
+      return
+    }
     const result = resolveLibraryScope(request)
     if (result === null) {
       request.libraryScope = null

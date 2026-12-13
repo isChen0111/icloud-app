@@ -37,8 +37,24 @@ export async function fetchWithTimeout(
 
 export async function get<T>(path: string): Promise<T> {
   const res = await fetchWithTimeout(`${BASE}${path}`)
+  noteUnauthorized(path, res)
   if (!res.ok) throw new Error(`API ${path} → ${res.status}`)
   return res.json() as Promise<T>
+}
+
+/**
+ * 401 兜底：会话失效（被踢 / 过期 / 换了账号）时通知根组件切回登录页。
+ *
+ * 为什么放在这一层而不是每个调用点 catch：调用点有几十处，每处都写「如果 401 就
+ * 跳登录」等于赌「以后新增的记得写」，漏一处就是一片空白页 + 一堆红色报错。
+ *
+ * 排除 `/session/login`：那里的 401 是「口令不对」，不是会话失效——
+ * 不发这个事件，用户还能继续在登录页改口令重试。
+ */
+function noteUnauthorized(path: string, res: Response): void {
+  if (res.status !== 401) return
+  if (path.startsWith('/session/login')) return
+  window.dispatchEvent(new CustomEvent('plib:unauthorized'))
 }
 
 export async function post<T>(path: string, body: unknown): Promise<T> {
@@ -47,9 +63,30 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+  noteUnauthorized(path, res)
   if (!res.ok) {
     const error = (await res.json()) as { error?: unknown }
     throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
+  }
+  return res.json() as Promise<T>
+}
+
+/**
+ * PATCH + JSON。
+ *
+ * 与 post 同构，只多一个方法。抽出来是因为「手写 fetch 再拼错误文案」已经在
+ * 切库、改库配置、管理台三处出现，第四处开始就该收进底座了。
+ */
+export async function patch<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetchWithTimeout(`${BASE}${path}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  noteUnauthorized(path, res)
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: unknown }
+    throw new Error(typeof payload.error === 'string' ? payload.error : `API ${path} → ${res.status}`)
   }
   return res.json() as Promise<T>
 }
@@ -84,6 +121,7 @@ export async function del<T>(path: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body ?? {}),
   })
+  noteUnauthorized(path, res)
   if (!res.ok) {
     let message = `API ${path} DELETE → ${res.status}`
     try {

@@ -54,7 +54,35 @@ export function issueSession(userId: number, userAgent?: string | null): IssuedS
        VALUES (?, ?, ?, ?, ?, ?)`,
     )
     .run(hashToken(token), userId, now.toISOString(), now.toISOString(), expires.toISOString(), userAgent ?? null)
+  pruneUserSessions(userId)
   return { token, expiresAt: expires }
+}
+
+/**
+ * 每个账号最多保留最近的 N 条会话（默认 10）。
+ *
+ * 为什么需要：本机回环在**没有 cookie 时**每次请求都会自动签发一条（浏览器有 cookie，
+ * 所以平时只占一条；但 curl / 脚本 / 反复清 cookie 会持续堆积）。实测一台机器的
+ * meta.db 里同一个账号积了 26 条，设备列表里排满 `curl/8.19.0`——那不是用户能理解的
+ * 「设备」，也让他找不到真正想踢的那台手机。
+ *
+ * 为什么是「删最旧的」而不是「不显示最旧的」：会话是真的凭据，藏起来但仍有効，
+ * 「设备列表里看不到却还能用」比直接作废更糟。10 条对家用（手机 + 平板 + 两三台电脑 +
+ * 几个浏览器的多份）够宽，超出的是自动化留下的。
+ *
+ * 30 天 TTL 仍然独立生效：这里管条数上限，`purgeExpiredSessions` 管时间上限。
+ */
+export function pruneUserSessions(userId: number, keep = 10): number {
+  const info = getMetaDb()
+    .prepare(
+      `DELETE FROM sessions
+        WHERE user_id = ?
+          AND token_hash NOT IN (
+            SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC, rowid DESC LIMIT ?
+          )`,
+    )
+    .run(userId, userId, keep)
+  return info.changes
 }
 
 export interface ResolvedSession {

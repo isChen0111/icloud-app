@@ -32,6 +32,7 @@ import { createLibraryBody, libraryConfigBody } from '../libraries/schemas.js'
 import { switchToLibrary } from '../libraries/switchFlow.js'
 import { deleteLibraryFlow } from '../libraries/deleteFlow.js'
 import { assertIdle } from '../core/jobs.js'
+import { listLibraryIdsForUser } from '../core/registry/members.js'
 
 const log = createLogger('libraries')
 
@@ -73,15 +74,39 @@ export function busyLibraryName(id: number | null): string | null {
 export async function registerLibraryRoutes(app: FastifyInstance): Promise<void> {
   const typed = app.withTypeProvider<ZodTypeProvider>()
 
-  app.get('/api/libraries', async () => {
+  app.get('/api/libraries', async (request, reply) => {
+    const user = request.currentUser
+    // 阶段 4-C：库列表按「谁看得见」过滤。
+    //
+    // 改造前这里直接 `listLibraries()`，任何人都拿到全部库（含 libraryRoot / cacheDir /
+    // cookieDir 三个本地路径）。单用户时无所谓，加了账号体系后这就是一个口子：
+    // 局域网里一台未登录的设备，`curl /api/libraries` 就能得到所有库名与目录。
+    // 作用域钩子（http/library-scope.ts）只管「单个库的读与写」，列表接口不在它覆盖范围内——
+    // 这类「聚合了多个库」的接口必须自己过滤。
+    if (!user) return sendError(reply, 401, '请先登录', 'UNAUTHENTICATED')
+
     const current = getCurrentLibrary()
     // token 在循环外算一次：同一次响应里所有库共享同一份状态快照，口径一致
     const token = countCacheToken()
+    const visible = new Set(listLibraryIdsForUser(user.id))
+    const isSuperAdmin = user.role === 'owner'
     return {
-      libraries: listLibraries().map((l) => ({
-        ...toPublic(l),
-        ...countAssetsCached(path.join(l.cache_dir, 'library.db'), token),
-      })),
+      libraries: listLibraries()
+        // 归属兜底与作用域解析同一口径：members 表缺行但 owner_user_id 是他，仍算他的库
+        .filter((l) => visible.has(l.id) || l.owner_user_id === user.id)
+        .map((l) => {
+          const ownedByMe = l.owner_user_id === user.id
+          const pub = toPublic(l)
+          return {
+            ...pub,
+            ...countAssetsCached(path.join(l.cache_dir, 'library.db'), token),
+            // cookie_dir 是 iCloud 会话凭据目录：只给库的主人看。
+            // 超管能「代为操作」，但看别人的凭据路径没有正当用途（B-11 的加固口径）
+            cookieDir: ownedByMe || isSuperAdmin ? pub.cookieDir : null,
+            // 同理：别人的库告诉前端「能不能写」即可，不必暴露归属 id
+            ownedByMe,
+          }
+        }),
       activeId: current?.id ?? null,
     }
   })

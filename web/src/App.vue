@@ -13,6 +13,8 @@ import {
   switchLibrary,
   setThumbLibrary,
   cancelAllTasks,
+  fetchSession,
+  logout as logoutApi,
 } from './api/client'
 import { toast } from './stores/toast'
 import { useAssetStore } from './stores/assets'
@@ -21,7 +23,7 @@ import { useSelectionStore } from './stores/selection'
 import { useFilterStore } from './stores/filter'
 import { useTaskStore } from './stores/tasks'
 import { useThemeStore } from './stores/theme'
-import type { LibraryInfo } from './types'
+import type { LibraryInfo, SessionInfo, SessionUser } from './types'
 import { canSync, libAuthAction, libAuthState, type LibAuthState } from './utils/libAuth'
 import { useRoute, useRouter } from 'vue-router'
 import OnboardingView from './components/OnboardingView.vue'
@@ -30,10 +32,68 @@ import SettingsView from './components/SettingsView.vue'
 import SyncButton from './components/SyncButton.vue'
 import ToastHost from './components/ToastHost.vue'
 import ThumbFailuresDialog from './components/ThumbFailuresDialog.vue'
+import LoginView from './views/LoginView.vue'
 import ModalShell from './components/base/ModalShell.vue'
 import ErrorBox from './components/base/ErrorBox.vue'
 import { Z } from './utils/layers'
 import { useCountdown } from './composables/usePolling'
+
+/**
+ * 应用账号会话（阶段 4-C）。
+ *
+ * 三种状态必须分清，它们的界面完全不同：
+ *   ① `sessionChecked=false` → 还不知道，别渲染主界面（否则会先闪一下空照片墙）
+ *   ② `session.user === null` → 远程设备未登录 → 整页登录页
+ *   ③ 有 user → 正常主界面；本机回环永远落在这一支
+ */
+const session = ref<SessionInfo | null>(null)
+const sessionChecked = ref(false)
+const currentUser = computed<SessionUser | null>(() => session.value?.user ?? null)
+
+async function loadSession(): Promise<void> {
+  try {
+    session.value = await fetchSession()
+  } catch {
+    // 后端未就绪：先当「未登录」处理。tasks.online 变 true 后会再拉一次（见下方 watch）
+    session.value = null
+  } finally {
+    sessionChecked.value = true
+  }
+}
+
+/** 登录成功：重拉会话（拿到 local/passwordAccounts 的准确值），再启动主界面所需的一切 */
+async function onLoginDone(): Promise<void> {
+  await loadSession()
+  if (!currentUser.value) return
+  void checkLibraries()
+  tasks.start()
+}
+
+/**
+ * 会话失效（被踢 / 过期 / 登出）：回到登录页。
+ *
+ * 由 http 层的 401 兜底事件触发，覆盖「用户正在操作时被踢下线」——
+ * 这种情况下各个接口会一起报 401，逐个 catch 只会得到一屏红色错误。
+ */
+function onSessionLost(): void {
+  tasks.stop()
+  session.value = null
+  sessionChecked.value = true
+  settingsOpen.value = false
+}
+
+async function doLogout(): Promise<void> {
+  try {
+    await logoutApi()
+  } catch {
+    // 登出失败也要离开主界面：会话是否真的失效由后端决定，留着只会全是 401
+  }
+  onSessionLost()
+  // 管理台在 /admin：登出后若留在那里，重新登录会直接落回管理台，
+  // 而使用者此刻想看的通常是照片墙
+  void router.replace('/')
+  toast.info('已退出登录')
+}
 
 /** 全局任务状态（stats / 扫描 / 同步 / 导入）由 tasks store 统一持有与轮询 */
 const tasks = useTaskStore()
@@ -711,7 +771,13 @@ async function checkLibraries(): Promise<void> {
 watch(
   () => tasks.online,
   (isOnline) => {
-    if (isOnline) void checkLibraries()
+    if (!isOnline) return
+    // 后端恢复：未登录的话先重新认人（可能是登录页停在那里时后端才启动）
+    if (!currentUser.value) {
+      void boot()
+      return
+    }
+    void checkLibraries()
   },
 )
 
@@ -809,10 +875,23 @@ watch(
 onMounted(() => {
   document.addEventListener('pointerdown', closeStatusDetailsOnOutsideClick)
   document.addEventListener('keydown', closeStatusDetailsOnEscape)
+  window.addEventListener('plib:unauthorized', onSessionLost)
+  void boot()
+})
+
+/**
+ * 启动顺序：先认人，再干活。
+ *
+ * 未登录时如果照旧 `tasks.start()`，15 秒一轮的 stats 会全部 401，
+ * 在登录页背后刷出一串网络错误（用户看不到，但会把「被踢下线」的事件反复触发）。
+ */
+async function boot(): Promise<void> {
+  await loadSession()
+  if (!currentUser.value) return
   void checkLibraries()
   // 唯一轮询源启动（内部立刻拉一次，并按状态自适应频率）
   tasks.start()
-})
+}
 onBeforeUnmount(() => {
   window.clearTimeout(syncErrorTimer)
   // 倒计时也要停：useCountdown 虽然挂了 onScopeDispose，但这里是组件根，
@@ -820,14 +899,29 @@ onBeforeUnmount(() => {
   stopRetryCountdown()
   document.removeEventListener('pointerdown', closeStatusDetailsOnOutsideClick)
   document.removeEventListener('keydown', closeStatusDetailsOnEscape)
+  window.removeEventListener('plib:unauthorized', onSessionLost)
   tasks.stop()
 })
 </script>
 
 <template>
-  <div class="app-shell">
+  <!-- 远程设备未登录：整页登录页。本机回环不会走到这里（后端自动签发 owner 会话） -->
+  <LoginView
+    v-if="sessionChecked && !currentUser"
+    :password-accounts="session?.passwordAccounts ?? 0"
+    @done="onLoginDone"
+  />
+
+  <!-- 认人过程中什么都不渲染：先画主界面会闪一下空照片墙，再被登录页替换，
+       看起来像「后端出问题了」 -->
+  <div v-else-if="!sessionChecked" class="boot-screen" aria-label="正在连接">
+    <span class="spinner" />
+  </div>
+
+  <div v-else class="app-shell">
     <!-- 顶栏：紧凑资源状态摘要，展开卡片不改变照片墙布局高度 -->
-    <header class="topbar">
+    <!-- 管理台自带标题栏（含返回），这里不再叠一条，否则页面顶部两条横栏 -->
+    <header v-if="route.name !== 'admin'" class="topbar">
       <span class="brand">iCloud 本地库</span>
       <div ref="statusRoot" class="resource-status" @pointerdown.stop>
         <button
@@ -1148,6 +1242,18 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <!-- 管理台入口：只有超管可见。前端可见性只决定「入口显不显示」，
+           真正的权限在后端（非 owner 调 /api/users 一律 403） -->
+      <button
+        v-if="currentUser?.role === 'owner'"
+        class="theme-btn theme-btn-text"
+        title="账号与设备"
+        type="button"
+        @click="router.push('/admin')"
+      >
+        账号
+      </button>
+
       <!-- P0 设计稿 §3/§4：设置中心入口（齿轮） -->
       <button class="theme-btn" :title="'设置'" type="button" @click="openSettings">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1195,7 +1301,7 @@ onBeforeUnmount(() => {
     <main class="view-host">
       <RouterView v-slot="{ Component }">
         <KeepAlive :include="['GridView']" :key="libraryEpoch">
-          <component :is="Component" @deleted="onAssetsDeleted" />
+          <component :is="Component" @deleted="onAssetsDeleted" @logout="doLogout" />
         </KeepAlive>
       </RouterView>
     </main>
@@ -1240,6 +1346,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 认人过程中的空屏：只有一个小转圈，避免先画一个空照片墙再被登录页替换 */
+.boot-screen {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  background: var(--bg-page);
+}
+
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -1773,6 +1887,14 @@ onBeforeUnmount(() => {
   background: rgb(67 132 238 / 8%);
   color: #4384ee;
   transform: scale(1.05);
+}
+
+/* 文字按钮（「账号」）：图标按钮是定宽 30px，文字要按内容撑开 */
+.theme-btn-text {
+  width: auto;
+  padding: 0 9px;
+  font-size: 12px;
+  font-family: inherit;
 }
 
 .view-host {
