@@ -17,7 +17,7 @@ import { getDb } from '../db/index.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { readImageFullMeta, readVideoFullMeta } from '../metadata/index.js'
-import { resolveProvenance } from './assets.js'
+import { resolveProvenance } from '../assets/dto.js'
 import { getMovedIds } from '../migrate/store.js'
 
 /** 扩展名 → 用户可读格式名（iCloud 信息面板同款口径） */

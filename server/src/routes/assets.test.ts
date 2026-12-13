@@ -8,7 +8,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { unlinkAssetFiles, filterDeletable, selectDeletable, resolveProvenance } from './assets.js'
+import { unlinkAssetFiles, filterDeletable, selectDeletable } from '../assets/fileOps.js'
+import { resolveProvenance } from '../assets/dto.js'
 import { assertIdle } from '../core/jobs.js'
 import { scanProgress } from '../scanner/index.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
