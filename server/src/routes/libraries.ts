@@ -12,6 +12,8 @@
  *   3. 现有路由持有 getDb() 代理，切库后自动指向新库连接，零改动。
  */
 import type { FastifyInstance } from 'fastify'
+import { positiveIdParams, z, type ZodTypeProvider } from '../core/validation.js'
+import { sendError } from '../core/errors.js'
 import {
   listLibraries,
   getLibraryById,
@@ -282,7 +284,42 @@ export function prepareLibrarySwitch(): void {
   closeDb()
 }
 
+/**
+ * 建库入参（阶段 2-3）。
+ *
+ * `name` 声明成 optional 是为了**保住原有文案**：改造前 `body?.name ?? ''` 再交给
+ * `validateLibraryName`，所以「不传 name」与「传空串」都是「库名不能为空」。
+ * 规则本身仍然只有 `validateLibraryName` 一处实现（它有自己的回归测试，
+ * 见 db/libraries.test.ts 的 /g 状态性用例），这里只做形状 + 借用它的消息。
+ */
+const createLibraryBody = z
+  .object({ name: z.string({ message: '库名不能为空' }).optional() })
+  .superRefine((body, ctx) => {
+    const error = validateLibraryName(body.name ?? '')
+    if (error) ctx.addIssue({ code: 'custom', message: error, path: ['name'] })
+  })
+
+/**
+ * 同步参数入参：只做**形状**校验，量值口径保持原样。
+ *
+ * - `detailCacheDays` 保持改造前的强校验（不小于 0），文案照旧；
+ * - `untilFound` / `recentLimit` 只要求是数字：改造前它们由 `updateLibraryConfig`
+ *   夹取（`max(1, …)` / `max(0, …)`），这里一旦改成 400，用户把输入框清空（0）
+ *   就会从「自动纠正」变成「报错」，属于顺手改行为。
+ */
+const libraryConfigBody = z.object({
+  untilFound: z.coerce.number({ message: 'untilFound 必须是数字' }).optional(),
+  recentLimit: z.coerce.number({ message: 'recentLimit 必须是数字' }).optional(),
+  detailCacheDays: z.coerce
+    .number({ message: 'detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）' })
+    .int('detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）')
+    .min(0, 'detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）')
+    .optional(),
+})
+
 export async function registerLibraryRoutes(app: FastifyInstance): Promise<void> {
+  const typed = app.withTypeProvider<ZodTypeProvider>()
+
   app.get('/api/libraries', async () => {
     const current = getCurrentLibrary()
     // token 在循环外算一次：同一次响应里所有库共享同一份状态快照，口径一致
@@ -296,13 +333,10 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     }
   })
 
-  app.post('/api/libraries', async (request, reply) => {
-    const body = request.body as { name?: string } | null
-    const name = body?.name ?? ''
-    const error = validateLibraryName(name)
-    if (error) return reply.code(400).send({ error })
+  typed.post('/api/libraries', { schema: { body: createLibraryBody } }, async (request, reply) => {
+    const name = request.body.name ?? ''
     const existing = listLibraries().find((l) => l.name === name.trim())
-    if (existing) return reply.code(409).send({ error: '库名已存在' })
+    if (existing) return sendError(reply, 409, '库名已存在', 'LIB_NAME_TAKEN')
 
     // P2-7：首次建库（当前无库）会触发激活切换（停 watcher/清队列/关 DB），
     // 与切库/删库同等需要过守卫，保持「写操作都过 guard」的一致契约。
@@ -325,9 +359,8 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     })
   })
 
-  app.patch('/api/libraries/:id/active', async (request, reply) => {
-    const id = Number((request.params as { id: string }).id)
-    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
+  typed.patch('/api/libraries/:id/active', { schema: { params: positiveIdParams } }, async (request, reply) => {
+    const { id } = request.params
     const target = getLibraryById(id)
     if (!target) return reply.code(404).send({ error: '库不存在' })
     if (target.active === 1) return reply.send({ ok: true, activeId: id, unchanged: true })
@@ -343,37 +376,30 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
    *                       recentLimit（下载限量，0=全量不限，默认 0）
    * 环境变量 ICLOUDPD_RECENT 已废弃并移除（config.ts 不再读取），下载限量按库在此配置。
    */
-  app.patch('/api/libraries/:id/config', async (request, reply) => {
-    const id = Number((request.params as { id: string }).id)
-    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
-    const target = getLibraryById(id)
-    if (!target) return reply.code(404).send({ error: '库不存在' })
-    const body = (request.body ?? {}) as {
-      untilFound?: number
-      recentLimit?: number
-      detailCacheDays?: number
-    }
-    if (body.detailCacheDays !== undefined) {
-      const d = Number(body.detailCacheDays)
-      if (!Number.isFinite(d) || d < 0) {
-        return reply.code(400).send({ error: 'detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）' })
-      }
-    }
-    updateLibraryConfig(id, {
-      untilFound: body.untilFound,
-      recentLimit: body.recentLimit,
-      detailCacheDays: body.detailCacheDays,
-    })
-    const updated = getLibraryById(id)!
-    return reply.send({
-      ok: true,
-      config: {
-        untilFound: updated.until_found,
-        recentLimit: updated.recent_limit,
-        detailCacheDays: updated.detail_cache_days,
-      },
-    })
-  })
+  typed.patch(
+    '/api/libraries/:id/config',
+    { schema: { params: positiveIdParams, body: libraryConfigBody } },
+    async (request, reply) => {
+      const { id } = request.params
+      const target = getLibraryById(id)
+      if (!target) return reply.code(404).send({ error: '库不存在' })
+      const body = request.body
+      updateLibraryConfig(id, {
+        untilFound: body.untilFound,
+        recentLimit: body.recentLimit,
+        detailCacheDays: body.detailCacheDays,
+      })
+      const updated = getLibraryById(id)!
+      return reply.send({
+        ok: true,
+        config: {
+          untilFound: updated.until_found,
+          recentLimit: updated.recent_limit,
+          detailCacheDays: updated.detail_cache_days,
+        },
+      })
+    },
+  )
 
   /**
    * 删除照片库（仅本地：注册 + 缓存；勾选时连同本地已下载照片副本一起删。云端 iCloud 不受影响）
@@ -387,9 +413,8 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
    *   - 同步任务执行中 → 409（防止删到正在写入的目录）
    *   - 删除当前激活库 → 自动切到剩余库（id 最小）；删最后一个 → 回到无库状态（前端整页刷新走首次引导）
    */
-  app.delete('/api/libraries/:id', async (request, reply) => {
-    const id = Number((request.params as { id: string }).id)
-    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
+  typed.delete('/api/libraries/:id', { schema: { params: positiveIdParams } }, async (request, reply) => {
+    const { id } = request.params
     const lib = getLibraryById(id)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
 

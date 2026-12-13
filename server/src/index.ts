@@ -18,6 +18,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from './config.js'
 import { registerErrorHandler } from './core/errors.js'
+import { registerValidation } from './core/validation.js'
 import { getDb } from './db/index.js'
 import { ensureDefaultLibrary, getMetaDb } from './db/libraries.js'
 import { applyLibraryPaths } from './context.js'
@@ -70,6 +71,9 @@ async function main(): Promise<void> {
   // ①.5 统一错误契约（阶段 2-2）：失败响应一律 `{ error: 人话, code: 机器码 }`。
   //     必须排在所有路由注册之前——hook/handler 只作用于注册之后的路由。
   registerErrorHandler(app)
+  // ①.6 输入校验（阶段 2-3）：声明了 schema 的路由由 zod 在 handler 之前拦。
+  //     没声明 schema 的路由行为不变，逐路由迁移。
+  registerValidation(app)
 
   // 上传（导入本地目录的远程上传）：@fastify/multipart 流式写盘，避免大文件整块进内存。
   // limits.fileSize 用 config.maxUploadBytes（0 = 不设上限）。⚠️ 不能传 undefined：@fastify/multipart

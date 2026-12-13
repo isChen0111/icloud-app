@@ -101,8 +101,20 @@ export interface ErrorBody {
   details?: unknown
 }
 
-/** 是否已是「带 code 的错误响应」——用于避免重复加工 */
-function isErrorBody(value: unknown): value is ErrorBody {
+/**
+ * 把 schema 校验失败拼成一句人话：`body.name：库名不能为空`。
+ *
+ * 只取第一条：用户一次改一个字段，列五条错误反而看不清该先改哪个
+ * （完整 issues 仍在日志里，排查时能拿到）。
+ */
+function describeValidation(validation: { instancePath?: string; message?: string }[]): string {
+  const first = validation[0]
+  const where = (first?.instancePath ?? '').replace(/^\//, '').replace(/\//g, '.')
+  const message = first?.message ?? '参数不合法'
+  return where ? `${where}：${message}` : message
+}
+
+/** 是否已是「带 code 的错误响应」——用于避免重复加工 */function isErrorBody(value: unknown): value is ErrorBody {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const body = value as Record<string, unknown>
   return typeof body.error === 'string' && typeof body.code === 'string'
@@ -125,9 +137,9 @@ export function registerErrorHandler(app: FastifyInstance): void {
       if (err.details !== undefined) body.details = err.details
       return reply.code(err.status).send(body)
     }
-    // Fastify schema 校验失败（route 上配了 schema 的路由会走到这里）
+    // Fastify schema 校验失败（2-3 起由 zod 校验器产出）：把「哪个字段、错在哪」拼成人话
     if (err.validation) {
-      return reply.code(400).send({ error: err.message, code: ErrorCodes.INVALID_ARGUMENT })
+      return reply.code(400).send({ error: describeValidation(err.validation), code: ErrorCodes.INVALID_ARGUMENT })
     }
     const status = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500
     if (status >= 500) {

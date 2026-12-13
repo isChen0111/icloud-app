@@ -9,20 +9,41 @@
  * 安全：密码/验证码只经 127.0.0.1 回环进入 icloudpd 内存；不写日志、不落盘、不做任何持久化。
  */
 import type { FastifyInstance } from 'fastify'
+import { z, type ZodTypeProvider } from '../core/validation.js'
+import { sendError } from '../core/errors.js'
 import { findLibraryByAccount, getLibraryById, updateLibraryAuth } from '../db/libraries.js'
 import { startAuth, sendAuthInput, authStatus, stopAuth } from '../icloudpd/auth.js'
 import { isCloudDiffBusy } from '../clouddiff/state.js'
+
+/**
+ * 发起认证的入参（阶段 2-3 迁到 zod）。
+ *
+ * 三个约束的文案与改造前手写的 400 一一对应（libraryId 无效 / 邮箱格式不正确），
+ * 换的只是「谁来判」：现在是 schema 在 handler 之前拦，handler 里不再有参数分支。
+ * `username` 用 trim + 正则：Apple ID 是邮箱，前后空格是复制粘贴带进来的，
+ * 但**大小写与内部空格必须原样保留**——trim 不能写成 replace。
+ */
+const authBody = z.object({
+  libraryId: z.coerce
+    .number({ message: 'libraryId 无效' })
+    .int('libraryId 无效')
+    .positive('libraryId 无效'),
+  username: z.string({ message: '邮箱格式不正确' }).trim().regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, '邮箱格式不正确'),
+})
+
+/** 密码/验证码：不 trim（口令里的空格是有效字符），只要求非空 */
+const authInputBody = z.object({
+  value: z.string({ message: '输入不能为空' }).min(1, '输入不能为空'),
+})
 
 /** 当前认证会话对应的库（认证完成时把库状态落为已认证） */
 let authLibraryId: number | null = null
 
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
-  app.post('/api/auth', async (request, reply) => {
-    const body = request.body as { libraryId?: number; username?: string } | null
-    const libraryId = Number(body?.libraryId ?? 0)
-    const username = (body?.username ?? '').trim()
-    if (!Number.isInteger(libraryId) || libraryId <= 0) return reply.code(400).send({ error: 'libraryId 无效' })
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) return reply.code(400).send({ error: '邮箱格式不正确' })
+  const typed = app.withTypeProvider<ZodTypeProvider>()
+
+  typed.post('/api/auth', { schema: { body: authBody } }, async (request, reply) => {
+    const { libraryId, username } = request.body
 
     const lib = getLibraryById(libraryId)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
@@ -36,15 +57,20 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
      */
     const taken = findLibraryByAccount(username, lib.id)
     if (taken) {
-      return reply.code(409).send({
-        error: `该 Apple ID 已绑定到库「${taken.name}」，一个账号只能绑定一个库。若确实要换绑，请先在原库解除绑定。`,
-      })
+      // 精确码 ACCOUNT_TAKEN：前端将来可以据此直接跳到「原库解除绑定」，
+      // 不必再靠中文字符串匹配（阶段 2-2 定的码，2-3 在这里第一次用上）
+      return sendError(
+        reply,
+        409,
+        `该 Apple ID 已绑定到库「${taken.name}」，一个账号只能绑定一个库。若确实要换绑，请先在原库解除绑定。`,
+        'ACCOUNT_TAKEN',
+      )
     }
 
     // 与云端对齐检查互斥：两者都跑 icloudpd 并写同一个 cookie 目录，
     // 并发时 session token 会被后写的覆盖，表现为「刚登录又要验证码」。
     if (isCloudDiffBusy()) {
-      return reply.code(409).send({ error: '云端对齐检查执行中，请等待完成或取消后再登录' })
+      return sendError(reply, 409, '云端对齐检查执行中，请等待完成或取消后再登录', 'CLOUD_DIFF_BUSY')
     }
 
     // 认证成功 → 进程退出那一刻就把库状态落为已认证（onSuccess 回调）。
@@ -63,11 +89,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ok: true, auth: session })
   })
 
-  app.post('/api/auth/input', async (request, reply) => {
-    const body = request.body as { value?: string } | null
-    const value = body?.value ?? ''
-    if (!value) return reply.code(400).send({ error: '输入不能为空' })
-    const session = await sendAuthInput(value)
+  typed.post('/api/auth/input', { schema: { body: authInputBody } }, async (request, reply) => {
+    const session = await sendAuthInput(request.body.value)
     if (!session) return reply.code(409).send({ error: '没有进行中的认证会话' })
     return reply.send({ ok: true, auth: session })
   })
