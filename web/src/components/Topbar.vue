@@ -24,6 +24,7 @@ import { toast } from '../stores/toast'
 import { useTaskStore } from '../stores/tasks'
 import { useThemeStore } from '../stores/theme'
 import { useTopbarStatus } from '../composables/useTopbarStatus'
+import { useSuspectedDuplicates } from '../composables/useSuspectedDuplicates'
 import type { LibraryInfo, SessionUser } from '../types'
 import SyncButton from './SyncButton.vue'
 
@@ -85,6 +86,13 @@ const {
   authActionText,
   runningTask,
 } = useTopbarStatus()
+
+/**
+ * 疑似重复提示（3.5-15 的可见性补丁）：扫描收尾后若发现候选，在状态行末尾挂一条
+ * 「疑似重复 N 项 · 查看」。为什么不在照片墙弹 toast：候选会一直在，toast 三秒就没了，
+ * 用户回头找不到入口；这条是可点、可忽略、且不占主区的。
+ */
+const { count: dupCount, visible: dupVisible, dismiss: dismissDup } = useSuspectedDuplicates()
 
 /** 资源状态浮层开合 */
 const statusDetailsOpen = ref(false)
@@ -264,6 +272,14 @@ onBeforeUnmount(() => {
         <b>{{ numberFormat.format(photoCount) }}</b> 张照片 · <b>{{ numberFormat.format(videoCount) }}</b> 个视频
       </span>
       <span v-else class="stat warn">等待后端启动…</span>
+
+      <!-- 有候选才出现；「查看」进设置页，「×」只压掉本轮 -->
+      <span v-if="dupVisible" class="stat dup-hint">
+        <button class="dup-hint-main" type="button" title="进设置页逐项确认" @click="emit('open-settings')">
+          疑似重复 <b>{{ dupCount }}</b> 项 · 查看
+        </button>
+        <button class="dup-hint-x" type="button" aria-label="先不处理" title="先不处理" @click="dismissDup">×</button>
+      </span>
 
       <section
         v-if="statusDetailsOpen"
@@ -666,6 +682,43 @@ onBeforeUnmount(() => {
 }
 .status-chevron.expanded { transform: rotate(180deg); }
 .status-divider { width: 1px; height: 18px; flex: 0 0 1px; background: var(--border); }
+/* 待办提示（疑似重复）：橙色系而不是红色 —— 它不是错误，是一件还没做的小事。
+   颜色走 --warn* 令牌，浅/深两套主题各自可读（写死 #a87515 在深色下会糊） */
+.dup-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px 0 9px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  box-shadow: inset 0 0 0 0.5px var(--warn-border);
+  flex: 0 0 auto;
+}
+.dup-hint-main {
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--warn);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dup-hint-main b { font-weight: 600; }
+.dup-hint-main:hover { text-decoration: underline; }
+.dup-hint-x {
+  padding: 2px 5px;
+  border: 0;
+  background: none;
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.dup-hint-x:hover { opacity: 1; }
+.dup-hint-x:focus-visible,
+.dup-hint-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
 .status-icon,
 .popover-icon,
 .row-icon { display: inline-grid; flex: 0 0 auto; place-items: center; }

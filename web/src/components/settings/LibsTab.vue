@@ -634,6 +634,26 @@ watch(activeLibraryId, () => {
   void loadDuplicateCount()
 })
 
+/**
+ * 扫描换了轮次或刚跑完：可能带出新的「同一张照片两个路径」，计数必须重取。
+ *
+ * 不重取的后果是入口骗人：用户按提示复制一张到 `import/` 再扫描，页面上什么都不变，
+ * 只有关掉设置页重开才看得到 —— 而这正是第一次用这个功能的路径。
+ * 300ms 防抖与库列表刷新同源：扫描收尾会连着触发几次状态跳变（含自动接的落库扫描）。
+ */
+const scanSignature = computed(() => {
+  const s = tasks.stats
+  if (!s) return ''
+  return `${s.scan.runId}|${s.scan.status}`
+})
+let dupTimer: number | undefined
+watch(scanSignature, (next, prev) => {
+  // 首次快照不算变化：onMounted 已经主动拉过一次
+  if (!next || !prev || next === prev) return
+  window.clearTimeout(dupTimer)
+  dupTimer = window.setTimeout(() => void loadDuplicateCount(), 300)
+})
+
 function onDuplicatesChanged(counts: { suspectedCount: number; resolvedCount: number; ignoredCount: number }): void {
   dupCount.value = counts.suspectedCount
   dupHandled.value = counts.resolvedCount + counts.ignoredCount
@@ -645,6 +665,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.clearTimeout(pulseTimer)
+  window.clearTimeout(dupTimer)
   window.removeEventListener('click', closeMenu)
 })
 </script>
@@ -1076,12 +1097,13 @@ onBeforeUnmount(() => {
   margin: 8px 0 2px;
   padding: 7px 10px;
   font-size: 11.5px;
-  background: rgba(255, 149, 0, 0.1);
+  /* 走 --warn* 令牌：写死 rgba 在深色主题下会糊成一片 */
+  background: var(--warn-bg);
   border-radius: 8px;
 }
 .dup-key {
   flex: none;
-  color: #b26a00;
+  color: var(--warn);
   font-weight: 600;
 }
 .dup-desc {
