@@ -26,6 +26,10 @@ import {
 } from '../api/client'
 import { formatBytes, formatDuration } from '../utils/format'
 import { thumbUrl } from '../api/client'
+import ModalShell from './base/ModalShell.vue'
+import { Z } from '../utils/layers'
+import { usePolling, useTicker } from '../composables/usePolling'
+import { pushEscapeLayer } from '../composables/useEscapeStack'
 import type { MigrateCandidate, MigrateState, MigrateVerdict } from '../types'
 
 const props = defineProps<{
@@ -72,9 +76,36 @@ const lastBatch = ref<{ moved: number; failed: { id: number; filename: string; r
 const previewId = ref<number | null>(null)
 const previewItem = computed(() => candidates.value.find((c) => c.id === previewId.value) ?? null)
 
-let pollTimer: number | null = null
-let checkTimer: number | null = null
-const elapsed = ref(0)
+/**
+ * 轮询与计时。
+ *
+ * 轮询：任务返回 false 即停，替代原来「每处 if 分支都记得 polling.stop()」的写法
+ * （原来 poll 的 catch 里不能停、status 变了要停、close 里要停、卸载要停，四条路径各记一遍）。
+ */
+const polling = usePolling(
+  async () => {
+    try {
+      const res = await fetchMigrateState()
+      run.value = res.state
+      if (res.state.status !== 'running') {
+        lastBatch.value = res.lastBatch
+          ? { moved: res.lastBatch.moved, failed: res.lastBatch.failed, cloudOnly: res.lastBatch.cloudOnly }
+          : null
+        phase.value = 'done'
+        emit('changed')
+        return false
+      }
+      return true
+    } catch {
+      // 轮询失败不弹错：网络抖动下一次会补上，中断轮询反而让用户以为任务停了
+      return true
+    }
+  },
+  { interval: 1000 },
+)
+
+/** 预检已用秒数（纯计时，没有请求，所以用 ticker 而不是轮询） */
+const { seconds: elapsed, start: startElapsed, stop: stopElapsed } = useTicker(1000)
 
 const MIN_OPTIONS = [
   { value: 0, label: '全部' },
@@ -236,9 +267,7 @@ async function doPrecheck(): Promise<void> {
   phase.value = 'checking'
   error.value = ''
   elapsed.value = 0
-  checkTimer = window.setInterval(() => {
-    elapsed.value += 1
-  }, 1000)
+  startElapsed()
   try {
     const res = await precheckMigrate(ids)
     const next = new Map(verdicts.value)
@@ -249,10 +278,7 @@ async function doPrecheck(): Promise<void> {
     error.value = err instanceof Error ? err.message : String(err)
   } finally {
     phase.value = 'select'
-    if (checkTimer != null) {
-      window.clearInterval(checkTimer)
-      checkTimer = null
-    }
+    stopElapsed()
   }
 }
 
@@ -272,7 +298,7 @@ async function startApply(): Promise<void> {
   phase.value = 'running'
   try {
     await applyMigrate(okIds.value)
-    startPolling()
+    polling.start()
   } catch (err) {
     phase.value = 'select'
     const msg = err instanceof Error ? err.message : String(err)
@@ -286,35 +312,6 @@ async function startApply(): Promise<void> {
   }
 }
 
-function startPolling(): void {
-  stopPolling()
-  void poll()
-  pollTimer = window.setInterval(() => void poll(), 1000)
-}
-
-function stopPolling(): void {
-  if (pollTimer != null) {
-    window.clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-async function poll(): Promise<void> {
-  try {
-    const res = await fetchMigrateState()
-    run.value = res.state
-    if (res.state.status !== 'running') {
-      stopPolling()
-      lastBatch.value = res.lastBatch
-        ? { moved: res.lastBatch.moved, failed: res.lastBatch.failed, cloudOnly: res.lastBatch.cloudOnly }
-        : null
-      phase.value = 'done'
-      emit('changed')
-    }
-  } catch {
-    // 轮询失败不弹错：网络抖动下一次会补上，中断轮询反而让用户以为任务停了
-  }
-}
 
 async function stopRun(): Promise<void> {
   try {
@@ -345,7 +342,7 @@ async function moveFixups(): Promise<void> {
   phase.value = 'running'
   try {
     await moveMigrateFixups()
-    startPolling()
+    polling.start()
   } catch (err) {
     phase.value = 'done'
     error.value = err instanceof Error ? err.message : String(err)
@@ -353,10 +350,9 @@ async function moveFixups(): Promise<void> {
 }
 
 function close(): void {
-  if (running.value) {
-    // 迁移在后台继续，关窗只是收起；不在这里拦用户
-    stopPolling()
-  }
+  // 迁移在后台继续，关窗只是收起；不在这里拦用户。
+  // 不管是否在跑都停（原来只在 running 时停，done 状态下的空定时器没人收，靠卸载兜底）
+  polling.stop()
   emit('close')
 }
 
@@ -384,36 +380,40 @@ function dateOf(iso: string): string {
 }
 
 /**
- * Esc：先关预览，再关窗口。
+ * Esc：先关预览，再关窗口 —— 表达成两层 ESC 栈。
  *
- * 用捕获阶段并 stopPropagation：外面（照片墙/详情页）也监听 Esc，
- * 不拦的话按一下会把整层都关掉，用户只是想退出预览。
+ * 视频预览盖在窗口里时压入一层，栈顶永远是「用户此刻最想关掉的那个」。
+ * 原来靠捕获阶段 + stopPropagation，且必须在外面（照片墙/详情页）不监听时才成立，
+ * 是个依赖调用顺序的约定；栈把它变成了显式声明。
  */
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
-  if (previewId.value != null) {
-    event.stopPropagation()
-    previewId.value = null
+let popPreview: (() => void) | null = null
+watch(previewId, (id) => {
+  if (id != null) {
+    popPreview ??= pushEscapeLayer('mv-preview', () => {
+      previewId.value = null
+    })
+  } else {
+    popPreview?.()
+    popPreview = null
   }
-}
+})
 
 onMounted(() => {
-  window.addEventListener('keydown', onKeydown, true)
   void loadVerdicts()
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeydown, true)
-  stopPolling()
-  if (checkTimer != null) window.clearInterval(checkTimer)
-  checkTimer = null
+  popPreview?.()
+  popPreview = null
+  polling.stop()
+  stopElapsed()
 })
 
 void load()
 </script>
 
 <template>
-  <div class="mv-backdrop" role="presentation" @click.self="close">
+  <ModalShell :z="Z.modal" name="video-migrate" @close="close">
     <section class="mv-window" role="dialog" aria-modal="true" aria-label="云端空间释放">
       <header class="mv-head">
         <div>
@@ -700,18 +700,10 @@ void load()
         </div>
       </div>
     </section>
-  </div>
+  </ModalShell>
 </template>
 
 <style scoped>
-.mv-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  background: rgb(0 0 0 / 45%);
-}
 .mv-window {
   position: relative;
   display: flex;

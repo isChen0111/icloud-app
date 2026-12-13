@@ -30,6 +30,10 @@ import AuthDialog from './components/AuthDialog.vue'
 import SettingsView from './components/SettingsView.vue'
 import SyncButton from './components/SyncButton.vue'
 import ToastHost from './components/ToastHost.vue'
+import ModalShell from './components/base/ModalShell.vue'
+import ErrorBox from './components/base/ErrorBox.vue'
+import { Z } from './utils/layers'
+import { useCountdown } from './composables/usePolling'
 
 /** 全局任务状态（stats / 扫描 / 同步 / 导入）由 tasks store 统一持有与轮询 */
 const tasks = useTaskStore()
@@ -570,19 +574,14 @@ const syncLockHint = computed(() => {
 })
 
 /** 等待重试倒计时（后端 60 秒后自动重试，前端倒数让用户知道还要等多久） */
-const retryCountdown = ref(0)
-let syncRetryTimer: number | undefined
+const {
+  remaining: retryCountdown,
+  start: startRetryCountdown,
+  stop: stopRetryCountdown,
+} = useCountdown(60)
 watch(() => stats.value?.sync.status, (status, prev) => {
-  if (status === 'waiting_retry' && prev !== 'waiting_retry') {
-    retryCountdown.value = 60
-    syncRetryTimer = window.setInterval(() => {
-      retryCountdown.value = Math.max(0, retryCountdown.value - 1)
-      if (retryCountdown.value <= 0 && syncRetryTimer) window.clearInterval(syncRetryTimer)
-    }, 1000)
-  } else if (status !== 'waiting_retry' && syncRetryTimer) {
-    window.clearInterval(syncRetryTimer)
-    retryCountdown.value = 0
-  }
+  if (status === 'waiting_retry' && prev !== 'waiting_retry') startRetryCountdown(60)
+  else if (status !== 'waiting_retry') stopRetryCountdown()
 })
 
 /** 状态行文案：直接显示后端人话 message，done/cancelled 给本地总结 */
@@ -825,8 +824,9 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.clearTimeout(syncErrorTimer)
-  // 卸载时必须清掉倒计时，否则等待重试时会继续每秒递减（旧实现漏了这一步）
-  window.clearInterval(syncRetryTimer)
+  // 倒计时也要停：useCountdown 虽然挂了 onScopeDispose，但这里是组件根，
+  // 显式停一次更直观（等待重试状态卸载后继续每秒递减是旧实现踩过的坑）
+  stopRetryCountdown()
   document.removeEventListener('pointerdown', closeStatusDetailsOnOutsideClick)
   document.removeEventListener('keydown', closeStatusDetailsOnEscape)
   tasks.stop()
@@ -1196,13 +1196,7 @@ onBeforeUnmount(() => {
     <!-- 全局通知层：fixed 浮在顶栏下方，不参与布局（否则会压矮 .view-host 触发照片墙重算） -->
     <ToastHost />
 
-    <div
-      v-if="failureDialogOpen"
-      class="failure-backdrop"
-      role="presentation"
-      @pointerdown.stop
-      @click.self="failureDialogOpen = false"
-    >
+    <ModalShell v-if="failureDialogOpen" :z="Z.modal" name="thumb-failures" @close="failureDialogOpen = false">
       <section
         class="failure-dialog"
         role="dialog"
@@ -1247,7 +1241,7 @@ onBeforeUnmount(() => {
             全部重试
           </button>
         </div>
-        <p v-if="failureDialogError" class="failure-error" role="alert">{{ failureDialogError }}</p>
+        <ErrorBox v-if="failureDialogError" :text="failureDialogError" boxed />
         <div class="failure-list" aria-live="polite">
           <p v-if="failureLoading" class="failure-empty">正在读取失败项目…</p>
           <p v-else-if="visibleFailures.length === 0" class="failure-empty">
@@ -1296,7 +1290,7 @@ onBeforeUnmount(() => {
           忽略只会从失败提醒中移除该项目，不会删除文件；仍可在“已忽略”中恢复提醒。
         </footer>
       </section>
-    </div>
+    </ModalShell>
 
     <!-- P0：无照片库时首次引导 / 手动新建照片库 -->
     <OnboardingView v-if="onboardingOpen" @close="onOnboardingClose" @switched="onOnboardingSwitch" />
@@ -1681,15 +1675,7 @@ onBeforeUnmount(() => {
 }
 .failure-link b { font: inherit; font-weight: 650; }
 .failure-link:hover { text-decoration: underline; }
-.failure-backdrop {
-  position: fixed;
-  z-index: 100;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: rgb(0 0 0 / 42%);
-}
+
 .failure-dialog {
   display: flex;
   flex-direction: column;

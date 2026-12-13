@@ -12,6 +12,10 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { startAuth, sendAuthInput, fetchAuth, cancelAuth } from '../api/client'
+import ModalShell from './base/ModalShell.vue'
+import ErrorBox from './base/ErrorBox.vue'
+import { Z } from '../utils/layers'
+import { usePolling } from '../composables/usePolling'
 import type { AuthSession } from '../types'
 
 const props = defineProps<{ libraryId: number; libraryName: string; account?: string | null; autoStart?: boolean }>()
@@ -38,7 +42,6 @@ const stepIndex = computed(() => {
   return 1
 })
 
-let pollTimer: number | undefined
 
 /** 开始链接：已链接库用固定邮箱（props.account），新建库用输入邮箱 */
 async function begin(): Promise<void> {
@@ -59,7 +62,7 @@ async function begin(): Promise<void> {
     stage.value = res.auth.stage
     hint.value = res.auth.hint
     started.value = true
-    startPolling()
+    polling.start()
   } catch (err) {
     message.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -94,7 +97,7 @@ async function submitInput(): Promise<void> {
     // pending=false 覆盖「验证码输错」这类阶段不变的场景，否则会一直停在转圈视图。
     if (res.auth.pending === false || res.auth.stage === 'done' || res.auth.stage === 'error') {
       submitting.value = false
-      if (res.auth.stage === 'done' || res.auth.stage === 'error') stopPolling()
+      if (res.auth.stage === 'done' || res.auth.stage === 'error') polling.stop()
     }
   } catch (err) {
     submitting.value = false
@@ -103,16 +106,20 @@ async function submitInput(): Promise<void> {
   // 仍在等待确认（pending=true）时保持锁定，等轮询解锁
 }
 
-/** 轮询会话状态：完成/错误即停；密码输错后端会再次提示密码 */
-async function poll(): Promise<void> {
+/**
+ * 轮询会话状态。返回「是否继续」：完成 / 错误 / 会话消失都停，其余继续。
+ *
+ * 原来的写法是在这四个分支里各调一次 polling.stop()，现在收成一个返回值——
+ * 少一处漏调，就少一种「界面永久转圈」。
+ */
+async function poll(): Promise<boolean> {
   try {
     const { auth } = await fetchAuth()
     if (!auth) {
-      stopPolling()
       message.value = '认证会话已结束，请重新开始'
       started.value = false
       submitting.value = false
-      return
+      return false
     }
     // 提交后的解锁条件：后端本次提交已落定（pending=false）、阶段变化、或带回错误文案。
     // 早期只判后两者，而「验证码输错」恰好阶段不变且错误文案解析不到 → 永久转圈。
@@ -124,29 +131,23 @@ async function poll(): Promise<void> {
     if (auth.message) message.value = auth.message
     if (auth.stage === 'done') {
       // 成功：停轮询、解锁，展示成功视图（用户点「完成」再退出，不自动关）
-      stopPolling()
       submitting.value = false
-    } else if (auth.stage === 'error') {
-      // 失败：停轮询、解锁，展示失败视图（用户点「关闭」退出）
-      stopPolling()
-      submitting.value = false
+      return false
     }
+    if (auth.stage === 'error') {
+      // 失败：停轮询、解锁，展示失败视图（用户点「关闭」退出）
+      submitting.value = false
+      return false
+    }
+    return true
   } catch {
     // 网络抖动忽略，下轮再试
+    return true
   }
 }
 
-function startPolling(): void {
-  stopPolling()
-  pollTimer = window.setInterval(() => void poll(), 1000)
-}
-
-function stopPolling(): void {
-  if (pollTimer !== undefined) {
-    window.clearInterval(pollTimer)
-    pollTimer = undefined
-  }
-}
+/** 认证是 icloudpd 子进程的独立阶段机，与 /api/stats 的任务状态不是一回事，所以单独轮询 */
+const polling = usePolling(poll, { interval: 1000, immediate: false })
 
 /** 取消认证（幂等）：handleClose 与卸载钩子都可能触发，避免重复打后端 */
 let cancelRequested = false
@@ -171,14 +172,9 @@ async function handleClose(): Promise<void> {
   // 现在：先立刻关掉遮罩（不 await 任何请求），再在后台清理后端会话；begin/submitInput
   // 的 await 回来会看到 closed、不再改状态或拉起轮询。
   closed = true
-  stopPolling()
+  polling.stop()
   emit('close')
   void requestCancel()
-}
-
-/** Esc 关闭弹窗：弹窗是最上层，Esc 归它处理（引导页的 Esc 会被 authOpen 拦下） */
-function onKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape') void handleClose()
 }
 
 /**
@@ -190,26 +186,25 @@ function onKeydown(e: KeyboardEvent): void {
  */
 function onVisibilityChange(): void {
   if (document.hidden) {
-    stopPolling()
+    polling.stop()
     return
   }
   if (!started.value) return
   if (stage.value === 'done' || stage.value === 'error') return
   void poll()
-  startPolling()
+  polling.start()
 }
 
 /** 成功后用户点「完成」关闭（成功视图停留，让用户明确看到结果） */
 function finish(): void {
-  stopPolling()
+  polling.stop()
   emit('done')
 }
 
 onBeforeUnmount(() => {
   closed = true
-  window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('visibilitychange', onVisibilityChange)
-  stopPolling()
+  polling.stop()
   // R-27：组件被父级无条件卸载（例如引导页被整体关闭）时也必须收掉 icloudpd
   // 子进程。它继续占着 8080 会让下次认证直接起不来，而界面上看不出任何原因。
   void requestCancel()
@@ -217,14 +212,18 @@ onBeforeUnmount(() => {
 
 /** 设置中心/主界面点「刷新链接」（已有 account）打开即自动开始认证，不再要求二次点击 */
 onMounted(() => {
-  window.addEventListener('keydown', onKeydown)
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (props.autoStart && props.account) void begin()
 })
 </script>
 
 <template>
-  <div class="auth-backdrop" role="presentation" @pointerdown.stop @click.self="handleClose">
+  <!--
+    刻意不给 ModalShell 传 busy：C-18 要求「后端挂住时仍能关闭」——先立刻关掉遮罩，
+    再在后台 cancelAuth 收尾。ModalShell 的 busy 会同时屏蔽 ×/Esc/点遮罩/取消四条路，
+    正是要避免的那种「只能刷新页面」。
+  -->
+  <ModalShell :z="Z.modal" name="auth-dialog" @close="handleClose">
     <section class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-dialog-title">
       <header class="auth-dialog-header">
         <div>
@@ -264,7 +263,7 @@ onMounted(() => {
             :disabled="busy"
           />
         </label>
-        <p v-if="message" class="auth-error" role="alert">{{ message }}</p>
+        <ErrorBox :text="message" />
         <footer class="auth-actions">
           <button class="action-button" type="button" :disabled="busy" @click="handleClose">取消</button>
           <button class="action-button primary" type="submit" :disabled="busy">
@@ -279,7 +278,7 @@ onMounted(() => {
           <span class="auth-fixed-label">Apple ID 邮箱</span>
           <code>{{ props.account }}</code>
         </div>
-        <p v-if="message" class="auth-error" role="alert">{{ message }}</p>
+        <ErrorBox :text="message" />
         <footer class="auth-actions">
           <button class="action-button" type="button" :disabled="busy" @click="handleClose">取消</button>
           <button class="action-button primary" type="submit" :disabled="busy || started">
@@ -368,10 +367,10 @@ onMounted(() => {
               autofocus
             />
           </label>
-          <p v-if="message" class="auth-error" role="alert">
+          <ErrorBox v-if="message">
             {{ message }}
             <template v-if="passwordTried && !submitting">（若密码正确，请检查 Apple 是否要求双重验证）</template>
-          </p>
+          </ErrorBox>
           <footer class="auth-actions">
             <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">取消</button>
             <button class="action-button primary" type="submit" :disabled="busy || submitting">提交密码</button>
@@ -399,7 +398,7 @@ onMounted(() => {
               autofocus
             />
           </label>
-          <p v-if="message" class="auth-error" role="alert">{{ message }}</p>
+          <ErrorBox :text="message" />
           <footer class="auth-actions">
             <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">取消</button>
             <button class="action-button primary" type="submit" :disabled="busy || submitting">确认验证码</button>
@@ -407,19 +406,10 @@ onMounted(() => {
         </template>
       </form>
     </section>
-  </div>
+  </ModalShell>
 </template>
 
 <style scoped>
-.auth-backdrop {
-  position: fixed;
-  z-index: 120;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: rgb(0 0 0 / 42%);
-}
 .auth-dialog {
   width: min(430px, 100%);
   border: 1px solid var(--border);
@@ -570,7 +560,6 @@ onMounted(() => {
   0% { transform: scale(0.4); opacity: 0; }
   100% { transform: scale(1); opacity: 1; }
 }
-.auth-error { margin: 0; color: #d05245; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 .auth-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 2px; }
 .action-button {
   padding: 6px 11px;

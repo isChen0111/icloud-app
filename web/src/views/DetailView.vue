@@ -221,11 +221,9 @@ function go(direction: 1 | -1): void {
 
 /** 键盘导航 */
 function onKeydown(e: KeyboardEvent): void {
-  // 信息面板打开时：Esc 优先关面板，不返回网格
-  if (infoOpen.value && e.key === 'Escape') {
-    closeInfo()
-    return
-  }
+  // 信息面板打开时这里**不会**收到 Esc：InfoPanel 的 ModalShell 已在 window 捕获阶段
+  // 响应并 stopImmediatePropagation（见 composables/useEscapeStack.ts）。
+  // 原来这里守着 `if (infoOpen && Escape) closeInfo()`，现在那条分支是死代码，删掉
   if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1) }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1) }
   else if (e.key === 'Escape') { void router.push({ name: 'grid' }) }

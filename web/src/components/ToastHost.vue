@@ -6,12 +6,15 @@
  * .view-host 压矮，触发 GridScroller 的 ResizeObserver 重算行高，照片墙会抖一下。
  * 这里沿用 fixed + 居中，完全不参与布局流。
  *
- * z-index 取 60：高于顶栏(10)、资源状态浮层(30)与旧的 top-error(50)，
- * 低于确认弹窗(100)和设置中心(105)——弹窗打开时不该被通知条盖住。
+ * z-index 见 utils/layers.ts：高于整页遮罩（设置中心、引导页），低于确认弹窗。
+ * 前者是「页面」，页面里的操作结果必须能看见；后者是「正在做的决定」，
+ * 通知飘在上面会分走注意力。原来写死 60（比整页遮罩还低），设置页里删库的提示
+ * 就被压在遮罩底下了。
  */
 import { ref } from 'vue'
 import { toast, toastItems } from '../stores/toast'
 import type { ToastKind } from '../stores/toast'
+import { Z } from '../utils/layers'
 
 /** 展开了详情的通知 id（默认折叠，长文案才不会糊住照片墙） */
 const expanded = ref<Set<number>>(new Set())
@@ -121,7 +124,7 @@ const LABEL: Record<ToastKind, string> = {
   bottom: 28px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 60;
+  z-index: v-bind('Z.toast');
   display: flex;
   flex-direction: column;
   align-items: center;

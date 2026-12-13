@@ -9,6 +9,8 @@
  * 主题：全部走全局 CSS 变量（--bg-panel / --text-1/2/3 / --border / --bg-meta），
  * 浅色深色自动适配，无需额外判断。
  */
+import ModalShell from '../base/ModalShell.vue'
+import { Z } from '../../utils/layers'
 import type { AssetInfo } from '../../types'
 import {
   formatAperture,
@@ -47,10 +49,8 @@ const provenanceText: Record<string, string> = {
 </script>
 
 <template>
-  <Teleport to="body">
-    <!-- 遮罩：点击关闭；键盘 Esc 由 DetailView 全局监听处理 -->
-    <div class="panel-mask" @click.self="emit('close')">
-      <div class="panel">
+  <ModalShell :z="Z.panel" align="drawer" name="info-panel" @close="emit('close')">
+    <div class="panel">
         <!-- 头部：标题 + 关闭 -->
         <div class="head">
           <span class="title">信息</span>
@@ -154,19 +154,11 @@ const provenanceText: Record<string, string> = {
 
         <div v-else class="loading">信息不可用</div>
       </div>
-    </div>
-  </Teleport>
+  </ModalShell>
 </template>
 
 <style scoped>
-.panel-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: rgba(0, 0, 0, 0.35);
-  display: flex;
-  justify-content: flex-end; /* 抽屉贴右 */
-}
+
 .panel {
   width: min(380px, 92vw);
   height: 100%;

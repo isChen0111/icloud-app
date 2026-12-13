@@ -25,6 +25,9 @@ import { useTaskStore } from '../stores/tasks'
 import AuthDialog from './AuthDialog.vue'
 import ImportDialog from './ImportDialog.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
+import ModalShell from './base/ModalShell.vue'
+import { Z } from '../utils/layers'
+import { pushEscapeLayer } from '../composables/useEscapeStack'
 
 const emit = defineEmits<{
   close: []
@@ -115,12 +118,14 @@ function settleAsk(ok: boolean): void {
   cur?.resolve(ok)
 }
 
-/** ESC 关闭引导（不想继续可直接退出；若已建库，库保留，稍后在设置中心继续） */
-function onKeydown(e: KeyboardEvent): void {
-  // R-27：认证弹窗 / 导入弹窗 / 切库确认打开时，Esc 归它们自己处理。若这里也响应，
-  // 会连带把整个引导关掉 → 子弹窗被卸载 → icloudpd 子进程留在后台占着 8080。
-  if (e.key === 'Escape' && !authOpen.value && !importOpen.value && !ask.value) emit('close')
-}
+/**
+ * ESC 关闭引导（不想继续可直接退出；若已建库，库保留，稍后在设置中心继续）。
+ *
+ * 原来的条件是 `!authOpen && !importOpen && !ask`：三个子弹窗各自打开时都得排除，
+ * 漏一个就会出现 R-27 那类事故——子弹窗被连带卸载、icloudpd 子进程留在后台占着 8080。
+ * 现在引导页只声明「我自己这一层被关掉时做什么」，子弹窗开在上面就自然由它们响应。
+ */
+let popEscape: (() => void) | null = null
 /** 步骤 ①：创建照片库并激活（成功后展示成功提示，再手动进入下一步） */
 
 async function submitName(): Promise<void> {
@@ -287,19 +292,21 @@ function finish(): void {
 }
 
 onMounted(() => {
-  window.addEventListener('keydown', onKeydown)
+  popEscape = pushEscapeLayer('onboarding', () => emit('close'))
   // 引导页打开期间把任务频率提到活跃档；同步进度直接读 store，不再自己拉 /sync
   releaseTasks = tasks.subscribe()
   void tasks.refresh()
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeydown)
+  popEscape?.()
+  popEscape = null
   releaseTasks?.()
 })
 </script>
 
 <template>
-  <div class="onboard-backdrop" role="presentation">
+  <!-- 点遮罩不关闭：引导页里可能正在建库/认证，误点一下整层消失比多按一次 × 更糟 -->
+  <ModalShell :z="Z.panel" name="onboarding" :close-on-backdrop="false" @close="emit('close')">
     <section class="onboard-card" aria-label="新建照片库">
       <header class="onboard-header">
         <span class="onboard-brand">iCloud 本地库</span>
@@ -480,20 +487,11 @@ onBeforeUnmount(() => {
       @confirm="settleAsk(true)"
       @cancel="settleAsk(false)"
     />
-  </div>
+  </ModalShell>
 </template>
 
 <style scoped>
-.onboard-backdrop {
-  position: fixed;
-  z-index: 110;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  overflow: auto;
-  padding: 24px;
-  background: rgb(0 0 0 / 32%);
-}
+
 .onboard-card {
   position: relative;
   width: min(480px, 100%);

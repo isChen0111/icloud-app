@@ -14,6 +14,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchEnv, uploadImport } from '../api/client'
 import { useTaskStore } from '../stores/tasks'
+import ModalShell from './base/ModalShell.vue'
+import ErrorBox from './base/ErrorBox.vue'
+import { Z } from '../utils/layers'
 
 const props = defineProps<{
   libraryId: number
@@ -246,7 +249,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="import-backdrop" role="presentation" @click.self="close">
+  <ModalShell :z="Z.modal" name="import-dialog" @close="close">
     <section class="import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
       <header class="import-header">
         <strong id="import-title">导入本地照片到「{{ libraryName }}」</strong>
@@ -282,7 +285,7 @@ onBeforeUnmount(() => {
           </ul>
         </div>
 
-        <p v-if="error" class="import-error" role="alert">{{ error }}</p>
+        <ErrorBox :text="error" />
         <!-- 关窗语义必须写清楚：后端流水线不归弹窗管，点 × 只是关掉这个视图。
              大目录（几万张）能跑几十分钟，用户会以为点了 × 就停了（2026-11-03 实测反馈） -->
         <p class="import-note">
@@ -390,7 +393,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <p v-if="error" class="import-error" role="alert">{{ error }}</p>
+        <ErrorBox :text="error" />
 
         <footer class="import-actions">
           <button class="onboard-btn" type="button" @click="close">取消</button>
@@ -399,19 +402,10 @@ onBeforeUnmount(() => {
         </footer>
       </div>
     </section>
-  </div>
+  </ModalShell>
 </template>
 
 <style scoped>
-.import-backdrop {
-  position: fixed;
-  z-index: 130;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: rgb(0 0 0 / 34%);
-  padding: 24px;
-}
 .import-dialog {
   width: min(468px, 100%);
   border: 1px solid var(--border);
@@ -627,7 +621,6 @@ onBeforeUnmount(() => {
 .import-failures-list code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-1); word-break: break-all; }
 .import-failures-list span { font-size: 10.5px; color: var(--text-3); }
 
-.import-error { margin: 0; color: #d05245; font-size: 11px; line-height: 1.5; }
 /* 关窗语义说明：比正文弱一档，不抢「取消导入」按钮的注意力 */
 .import-note { margin: 0; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
 /* 底部操作区：加一条分隔线，让「取消/开始」从表单里独立出来 */

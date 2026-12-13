@@ -12,10 +12,12 @@
  * 详情大图缓存的治理**不在本页**：那是本机派生文件、跟云端空间无关，按库参数
  * 归到「照片库管理 › 库卡片 › 详情大图缓存」（2026-12-09 迁出）。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { fetchLibraries, fetchMigrateState, moveMigrateFixups } from '../api/client'
 import { formatBytes } from '../utils/format'
 import VideoMigrateDialog from './VideoMigrateDialog.vue'
+import ErrorBox from './base/ErrorBox.vue'
+import { usePolling } from '../composables/usePolling'
 import type { LibraryInfo, MigrateStatusResult } from '../types'
 
 const props = defineProps<{
@@ -33,7 +35,6 @@ const loading = ref(true)
 const error = ref('')
 const dialogOpen = ref(false)
 
-let timer: number | null = null
 
 const icloudVideos = computed(() => lib.value?.icloud?.videos ?? 0)
 const icloudBytes = computed(() => status.value?.progress.totalBytes ?? 0)
@@ -88,24 +89,17 @@ async function loadStatus(): Promise<void> {
   }
 }
 
-function startPolling(): void {
-  stopPolling()
-  timer = window.setInterval(() => {
-    void loadStatus()
-  }, 2000)
-}
-function stopPolling(): void {
-  if (timer != null) {
-    window.clearInterval(timer)
-    timer = null
-  }
-}
+/**
+ * 恒定轮询：本页的服务状态（缓存占用、迁移队列）没有「结束」这个状态，
+ * 所以任务恒返回 void（= 继续），只在离开页面时随组件卸载自动停。
+ * 间隔 2 秒而不是 1 秒：它读的是磁盘统计，变化以十秒计，1 秒只是白烧 IO。
+ */
+const polling = usePolling(loadStatus, { interval: 2000, immediate: false })
 
 onMounted(async () => {
   await loadStatus()
-  startPolling()
+  polling.start()
 })
-onBeforeUnmount(stopPolling)
 
 // 切库：丢弃本页状态重拉（不做任何本地快照）
 watch(
@@ -132,7 +126,7 @@ async function onDialogChanged(): Promise<void> {
     </div>
     <div class="sv-sub">把占空间的视频迁到本机，再从 iCloud 删除原片。</div>
 
-    <p v-if="error" class="sv-error">{{ error }}</p>
+    <ErrorBox :text="error" />
 
     <div class="sv-stat">
       <span class="k">iCloud 视频</span>
@@ -214,7 +208,6 @@ async function onDialogChanged(): Promise<void> {
 .sv-title { font-size: 15px; font-weight: 700; color: var(--text-1); }
 .sv-chip { margin-left: 9px; font-size: 11px; font-weight: 400; color: var(--text-3); letter-spacing: 0.2px; }
 .sv-sub { margin: 4px 0 18px; font-size: 12px; color: var(--text-2); }
-.sv-error { margin: 0 0 12px; font-size: 11.5px; color: #d9534f; }
 
 .sv-stat {
   display: flex;

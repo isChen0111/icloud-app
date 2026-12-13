@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
+import ModalShell from './base/ModalShell.vue'
+import { Z } from '../utils/layers'
 
 /**
  * DeleteConfirm —— 删除确认弹框（照片墙 / 详情页共用）
@@ -57,21 +59,10 @@ function fmt(bytes?: number): string {
   }
   return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`
 }
-
-/** P2-15：Esc 关闭弹窗。用 capture 阶段拦截，阻止 GridScroller 的 window keydown
- *  （bubble 阶段）也收到这个 Esc 去 clearSelection —— 否则选中被清空、count 变 0，
- *  弹窗变成「删除 0 个项目」。 */
-function onKeydown(e: KeyboardEvent): void {
-  if (e.key !== 'Escape') return
-  e.stopPropagation()
-  emit('cancel')
-}
-onMounted(() => window.addEventListener('keydown', onKeydown, true))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
 </script>
 
 <template>
-  <div class="confirm-mask" @click.self="emit('cancel')">
+  <ModalShell :z="Z.nested" name="delete-confirm" @close="emit('cancel')">
     <div class="confirm-card" role="alertdialog" aria-modal="true">
       <div class="trash-icon">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -114,19 +105,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
         </button>
       </div>
     </div>
-  </div>
+  </ModalShell>
 </template>
 
 <style scoped>
-.confirm-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-}
 .confirm-card {
   width: 340px;
   padding: 24px;

@@ -5,10 +5,12 @@
  * 用于「即将发生状态变化，需要先说清楚」的场景，例如：开始导入/拉取前要先切换照片库。
  * 删除确认仍走 DeleteConfirm（红色危险语义），这里保持中性蓝，不要混用。
  *
- * Teleport 到 body：调用方可能本身就处在弹窗里（引导页 → 导入弹窗 → 切库确认），
- * 不 teleport 会被父弹窗的 z-index / overflow 裁掉。
+ * 骨架（Teleport / ESC / 遮罩点击）由 ModalShell 负责：本组件常被从另一个弹窗里打开
+ * （引导页 → 导入弹窗 → 切库确认），三层叠加时「按一次 ESC 只关一层」靠 ModalShell 的
+ * ESC 栈保证，不在这里自己抢事件。
  */
-import { onBeforeUnmount, onMounted } from 'vue'
+import ModalShell from './base/ModalShell.vue'
+import { Z } from '../utils/layers'
 
 withDefaults(defineProps<{
   title: string
@@ -22,50 +24,29 @@ withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
-
-/** ESC 只关这一层：调用方（如引导页）必须自行判断确认弹窗是否打开，否则会把整层都关掉 */
-function onKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
-    e.stopImmediatePropagation()
-    emit('cancel')
-  }
-}
-onMounted(() => window.addEventListener('keydown', onKeydown, true))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="cd-mask" @click.self="emit('cancel')">
-      <div class="cd-card" role="alertdialog" aria-modal="true">
-        <div class="cd-ico">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 8.4v4.8" />
-            <path d="M12 16.6v.1" />
-            <circle cx="12" cy="12" r="8.6" />
-          </svg>
-        </div>
-        <h3 class="cd-title">{{ title }}</h3>
-        <p v-if="desc" class="cd-desc">{{ desc }}</p>
-        <div class="cd-actions">
-          <button class="cd-btn" type="button" @click="emit('cancel')">{{ cancelText }}</button>
-          <button class="cd-btn primary" type="button" @click="emit('confirm')">{{ confirmText }}</button>
-        </div>
+  <ModalShell :z="Z.nested" name="confirm-dialog" @close="emit('cancel')">
+    <div class="cd-card" role="alertdialog" aria-modal="true">
+      <div class="cd-ico">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 8.4v4.8" />
+          <path d="M12 16.6v.1" />
+          <circle cx="12" cy="12" r="8.6" />
+        </svg>
+      </div>
+      <h3 class="cd-title">{{ title }}</h3>
+      <p v-if="desc" class="cd-desc">{{ desc }}</p>
+      <div class="cd-actions">
+        <button class="cd-btn" type="button" @click="emit('cancel')">{{ cancelText }}</button>
+        <button class="cd-btn primary" type="button" @click="emit('confirm')">{{ confirmText }}</button>
       </div>
     </div>
-  </Teleport>
+  </ModalShell>
 </template>
 
 <style scoped>
-.cd-mask {
-  position: fixed;
-  z-index: 200;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgb(0 0 0 / 38%);
-}
 .cd-card {
   width: min(360px, 100%);
   padding: 22px 22px 18px;

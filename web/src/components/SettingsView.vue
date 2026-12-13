@@ -31,6 +31,10 @@ import SyncButton from './SyncButton.vue'
 import ImportDialog from './ImportDialog.vue'
 import CloudDiffDialog from './CloudDiffDialog.vue'
 import StorageView from './StorageView.vue'
+import ModalShell from './base/ModalShell.vue'
+import ErrorBox from './base/ErrorBox.vue'
+import { Z } from '../utils/layers'
+import { usePolling } from '../composables/usePolling'
 import { version as appVersion } from '../../package.json'
 
 /**
@@ -169,7 +173,7 @@ function closeCloudDiff(): void {
   // 窗口里可能刚跑完一次对比，摘要必须跟上，否则这里显示的还是上一次的。
   // 窗口关闭不等于任务取消（后端仍在跑），所以若还在跑就得把页面轮询接回来
   void loadDiffStatus().then((running) => {
-    if (running && tab.value === 'clouddiff') beginDiffPolling()
+    if (running && tab.value === 'clouddiff') diffPolling.start()
   })
 }
 
@@ -192,29 +196,16 @@ const diffStarting = ref(false)
 const diffError = ref('')
 
 /**
- * 轮询句柄（1 秒，与检查窗口同频）。
+ * 云端对比摘要的轮询（1 秒，与检查窗口同频）。
  *
  * 为什么本页也要轮询：对比是本页发起的，按钮点完就得有反馈；不轮询的话
  * 摘要会一直停在「正在对比」，直到用户切页才刷新。只在「云端对齐检查」页停留期间跑，
  * 切走或关设置页立即停——任务本身在服务端继续，回来时 loadDiffStatus 会重新接上。
+ *
+ * 「拉到不 running 就停」原本是 `loadDiffStatus().then(running => { if (!running) stop() })`
+ * 写在定时器回调里，现在由 usePolling 的返回值约定表达（见 composables/usePolling.ts）。
  */
-let diffPollTimer: number | undefined
-
-function stopDiffPolling(): void {
-  if (diffPollTimer !== undefined) {
-    window.clearInterval(diffPollTimer)
-    diffPollTimer = undefined
-  }
-}
-
-function beginDiffPolling(): void {
-  stopDiffPolling()
-  diffPollTimer = window.setInterval(() => {
-    void loadDiffStatus().then((running) => {
-      if (!running) stopDiffPolling()
-    })
-  }, 1000)
-}
+const diffPolling = usePolling(loadDiffStatus, { interval: 1000, immediate: false })
 
 /** 返回「拉完之后是否仍在跑」，调用方据此决定是否继续轮询 */
 async function loadDiffStatus(): Promise<boolean> {
@@ -247,7 +238,7 @@ async function startDiffHere(): Promise<void> {
     await startCloudDiff()
     diffRunning.value = true
     diffMessage.value = '已开始对比，正在校准本地索引…'
-    beginDiffPolling()
+    diffPolling.start()
   } catch (err) {
     diffError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -261,7 +252,7 @@ async function cancelDiffHere(): Promise<void> {
   } catch {
     // 取消失败多半是任务刚好结束：下面重新拉一次状态即可，不额外报错
   }
-  stopDiffPolling()
+  diffPolling.stop()
   diffRunning.value = false
   diffMessage.value = ''
   await loadDiffStatus()
@@ -277,10 +268,10 @@ function formatWhen(iso: string): string {
 
 watch(tab, (t) => {
   // 切页先停掉上一页的轮询；回到对齐检查页时若任务还在跑，立刻接上
-  stopDiffPolling()
+  diffPolling.stop()
   if (t === 'clouddiff') {
     void loadDiffStatus().then((running) => {
-      if (running && tab.value === 'clouddiff') beginDiffPolling()
+      if (running && tab.value === 'clouddiff') diffPolling.start()
     })
   }
 })
@@ -821,7 +812,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   releaseTasks?.()
-  stopDiffPolling()
   window.clearTimeout(reloadTimer)
   window.clearTimeout(pulseTimer)
   window.removeEventListener('click', closeMenu)
@@ -829,7 +819,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="settings-backdrop" role="presentation" @click.self="emit('close')">
+  <ModalShell :z="Z.panel" name="settings" @close="emit('close')">
     <section class="settings-window" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <header class="settings-header">
         <strong id="settings-title">设置</strong>
@@ -1471,7 +1461,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- 删除确认弹窗（仅本地；复选框决定是否连同本地照片副本删除） -->
-    <div v-if="deleteTarget" class="delete-backdrop" role="presentation" @click.self="deleteTarget = null">
+    <ModalShell v-if="deleteTarget" :z="Z.nested" name="delete-library" @close="deleteTarget = null">
       <section class="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title">
         <h3 id="delete-dialog-title">删除照片库「{{ deleteTarget.name }}」</h3>
         <p class="delete-warn">以下内容将被删除（<b>均在本地，云端 iCloud 原片永不删除</b>）：</p>
@@ -1493,7 +1483,7 @@ onBeforeUnmount(() => {
             勾选后上述目录内的<b>全部文件（含你手动放入的）会被永久删除且不进回收站</b>，无法恢复。云端 iCloud 原片不受影响。
           </template>
         </p>
-        <p v-if="deleteError" class="delete-error" role="alert">{{ deleteError }}</p>
+        <ErrorBox v-if="deleteError" :text="deleteError" />
         <footer class="delete-actions">
           <button class="onboard-btn" type="button" @click="deleteTarget = null">取消</button>
           <button
@@ -1511,7 +1501,7 @@ onBeforeUnmount(() => {
           </button>
         </footer>
       </section>
-    </div>
+    </ModalShell>
 
     <!-- 导入本地照片目录弹窗（本机迁移 / 上传） -->
     <ImportDialog
@@ -1530,19 +1520,10 @@ onBeforeUnmount(() => {
       @close="closeCloudDiff"
       @changed="onCloudDiffChanged"
     />
-  </div>
+  </ModalShell>
 </template>
 
 <style scoped>
-.settings-backdrop {
-  position: fixed;
-  z-index: 105;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: rgb(0 0 0 / 32%);
-  padding: 24px;
-}
 .settings-window {
   width: min(880px, 100%);
   /* 固定高度：各导航页内容长短不一，用 max-height 会让窗口随页面伸缩，
@@ -2482,15 +2463,6 @@ onBeforeUnmount(() => {
 .config-note { margin-top: 10px; color: var(--text-3); font-size: 11px; }
 
 /* 删除确认弹窗 */
-.delete-backdrop {
-  position: fixed;
-  z-index: 120;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: rgb(0 0 0 / 34%);
-  padding: 24px;
-}
 .delete-dialog {
   width: min(420px, 100%);
   padding: 20px 22px 18px;
@@ -2518,7 +2490,6 @@ onBeforeUnmount(() => {
 }
 .delete-check input { margin-top: 2px; }
 .delete-check code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; word-break: break-all; }
-.delete-error { margin: 10px 0 0; color: #d05245; font-size: 11px; }
 /* 勾选「删除照片副本」后的后果说明（R-21：二次确认前置提示） */
 .delete-danger {
   margin: 8px 0 0;

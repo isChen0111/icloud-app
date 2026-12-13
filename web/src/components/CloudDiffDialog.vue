@@ -11,7 +11,7 @@
  * 为什么列表分页而不是一次性渲染：差异可能有几千条，一次性塞进 DOM 会卡死；
  * 选中集用 Set 跨页保存，全选走 `/ids` 接口一次拿全，不靠前端逐页拼。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   applyCloudDiff,
   cancelCloudDiff,
@@ -21,6 +21,9 @@ import {
   startCloudDiff,
   thumbUrl,
 } from '../api/client'
+import ModalShell from './base/ModalShell.vue'
+import { Z } from '../utils/layers'
+import { usePolling } from '../composables/usePolling'
 import type {
   CloudDiffGroup,
   CloudDiffState,
@@ -64,7 +67,6 @@ const actionMessage = ref('')
 const actionError = ref('')
 
 /* ---------- 轮询 ---------- */
-let pollTimer: number | undefined
 
 const running = computed(() => state.value?.status === 'running')
 const counts = computed(() => report.value?.counts ?? null)
@@ -130,37 +132,33 @@ function reasonLabel(reason: ReviewItem['reason']): string {
 }
 
 /* ---------- 状态轮询 ---------- */
-async function refreshState(): Promise<void> {
+/**
+ * 拉一次状态。返回「是否还要继续轮询」——这个返回值就是原来散在四处的
+ * startPolling/stopPolling 调用。
+ *
+ * 注意错误分支返回 false：原来是 catch 里 stopPolling，语义是「拉不到就别空转了，
+ * 等用户操作再触发」。这与其它弹窗「抖动继续重试」不同，是有意的——对比状态
+ * 不拉也不会丢，而这里一旦后端异常，每秒弹一次错会把界面刷屏。
+ */
+async function refreshState(): Promise<boolean> {
   try {
     const res = await fetchCloudDiffState()
     state.value = res.state
     report.value = res.report
-    if (res.state.status === 'running') startPolling()
-    else {
-      stopPolling()
-      // 报告换了（新一轮对比结束 / 首次打开恢复到上次结果）→ 重新拉当前分组
-      if (res.report && res.report.runId !== loadedRunId.value) {
-        loadedRunId.value = res.report.runId
-        await loadGroup(group.value, true)
-      }
+    if (res.state.status === 'running') return true
+    // 报告换了（新一轮对比结束 / 首次打开恢复到上次结果）→ 重新拉当前分组
+    if (res.report && res.report.runId !== loadedRunId.value) {
+      loadedRunId.value = res.report.runId
+      await loadGroup(group.value, true)
     }
+    return false
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : '无法获取对比状态'
-    stopPolling()
+    return false
   }
 }
 
-function startPolling(): void {
-  stopPolling()
-  pollTimer = window.setInterval(() => void refreshState(), 1000)
-}
-
-function stopPolling(): void {
-  if (pollTimer !== undefined) {
-    window.clearInterval(pollTimer)
-    pollTimer = undefined
-  }
-}
+const polling = usePolling(refreshState, { interval: 1000 })
 
 /* ---------- 列表加载 ---------- */
 async function loadGroup(next: CloudDiffGroup, reset: boolean): Promise<void> {
@@ -264,8 +262,9 @@ async function startCompare(): Promise<void> {
     items.value = []
     total.value = 0
     selected.value = new Set()
-    await refreshState()
-    startPolling()
+    // 先同步拉一次（拿到 running 后才起轮询），start 里的立即执行会再拉一次，
+    // 两次请求间隔很短但都是幂等读，换来的是一条直线：启动动作 → 立刻有反馈
+    if (await refreshState()) polling.start()
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : '无法启动对比'
   } finally {
@@ -277,7 +276,7 @@ async function cancelCompare(): Promise<void> {
   actionError.value = ''
   try {
     await cancelCloudDiff()
-    await refreshState()
+    if (await refreshState()) polling.start()
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : '取消失败'
   }
@@ -317,14 +316,15 @@ function viewInWall(id: number | null): void {
 }
 
 onMounted(() => {
-  void refreshState()
+  void refreshState().then((running) => {
+    if (running) polling.start()
+  })
 })
-onBeforeUnmount(() => stopPolling())
 </script>
 
 <template>
-  <div class="cd-overlay" role="dialog" aria-modal="true" aria-label="云端对齐检查" @click.self="emit('close')">
-    <section class="cd-window">
+  <ModalShell :z="Z.modal" name="cloud-diff" @close="emit('close')">
+    <section class="cd-window" role="dialog" aria-modal="true" aria-label="云端对齐检查">
       <!-- 标题 -->
       <header class="cd-head">
         <div class="cd-title-wrap">
@@ -594,7 +594,7 @@ onBeforeUnmount(() => stopPolling())
         </footer>
 
       <!-- 清理确认 -->
-      <div v-if="confirmApply" class="cd-confirm-overlay" @click.self="confirmApply = false">
+      <ModalShell v-if="confirmApply" :z="Z.nested" name="cloud-diff-confirm" @close="confirmApply = false">
         <div class="cd-confirm" role="dialog" aria-modal="true">
           <h3>删除 {{ selectedCount }} 项本地副本？</h3>
           <p>这些文件在 iCloud 云端已不存在。删除只作用于本地 icloud 目录，iCloud 云端不受影响。</p>
@@ -612,22 +612,12 @@ onBeforeUnmount(() => stopPolling())
             </button>
           </div>
         </div>
-      </div>
+      </ModalShell>
     </section>
-  </div>
+  </ModalShell>
 </template>
 
 <style scoped>
-.cd-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 130;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
 .cd-window {
   width: min(1040px, 96vw);
   height: min(760px, 94vh);
@@ -983,15 +973,6 @@ onBeforeUnmount(() => stopPolling())
 .cd-btn.danger { background: #dc2626; border-color: #dc2626; color: #fff; }
 .cd-btn.danger:hover:not(:disabled) { background: #b91c1c; }
 
-.cd-confirm-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: rgba(0, 0, 0, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 .cd-confirm {
   width: 420px;
   max-width: 92%;
