@@ -36,6 +36,9 @@ import { migrateState, isMigrateBusy } from '../migrate/state.js'
 import { getLibraryById } from '../db/libraries.js'
 import { createSizeCache } from '../stats/sizeCache.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('stats')
 
 /** 体积缓存文件（落盘，避免每次启动重算）。函数取当前激活库 cacheDir（切库后自动跟随） */
 function statsCachePath(): string {
@@ -213,7 +216,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       fs.writeFileSync(p, data)
     },
     now: Date.now,
-    log: (message, err) => console.error(message, err),
+    log: (message, err) => log.error(message, err),
   })
 
   // 启动即尝试恢复落盘缓存；未命中且当前无任务时后台开算（不阻塞任何请求）
@@ -298,7 +301,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     void runScan().catch((err) => {
       scanProgress.status = 'error'
       scanProgress.message = (err as Error).message
-      console.error('[scan] failed:', err)
+      log.error('[scan] failed:', err)
     })
     return reply.send({ started: true, scan: scanProgress })
   })

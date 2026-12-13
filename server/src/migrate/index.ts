@@ -18,6 +18,9 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('migrate')
 import { config } from '../config.js'
 import { getCurrentLibrary } from '../context.js'
 import { cookieExists } from '../icloudpd/auth.js'
@@ -530,12 +533,12 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
   migrateState.message = '正在校验搬迁结果…'
   const problems = verifyMovedEntries(movedEntries, lib.library_root)
   if (problems.length > 0) {
-    console.warn(`[migrate] 补搬定向校验发现 ${problems.length} 处问题，退回全库扫描：`, problems.slice(0, 5).join('；'))
+    log.warn(`[migrate] 补搬定向校验发现 ${problems.length} 处问题，退回全库扫描：`, problems.slice(0, 5).join('；'))
     migrateState.message = '正在更新索引…'
     try {
       await runScan('migrate')
     } catch (err) {
-      console.warn('[migrate] 补搬收尾扫描失败（下次增量会补上）', (err as Error).message)
+      log.warn('[migrate] 补搬收尾扫描失败（下次增量会补上）', (err as Error).message)
     }
   }
 
@@ -712,7 +715,7 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
   const problems = verifyMovedEntries(movedEntries, lib.library_root)
   if (problems.length > 0) {
     // 有对不上的：这时不信自己的定向校验，退回全库扫描（并把原因写进日志，便于事后定位）
-    console.warn(`[migrate] 定向校验发现 ${problems.length} 处问题，退回全库扫描：`, problems.slice(0, 5).join('；'))
+    log.warn(`[migrate] 定向校验发现 ${problems.length} 处问题，退回全库扫描：`, problems.slice(0, 5).join('；'))
     migrateState.message = '正在更新索引…'
     const scanTicker = setInterval(() => {
       if (scanProgress.status === 'scanning' && scanProgress.totalFiles > 0) {
@@ -722,7 +725,7 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
     try {
       await runScan('migrate')
     } catch (err) {
-      console.warn('[migrate] 收尾扫描失败（下次增量会补上）', (err as Error).message)
+      log.warn('[migrate] 收尾扫描失败（下次增量会补上）', (err as Error).message)
     } finally {
       clearInterval(scanTicker)
     }

@@ -30,6 +30,9 @@ import { libraryImportDir, type LibraryRow } from '../db/libraries.js'
 import type { ImportFailure, ImportMode, ImportOptions } from './types.js'
 import { cleanImportTempDir } from './upload.js'
 import { getCurrentLibrary } from '../context.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('import')
 
 /**
  * 请求取消当前导入。只置取消信号，**不改 status**：终态由持有令牌的流水线在真正退出时写。
@@ -79,7 +82,7 @@ function createPeriodicScanTrigger(): { onFileSettled: (processed: number) => vo
       lastProcessed = processed
       void runScan('import')
         .catch((err: unknown) => {
-          console.warn('[import] 周期扫描失败（不影响导入）:', (err as Error).message)
+          log.warn('[import] 周期扫描失败（不影响导入）:', (err as Error).message)
         })
         .finally(() => {
           running = false
@@ -125,7 +128,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
         importState.status = 'error'
         importState.message = (err as Error).message
       }
-      console.error('[import] 导入失败:', err)
+      log.error('[import] 导入失败:', err)
     }
     // 已被新任务接管：落库扫描也归新任务负责（它结束时自己会扫一次）
     if (!owns()) return
@@ -144,7 +147,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
       await runScan('import')
     } catch (err) {
       scanError = err as Error
-      console.error('[import] 落库扫描失败:', err)
+      log.error('[import] 落库扫描失败:', err)
     }
     if (!owns()) return
 

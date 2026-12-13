@@ -13,6 +13,9 @@
 import type Database from 'better-sqlite3'
 import { FTS_SCHEMA_VERSION } from './schema.js'
 import { toDateCompact } from '../utils/date.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('db')
 
 /**
  * 全量回填 FTS 索引（R-26）：date_compact 统一由 toDateCompact() 生成。
@@ -62,7 +65,7 @@ export function reconcileFts(db: Database.Database): void {
       backfillFts(db)
       db.pragma(`user_version = ${FTS_SCHEMA_VERSION}`)
     })()
-    console.log(`[db] FTS 表结构 v${FTS_SCHEMA_VERSION} 已重建：${assetCount} 行`)
+    log.info(`[db] FTS 表结构 v${FTS_SCHEMA_VERSION} 已重建：${assetCount} 行`)
     return
   }
 
@@ -72,6 +75,6 @@ export function reconcileFts(db: Database.Database): void {
       db.exec(`DELETE FROM assets_fts`)
       backfillFts(db)
     })()
-    console.log(`[db] FTS 索引已回填：${assetCount} 行`)
+    log.info(`[db] FTS 索引已回填：${assetCount} 行`)
   }
 }

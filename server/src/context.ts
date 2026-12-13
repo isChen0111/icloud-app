@@ -13,6 +13,9 @@ import path from 'node:path'
 import { config, projectRoot } from './config.js'
 import type { LibraryRow } from './db/libraries.js'
 import { ensureDirs, getActiveLibrary, libraryIcloudDir, libraryImportDir } from './db/libraries.js'
+import { createLogger } from './core/logger.js'
+
+const log = createLogger('context')
 
 /**
  * 当前激活库（实时读 meta.db 的 active 标记）。
@@ -39,7 +42,7 @@ export function applyLibraryPaths(lib: LibraryRow): void {
     lib.cookie_dir,
   ])
   for (const dir of failed) {
-    console.warn(`[context] 库目录创建失败 ${dir}（同步时 icloudpd 会再次尝试创建）`)
+    log.warn(`[context] 库目录创建失败 ${dir}（同步时 icloudpd 会再次尝试创建）`)
   }
 }
 

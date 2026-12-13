@@ -20,6 +20,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { config } from '../config.js'
 import { activeDetailCacheDays } from '../db/libraries.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('detail-cache')
 
 /** 只在 WebP 之外多认 jpg——历史上没有过别的格式，但别把目录里的杂物当缓存删掉 */
 const CACHE_FILE = /^\d+\.webp$/i
@@ -132,7 +135,7 @@ export function cleanupDetailCache(
     }
   }
   if (removed > 0) {
-    console.info(
+    log.info(
       `[thumb] 已清理 ${removed} 张详情大图缓存（超过 ${retainDays} 天未打开），释放 ${(freedBytes / 1048576).toFixed(1)} MB`,
     )
   }
@@ -179,7 +182,7 @@ export function startDetailCacheScheduler(firstDelayMs: number = FIRST_RUN_DELAY
     try {
       cleanupDetailCache()
     } catch (err) {
-      console.warn('[thumb] 详情缓存清理失败：', (err as Error).message)
+      log.warn('[thumb] 详情缓存清理失败：', (err as Error).message)
     }
   }
   firstTimer = setTimeout(() => {

@@ -33,6 +33,9 @@ import { beginThumbnailBatch, enqueueAsset, resetThumbnailProgress } from '../pi
 import { isCacheUsable, thumbCachePath } from '../pipeline/thumbnails.js'
 import { toDateCompact, toLocalIso } from '../utils/date.js'
 import { sourceOfRelPath } from '../utils/path.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('scanner')
 
 /** 支持的媒体扩展名（小写） */
 const IMAGE_EXTS = new Set(['.heic', '.heif', '.jpg', '.jpeg', '.png', '.gif', '.tiff'])
@@ -305,8 +308,8 @@ async function doRunScan(
   const absPaths = traversal.files
   const traversalComplete = traversal.errors.length === 0
   if (!traversalComplete) {
-    console.warn(`[scan] 目录遍历不完整，${traversal.errors.length} 个目录无法读取；本次将跳过删除对账`)
-    for (const error of traversal.errors) console.warn(`[scan] 无法读取目录: ${error}`)
+    log.warn(`[scan] 目录遍历不完整，${traversal.errors.length} 个目录无法读取；本次将跳过删除对账`)
+    for (const error of traversal.errors) log.warn(`[scan] 无法读取目录: ${error}`)
   }
   const allFiles: RawFile[] = []
   /**
@@ -345,7 +348,7 @@ async function doRunScan(
   }
   if (statFailed.size > 0) {
     // 只汇总一行，避免损坏目录下上千文件刷屏；具体路径交给删除对账白名单兜底
-    console.warn(`[scan] ${statFailed.size} 个文件 stat 失败（本轮跳过入库与删除对账）`)
+    log.warn(`[scan] ${statFailed.size} 个文件 stat 失败（本轮跳过入库与删除对账）`)
   }
 
   // iCloudPD 常用 YYYY/MM/DD 目录结构。优先处理目录日期较新的媒体，
@@ -539,7 +542,7 @@ async function doRunScan(
         // 不一致率 >1% → 熔断：本轮剩余全部退回 ffprobe
         if (fastPathMismatch / fastPathSampled > 0.01) {
           fastPathCircuitBroken = true
-          console.warn(
+          log.warn(
             `[scan] 纯 JS 视频解析复核不一致率超过 1%（${fastPathMismatch}/${fastPathSampled}），本轮剩余视频退回 ffprobe`,
           )
         }
@@ -819,7 +822,7 @@ async function doRunScan(
         if (dirDate) {
           dateTaken = dirDate
         } else {
-          console.warn(`[scan] 跳过不可读文件: ${a.image.relPath}`)
+          log.warn(`[scan] 跳过不可读文件: ${a.image.relPath}`)
           scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
           continue
         }
@@ -868,15 +871,15 @@ async function doRunScan(
         try {
           fs.rmSync(thumbCachePath(size, id), { force: true })
         } catch (err) {
-          console.warn(`[scan] 删除签名变化的缩略图缓存失败（跳过）: ${id}/${size}`, (err as Error).message)
+          log.warn(`[scan] 删除签名变化的缩略图缓存失败（跳过）: ${id}/${size}`, (err as Error).message)
         }
       }
     }
-    console.log(`[scan] 源文件签名变化：${changedIds.length} 个资产的缩略图缓存已失效并重新入队`)
+    log.info(`[scan] 源文件签名变化：${changedIds.length} 个资产的缩略图缓存已失效并重新入队`)
   }
   if (metaFallbackCount > 0) {
     // 只汇总一行：损坏目录/半写文件可能成批出现，逐条打会刷屏
-    console.warn(`[scan] ${metaFallbackCount} 个签名变化的文件元数据提取为空，已保留库中原值`)
+    log.warn(`[scan] ${metaFallbackCount} 个签名变化的文件元数据提取为空，已保留库中原值`)
   }
 
   // ⑤ 删除对账（P2+-1）：磁盘文件集合 vs DB 资产集合
@@ -903,7 +906,7 @@ async function doRunScan(
       for (const id of ids) deleteAssetById(id)
     })
     delTx(orphanIds)
-    console.log(`[scan] 删除对账：清理 ${orphanIds.length} 个已不存在于磁盘的资产`)
+    log.info(`[scan] 删除对账：清理 ${orphanIds.length} 个已不存在于磁盘的资产`)
   }
 
   // ⑤.5 清理空的日期目录（icloud/YYYY/MM/DD、import/YYYY/MM/DD）
@@ -919,7 +922,7 @@ async function doRunScan(
     if (pruned.length > 0) {
       const head = pruned.slice(0, 5).join('、')
       const more = pruned.length > 5 ? ` 等 ${pruned.length} 个` : ''
-      console.log(`[scan] 清理空日期目录：${head}${more}`)
+      log.info(`[scan] 清理空日期目录：${head}${more}`)
     }
   }
 
@@ -948,13 +951,13 @@ async function doRunScan(
     }
   }
   if (reconciled > 0) {
-    console.log(`[scan] 缓存对账：${reconciled} 个资产缩略图已存在，状态补记为 done（未入队）`)
+    log.info(`[scan] 缓存对账：${reconciled} 个资产缩略图已存在，状态补记为 done（未入队）`)
   }
   const realPendingThumbs = db
     .prepare(`SELECT id, file_path, type FROM assets WHERE thumb_status = 'pending'`)
     .all() as { id: number; file_path: string; type: string }[]
   if (options.enqueueThumbnails === false) {
-    console.log(`[scan] 跳过缩略图预热入队（--no-thumbs）：${realPendingThumbs.length} 个待生成`)
+    log.info(`[scan] 跳过缩略图预热入队（--no-thumbs）：${realPendingThumbs.length} 个待生成`)
   } else {
     beginThumbnailBatch()
     for (const r of realPendingThumbs) {
@@ -968,12 +971,12 @@ async function doRunScan(
   scanProgress.message = traversalComplete
     ? `扫描完成：共 ${scanProgress.assetsFound} 个媒体资产${addedText}，${livePairs} 个实况照片`
     : `扫描完成但目录遍历不完整：共 ${scanProgress.assetsFound} 个媒体资产${addedText}，${livePairs} 个实况照片；已跳过删除对账`
-  console.log(scanProgress.message)
+  log.info(scanProgress.message)
   } catch (err) {
     // 容错：任何异常都收敛为可查询的 error 状态并上抛（/api/scan 的 catch 会接到）
     scanProgress.status = 'error'
     scanProgress.message = `扫描失败：${(err as Error).message}`
-    console.error('[scan] failed:', err)
+    log.error('[scan] failed:', err)
       throw err
   }
 }
@@ -1003,7 +1006,7 @@ function cleanOrphanThumbs(validIds: Set<number>): void {
   try {
     fs.rmSync(legacyBlurDir, { recursive: true, force: true })
   } catch (err) {
-    console.warn(`[scan] 清理已废弃的 blur 缩略图缓存失败: ${legacyBlurDir}`, err)
+    log.warn(`[scan] 清理已废弃的 blur 缩略图缓存失败: ${legacyBlurDir}`, err)
   }
 
   for (const size of ['grid', 'detail'] as const) {
@@ -1021,9 +1024,9 @@ function cleanOrphanThumbs(validIds: Set<number>): void {
         // P2-2：单个孤儿缓存被占用（EPERM）不应中断整轮扫描——失败跳过，下次对账再清理
         try {
           fs.rmSync(path.join(dir, name), { force: true })
-          console.log(`[scan] 清理孤儿缩略图: ${size}/${name}`)
+          log.info(`[scan] 清理孤儿缩略图: ${size}/${name}`)
         } catch (err) {
-          console.warn(`[scan] 清理孤儿缩略图失败（跳过）: ${size}/${name}`, (err as Error).message)
+          log.warn(`[scan] 清理孤儿缩略图失败（跳过）: ${size}/${name}`, (err as Error).message)
         }
       }
     }

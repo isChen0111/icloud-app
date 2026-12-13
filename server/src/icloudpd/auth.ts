@@ -18,6 +18,9 @@ import { execSync, spawn, spawnSync, type ChildProcess } from 'node:child_proces
 import fs from 'node:fs'
 import path from 'node:path'
 import { config } from '../config.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('auth')
 
 export type AuthStage = 'starting' | 'waiting_password' | 'waiting_code' | 'done' | 'error'
 
@@ -217,11 +220,11 @@ export function cleanStaleSessionFiles(cookieDir: string): string[] {
       fs.rmSync(path.join(cookieDir, name), { force: true })
       removed.push(name)
     } catch (err) {
-      console.warn(`[auth] 清理残留 session 失败 ${name}：${(err as Error).message}`)
+      log.warn(`[auth] 清理残留 session 失败 ${name}：${(err as Error).message}`)
     }
   }
   if (removed.length > 0) {
-    console.warn(`[auth] 已清理 ${removed.length} 个半成品 session 文件（无主 cookie，避免 icloudpd 直接跳验证码）`)
+    log.warn(`[auth] 已清理 ${removed.length} 个半成品 session 文件（无主 cookie，避免 icloudpd 直接跳验证码）`)
   }
   return removed
 }
@@ -243,7 +246,7 @@ function killResidualIcloudpd(): void {
     const task = execSync(`tasklist /FI "PID eq ${pid}" /FO CSV /NH`, { encoding: 'utf8' }) as string
     if (/icloudpd/i.test(task)) {
       spawnSync('taskkill', ['/F', '/PID', String(pid)])
-      console.warn(`[auth] 已清理占用 ${WEBUI_PORT} 的残留 icloudpd 进程（PID ${pid}）`)
+      log.warn(`[auth] 已清理占用 ${WEBUI_PORT} 的残留 icloudpd 进程（PID ${pid}）`)
     }
   } catch {
     // 无监听/无权限/命令不可用：忽略（后续 spawn 失败会有退出码兜底）
@@ -381,7 +384,7 @@ export function applyAuthExit(code: number | null, onSuccess?: (() => void) | nu
       try {
         onSuccess()
       } catch (err) {
-        console.warn(`[auth] 认证成功回调执行失败：${(err as Error).message}`)
+        log.warn(`[auth] 认证成功回调执行失败：${(err as Error).message}`)
       }
     }
   } else if (code === 0) {
@@ -416,7 +419,7 @@ function view(): AuthStatusView | null {
 /** 向 icloudpd 内嵌服务提交密码 / 验证码（按当前阶段选择端点） */
 export async function sendAuthInput(value: string): Promise<AuthStatusView | null> {
   if (inputLock || submitPending) {
-    if (submitPending) console.warn('[auth] 忽略重复提交（校验确认中，防止重复触发验证请求）')
+    if (submitPending) log.warn('[auth] 忽略重复提交（校验确认中，防止重复触发验证请求）')
     return view()
   }
   inputLock = true

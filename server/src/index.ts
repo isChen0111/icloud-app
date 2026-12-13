@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url'
 import { config } from './config.js'
 import { registerErrorHandler } from './core/errors.js'
 import { registerValidation } from './core/validation.js'
+import { createLogger } from './core/logger.js'
+
+const log = createLogger('app')
 import { getDb } from './db/index.js'
 import { ensureDefaultLibrary, getMetaDb } from './db/libraries.js'
 import { applyLibraryPaths } from './context.js'
@@ -55,7 +58,7 @@ async function main(): Promise<void> {
   const lib = ensureDefaultLibrary()
   if (lib) {
     applyLibraryPaths(lib)
-    console.log(`[libraries] 激活库: ${lib.name} (${lib.library_root})`)
+    log.info(`[libraries] 激活库: ${lib.name} (${lib.library_root})`)
 
     // ② 数据库初始化（激活库的 library.db，建表）
     getDb()
@@ -63,7 +66,7 @@ async function main(): Promise<void> {
     // 清理上次异常退出留下的上传临时目录（不阻塞启动）
     void cleanStaleImportTemp(config.cacheDir)
   } else {
-    console.log('[libraries] 无照片库，等待首次引导创建（主页将显示引导流程）')
+    log.info('[libraries] 无照片库，等待首次引导创建（主页将显示引导流程）')
   }
 
   const app = Fastify({ logger: true })
@@ -149,7 +152,7 @@ async function main(): Promise<void> {
       root: distDir,
       prefix: '/',
     })
-    app.log.info(`   前端:    http://127.0.0.1:${config.port}/`)
+    log.info(`   前端:    http://127.0.0.1:${config.port}/`)
   }
 
   // ③ 启动监听（R-19：必须排在启动扫描之前）。
@@ -157,10 +160,10 @@ async function main(): Promise<void> {
   //    放在 listen 之前会把「端口打开」一起拖住几秒，前端表现为「后端没起来」。
   //    监听地址可配置：默认 0.0.0.0 局域网可访问；设 HOST=127.0.0.1 仅本机。
   await app.listen({ port: config.port, host: config.host })
-  app.log.info(`📸 本地 iCloud 照片浏览器后端已启动`)
-  app.log.info(`   照片库: ${config.libraryRoot}`)
-  app.log.info(`   数据库: ${config.dbPath}`)
-  app.log.info(`   API:    http://127.0.0.1:${config.port}/api/stats`)
+  log.info(`📸 本地 iCloud 照片浏览器后端已启动`)
+  log.info(`   照片库: ${config.libraryRoot}`)
+  log.info(`   数据库: ${config.dbPath}`)
+  log.info(`   API:    http://127.0.0.1:${config.port}/api/stats`)
 
   // ③.2 二进制自检（不阻塞）：跑一次 `ffmpeg -version`，把版本写进日志。
   //     shared 构建只拷了 exe、漏了同目录 DLL 时，进程会在启动瞬间退出且 stderr 为空，
@@ -183,11 +186,11 @@ async function main(): Promise<void> {
   // 兜底：未捕获异常 / 未处理的拒绝。Node 默认会直接退出，这里先收尾再退，
   // 至少不把子进程变成孤儿。Fastify 会自己捕获 handler 异常，不会流到这里。
   process.on('uncaughtException', (err) => {
-    console.error('[fatal] 未捕获异常:', err)
+    log.error('[fatal] 未捕获异常:', err)
     void shutdown(app, 'uncaughtException').then(() => process.exit(1))
   })
   process.on('unhandledRejection', (reason) => {
-    console.error('[fatal] 未处理的 Promise 拒绝:', reason)
+    log.error('[fatal] 未处理的 Promise 拒绝:', reason)
     void shutdown(app, 'unhandledRejection').then(() => process.exit(1))
   })
 
@@ -198,7 +201,7 @@ async function main(): Promise<void> {
     void runScan('startup').catch((err) => {
       scanProgress.status = 'error'
       scanProgress.message = (err as Error).message
-      app.log.error(`启动同步失败: ${(err as Error).message}`)
+      log.error(`启动同步失败: ${(err as Error).message}`)
     })
   }
 
@@ -212,6 +215,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('启动失败:', err)
+  log.error('启动失败:', err)
   process.exit(1)
 })

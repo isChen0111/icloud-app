@@ -27,6 +27,9 @@ import { parseOffset } from '../utils/paging.js'
 import { getDb } from '../db/index.js'
 import { toDto, type AssetRow } from './assets.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('search')
 
 /** FTS5 查询清洗：小写 + 标点转空格 + 丢弃 <3 字符 token */
 function sanitizeQuery(raw: string): string {
@@ -202,7 +205,7 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
       // 真异常返回 500（console.error），不再把所有错误都伪装成「没有结果」。
       // R-18：库文件损坏要单独识别（顺序在输入级判断之前），给前端可操作的 code
       if (isDbCorruptError(err)) {
-        console.error(`[search] 数据库/索引损坏，返回 500: ${query}`, err)
+        log.error(`[search] 数据库/索引损坏，返回 500: ${query}`, err)
         return reply.code(500).send({
           error: 'index corrupt',
           code: 'DB_CORRUPT',
@@ -210,9 +213,9 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
         })
       }
       if (isExpectedFtsInputError(err)) {
-        console.warn(`[search] FTS 输入级查询失败，返回空: ${query}`, (err as Error).message)
+        log.warn(`[search] FTS 输入级查询失败，返回空: ${query}`, (err as Error).message)
       } else {
-        console.error(`[search] 搜索真异常，返回 500: ${query}`, err)
+        log.error(`[search] 搜索真异常，返回 500: ${query}`, err)
         return reply.code(500).send({ error: 'search failed', message: (err as Error).message })
       }
     }

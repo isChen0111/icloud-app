@@ -8,6 +8,9 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { config } from './config.js'
+import { createLogger } from './core/logger.js'
+
+const log = createLogger('ffmpeg')
 
 interface FfprobeStream {
   codec_type?: string
@@ -125,9 +128,20 @@ export async function probeFfmpeg(): Promise<void> {
     })
     // 首行形如 "ffmpeg version N-129609-g8538c65284-20261206 Copyright (c) ..."
     const first = text.split('\n')[0]?.trim()
-    console.log(`[ffmpeg] 自检通过${first ? `：${first}` : ''}`)
+    log.info(`[ffmpeg] 自检通过${first ? `：${first}` : ''}`)
   } catch (error) {
-    console.warn(`[ffmpeg] 自检失败：${(error as Error).message}`)
+    // 失败时把「用的是哪个二进制」也打出来：FFMPEG_PATH 指错、vendor 里有两份构建时，
+    // 只看到「exited with code 5」完全没法判断到底跑的是哪一个。
+    log.warn(`[ffmpeg] 自检失败（${describeBinary()}）：${(error as Error).message}`)
+  }
+}
+
+/** 自检失败时用于定位：当前解析到的 ffmpeg 路径（解析失败则说明原因） */
+function describeBinary(): string {
+  try {
+    return getTools().ffmpegPath
+  } catch (error) {
+    return `解析失败: ${(error as Error).message}`
   }
 }
 
@@ -199,7 +213,7 @@ export function runProcessBuffer(
     const timer = setTimeout(() => {
       if (settled) return
       timedOut = true
-      console.warn(
+      log.warn(
         `[ffmpeg] ${path.basename(binaryPath)} 超过 ${options.timeoutMs}ms 未退出，已 kill（防止卡死占槽）`,
       )
       child.kill() // Windows 下即强制终止；close 事件随后触发，由 close 统一 settle

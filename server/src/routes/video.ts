@@ -19,6 +19,9 @@ import path from 'node:path'
 import { getDb } from '../db/index.js'
 import { config } from '../config.js'
 import { resolveInsideRoot } from '../utils/path.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('video')
 
 /**
  * 解析 "bytes=start-end" 请求头 → { start, end }，不合法返回 null（回退整文件）
@@ -57,7 +60,7 @@ export function parseRange(rangeHeader: string | undefined, total: number): { st
 function createSafeStream(abs: string, reply: { raw: import('node:http').ServerResponse }, opts?: { start: number; end: number }): fs.ReadStream {
   const stream = fs.createReadStream(abs, opts)
   stream.on('error', (err) => {
-    console.error(`[video] 流读取错误 ${abs}:`, err.message)
+    log.error(`[video] 流读取错误 ${abs}:`, err.message)
     // 响应头已发出（206/200），无法改状态码；销毁连接让浏览器感知中断
     if (!reply.raw.destroyed) reply.raw.destroy(err)
   })

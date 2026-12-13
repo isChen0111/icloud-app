@@ -15,6 +15,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { config, projectRoot } from '../config.js'
 import { DETAIL_CACHE_DAYS_DEFAULT, initializeMetaDb } from './metaMigrations.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('libraries')
 
 export { DETAIL_CACHE_DAYS_DEFAULT }
 
@@ -203,7 +206,7 @@ export function createLibrary(name: string): LibraryRow {
     cookieDir,
   ])
   for (const dir of failedDirs) {
-    console.warn(`[libraries] 预建目录失败 ${dir}（不影响建库，同步时会再次尝试创建）`)
+    log.warn(`[libraries] 预建目录失败 ${dir}（不影响建库，同步时会再次尝试创建）`)
   }
   return getLibraryById(id)!
 }

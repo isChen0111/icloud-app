@@ -12,6 +12,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { config } from '../config.js'
 import type { DiffReport } from './types.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('clouddiff')
 
 /** 保留最近多少份报告（按 runId 排序，旧的删掉） */
 const KEEP_REPORTS = 10
@@ -60,7 +63,7 @@ function pruneReports(): void {
       fs.rmSync(path.join(reportDir(), name), { force: true })
     }
   } catch (err) {
-    console.warn('[clouddiff] 清理旧报告失败（忽略）', (err as Error).message)
+    log.warn('[clouddiff] 清理旧报告失败（忽略）', (err as Error).message)
   }
 }
 

@@ -27,6 +27,9 @@ import { getMovedIds } from '../migrate/store.js'
 import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from '../assets/cloudRemoval.js'
 import { isMigrateBusy } from '../migrate/state.js'
 import { busyLibraryName, libraryBusyGuard } from './libraries.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('assets')
 
 /**
  * 删除互斥：同一时刻只允许一个 DELETE 在跑。
@@ -501,7 +504,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       if (fails.length > 0) {
         unlinkFailedIds.add(r.id)
         failed.push(...fails)
-        for (const f of fails) console.error(`[delete] 源文件删除失败 ${f.path} (${f.code})`)
+        for (const f of fails) log.error(`[delete] 源文件删除失败 ${f.path} (${f.code})`)
       }
     }
 

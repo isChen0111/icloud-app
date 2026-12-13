@@ -29,6 +29,9 @@ import { hasTimezoneOffset, toLocalIso } from '../utils/date.js'
 import { addColumnIfMissing } from './migrations/columns.js'
 import { runMigrations, type Migration, type MigrationReport } from './migrations/runner.js'
 import { reconcileFts } from './fts.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('db')
 
 /** 老库补齐 assets 新增列。顺序无所谓，都是独立列 */
 function addLegacyAssetColumns(db: Database.Database): void {
@@ -81,7 +84,7 @@ function backfillSource(db: Database.Database): void {
      END
      WHERE source IS NULL`,
   ).run()
-  console.log(`[db] assets.source 已回填：${missing} 行`)
+  log.info(`[db] assets.source 已回填：${missing} 行`)
 }
 
 /**
@@ -123,7 +126,7 @@ function unifyDateBasis(db: Database.Database): void {
 
   if (changed > 0) {
     db.exec(`DELETE FROM assets_fts`)
-    console.log(`[db] date_taken 已统一为本地偏移表示：${changed} 行`)
+    log.info(`[db] date_taken 已统一为本地偏移表示：${changed} 行`)
   }
 }
 

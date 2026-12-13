@@ -14,6 +14,9 @@
 import type { FastifyInstance } from 'fastify'
 import { positiveIdParams, z, type ZodTypeProvider } from '../core/validation.js'
 import { sendError } from '../core/errors.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('libraries')
 import {
   listLibraries,
   getLibraryById,
@@ -491,7 +494,7 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       deleteLibrary(id)
     } catch (err) {
       deleteError = err as Error
-      console.error(`[libraries] 删除库目录失败（记录保留，可重试）: ${deleteError.message}`)
+      log.error(`[libraries] 删除库目录失败（记录保留，可重试）: ${deleteError.message}`)
     }
 
     if (isActive) {
@@ -501,21 +504,21 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
         void runScan('switch').catch((err) => {
           scanProgress.status = 'error'
           scanProgress.message = (err as Error).message
-          console.error(`[libraries] 删除后切换扫描失败: ${(err as Error).message}`)
+          log.error(`[libraries] 删除后切换扫描失败: ${(err as Error).message}`)
         })
         startWatcher()
-        console.log(`[libraries] 已删除照片库 ${lib.name}，切换激活库: ${next.name}`)
+        log.info(`[libraries] 已删除照片库 ${lib.name}，切换激活库: ${next.name}`)
         if (deleteError) return reply.code(500).send({ error: `删除库目录失败：${deleteError.message}` })
         return reply.send({ ok: true, activeId: next.id, remaining: listLibraries().length })
       }
       // 最后一个库：回到无库状态（config 路径已在删除前重置为默认，前端整页刷新 → 首次引导）
-      console.log(`[libraries] 已删除最后一个照片库 ${lib.name}，回到无库状态`)
+      log.info(`[libraries] 已删除最后一个照片库 ${lib.name}，回到无库状态`)
       if (deleteError) return reply.code(500).send({ error: `删除库目录失败：${deleteError.message}` })
       return reply.send({ ok: true, activeId: null, remaining: 0 })
     }
 
     if (deleteError) return reply.code(500).send({ error: `删除库目录失败：${deleteError.message}` })
-    console.log(`[libraries] 已删除照片库 ${lib.name}`)
+    log.info(`[libraries] 已删除照片库 ${lib.name}`)
     return reply.send({ ok: true, activeId: getCurrentLibrary()?.id ?? null, remaining: listLibraries().length })
   })
 
@@ -541,9 +544,9 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     void runScan('switch').catch((err) => {
       scanProgress.status = 'error'
       scanProgress.message = (err as Error).message
-      console.error(`[libraries] 切换后扫描失败: ${(err as Error).message}`)
+      log.error(`[libraries] 切换后扫描失败: ${(err as Error).message}`)
     })
     startWatcher()
-    console.log(`[libraries] 已切换激活库: ${lib.name} (${lib.library_root})`)
+    log.info(`[libraries] 已切换激活库: ${lib.name} (${lib.library_root})`)
   }
 }

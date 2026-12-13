@@ -17,6 +17,9 @@ import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { ensureThumbnail } from './thumbnails.js'
 import { ThumbnailScheduler, type ThumbnailQueueMetrics } from './thumbnailScheduler.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('queue')
 
 /** 交互与后台共享的调度器：总并发 = config.thumbConcurrency */
 const scheduler = new ThumbnailScheduler({
@@ -159,7 +162,7 @@ export function enqueueAsset(item: EnqueueItem, priority: 'background' | 'user' 
         // Node 15+ 默认把 unhandledRejection 当作未捕获异常直接终止进程，
         // 即一张缩略图生成失败就足以让整个后端退出。错误就此打住，只写日志。
         for (const id of batches) recordThumbnailResult(id, false)
-        console.error(`[thumb] 生成失败 asset=${item.id} size=${size}:`, error)
+        log.error(`[thumb] 生成失败 asset=${item.id} size=${size}:`, error)
       })
       .finally(() => queued.delete(key))
   }
@@ -168,7 +171,7 @@ export function enqueueAsset(item: EnqueueItem, priority: 'background' | 'user' 
   void scheduler
     .submit(job, priority === 'user' ? 'interactive' : 'background')
     .catch((error: unknown) => {
-      console.error(`[thumb] 队列任务异常 asset=${item.id} size=${size}:`, error)
+      log.error(`[thumb] 队列任务异常 asset=${item.id} size=${size}:`, error)
     })
 }
 

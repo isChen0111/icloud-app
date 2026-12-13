@@ -29,6 +29,9 @@ import { closeExifTool } from './metadata/exifWrite.js'
 import { clearThumbnailQueue } from './pipeline/queue.js'
 import { stopDetailCacheScheduler } from './pipeline/detailCache.js'
 import { closeDb } from './db/index.js'
+import { createLogger } from './core/logger.js'
+
+const log = createLogger('shutdown')
 
 /** 只依赖 close()，便于测试传一个假 app */
 type ClosableApp = Pick<FastifyInstance, 'close'>
@@ -46,12 +49,12 @@ let shuttingDown = false
 export async function shutdown(app: ClosableApp, reason: string): Promise<boolean> {
   if (shuttingDown) return false
   shuttingDown = true
-  console.log(`[shutdown] 收到 ${reason}，正在收尾…`)
+  log.info(`[shutdown] 收到 ${reason}，正在收尾…`)
 
   // 兜底：某一步卡住（taskkill 无响应 / 子进程不退）时 5 秒后强制退出，
   // 否则 Ctrl+C 之后进程吊着不走，用户只能去任务管理器杀
   const hardExit = setTimeout(() => {
-    console.error('[shutdown] 收尾超时（5 秒），强制退出')
+    log.error('[shutdown] 收尾超时（5 秒），强制退出')
     process.exit(1)
   }, 5000)
   hardExit.unref()
@@ -60,7 +63,7 @@ export async function shutdown(app: ClosableApp, reason: string): Promise<boolea
     try {
       await fn()
     } catch (err) {
-      console.error(`[shutdown] ${name} 失败: ${(err as Error).message}`)
+      log.error(`[shutdown] ${name} 失败: ${(err as Error).message}`)
     }
   }
 
@@ -85,7 +88,7 @@ export async function shutdown(app: ClosableApp, reason: string): Promise<boolea
   await step('关闭数据库', () => closeDb())
 
   clearTimeout(hardExit)
-  console.log('[shutdown] 收尾完成')
+  log.info('[shutdown] 收尾完成')
   return true
 }
 

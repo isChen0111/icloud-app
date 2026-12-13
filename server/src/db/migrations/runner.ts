@@ -22,6 +22,9 @@
  *  - 版本号从 1 开始、连续、严格递增，写完不再改（改了等于让已升级的库与代码不一致）。
  */
 import type Database from 'better-sqlite3'
+import { createLogger } from '../../core/logger.js'
+
+const log = createLogger('db')
 
 export interface Migration {
   /** 版本号，从 1 开始连续递增 */
@@ -124,7 +127,7 @@ export function runMigrations(
     })
     run()
     applied.push(migration.version)
-    console.log(`[db] ${label} 迁移 v${migration.version} ${migration.name} 已执行`)
+    log.info(`[db] ${label} 迁移 v${migration.version} ${migration.name} 已执行`)
   }
 
   return { from, to: currentSchemaVersion(db), applied }

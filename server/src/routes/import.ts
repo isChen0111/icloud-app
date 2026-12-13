@@ -25,6 +25,9 @@ import { scanProgress } from '../scanner/index.js'
 import { importTempDir, newImportSessionId, sanitizeRelPath, cleanImportTempDir, applyUploadMtimes } from '../import/upload.js'
 import { checkImportSource } from '../import/guard.js'
 import { isLocalRequest } from '../utils/net.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('import-route')
 
 export async function registerImportRoutes(app: FastifyInstance): Promise<void> {
   /** 校验目标库存在且为当前激活库；返回 null=放行，否则返回错误响应文案 */
@@ -145,7 +148,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       return reply.code(400).send({ error: first ? `上传失败：${first}` : '未收到任何文件' })
     }
     if (failures.length > 0) {
-      console.warn(`[import] 上传阶段 ${failures.length} 个文件失败，其余 ${received} 个继续导入`)
+      log.warn(`[import] 上传阶段 ${failures.length} 个文件失败，其余 ${received} 个继续导入`)
     }
 
     // 回设 mtime：无 EXIF 日期的文件若只靠「上传时刻」兜底，会被归到上传当天（日期错）。
@@ -153,7 +156,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     try {
       await applyUploadMtimes(written, mtimesJson)
     } catch (err) {
-      console.warn('[import] 上传时间戳回设失败:', (err as Error).message)
+      log.warn('[import] 上传时间戳回设失败:', (err as Error).message)
     }
 
     const result = startUploadImport(lib, tmpDir, failures)

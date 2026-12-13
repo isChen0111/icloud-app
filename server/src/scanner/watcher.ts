@@ -11,6 +11,9 @@ import path from 'node:path'
 import chokidar from 'chokidar'
 import { config } from '../config.js'
 import { runScan, scanProgress } from './index.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('watcher')
 
 /** chokidar 实例（单例）。类型用 ReturnType 推导，兼容 v5 类型导出 */
 let watcher: ReturnType<typeof chokidar.watch> | null = null
@@ -178,7 +181,7 @@ function fireScan(gen: number): void {
   dirty = false
   lastScanDispatchAt = Date.now()
   void runScan('watcher').catch((err) => {
-    console.error('[watcher] 同步失败:', (err as Error).message)
+    log.error('[watcher] 同步失败:', (err as Error).message)
   })
 }
 
@@ -241,10 +244,10 @@ export function startWatcher(): void {
   watcher.on('unlinkDir', onUnlinkEvent)
 
   watcher.on('error', (err: unknown) => {
-    console.error('[watcher] 监听错误:', err instanceof Error ? err.message : String(err))
+    log.error('[watcher] 监听错误:', err instanceof Error ? err.message : String(err))
   })
 
-  console.log(`[watcher] 已开始监听照片库: ${config.libraryRoot}`)
+  log.info(`[watcher] 已开始监听照片库: ${config.libraryRoot}`)
 }
 
 /** 停止热监听（切库前调用：停旧库 watcher，防新事件打向旧库扫描） */
@@ -274,7 +277,7 @@ export function stopWatcher(): void {
     // 关闭失败时变成 unhandledRejection，进而在优雅关闭流程里触发一次「未处理的 Promise 拒绝」，
     // 把真正的失败原因埋掉。这里显式捕获并打印。
     void w.close().catch((err: unknown) => {
-      console.error('[watcher] 关闭失败:', err instanceof Error ? err.message : String(err))
+      log.error('[watcher] 关闭失败:', err instanceof Error ? err.message : String(err))
     })
   }
 }

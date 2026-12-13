@@ -22,6 +22,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ExifTool } from 'exiftool-vendored'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('exiftool')
 
 /** 可补写的扩展名（只做 JPEG；HEIC/PNG 的 EXIF 与视频 creation_time 不在本轮范围） */
 const PATCHABLE_EXTS = new Set(['.jpg', '.jpeg'])
@@ -51,7 +54,7 @@ export async function isExifToolAvailable(): Promise<boolean> {
     await getTool().version()
     return true
   } catch (err) {
-    console.warn('[exif] exiftool 不可用，本轮跳过补写:', (err as Error).message)
+    log.warn('[exif] exiftool 不可用，本轮跳过补写:', (err as Error).message)
     return false
   }
 }
@@ -88,7 +91,7 @@ export async function readContentIdentifier(absPath: string): Promise<string | n
     const v = tags.ContentIdentifier
     return typeof v === 'string' && v.trim() ? v.trim() : null
   } catch (err) {
-    console.warn(`[exif] 读取内容标识失败（按缺失处理）: ${path.basename(absPath)}`, (err as Error).message)
+    log.warn(`[exif] 读取内容标识失败（按缺失处理）: ${path.basename(absPath)}`, (err as Error).message)
     return null
   }
 }

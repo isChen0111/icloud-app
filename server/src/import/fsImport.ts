@@ -24,6 +24,9 @@ import { groupByPair, type RawImportFile } from './pair.js'
 import { importState, currentImportToken, isImportCancelRequested } from './state.js'
 import { isExifToolAvailable, isPatchableImage, writeDateTaken, MtimeRestoreError } from '../metadata/exifWrite.js'
 import type { ImportOptions } from './types.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('fs-import')
 
 /** 与 scanner 一致的媒体扩展名（小写） */
 const IMAGE_EXTS = new Set(['.heic', '.heif', '.jpg', '.jpeg', '.png', '.gif', '.tiff'])
@@ -128,7 +131,7 @@ export async function collectSourceFiles(sourceDir: string): Promise<RawImportFi
   }
   if (errors.length > 0) {
     // 目录读取失败不中断整体，只记日志；相关文件本轮不导入（下次重试可见）
-    console.warn(`[import] 源目录有 ${errors.length} 处读取失败，相关文件不会导入`)
+    log.warn(`[import] 源目录有 ${errors.length} 处读取失败，相关文件不会导入`)
   }
   return result
 }
@@ -182,7 +185,7 @@ export async function cleanupPartFiles(root: string): Promise<void> {
       /* 单个残体删不掉不影响导入 */
     }
   }
-  if (removed > 0) console.log(`[import] 已清理 ${removed} 个上次中断残留的 .part 文件`)
+  if (removed > 0) log.info(`[import] 已清理 ${removed} 个上次中断残留的 .part 文件`)
 }
 
 /**
@@ -250,7 +253,7 @@ export async function importDirectory(
         if (err instanceof MtimeRestoreError) importState.exifMtimeFailed++
         else importState.exifFailed++
       }
-      console.warn(`[import] 补写拍摄时间失败 ${targetPath}: ${(err as Error).message}`)
+      log.warn(`[import] 补写拍摄时间失败 ${targetPath}: ${(err as Error).message}`)
     }
   }
 

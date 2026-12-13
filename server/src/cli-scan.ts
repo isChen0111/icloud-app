@@ -16,6 +16,9 @@ import { applyLibraryPaths, getCurrentLibrary, resetLibraryPaths } from './conte
 import { closeDb } from './db/index.js'
 import { waitForThumbnailIdle } from './pipeline/queue.js'
 import { runScan, scanProgress } from './scanner/index.js'
+import { createLogger } from './core/logger.js'
+
+const log = createLogger('scan-cli')
 
 const noThumbs = process.argv.includes('--no-thumbs')
 
@@ -23,25 +26,25 @@ const noThumbs = process.argv.includes('--no-thumbs')
 const lib = getCurrentLibrary()
 if (lib) {
   applyLibraryPaths(lib)
-  console.log(`照片库：#${lib.id} ${lib.name} → ${lib.library_root}`)
+  log.info(`照片库：#${lib.id} ${lib.name} → ${lib.library_root}`)
 } else {
   resetLibraryPaths()
-  console.warn('尚未创建照片库，按默认路径扫描（建议先用网页端建库）')
+  log.warn('尚未创建照片库，按默认路径扫描（建议先用网页端建库）')
 }
 
 runScan('manual', { enqueueThumbnails: !noThumbs })
   .then(async () => {
-    console.log('扫描完成。', scanProgress)
+    log.info('扫描完成。', scanProgress)
     if (!noThumbs) {
-      console.log('等待缩略图预热完成（Ctrl+C 可中断，已写入的缓存不会损坏）…')
+      log.info('等待缩略图预热完成（Ctrl+C 可中断，已写入的缓存不会损坏）…')
       await waitForThumbnailIdle()
-      console.log('缩略图预热完成。')
+      log.info('缩略图预热完成。')
     }
     closeDb()
     process.exit(0)
   })
   .catch((err) => {
-    console.error('扫描失败:', err)
+    log.error('扫描失败:', err)
     closeDb()
     process.exit(1)
   })

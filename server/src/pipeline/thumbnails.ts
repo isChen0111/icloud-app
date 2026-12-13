@@ -23,6 +23,9 @@ import { getDb } from '../db/index.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { ffprobeJson, runFfmpeg, runFfmpegToBuffer } from '../ffmpeg.js'
 import { isHdrTransfer, probeMp4 } from '../metadata/mp4Probe.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('thumbs')
 
 sharp.concurrency(2)
 
@@ -37,7 +40,7 @@ export function cleanStaleTempFiles(maxAgeMs = 24 * 60 * 60 * 1000): void {
     entries = fs.readdirSync(tempDir, { withFileTypes: true })
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[thumb] 无法读取临时目录 ${tempDir}:`, err)
+      log.warn(`[thumb] 无法读取临时目录 ${tempDir}:`, err)
     }
     return
   }
@@ -54,11 +57,11 @@ export function cleanStaleTempFiles(maxAgeMs = 24 * 60 * 60 * 1000): void {
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn(`[thumb] 清理临时文件失败 ${tempPath}:`, err)
+        log.warn(`[thumb] 清理临时文件失败 ${tempPath}:`, err)
       }
     }
   }
-  if (removed > 0) console.info(`[thumb] 已清理 ${removed} 个过期临时帧`)
+  if (removed > 0) log.info(`[thumb] 已清理 ${removed} 个过期临时帧`)
 }
 
 /** 缓存文件绝对路径，如 cache/thumbs/grid/123.webp */
@@ -192,7 +195,7 @@ function persistOriginalSize(
     db.prepare(`UPDATE assets SET width=?, height=? WHERE id=? AND (width IS NULL OR height IS NULL)`)
       .run(swap ? meta.height : meta.width, swap ? meta.width : meta.height, assetId)
   } catch (err) {
-    console.warn(`[thumb] 写回尺寸失败 asset=${assetId}`, err instanceof Error ? err.message : err)
+    log.warn(`[thumb] 写回尺寸失败 asset=${assetId}`, err instanceof Error ? err.message : err)
   }
 }
 
@@ -288,7 +291,7 @@ async function generate(
     // 写库前重新校验库归属：切库了就直接放弃，一条 UPDATE 都不执行。
     // 缩略图文件写的是旧库 cacheDir，对新库那张同 id 的照片没有任何意义。
     if (config.dbPath !== ownerDbPath) {
-      console.warn(`[thumb] 生成期间切换了照片库，放弃写库 asset=${assetId} size=${size}`)
+      log.warn(`[thumb] 生成期间切换了照片库，放弃写库 asset=${assetId} size=${size}`)
       return null
     }
     // 更新状态（detail 生成成功时也顺带记录宽高兜底）
@@ -300,14 +303,14 @@ async function generate(
       // 修复（F-07 系列）：失败保留 ignored——不无条件清 0，避免「忽略 → 被浏览重试失败 → 弹回失败」反复横跳
       db.prepare(`UPDATE assets SET thumb_status='done', thumb_error=NULL WHERE id=?`).run(assetId)
       if (prev) {
-        console.log(`[thumb] 失败项已恢复 asset=${assetId}（重新生成成功，原错误: ${(prev.thumb_error ?? '').slice(0, 120)}）`)
+        log.info(`[thumb] 失败项已恢复 asset=${assetId}（重新生成成功，原错误: ${(prev.thumb_error ?? '').slice(0, 120)}）`)
       }
     }
     if (size === 'detail') db.prepare(`UPDATE assets SET detail_status='done' WHERE id=?`).run(assetId)
     return outPath
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    console.error(`[thumb] 生成失败 asset=${assetId} size=${size}`, message)
+    log.error(`[thumb] 生成失败 asset=${assetId} size=${size}`, message)
     // 兜底（审查 #7 / R-17）：失败时清掉目标路径上的残留。
     // 写入已改原子（先 .tmp 再 rename），正常失败不会留下半成品；但这里仍要删——
     // 目标路径可能躺着上次遗留的坏文件（截断但长度非 0），留着会被 isCacheUsable 判为可用
@@ -472,7 +475,7 @@ async function heicToPamBuffer(
   } catch (error) {
     // 管道失败（超 80MB 的大图 / 编码器不支持 / 文件损坏）→ 交给 PNG 落盘老路，
     // 保证「慢但能出图」，不让一张缩略图因为优化路径失败而进失败清单。
-    console.warn(
+    log.warn(
       `[thumb] HEIC 无损管道失败，回落 PNG 落盘: ${path.basename(absPath)}（${(error as Error).message.slice(0, 120)}）`,
     )
     return null
@@ -627,7 +630,7 @@ async function extractVideoFramePam(
       return await pipeAt(0)
     }
   } catch (error) {
-    console.warn(
+    log.warn(
       `[thumb] 视频抽帧无损管道失败，回落 PNG 落盘: ${path.basename(absPath)}（${(error as Error).message.slice(0, 120)}）`,
     )
     return null
