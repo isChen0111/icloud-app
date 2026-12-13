@@ -18,6 +18,7 @@ import { getDb } from '../db/index.js'
 import { ensureThumbnail } from './thumbnails.js'
 import { ThumbnailScheduler, type ThumbnailQueueMetrics } from './thumbnailScheduler.js'
 import { createLogger } from '../core/logger.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 
 const log = createLogger('queue')
 
@@ -26,7 +27,14 @@ const scheduler = new ThumbnailScheduler({
   concurrency: config.thumbConcurrency,
 })
 
-const queued = new Map<string, Set<number>>() // 去重键 → 等待该任务结果的批次
+/** 一条排队记录：属于哪个库的账本 + 要回填进度的批次号集合 */
+interface QueuedEntry {
+  ledger: LibraryLedger
+  batches: Set<number>
+}
+
+/** 去重键（带库标识，见下方 enqueueAsset）→ 排队记录 */
+const queued = new Map<string, QueuedEntry>()
 
 /**
  * 队列世代（R-06 修复，2026-10-28）。
@@ -47,15 +55,45 @@ export interface ThumbnailProgress {
   failed: number
 }
 
-let thumbnailProgress: ThumbnailProgress = {
-  status: 'idle',
-  total: 0,
-  processed: 0,
-  completed: 0,
-  pending: 0,
-  failed: 0,
+/**
+ * 缩略图账本（阶段 3-6：按库分片）
+ *
+ * 改造前 progress 与 batchId 是模块级单例：切库后新库接着用旧库的数字，
+ * 表现为「照片墙已经全出图了，进度条还停在 62%」，或者反过来「新库刚进就显示 99%」。
+ * 预算（并发数）仍然全局 —— 那属于这台电脑，不属于某个库；分片的只是**计数**。
+ *
+ * 分片之后切回去还能看到那个库原来的进度；`beginThumbnailBatch()` 会按该库的 DB 重算，
+ * 所以即便账本里没有记录（首次进入该库），也不会显示错数字。
+ */
+interface LibraryLedger {
+  batchId: number
+  progress: ThumbnailProgress
 }
-let thumbnailBatchId = 0
+
+function emptyProgress(): ThumbnailProgress {
+  return { status: 'idle', total: 0, processed: 0, completed: 0, pending: 0, failed: 0 }
+}
+
+/** libraryId → 账本；`null` 键代表「无激活库」 */
+const ledgers = new Map<number | null, LibraryLedger>()
+
+/** 当前激活库的账本键（切库即换键，各库互不影响） */
+function currentLedgerKey(): number | null {
+  return libraryPaths().libraryId
+}
+
+function ledgerOf(key: number | null): LibraryLedger {
+  let ledger = ledgers.get(key)
+  if (!ledger) {
+    ledger = { batchId: 0, progress: emptyProgress() }
+    ledgers.set(key, ledger)
+  }
+  return ledger
+}
+
+function currentLedger(): LibraryLedger {
+  return ledgerOf(currentLedgerKey())
+}
 
 /** 入队参数 */
 export interface EnqueueItem {
@@ -65,13 +103,16 @@ export interface EnqueueItem {
 
 /** 从持久化资产状态初始化累计进度；重启服务不会丢失已生成数量。 */
 export function beginThumbnailBatch(): void {
-  thumbnailBatchId++
+  const ledger = currentLedger()
+  ledger.batchId++
   // 关键（2026-10-07 体检修复）：把当前在途任务「过继」到新批次。
   // 任务入队时关联的是当时的批次号，重建账本后它们手里还是旧号，完成时
   // recordThumbnailResult 对不上新 batchId 会被整批丢弃 → 新批次 pending
   // 永不减少、进度条卡死（卡死数 = 重建账本时的在途任务数，不会自愈）。
   // 场景：后台任务在跑时用户对失败项点「忽略/重试」（本函数被调用）。
-  for (const batches of queued.values()) batches.add(thumbnailBatchId)
+  for (const entry of queued.values()) {
+    if (entry.ledger === ledger) entry.batches.add(ledger.batchId)
+  }
   const counts = getDb()
     .prepare(
       `SELECT COUNT(*) AS total,
@@ -90,7 +131,7 @@ export function beginThumbnailBatch(): void {
     }
   const completed = counts.completed ?? 0
   const pending = counts.pending ?? 0
-  thumbnailProgress = {
+  ledger.progress = {
     status: pending > 0 ? 'preparing' : 'done',
     total: counts.total,
     processed: completed + (counts.allFailed ?? 0),
@@ -102,19 +143,14 @@ export function beginThumbnailBatch(): void {
 
 /** 新一轮扫描开始时隐藏上一轮的任务进度，直到本轮待处理总量确定。 */
 export function resetThumbnailProgress(): void {
-  thumbnailBatchId++
-  thumbnailProgress = {
-    status: 'idle',
-    total: 0,
-    processed: 0,
-    completed: 0,
-    pending: 0,
-    failed: 0,
-  }
+  const ledger = currentLedger()
+  ledger.batchId++
+  ledger.progress = emptyProgress()
 }
 
+/** 当前库的进度快照（切库后自然会读到另一个库的账本） */
 export function getThumbnailProgress(): ThumbnailProgress {
-  return { ...thumbnailProgress }
+  return { ...currentLedger().progress }
 }
 
 /** 将直接由浏览页面触发的任务放入共享队列，并优先于剩余后台任务执行。 */
@@ -137,16 +173,19 @@ export function runInteractiveThumbnail<T>(task: () => Promise<T>): Promise<T | 
  */
 export function enqueueAsset(item: EnqueueItem, priority: 'background' | 'user' = 'background'): void {
   const size = 'grid'
-  const key = `${item.id}:${size}`
-  const batchId = thumbnailBatchId
-  const existingBatches = queued.get(key)
-  if (existingBatches) {
-    if (thumbnailProgress.status === 'preparing') existingBatches.add(batchId)
+  // 去重键带库标识：资产 id 是每库自增的，lib1 的 42 与 lib6 的 42 是两张照片。
+  // 改造前只用 `42:grid` 做键，切库后新库那条会被旧库在途任务「顶掉」而不生成。
+  const ledger = currentLedger()
+  const key = `${currentLedgerKey() ?? 'none'}|${item.id}:${size}`
+  const batchId = ledger.batchId
+  const existing = queued.get(key)
+  if (existing) {
+    if (ledger.progress.status === 'preparing') existing.batches.add(batchId)
     return
   }
   const batches = new Set<number>()
-  if (thumbnailProgress.status === 'preparing') batches.add(batchId)
-  queued.set(key, batches)
+  if (ledger.progress.status === 'preparing') batches.add(batchId)
+  queued.set(key, { ledger, batches })
 
   const gen = queueGeneration
   const job = () => {
@@ -154,14 +193,14 @@ export function enqueueAsset(item: EnqueueItem, priority: 'background' | 'user' 
     if (gen !== queueGeneration) return Promise.resolve()
     return ensureThumbnail(item.id, size, priority === 'background' ? 'background' : 'interactive')
       .then((result) => {
-        for (const id of batches) recordThumbnailResult(id, result !== null)
+        for (const id of batches) recordThumbnailResult(ledger, id, result !== null)
       })
       .catch((error: unknown) => {
         // R-05 修复（2026-10-28）：这里不再 `throw`。
         // 结果已经记录，再抛出去只会变成「无人处理的 Promise 拒绝」——
         // Node 15+ 默认把 unhandledRejection 当作未捕获异常直接终止进程，
         // 即一张缩略图生成失败就足以让整个后端退出。错误就此打住，只写日志。
-        for (const id of batches) recordThumbnailResult(id, false)
+        for (const id of batches) recordThumbnailResult(ledger, id, false)
         log.error(`[thumb] 生成失败 asset=${item.id} size=${size}:`, error)
       })
       .finally(() => queued.delete(key))
@@ -175,16 +214,17 @@ export function enqueueAsset(item: EnqueueItem, priority: 'background' | 'user' 
     })
 }
 
-function recordThumbnailResult(batchId: number, succeeded: boolean): void {
-  if (batchId !== thumbnailBatchId || thumbnailProgress.status !== 'preparing') return
+function recordThumbnailResult(ledger: LibraryLedger, batchId: number, succeeded: boolean): void {
+  // 账本可能是「切库前那一本」：任务完成时已经到了另一个库，就按它自己那本记
+  if (batchId !== ledger.batchId || ledger.progress.status !== 'preparing') return
   // P2-3：账本边界保护。重试失败项（error→pending 重新统计）与在途任务过继
   // 等边界下，pending 计数可能短暂与在途任务数不对齐，clamp 保证 pending 不为负、
   // processed 不超 total（前端百分比不会 >100%、进度条不会卡在 preparing）。
-  thumbnailProgress.pending = Math.max(0, thumbnailProgress.pending - 1)
-  thumbnailProgress.processed = Math.min(thumbnailProgress.total, thumbnailProgress.processed + 1)
-  if (succeeded) thumbnailProgress.completed++
-  else thumbnailProgress.failed++
-  if (thumbnailProgress.pending === 0) thumbnailProgress.status = 'done'
+  ledger.progress.pending = Math.max(0, ledger.progress.pending - 1)
+  ledger.progress.processed = Math.min(ledger.progress.total, ledger.progress.processed + 1)
+  if (succeeded) ledger.progress.completed++
+  else ledger.progress.failed++
+  if (ledger.progress.pending === 0) ledger.progress.status = 'done'
 }
 
 /** 队列当前积压数量（供 /api/stats 展示）：排队 + 运行 + 浏览挂起 */
@@ -216,7 +256,8 @@ export function registerThumbnailCancelled(): void {
  * 世代 +1 → 排队中的旧库任务轮到执行时直接空转退出，Promise 正常 settle（不再悬挂）；
  * 正在运行的旧库任务继续跑完，但它在写库前会校验库归属（thumbnails.ts 的 ownerDbPath，
  * 审查 C-02），切库后整段放弃、一条 UPDATE 都不执行 —— 不会写到新库的同 id 行。
- * 进度账本复位，避免旧库进度串到新库。
+ * 进度账本只复位**当前（即将离开的）库**那一本：账本已按库分片，
+ * 清掉别人的进度既没道理，也会让切回去时数字凭空消失。
  */
 export function clearThumbnailQueue(): void {
   queueGeneration++

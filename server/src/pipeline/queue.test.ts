@@ -13,8 +13,19 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { config } from '../config.js'
-import { clearThumbnailQueue, runInteractiveThumbnail } from './queue.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { closeDb, getDb } from '../db/index.js'
+import {
+  beginThumbnailBatch,
+  clearThumbnailQueue,
+  getThumbnailProgress,
+  queueSize,
+  runInteractiveThumbnail,
+} from './queue.js'
 import { inFlightKey } from './thumbnails.js'
 
 test('R-06：换代后排队中的任务立即结束，Promise 不悬挂', async () => {
@@ -50,6 +61,70 @@ test('R-06：换代后排队中的任务立即结束，Promise 不悬挂', async
   assert.equal(taskBodyRan, false, '换代后不应真正执行任务体（避免用旧 id 查新库）')
 
   await Promise.all(blockers)
+})
+
+test('3-6：缩略图账本按库分片，切库不串进度', () => {
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-ledger-a-'))
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-ledger-b-'))
+  const original = { ...libraryPaths() }
+  const useLib = (libraryId: number, dir: string): void => {
+    closeDb()
+    overridePathsForTest({
+      libraryId,
+      root: path.join(dir, 'photos'),
+      cacheDir: path.join(dir, 'cache'),
+      dbPath: path.join(dir, 'library.db'),
+    })
+  }
+  try {
+    // A 库：3 条待生成
+    useLib(1, dirA)
+    const dbA = getDb()
+    const insert = dbA.prepare(`INSERT INTO assets (file_path, type, filename, date_taken) VALUES (?, 'photo', ?, ?)`)
+    for (let i = 1; i <= 3; i++) insert.run(`a${i}.jpg`, `a${i}.jpg`, '2026-01-01T00:00:00+08:00')
+    beginThumbnailBatch()
+    const progressA = getThumbnailProgress()
+    assert.equal(progressA.status, 'preparing')
+    assert.equal(progressA.pending, 3, 'A 库应有 3 条待生成')
+
+    // 切到 B 库（空库，从没跑过批次）→ 绝不能读到 A 库的数字
+    useLib(2, dirB)
+    getDb()
+    const progressB = getThumbnailProgress()
+    assert.deepEqual(progressB, { status: 'idle', total: 0, processed: 0, completed: 0, pending: 0, failed: 0 }, 'B 库账本应是空的')
+
+    // 切回 A 库 → 原来的进度还在（分片是「各记各的」，不是「切库就清空」）
+    useLib(1, dirA)
+    getDb()
+    assert.deepEqual(getThumbnailProgress(), progressA, '切回 A 库应恢复它自己的账本')
+  } finally {
+    closeDb()
+    overridePathsForTest(original)
+    fs.rmSync(dirA, { recursive: true, force: true })
+    fs.rmSync(dirB, { recursive: true, force: true })
+  }
+})
+
+test('3-6：库存量预算仍全局（分片的只是计数，不另开队列）', () => {
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-budget-a-'))
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-budget-b-'))
+  const original = { ...libraryPaths() }
+  try {
+    overridePathsForTest({ libraryId: 11, root: path.join(dirA, 'p'), cacheDir: path.join(dirA, 'c'), dbPath: path.join(dirA, 'library.db') })
+    closeDb()
+    getDb()
+    const before = queueSize()
+    overridePathsForTest({ libraryId: 12, root: path.join(dirB, 'p'), cacheDir: path.join(dirB, 'c'), dbPath: path.join(dirB, 'library.db') })
+    closeDb()
+    getDb()
+    // 同一台机器同一份并发预算：换库不换队列，积压数接着数
+    assert.equal(queueSize(), before, '队列是全局的，切库不应重置积压计数之外的东西')
+  } finally {
+    closeDb()
+    overridePathsForTest(original)
+    fs.rmSync(dirA, { recursive: true, force: true })
+    fs.rmSync(dirB, { recursive: true, force: true })
+  }
 })
 
 test('R-07：in-flight 键带库标识，不同库的同 id 不共键', () => {
