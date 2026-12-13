@@ -12,12 +12,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import {
-  countAssetsCached,
-  countCacheToken,
-  resetCountCache,
-  prepareLibrarySwitch,
-} from './libraries.js'
+import { countAssetsCached, countCacheToken, resetCountCache } from '../libraries/counts.js'
+import { prepareLibrarySwitch } from '../libraries/switchFlow.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
 import { assertIdle } from '../core/jobs.js'
 import { importState } from '../import/state.js'

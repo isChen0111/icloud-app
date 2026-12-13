@@ -15,154 +15,25 @@ import type { FastifyInstance } from 'fastify'
 import { positiveIdParams, z, type ZodTypeProvider } from '../core/validation.js'
 import { sendError } from '../core/errors.js'
 import { createLogger } from '../core/logger.js'
-
-const log = createLogger('libraries')
 import {
   listLibraries,
   getLibraryById,
   createLibrary,
   setActiveLibrary,
-  deleteLibrary,
   updateLibraryConfig,
-  validateLibraryName,
   type LibraryRow,
 } from '../db/libraries.js'
-import { applyLibraryPaths, getCurrentLibrary, resetLibraryPaths } from '../context.js'
-import { closeDb, getDb } from '../db/index.js'
-import { stopWatcher, startWatcher } from '../scanner/watcher.js'
-import { runScan, scanProgress } from '../scanner/index.js'
-import { clearThumbnailQueue } from '../pipeline/queue.js'
-import { resetSyncState } from '../icloudpd/state.js'
-import { importState } from '../import/state.js'
-import { stopAuth } from '../icloudpd/auth.js'
-import { resetCloudDiffState } from '../clouddiff/state.js'
-import { resetMigrateState } from '../migrate/state.js'
-import { assertIdle } from '../core/jobs.js'
-import { clearPrecheck } from '../migrate/index.js'
-import { clearActiveReport } from '../clouddiff/store.js'
+import { getCurrentLibrary } from '../context.js'
 import fs from 'node:fs'
-import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import Database from 'better-sqlite3'
+import { countAssetsCached, countCacheToken } from '../libraries/counts.js'
+import { createLibraryBody, libraryConfigBody } from '../libraries/schemas.js'
+import { switchToLibrary } from '../libraries/switchFlow.js'
+import { deleteLibraryFlow } from '../libraries/deleteFlow.js'
+import { assertIdle } from '../core/jobs.js'
 
-/** 单个来源（iCloud 下载 / 本地导入）的照片与视频数 */
-export interface SourceCounts {
-  photos: number
-  videos: number
-}
+const log = createLogger('libraries')
 
-/** 一个库的计数快照：总量 + 按来源拆分（三行数字必须来自同一次查询） */
-export interface LibraryCounts extends SourceCounts {
-  icloud: SourceCounts
-  imported: SourceCounts
-}
-
-function emptyCounts(): LibraryCounts {
-  return {
-    photos: 0,
-    videos: 0,
-    icloud: { photos: 0, videos: 0 },
-    imported: { photos: 0, videos: 0 },
-  }
-}
-
-/**
- * 只读统计某库 library.db 的照片/视频数（无 DB / 打不开 → 全 0，不影响列表）。
- *
- * 2026-12-05 起多给一份「按来源拆分」：设置页每张库卡片要同时显示
- * 总量、iCloud、导入目录三行，而总量不能靠两个来源相加来拼——照 /api/stats 的口径
- * 照片含实况（live）、视频不含实况附带视频，两边各自累加很容易算漏。
- * 这里一次 GROUP BY (src, type) 出全部数字，同一快照内天然自洽。
- *
- * 来源表达式：优先用 source 列；旧库（本版本之前建、且从未被激活过所以没走过启动补列）
- * 退回按 file_path 首段派生，口径与 db/libraryMigrations.ts 的 v2 回填完全一致，切过去之后数字不会跳变。
- * 两者都没有只会出现在测试的极简表里，此时全部计入 iCloud。
- */
-function countAssets(dbPath: string): LibraryCounts {
-  const zero = emptyCounts()
-  try {
-    if (!fs.existsSync(dbPath)) return zero
-    const db = new Database(dbPath, { readonly: true })
-    try {
-      const columns = new Set(
-        (db.prepare(`PRAGMA table_info(assets)`).all() as { name: string }[]).map((c) => c.name),
-      )
-      const srcExpr = columns.has('source')
-        ? `COALESCE(source, 'icloud')`
-        : columns.has('file_path')
-          ? `CASE WHEN substr(lower(file_path), 1, 7) IN ('import\\', 'import/') THEN 'import' ELSE 'icloud' END`
-          : `'icloud'`
-      const rows = db
-        .prepare(`SELECT ${srcExpr} AS src, type, COUNT(*) AS c FROM assets GROUP BY src, type`)
-        .all() as { src: string; type: string; c: number }[]
-
-      const out = emptyCounts()
-      for (const r of rows) {
-        const bucket = r.src === 'import' ? out.imported : out.icloud
-        // 与主页 /api/stats 口径统一：照片数 = 普通照片 + 实况照片（live），视频数不含实况附带视频
-        if (r.type === 'photo' || r.type === 'live') {
-          bucket.photos += r.c
-          out.photos += r.c
-        } else if (r.type === 'video') {
-          bucket.videos += r.c
-          out.videos += r.c
-        }
-      }
-      return out
-    } finally {
-      db.close()
-    }
-  } catch {
-    return zero
-  }
-}
-
-/**
- * 库计数缓存（10 秒 TTL）
- *
- * 背景：GET /api/libraries 对**每个库**都 `new Database(dbPath)` 开一次只读连接、
- * 跑一次 GROUP BY、再 close。设置中心打开期间每 5 秒拉一次列表，3 个库就是
- * 每 5 秒 3 次连接开闭 + 3 次索引扫描（含非激活库，产生无谓的 WAL 读锁与句柄抖动）。
- * 而库计数只在「扫描落库 / 删照片」时变化，属低频数据，没必要每轮都真算。
- *
- * 失效策略：key 带 token（扫描轮次 + 扫描状态 + 导入状态）。状态位一变 key 就变，
- * 扫描结束立刻重算，不用等 TTL 过期 —— 这是 TTL 之外的必要补充，因为扫描期间
- * runId 早已自增、结束时不带新信号，只看 runId 会让「扫描完成」滞后 10 秒。
- */
-const COUNT_CACHE_TTL_MS = 10_000
-/** 缓存条目上限：切库/删库 + 状态位组合会累积，超限整体丢弃（比 LRU 简单且够用） */
-const COUNT_CACHE_MAX = 32
-interface CountCacheEntry {
-  counts: LibraryCounts
-  at: number
-}
-const countCache = new Map<string, CountCacheEntry>()
-
-/** 测试隔离：模块级缓存必须在用例之间清空，否则前一个用例的数字会串到后一个 */
-export function resetCountCache(): void {
-  countCache.clear()
-}
-
-/** 构造缓存 token：把「会影响资产数」的离散状态位拼进来，任一变化即视为新 key */
-export function countCacheToken(): string {
-  return `${scanProgress.runId}:${scanProgress.status}:${importState.status}`
-}
-
-/** 带缓存的库计数（导出供测试直接驱动，路由内部使用） */
-export function countAssetsCached(dbPath: string, token: string): LibraryCounts {
-  const key = `${dbPath}#${token}`
-  const now = Date.now()
-  const hit = countCache.get(key)
-  if (hit && now - hit.at < COUNT_CACHE_TTL_MS) {
-    return hit.counts
-  }
-  const fresh = countAssets(dbPath)
-  if (countCache.size >= COUNT_CACHE_MAX) countCache.clear()
-  countCache.set(key, { counts: fresh, at: now })
-  return fresh
-}
-
-/** 库列表的对外形态（激活标记 + 目录展示；本地单机应用，账号原样返回供完整显示） */
 function toPublic(row: LibraryRow) {
   return {
     id: row.id,
@@ -197,61 +68,6 @@ export function busyLibraryName(id: number | null): string | null {
 
 // 忙碌守卫（15 个分支的矩阵）已迁到 core/jobs.ts 的 assertIdle()（阶段 3-2）：
 // 它和顶栏的 activeJob() 是同一组判定，分成两处写迟早会说岔。
-
-/**
- * 切库 / 删激活库前的统一收尾（审查 C-15）。
- *
- * 为什么必须停认证会话：`startAuth` 时 cookieDir 就固定成当时那个库的目录，
- * 会话与库是绑定的。不停掉会出三件事：
- *   ① icloudpd 继续往旧库目录写 cookie（删库场景下是往一个马上要被删的目录写）；
- *   ② `GET /api/auth` 对新库的前端返回旧库的会话 —— 用户看到的「等待输验证码」
- *      其实是旧库的；
- *   ③ 用户在界面上输入的验证码经 `/api/auth/input` 转交给旧库会话。
- * 会话停掉后 `/api/auth` 返回 null，前端认证弹窗随之关闭。
- * 切库/删库都是用户显式操作，静默终止一个属于旧库的认证流程是符合预期的。
- *
- * 抽成导出函数同时便于单测：这是唯一能直接断言「切库会停认证」的入口
- * （switchToLibrary 是闭包内的私有函数）。
- */
-export function prepareLibrarySwitch(): void {
-  stopAuth()
-  stopWatcher()
-  clearThumbnailQueue()
-  closeDb()
-}
-
-/**
- * 建库入参（阶段 2-3）。
- *
- * `name` 声明成 optional 是为了**保住原有文案**：改造前 `body?.name ?? ''` 再交给
- * `validateLibraryName`，所以「不传 name」与「传空串」都是「库名不能为空」。
- * 规则本身仍然只有 `validateLibraryName` 一处实现（它有自己的回归测试，
- * 见 db/libraries.test.ts 的 /g 状态性用例），这里只做形状 + 借用它的消息。
- */
-const createLibraryBody = z
-  .object({ name: z.string({ message: '库名不能为空' }).optional() })
-  .superRefine((body, ctx) => {
-    const error = validateLibraryName(body.name ?? '')
-    if (error) ctx.addIssue({ code: 'custom', message: error, path: ['name'] })
-  })
-
-/**
- * 同步参数入参：只做**形状**校验，量值口径保持原样。
- *
- * - `detailCacheDays` 保持改造前的强校验（不小于 0），文案照旧；
- * - `untilFound` / `recentLimit` 只要求是数字：改造前它们由 `updateLibraryConfig`
- *   夹取（`max(1, …)` / `max(0, …)`），这里一旦改成 400，用户把输入框清空（0）
- *   就会从「自动纠正」变成「报错」，属于顺手改行为。
- */
-const libraryConfigBody = z.object({
-  untilFound: z.coerce.number({ message: 'untilFound 必须是数字' }).optional(),
-  recentLimit: z.coerce.number({ message: 'recentLimit 必须是数字' }).optional(),
-  detailCacheDays: z.coerce
-    .number({ message: 'detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）' })
-    .int('detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）')
-    .min(0, 'detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）')
-    .optional(),
-})
 
 export async function registerLibraryRoutes(app: FastifyInstance): Promise<void> {
   const typed = app.withTypeProvider<ZodTypeProvider>()
@@ -356,130 +172,10 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
 
     const busy = assertIdle('delete', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
-    // 走到这里必然无运行中任务；删除后清全局同步状态残留
-    resetSyncState()
 
     const body = request.body as { removePhotos?: boolean } | null
-    const removePhotos = body?.removePhotos === true
-    const isActive = lib.active === 1
-    /** 删除后要接管的库（删除前算好；无剩余库则为 null） */
-    let next: ReturnType<typeof getLibraryById> = null
-
-    // 删除激活库：先停认证/watcher / 清缩略图队列 / 关库 DB，避免删到打开的文件
-    if (isActive) {
-      prepareLibrarySwitch()
-      // 对比报告与任务状态都绑定库：库被删/换掉后旧报告没有意义，留着只会指向不存在的资产
-      clearActiveReport()
-      resetCloudDiffState()
-      // 迁移的预检结论与任务状态同样绑定当前库：换库后旧结论指向不存在的资产
-      clearPrecheck()
-      resetMigrateState()
-
-      // R-02 修复（2026-10-28 竞态）：closeDb() 之后「当前库路径」仍指向被删库，
-      // 而下面的 fsp.rm 是异步的（缓存目录可能有几万个缩略图，耗时数十秒），
-      // 这期间事件循环会让出 —— 前端每 5 秒的 /api/stats 轮询就会经 getDb() 的
-      // ensureOpen() 在这个「正在被删」的目录里重新 mkdir + 建 library.db，
-      // Windows 上删除已打开文件 → EPERM → 接口 500，且库只删了一半。
-      //
-      // 因此在任何 await 之前先把激活标记与 config 指向「下一个库」；
-      // 没有剩余库时指向默认无库路径。这样后续所有 DB 访问都落在安全的库上，
-      // 被删目录里不会再有人重建文件。
-      next = listLibraries().filter((l) => l.id !== id)[0] ?? null
-      if (next) {
-        setActiveLibrary(next.id)
-        applyLibraryPaths(next)
-      } else {
-        resetLibraryPaths()
-      }
-    }
-
-    // 缓存目录（注册表记录 + 缩略图/DB/cookies）永远删。
-    // 用异步 rm（libuv 线程池）而非 rmSync：大目录（缩略图可数十 GB）同步删除会阻塞事件循环，
-    // 期间整个服务无响应（审查 P2）。
-    // 删除失败也要把新库正常启动起来（否则服务处于「已切库但没监听」的半瘫状态），
-    // 因此这里先捕获错误，收尾之后再决定返回码。
-    //
-    // maxRetries（2026-11-03）：Windows 上目录里有文件正被别的线程持有句柄时会 EPERM，
-    // 而 fsp.rm 的默认 maxRetries 是 0 —— 一次失败直接抛，用户看到「删除库目录失败」
-    // 却不知道重试一下就好。最现实的持有者就是仍在收尾的缩略图任务：删激活库时
-    // prepareLibrarySwitch() 只把队列换代（clearThumbnailQueue），已经跑起来的
-    // ≤8 个任务不会中断，sharp 写盘的毫秒级窗口可能正好和 rm 撞上。
-    // 3 次线性退避（200 / 400 / 600ms，最坏多等 1.2 秒）足以吃掉这种瞬时占用。
-    // 注意：只有 recursive:true 时这个选项才生效。
-    const RM_RETRY = { maxRetries: 3, retryDelay: 200 } as const
-    let deleteError: Error | null = null
-    try {
-      await fsp.rm(lib.cache_dir, { recursive: true, force: true, ...RM_RETRY })
-      // 本地照片副本：仅勾选时删（云端原片不动）
-      if (removePhotos) {
-        await fsp.rm(lib.library_root, { recursive: true, force: true, ...RM_RETRY })
-      } else {
-        // 未勾选时：照片根若是建库预建的空目录（2026-10-28 起建库会预建），顺手清掉避免留空壳。
-        // 用 rmdir（非递归）而不是 rm：目录里还有照片时必然抛 ENOTEMPTY，
-        // 正好保证这条清理逻辑永远不会误删任何照片。
-        try {
-          await fsp.rmdir(lib.library_root)
-        } catch {
-          // 非空（有照片）或本就不存在 → 保持原样
-        }
-      }
-      // 移除注册
-      deleteLibrary(id)
-    } catch (err) {
-      deleteError = err as Error
-      log.error(`[libraries] 删除库目录失败（记录保留，可重试）: ${deleteError.message}`)
-    }
-
-    if (isActive) {
-      if (next) {
-        // 上下文已在删除前切好，这里只需打开连接并启动扫描/监听
-        getDb()
-        void runScan('switch').catch((err) => {
-          scanProgress.status = 'error'
-          scanProgress.message = (err as Error).message
-          log.error(`[libraries] 删除后切换扫描失败: ${(err as Error).message}`)
-        })
-        startWatcher()
-        log.info(`[libraries] 已删除照片库 ${lib.name}，切换激活库: ${next.name}`)
-        if (deleteError) return reply.code(500).send({ error: `删除库目录失败：${deleteError.message}` })
-        return reply.send({ ok: true, activeId: next.id, remaining: listLibraries().length })
-      }
-      // 最后一个库：回到无库状态（config 路径已在删除前重置为默认，前端整页刷新 → 首次引导）
-      log.info(`[libraries] 已删除最后一个照片库 ${lib.name}，回到无库状态`)
-      if (deleteError) return reply.code(500).send({ error: `删除库目录失败：${deleteError.message}` })
-      return reply.send({ ok: true, activeId: null, remaining: 0 })
-    }
-
-    if (deleteError) return reply.code(500).send({ error: `删除库目录失败：${deleteError.message}` })
-    log.info(`[libraries] 已删除照片库 ${lib.name}`)
-    return reply.send({ ok: true, activeId: getCurrentLibrary()?.id ?? null, remaining: listLibraries().length })
+    const result = await deleteLibraryFlow(lib, body?.removePhotos === true)
+    return reply.code(result.status).send(result.body)
   })
 
-  /**
-   * 热切换激活库（共用逻辑）：
-   * 停 watcher → 清缩略图队列 → 关旧 DB → 覆写 config → 重开新 DB → 增量扫描 → 启 watcher
-   */
-  function switchToLibrary(id: number): void {
-    prepareLibrarySwitch()
-    // 切库后同步状态复位（全局单例；否则新库 stats 会残留旧库的「同步完成/已下载 N 项」文案）
-    resetSyncState()
-    // 对比报告 / 回收区概览都按 cacheDir 归属，切库后旧报告必须丢弃（否则 runId 对不上新库）
-    clearActiveReport()
-    resetCloudDiffState()
-    clearPrecheck()
-    resetMigrateState()
-
-    const lib = setActiveLibrary(id)
-    applyLibraryPaths(lib)
-
-    // 重开新库连接（建表/迁移），启动新库增量扫描
-    getDb()
-    void runScan('switch').catch((err) => {
-      scanProgress.status = 'error'
-      scanProgress.message = (err as Error).message
-      log.error(`[libraries] 切换后扫描失败: ${(err as Error).message}`)
-    })
-    startWatcher()
-    log.info(`[libraries] 已切换激活库: ${lib.name} (${lib.library_root})`)
-  }
 }
