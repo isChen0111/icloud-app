@@ -538,6 +538,16 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const anyFailure = failed.length > 0 || outcomes.some((o) => o.cloud === 'failed')
+
+    // 删除是破坏性操作，成功也留一条：请求日志只有 `DELETE /api/assets 200`，
+    // 看不出删了哪几条、云端删没删。事后想查「这张什么时候没的」只能靠这一行。
+    // ids 截前 20 条，避免一次删上千张时把日志撑成一行几 KB。
+    const idPreview = deletable.slice(0, 20).map((r) => r.id).join(',')
+    log.info(
+      `[delete] 删除 ${deletable.length}/${ids.length} 条（云端 ${cloudDeleted}，本机失败 ${failed.length}，已不存在 ${ids.length - rows.length}）` +
+        (deletable.length > 0 ? ` ids=${idPreview}${deletable.length > 20 ? '…' : ''}` : ''),
+    )
+
     return reply.code(anyFailure ? 207 : 200).send({
       deleted: deletable.length,
       cloudDeleted,
