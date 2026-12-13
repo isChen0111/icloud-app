@@ -34,91 +34,9 @@ vi.mock('../api/client', () => ({
 import { fetchStats } from '../api/client'
 import { useTaskStore } from '../stores/tasks'
 import { useTopbarStatus } from './useTopbarStatus'
+import { makeStats } from '../test/fixtures'
 
 const mockFetchStats = vi.mocked(fetchStats)
-
-/** 造一份「一切正常、刚扫完、没有任务」的快照，用例只覆盖自己关心的字段 */
-function makeStats(patch: {
-  scan?: Partial<Stats['scan']>
-  thumbnails?: Partial<Stats['thumbnails']>
-  sync?: Partial<Stats['sync']>
-  import?: Partial<Stats['import']>
-  task?: Stats['task']
-  library?: Stats['library']
-} = {}): Stats {
-  return {
-    assets: 0,
-    photos: 0,
-    videos: 0,
-    livePhotos: 0,
-    totalBytes: null,
-    totalSizeGB: null,
-    thumbQueue: 0,
-    thumbConcurrency: 4,
-    thumbQueueMetrics: { running: 0, interactiveRunning: 0, interactiveWaiting: 0, cancelled: 0 },
-    thumbnails: {
-      status: 'done',
-      total: 0,
-      processed: 0,
-      completed: 0,
-      pending: 0,
-      failed: 0,
-      ...patch.thumbnails,
-    },
-    ignoredThumbnails: 0,
-    scan: {
-      status: 'done',
-      runId: 1,
-      source: 'idle',
-      totalFiles: 0,
-      scannedFiles: 0,
-      assetsFound: 0,
-      assetsAdded: 0,
-      message: '',
-      ...patch.scan,
-    },
-    library: patch.library ?? {
-      id: 1,
-      name: '我的相册',
-      account: null,
-      authStatus: 'authed',
-      lastSyncAt: null,
-    },
-    sync: {
-      status: 'idle',
-      libraryId: 1,
-      kind: 'full',
-      message: '',
-      downloaded: 0,
-      startedAt: null,
-      finishedAt: null,
-      log: [],
-      ...patch.sync,
-    },
-    import: {
-      status: 'idle',
-      phase: 'idle',
-      libraryId: 1,
-      source: 'local',
-      mode: 'copy',
-      message: '',
-      totalFiles: 0,
-      processedFiles: 0,
-      skipped: 0,
-      exifPatched: 0,
-      exifFailed: 0,
-      exifSkipped: 0,
-      exifMtimeFailed: 0,
-      failedCount: 0,
-      failures: [],
-      cancelRequested: false,
-      startedAt: null,
-      finishedAt: null,
-      ...patch.import,
-    },
-    task: patch.task ?? null,
-  }
-}
 
 describe('useTopbarStatus', () => {
   let scope: EffectScope

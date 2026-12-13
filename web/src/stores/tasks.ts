@@ -116,6 +116,12 @@ export const useTaskStore = defineStore('tasks', () => {
   /** 扫描基线：首轮只建立基线，不当成「扫描完成」 */
   let baselineRunId: number | null = null
   let baselineStatus: Stats['scan']['status'] = 'idle'
+  /**
+   * 「这份响应比本地写回旧」时置位，交给本次请求的 finally 去排一次 300ms 补拉。
+   * 不在这里直接 ensureWithin：finally 紧接着会按 pollInterval 重排（有任务时 1.5s），
+   * 把刚排的 300ms 盖掉 —— 那正是阶段 5-1 的用例抓出来的。
+   */
+  let staleRetry = false
 
   function clearTimer(): void {
     if (timer !== undefined) window.clearTimeout(timer)
@@ -165,8 +171,8 @@ export const useTaskStore = defineStore('tasks', () => {
       .then((next) => {
         if (seq !== sequence) return null // 已被更新的请求取代
         if (stateEpoch !== epoch) {
-          // 期间本地写回过更新的任务状态，这份可能过期 → 丢弃并很快补拉
-          ensureWithin(STALE_RETRY_MS)
+          // 期间本地写回过更新的任务状态，这份可能过期 → 丢弃并很快补拉（见 finally）
+          staleRetry = true
           return null
         }
         applySnapshot(next)
@@ -182,7 +188,12 @@ export const useTaskStore = defineStore('tasks', () => {
       })
       .finally(() => {
         if (inFlight === request) inFlight = null
-        if (seq === sequence) schedule(pollInterval.value)
+        if (seq === sequence) {
+          // 被丢弃的旧响应要尽快补一次真相，别等 1.5s 的活跃档
+          const soon = staleRetry
+          staleRetry = false
+          schedule(soon ? STALE_RETRY_MS : pollInterval.value)
+        }
       })
     inFlight = request
     return request
