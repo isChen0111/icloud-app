@@ -17,8 +17,14 @@ import { login } from '../api/client'
 import type { SessionUser } from '../types'
 
 const props = defineProps<{
-  /** 已设口令的账号数（来自 GET /api/session） */
-  passwordAccounts: number
+  /**
+   * 已设口令的账号数（来自 GET /api/session）。
+   *
+   * `null` = 还不知道（后端未就绪，或会话刚失效还没重拉）。这个区分是必须的：
+   * 早期传的是 `session?.passwordAccounts ?? 0`，把「不知道」当成「一个都没有」，
+   * 于是本机登出后会显示「这台电脑上还没有任何账号设置过口令」——而它自己就是主机。
+   */
+  passwordAccounts: number | null
 }>()
 
 const emit = defineEmits<{ done: [user: SessionUser] }>()

@@ -40,6 +40,15 @@ import type { AdminLibrary, AdminUser, DeviceInfo, SessionUser } from '../types'
  */
 const currentUser = ref<SessionUser | null>(null)
 
+/**
+ * 本次请求是否来自本机回环。
+ *
+ * 本机永远免登录：登出会删掉当前会话，但下一次请求没有 cookie、来源是 127.0.0.1，
+ * 后端又会自动以 owner 签发一条——刷新一下照片墙就回来了。所以「退出登录」在本机
+ * 是个假按钮，不能给（详见 `server/src/http/session.ts` 的钩子顺序）。
+ */
+const isLocal = ref(false)
+
 const emit = defineEmits<{ logout: [] }>()
 
 const router = useRouter()
@@ -110,6 +119,7 @@ async function load(): Promise<void> {
   try {
     const info = await fetchSession()
     currentUser.value = info.user
+    isLocal.value = info.local
     if (!info.user || info.user.role !== 'owner') {
       // 不是超管：直接退回照片墙。留一个「无权限」的空页面没有意义——
       // 用户进不来这里是因为入口就没显示，能进来只可能是手敲了地址或账号被降级
@@ -295,7 +305,8 @@ onMounted(load)
         {{ currentUser.displayName || currentUser.username }}
         <i>{{ roleLabel(currentUser.role) }}</i>
       </span>
-      <button class="admin-ghost" type="button" @click="doLogout">退出登录</button>
+      <!-- 本机不给登出：删掉的会话会被下一次请求的自动签发补回来，刷新即恢复 -->
+      <button v-if="!isLocal" class="admin-ghost" type="button" @click="doLogout">退出登录</button>
       <button class="admin-primary" type="button" @click="openCreate">新建账号</button>
     </header>
 
@@ -356,7 +367,16 @@ onMounted(load)
                   </span>
                   <span class="dev-time">最近 {{ whenText(d.lastSeenAt) }}</span>
                   <span class="dev-expire">到期 {{ whenText(d.expiresAt) }}</span>
-                  <button class="dev-kick" type="button" @click="askKick(u, d)">踢下线</button>
+                  <!-- 本机这条踢不动：踢掉后下一个请求就会自动重签，等于没踢 -->
+                  <button
+                    v-if="!(d.current && isLocal)"
+                    class="dev-kick"
+                    type="button"
+                    @click="askKick(u, d)"
+                  >
+                    踢下线
+                  </button>
+                  <span v-else class="dev-kick-muted">本机免登录</span>
                 </li>
               </ul>
             </section>
@@ -749,6 +769,19 @@ onMounted(load)
 
 .dev-kick:hover {
   background: rgb(208 82 69 / 10%);
+}
+
+/* 本机那条设备：不给按钮，用等宽虚线占位，避免同一行右侧参差不齐 */
+.dev-kick-muted {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .detail-actions {

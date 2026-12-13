@@ -50,9 +50,19 @@ const session = ref<SessionInfo | null>(null)
 const sessionChecked = ref(false)
 const currentUser = computed<SessionUser | null>(() => session.value?.user ?? null)
 
+/**
+ * 最后一次成功读到的「已设口令的账号数」。
+ *
+ * 会话失效时 `session` 会被置空，但登录页仍然需要这个数：0 才提示「去主机设口令」。
+ * 所以它单独存一份、只在新数据到手时更新，不跟着会话一起清掉。
+ */
+const knownPasswordAccounts = ref<number | null>(null)
+
 async function loadSession(): Promise<void> {
   try {
-    session.value = await fetchSession()
+    const info = await fetchSession()
+    session.value = info
+    knownPasswordAccounts.value = info.passwordAccounts
   } catch {
     // 后端未就绪：先当「未登录」处理。tasks.online 变 true 后会再拉一次（见下方 watch）
     session.value = null
@@ -908,7 +918,7 @@ onBeforeUnmount(() => {
   <!-- 远程设备未登录：整页登录页。本机回环不会走到这里（后端自动签发 owner 会话） -->
   <LoginView
     v-if="sessionChecked && !currentUser"
-    :password-accounts="session?.passwordAccounts ?? 0"
+    :password-accounts="knownPasswordAccounts"
     @done="onLoginDone"
   />
 
