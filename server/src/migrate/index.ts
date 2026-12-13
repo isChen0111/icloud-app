@@ -344,7 +344,15 @@ export function startApply(ids: number[]): ApplyOutcome {
   }
 
   if (ids.length === 0) {
-    return { ok: false, status: 400, error: '没有选择任何项目', moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
+    return {
+      ok: false,
+      status: 400,
+      error: '没有选择任何项目',
+      moved: 0,
+      failed: [],
+      skipped: 0,
+      cloudOnly: 0,
+    }
   }
 
   // 准入条件：每个 id 都必须有**新鲜**的 ok 结论。
@@ -432,7 +440,15 @@ export function startMoveFixups(): ApplyOutcome {
   const fixups = getFixups()
   const ids = [...fixups.keys()]
   if (ids.length === 0) {
-    return { ok: false, status: 400, error: '没有需要补搬的条目', moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
+    return {
+      ok: false,
+      status: 400,
+      error: '没有需要补搬的条目',
+      moved: 0,
+      failed: [],
+      skipped: 0,
+      cloudOnly: 0,
+    }
   }
 
   // 复核一遍「这条还在不在当前库的 iCloud 视频里」：台账可能是很久以前写的，
@@ -533,7 +549,10 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
   migrateState.message = '正在校验搬迁结果…'
   const problems = verifyMovedEntries(movedEntries, lib.library_root)
   if (problems.length > 0) {
-    log.warn(`[migrate] 补搬定向校验发现 ${problems.length} 处问题，退回全库扫描：`, problems.slice(0, 5).join('；'))
+    log.warn(
+      `[migrate] 补搬定向校验发现 ${problems.length} 处问题，退回全库扫描：`,
+      problems.slice(0, 5).join('；'),
+    )
     migrateState.message = '正在更新索引…'
     try {
       await runScan('migrate')
@@ -666,11 +685,10 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
     const prev = fixups.get(a.id)
     if (!prev) continue
     const existing = batch.entries.find((e) => e.id === a.id)
-    const entry: MigrateLedgerEntry =
-      existing ?? {
-        ...prev,
-        at: new Date().toISOString(),
-      }
+    const entry: MigrateLedgerEntry = existing ?? {
+      ...prev,
+      at: new Date().toISOString(),
+    }
     if (!existing) batch.entries.push(entry)
     toMove.push({ asset: a, absTarget: path.join(lib.library_root, prev.toPath), entry })
   }
@@ -715,7 +733,10 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
   const problems = verifyMovedEntries(movedEntries, lib.library_root)
   if (problems.length > 0) {
     // 有对不上的：这时不信自己的定向校验，退回全库扫描（并把原因写进日志，便于事后定位）
-    log.warn(`[migrate] 定向校验发现 ${problems.length} 处问题，退回全库扫描：`, problems.slice(0, 5).join('；'))
+    log.warn(
+      `[migrate] 定向校验发现 ${problems.length} 处问题，退回全库扫描：`,
+      problems.slice(0, 5).join('；'),
+    )
     migrateState.message = '正在更新索引…'
     const scanTicker = setInterval(() => {
       if (scanProgress.status === 'scanning' && scanProgress.totalFiles > 0) {

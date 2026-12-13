@@ -180,7 +180,11 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
  * 启动「本机迁移」：后端运行机器的本地目录 → 复制/移动进 import/。
  * @returns ok=false 表示已有导入任务在跑（调用方返回 409）
  */
-export function startLocalImport(lib: LibraryRow, sourceDir: string, mode: ImportMode): { ok: boolean; message: string } {
+export function startLocalImport(
+  lib: LibraryRow,
+  sourceDir: string,
+  mode: ImportMode,
+): { ok: boolean; message: string } {
   if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
   resetImportState()
   const token = beginImportRun()

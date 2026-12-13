@@ -146,12 +146,24 @@ test('sizeCache：切库后重新读新库自己的 stats.json', async () => {
     libraryRoot: () => root,
     cachePath: () => `${root}/stats.json`,
   })
-  state.files.set('R:/lib1/stats.json', JSON.stringify({
-    libraryRoot: 'R:/lib1', totalBytes: 111, assetCount: 1, scanRunId: 1,
-  }))
-  state.files.set('R:/lib2/stats.json', JSON.stringify({
-    libraryRoot: 'R:/lib2', totalBytes: 222, assetCount: 2, scanRunId: 1,
-  }))
+  state.files.set(
+    'R:/lib1/stats.json',
+    JSON.stringify({
+      libraryRoot: 'R:/lib1',
+      totalBytes: 111,
+      assetCount: 1,
+      scanRunId: 1,
+    }),
+  )
+  state.files.set(
+    'R:/lib2/stats.json',
+    JSON.stringify({
+      libraryRoot: 'R:/lib2',
+      totalBytes: 222,
+      assetCount: 2,
+      scanRunId: 1,
+    }),
+  )
 
   const cache = createSizeCache(deps)
   assert.equal(cache.bytes, 111)
@@ -163,9 +175,15 @@ test('sizeCache：切库后重新读新库自己的 stats.json', async () => {
 
 test('sizeCache：磁盘缓存 libraryRoot 与当前库不符 → 不采用', () => {
   const { deps, state } = makeHarness()
-  state.files.set('R:/lib1/stats.json', JSON.stringify({
-    libraryRoot: 'R:/other-lib', totalBytes: 777, assetCount: 10, scanRunId: 1,
-  }))
+  state.files.set(
+    'R:/lib1/stats.json',
+    JSON.stringify({
+      libraryRoot: 'R:/other-lib',
+      totalBytes: 777,
+      assetCount: 10,
+      scanRunId: 1,
+    }),
+  )
   const cache = createSizeCache(deps)
   assert.equal(cache.bytes, null, '归属不符必须判为未命中，触发重算')
 })

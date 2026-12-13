@@ -38,10 +38,7 @@ export function registerValidation(app: FastifyInstance): void {
  * （如「params.id：id 必须是正整数」），默认英文消息没法给用户看。
  */
 export const positiveIdParams = z.object({
-  id: z.coerce
-    .number({ message: 'id 必须是数字' })
-    .int('id 必须是整数')
-    .positive('id 必须是正整数'),
+  id: z.coerce.number({ message: 'id 必须是数字' }).int('id 必须是整数').positive('id 必须是正整数'),
 })
 
 /** 可选的「非负整数」查询/表单项：`undefined` 表示没传，不做默认值填充 */

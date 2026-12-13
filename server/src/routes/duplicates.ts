@@ -93,7 +93,8 @@ export async function registerDuplicateRoutes(app: FastifyInstance): Promise<voi
     try {
       ignoreDuplicate(db, id)
     } catch (err) {
-      if (err instanceof DuplicateMarkError) return reply.code(404).send({ error: err.message, code: err.code })
+      if (err instanceof DuplicateMarkError)
+        return reply.code(404).send({ error: err.message, code: err.code })
       throw err
     }
     return reply.send({ ok: true, ...counts(db) })

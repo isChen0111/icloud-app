@@ -66,14 +66,17 @@ async function submit(): Promise<void> {
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.6" />
           <circle cx="8.6" cy="10.2" r="1.5" stroke="currentColor" stroke-width="1.6" />
-          <path d="m4.5 17 4.6-4.6 3.2 3 2.4-2.3L19.5 17" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+          <path
+            d="m4.5 17 4.6-4.6 3.2 3 2.4-2.3L19.5 17"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+          />
         </svg>
         <span>iCloud 本地库</span>
       </div>
 
-      <p class="login-hint">
-        这台设备不是主机。用家里的账号登录，就能看自己的照片库。
-      </p>
+      <p class="login-hint">这台设备不是主机。用家里的账号登录，就能看自己的照片库。</p>
 
       <ErrorBox v-if="noAccount" tone="info" boxed>
         这台电脑上还没有任何账号设置过口令，所以别的设备现在登录不进来。
@@ -173,7 +176,9 @@ async function submit(): Promise<void> {
   font-size: 13px;
   font-family: inherit;
   outline: none;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
 
 .login-field input:focus {

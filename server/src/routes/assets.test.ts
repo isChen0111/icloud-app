@@ -39,10 +39,15 @@ test('unlinkAssetFiles：EPERM（被占用）→ 报告失败，带 id / path / 
 
 test('unlinkAssetFiles：主文件成功、实况视频失败 → 只报实况视频', () => {
   const tried: string[] = []
-  const failed = unlinkAssetFiles('C:/lib', 7, ['2024/09/01/IMG_7.HEIC', '2024/09/01/IMG_7_HEVC.MOV'], (p) => {
-    tried.push(p)
-    if (p.endsWith('.MOV')) throw errno('EBUSY')
-  })
+  const failed = unlinkAssetFiles(
+    'C:/lib',
+    7,
+    ['2024/09/01/IMG_7.HEIC', '2024/09/01/IMG_7_HEVC.MOV'],
+    (p) => {
+      tried.push(p)
+      if (p.endsWith('.MOV')) throw errno('EBUSY')
+    },
+  )
   assert.equal(tried.length, 2)
   assert.equal(failed.length, 1)
   assert.match(failed[0].path, /MOV$/)
@@ -57,7 +62,10 @@ test('unlinkAssetFiles：无实况视频（null）不产生失败项', () => {
 test('filterDeletable：文件删除失败的资产被排除在 DB 删除之外（R-15 核心）', () => {
   const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
   const deletable = filterDeletable(rows, new Set([2]))
-  assert.deepEqual(deletable.map((r) => r.id), [1, 3])
+  assert.deepEqual(
+    deletable.map((r) => r.id),
+    [1, 3],
+  )
 })
 
 test('selectDeletable：不在 allowed 里的条目绝不能删 DB 行（2026-12-09 事故回归）', () => {
@@ -66,19 +74,30 @@ test('selectDeletable：不在 allowed 里的条目绝不能删 DB 行（2026-12
   const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
   const allowed = new Set([1, 3]) // 2 是云端失败的，只允许删 1 和 3
   const deletable = selectDeletable(rows, allowed, new Set())
-  assert.deepEqual(deletable.map((r) => r.id), [1, 3], '2 必须保留，否则文件成孤儿')
+  assert.deepEqual(
+    deletable.map((r) => r.id),
+    [1, 3],
+    '2 必须保留，否则文件成孤儿',
+  )
 })
 
 test('selectDeletable：allowed 与 unlink 失败同时成立时，两个条件都要满足', () => {
   const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
   const allowed = new Set([1, 2])
   const deletable = selectDeletable(rows, allowed, new Set([2]))
-  assert.deepEqual(deletable.map((r) => r.id), [1], '2 文件没删掉，3 云端没删成，都保留')
+  assert.deepEqual(
+    deletable.map((r) => r.id),
+    [1],
+    '2 文件没删掉，3 云端没删成，都保留',
+  )
 })
 
 test('selectDeletable：全部通过时才全部删', () => {
   const rows = [{ id: 1 }, { id: 2 }]
-  assert.deepEqual(selectDeletable(rows, new Set([1, 2]), new Set()).map((r) => r.id), [1, 2])
+  assert.deepEqual(
+    selectDeletable(rows, new Set([1, 2]), new Set()).map((r) => r.id),
+    [1, 2],
+  )
 })
 
 test('assertIdle(delete-asset)：扫描中 → 409，文案指向「删除照片」', () => {

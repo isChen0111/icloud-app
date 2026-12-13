@@ -171,10 +171,7 @@ function parseMvhd(buf: Buffer, box: Box): { duration: number | null; creationTi
 }
 
 /** 解析 tkhd：显示宽高（16.16 定点）与 matrix 推出的旋转角 */
-function parseTkhd(
-  buf: Buffer,
-  box: Box,
-): { width: number | null; height: number | null; rotation: number } {
+function parseTkhd(buf: Buffer, box: Box): { width: number | null; height: number | null; rotation: number } {
   const v = buf[box.bodyStart]
   // width/height 在 tkhd 尾部固定 8 字节，matrix（36 字节）紧接在它们之前。
   // v0: version+flags(4) creation(4) mod(4) trackId(4) reserved(4) duration(4)

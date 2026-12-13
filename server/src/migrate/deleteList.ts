@@ -157,7 +157,10 @@ export interface ParsedLog {
 
 /** 解析整段命令输出（stdout 与 stderr 都传进来，顺序不重要） */
 export function parseDeleteLog(lines: string[]): ParsedLog {
-  const byLine = new Map<number, { kind: 'not-found' | 'ambiguous' | 'failed'; candidates?: number; message?: string }>()
+  const byLine = new Map<
+    number,
+    { kind: 'not-found' | 'ambiguous' | 'failed'; candidates?: number; message?: string }
+  >()
   const succeeded: string[] = []
   const failed: string[] = []
   let summary: CloudDeleteSummary | null = null
@@ -188,7 +191,11 @@ export function parseDeleteLog(lines: string[]): ParsedLog {
  * 所以按「同名队列依次出队」就能一一对上；对不上的（云端改名等异常）宁可留空，
  * 让那条走「未确认」分支而不是被误判成已删。
  */
-export function mapSucceededToLines(ids: number[], listEntries: DeleteEntry[], succeeded: string[]): Set<number> {
+export function mapSucceededToLines(
+  ids: number[],
+  listEntries: DeleteEntry[],
+  succeeded: string[],
+): Set<number> {
   const queues = new Map<string, number[]>()
   listEntries.forEach((e, index) => {
     const key = e.filename.toLowerCase()

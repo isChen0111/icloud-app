@@ -12,16 +12,19 @@
 import ModalShell from './base/ModalShell.vue'
 import { Z } from '../utils/layers'
 
-withDefaults(defineProps<{
-  title: string
-  desc?: string
-  confirmText?: string
-  cancelText?: string
-}>(), {
-  desc: '',
-  confirmText: '继续',
-  cancelText: '取消',
-})
+withDefaults(
+  defineProps<{
+    title: string
+    desc?: string
+    confirmText?: string
+    cancelText?: string
+  }>(),
+  {
+    desc: '',
+    confirmText: '继续',
+    cancelText: '取消',
+  },
+)
 
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 </script>
@@ -59,8 +62,14 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
   animation: cd-in 0.16s ease;
 }
 @keyframes cd-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.98); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .cd-ico {
   display: grid;
@@ -81,9 +90,21 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.cd-title { margin: 0 0 7px; font-size: 14.5px; }
-.cd-desc { margin: 0 0 18px; color: var(--text-2); font-size: 12px; line-height: 1.6; text-align: left; }
-.cd-actions { display: flex; gap: 9px; }
+.cd-title {
+  margin: 0 0 7px;
+  font-size: 14.5px;
+}
+.cd-desc {
+  margin: 0 0 18px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+}
+.cd-actions {
+  display: flex;
+  gap: 9px;
+}
 .cd-btn {
   flex: 1;
   padding: 8px 14px;
@@ -94,9 +115,20 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
 }
-.cd-btn:hover { background: var(--bg-field-hover); }
-.cd-btn.primary { border-color: #4384ee; background: #4384ee; color: #fff; }
-.cd-btn.primary:hover { background: #3577dc; border-color: #3577dc; }
+.cd-btn:hover {
+  background: var(--bg-field-hover);
+}
+.cd-btn.primary {
+  border-color: #4384ee;
+  background: #4384ee;
+  color: #fff;
+}
+.cd-btn.primary:hover {
+  background: #3577dc;
+  border-color: #3577dc;
+}
 </style>

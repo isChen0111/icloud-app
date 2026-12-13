@@ -55,16 +55,13 @@ function useLib(lib: Lib): void {
 /** 插一行最小可用的资产（thumb_status 默认 pending） */
 function insertAsset(relPath: string): void {
   getDb()
-    .prepare(
-      `INSERT INTO assets (file_path, type, filename, date_taken) VALUES (?, 'photo', ?, ?)`,
-    )
+    .prepare(`INSERT INTO assets (file_path, type, filename, date_taken) VALUES (?, 'photo', ?, ?)`)
     .run(relPath, path.basename(relPath), '2020-01-01T00:00:00+08:00')
 }
 
 function thumbStatus(assetId: number): string {
-  const row = getDb()
-    .prepare(`SELECT thumb_status FROM assets WHERE id = ?`)
-    .get(assetId) as { thumb_status: string } | undefined
+  const row = getDb().prepare(`SELECT thumb_status FROM assets WHERE id = ?`).get(assetId) as
+    { thumb_status: string } | undefined
   assert.ok(row, `资产 ${assetId} 应存在`)
   return row.thumb_status
 }

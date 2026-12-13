@@ -52,7 +52,11 @@ async function makeApp(): Promise<{ app: FastifyInstance; cleanup: () => void }>
 
 /** 断言：400 + 同时有 error/code，且 error 指到具体字段 */
 function assertBadRequest(body: { error?: unknown; code?: unknown }, expectedText: RegExp): void {
-  assert.equal(body.code, ErrorCodes.INVALID_ARGUMENT, `code 应为 INVALID_ARGUMENT，实际 ${String(body.code)}`)
+  assert.equal(
+    body.code,
+    ErrorCodes.INVALID_ARGUMENT,
+    `code 应为 INVALID_ARGUMENT，实际 ${String(body.code)}`,
+  )
   assert.ok(typeof body.error === 'string', 'error 字段必须是字符串')
   assert.match(body.error as string, expectedText, `错误文案应包含「${expectedText}」：${String(body.error)}`)
 }

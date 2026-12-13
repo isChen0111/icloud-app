@@ -23,7 +23,12 @@ test('runtime: 无库时是改造前的默认路径', () => {
 })
 
 test('runtime: 切库后四个路径都由库行派生，dbPath 跟着 cache 目录走', () => {
-  applyLibrary({ id: 7, library_root: 'D:/PhotoLib/lib7', cache_dir: 'D:/PhotoLib/cache7', cookie_dir: 'D:/PhotoLib/cache7/cookies' })
+  applyLibrary({
+    id: 7,
+    library_root: 'D:/PhotoLib/lib7',
+    cache_dir: 'D:/PhotoLib/cache7',
+    cookie_dir: 'D:/PhotoLib/cache7/cookies',
+  })
   const p = libraryPaths()
   assert.deepEqual(p, {
     libraryId: 7,

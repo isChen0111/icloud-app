@@ -139,14 +139,9 @@ export async function registerCloudDiffRoutes(app: FastifyInstance): Promise<voi
     // 只有 localOnly 有 assetId；另外两组返回空数组（前端「全选」只对本组有意义）。
     // bytes 一起返回：全选后前端要显示「已选 1234 项 · 2.3 GB」，逐页累加既慢又会漏
     // （分页期间报告可能变），服务端一次汇总最准。
-    const ids =
-      group === 'localOnly'
-        ? report.groups.localOnly.map((item) => item.id)
-        : []
+    const ids = group === 'localOnly' ? report.groups.localOnly.map((item) => item.id) : []
     const bytes =
-      group === 'localOnly'
-        ? report.groups.localOnly.reduce((sum, item) => sum + (item.size ?? 0), 0)
-        : 0
+      group === 'localOnly' ? report.groups.localOnly.reduce((sum, item) => sum + (item.size ?? 0), 0) : 0
     return reply.send({ runId: report.runId, ids, bytes })
   })
 

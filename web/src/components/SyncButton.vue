@@ -81,23 +81,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-const props = withDefaults(defineProps<{
-  /** 本库任务执行中（含 waiting_retry） */
-  busy: boolean
-  /** 已选待执行类型 */
-  picked?: 'full' | 'inc' | null
-  /** 仅视觉灰显（其他库任务占用），不禁用菜单点击 */
-  disabled?: boolean
-  /** 硬锁：未链接/会话过期，点击不展开菜单（前端就地阻断） */
-  locked?: boolean
-  /** locked 时的原因说明（按钮 title） */
-  lockedHint?: string
-}>(), {
-  picked: null,
-  disabled: false,
-  locked: false,
-  lockedHint: '请先登录 iCloud',
-})
+const props = withDefaults(
+  defineProps<{
+    /** 本库任务执行中（含 waiting_retry） */
+    busy: boolean
+    /** 已选待执行类型 */
+    picked?: 'full' | 'inc' | null
+    /** 仅视觉灰显（其他库任务占用），不禁用菜单点击 */
+    disabled?: boolean
+    /** 硬锁：未链接/会话过期，点击不展开菜单（前端就地阻断） */
+    locked?: boolean
+    /** locked 时的原因说明（按钮 title） */
+    lockedHint?: string
+  }>(),
+  {
+    picked: null,
+    disabled: false,
+    locked: false,
+    lockedHint: '请先登录 iCloud',
+  },
+)
 
 const emit = defineEmits<{
   pick: [kind: 'full' | 'inc']
@@ -121,13 +124,22 @@ function choose(kind: 'full' | 'inc'): void {
 
 // 链接状态可能在本组件展开菜单期间变化（例如另一个库刚完成认证）：
 // 一旦锁上就立刻收起菜单，避免留下一个能点但会被后端 409 的入口。
-watch(() => props.locked, (v) => {
-  if (v) menuOpen.value = false
-})
+watch(
+  () => props.locked,
+  (v) => {
+    if (v) menuOpen.value = false
+  },
+)
 </script>
 
 <style scoped>
-.sync-btn-wrap { position: relative; display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.sync-btn-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
 .sync-btn {
   display: inline-flex;
   align-items: center;
@@ -149,15 +161,54 @@ watch(() => props.locked, (v) => {
   box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
   transition: all 0.18s ease;
 }
-.sync-btn:hover { border-color: #4384ee; color: #4384ee; box-shadow: 0 2px 6px rgb(10 132 255 / 12%); }
-.sync-btn.disabled { opacity: 0.6; cursor: not-allowed; }
-.sync-btn.disabled:hover { border-color: var(--border); color: var(--text-1); box-shadow: none; }
-.sync-btn .ico { display: inline-flex; align-items: center; flex-shrink: 0; color: inherit; margin-top: 1px; }
-.sync-btn .ico svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.sync-btn .chev { width: 11px; height: 11px; flex-shrink: 0; transition: transform 0.18s ease; }
-.sync-btn .chev.open { transform: rotate(180deg); }
-.sync-btn.primary { border-color: #4384ee; background: #4384ee; color: #fff; }
-.sync-btn.primary:hover { background: #3577dc; color: #fff; }
+.sync-btn:hover {
+  border-color: #4384ee;
+  color: #4384ee;
+  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
+}
+.sync-btn.disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.sync-btn.disabled:hover {
+  border-color: var(--border);
+  color: var(--text-1);
+  box-shadow: none;
+}
+.sync-btn .ico {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: inherit;
+  margin-top: 1px;
+}
+.sync-btn .ico svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sync-btn .chev {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+.sync-btn .chev.open {
+  transform: rotate(180deg);
+}
+.sync-btn.primary {
+  border-color: #4384ee;
+  background: #4384ee;
+  color: #fff;
+}
+.sync-btn.primary:hover {
+  background: #3577dc;
+  color: #fff;
+}
 .sync-btn.cancel {
   min-width: 64px;
   background: rgb(208 82 69 / 8%);
@@ -184,7 +235,11 @@ watch(() => props.locked, (v) => {
   border-radius: 50%;
   animation: sync-spin 0.8s linear infinite;
 }
-@keyframes sync-spin { to { transform: rotate(360deg); } }
+@keyframes sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 /* 执行中行内进度条（按钮下方 2px 渐变推进） */
 .sync-prog {
   position: absolute;
@@ -200,9 +255,18 @@ watch(() => props.locked, (v) => {
   pointer-events: none;
 }
 @keyframes sync-prog-slide {
-  0% { transform: scaleX(0); transform-origin: left; }
-  55% { transform: scaleX(0.9); transform-origin: left; }
-  100% { transform: scaleX(0.9) translateX(30px); transform-origin: left; }
+  0% {
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  55% {
+    transform: scaleX(0.9);
+    transform-origin: left;
+  }
+  100% {
+    transform: scaleX(0.9) translateX(30px);
+    transform-origin: left;
+  }
 }
 .sync-menu {
   position: absolute;
@@ -218,7 +282,16 @@ watch(() => props.locked, (v) => {
   font-size: 11px;
   animation: sync-pop 0.12s ease;
 }
-@keyframes sync-pop { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@keyframes sync-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 .sync-menu button {
   display: flex;
   align-items: center;
@@ -235,7 +308,21 @@ watch(() => props.locked, (v) => {
   white-space: nowrap;
   cursor: pointer;
 }
-.sync-menu button:hover { background: rgb(67 132 238 / 9%); color: #4384ee; }
-.sync-menu button svg { width: 12px; height: 12px; flex-shrink: 0; fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.sync-menu button:hover svg { stroke: #4384ee; }
+.sync-menu button:hover {
+  background: rgb(67 132 238 / 9%);
+  color: #4384ee;
+}
+.sync-menu button svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sync-menu button:hover svg {
+  stroke: #4384ee;
+}
 </style>

@@ -16,8 +16,9 @@
 # 一个开发者在 Windows 上用——云端 CI 的收益不抵这个成本。等真需要多人协作时，
 # 直接把本脚本接到 `windows-latest` 上即可（`bash scripts/check.sh`）。
 #
-# 注意：脚本只读不写，不跑格式化。Prettier 只约束新文件（阶段 5-3），
-# 不在这里做「全量格式化」，否则一次提交会被整库 diff 淹没。
+# 注意：脚本只检查不写文件。格式由 Prettier 约束（阶段 5-3 做过一次全仓格式化），
+# 这里放在最前面只做 --check：格式不对时几毫秒就能失败，不必等 typecheck 与构建。
+# 本地修格式：`npm run format`（仓库根，不是 server/ 或 web/）。
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -29,6 +30,15 @@ step() { printf '\n\033[1m▸ %s\033[0m\n' "$1"; }
 ansi() { sed -r 's/\x1b\[[0-9;]*[A-Za-z]//g'; }
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 bad()  { printf '  \033[31m✗\033[0m %s\n' "$1"; FAILED=1; }
+
+# ---------------------------------------------------------------- 0. 格式
+step "格式：Prettier"
+if (npm run format:check --silent >/tmp/plib-check-format.log 2>&1); then
+  ok "prettier --check 全仓代码"
+else
+  bad "格式不一致（在仓库根跑 npm run format 后再提交）："
+  grep -E '^\[warn\] ' /tmp/plib-check-format.log | head -10 | sed 's/^/      /'
+fi
 
 # ---------------------------------------------------------------- 1. grep 守卫
 step "守卫：出站口与门面"

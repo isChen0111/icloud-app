@@ -11,10 +11,7 @@
 import type { InventoryResult } from './inventory.js'
 import type { DiffIntegrity } from './types.js'
 
-export function evaluateIntegrity(input: {
-  inventory: InventoryResult
-  localFiles: number
-}): DiffIntegrity {
+export function evaluateIntegrity(input: { inventory: InventoryResult; localFiles: number }): DiffIntegrity {
   const { inventory, localFiles } = input
   const reasons: string[] = []
 

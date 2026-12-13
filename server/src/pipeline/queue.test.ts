@@ -80,7 +80,9 @@ test('3-6：缩略图账本按库分片，切库不串进度', () => {
     // A 库：3 条待生成
     useLib(1, dirA)
     const dbA = getDb()
-    const insert = dbA.prepare(`INSERT INTO assets (file_path, type, filename, date_taken) VALUES (?, 'photo', ?, ?)`)
+    const insert = dbA.prepare(
+      `INSERT INTO assets (file_path, type, filename, date_taken) VALUES (?, 'photo', ?, ?)`,
+    )
     for (let i = 1; i <= 3; i++) insert.run(`a${i}.jpg`, `a${i}.jpg`, '2026-01-01T00:00:00+08:00')
     beginThumbnailBatch()
     const progressA = getThumbnailProgress()
@@ -91,7 +93,11 @@ test('3-6：缩略图账本按库分片，切库不串进度', () => {
     useLib(2, dirB)
     getDb()
     const progressB = getThumbnailProgress()
-    assert.deepEqual(progressB, { status: 'idle', total: 0, processed: 0, completed: 0, pending: 0, failed: 0 }, 'B 库账本应是空的')
+    assert.deepEqual(
+      progressB,
+      { status: 'idle', total: 0, processed: 0, completed: 0, pending: 0, failed: 0 },
+      'B 库账本应是空的',
+    )
 
     // 切回 A 库 → 原来的进度还在（分片是「各记各的」，不是「切库就清空」）
     useLib(1, dirA)
@@ -110,11 +116,21 @@ test('3-6：库存量预算仍全局（分片的只是计数，不另开队列�
   const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-budget-b-'))
   const original = { ...libraryPaths() }
   try {
-    overridePathsForTest({ libraryId: 11, root: path.join(dirA, 'p'), cacheDir: path.join(dirA, 'c'), dbPath: path.join(dirA, 'library.db') })
+    overridePathsForTest({
+      libraryId: 11,
+      root: path.join(dirA, 'p'),
+      cacheDir: path.join(dirA, 'c'),
+      dbPath: path.join(dirA, 'library.db'),
+    })
     closeDb()
     getDb()
     const before = queueSize()
-    overridePathsForTest({ libraryId: 12, root: path.join(dirB, 'p'), cacheDir: path.join(dirB, 'c'), dbPath: path.join(dirB, 'library.db') })
+    overridePathsForTest({
+      libraryId: 12,
+      root: path.join(dirB, 'p'),
+      cacheDir: path.join(dirB, 'c'),
+      dbPath: path.join(dirB, 'library.db'),
+    })
     closeDb()
     getDb()
     // 同一台机器同一份并发预算：换库不换队列，积压数接着数

@@ -126,11 +126,7 @@ async function main(): Promise<void> {
   // 而 changeOrigin 已把 Host 改写为后端 8899，两者不同源，必须靠白名单）。
   // 生产模式（后端静态托管）走同源判定：Origin 的 host 与请求 Host 一致即放行
   // （127.0.0.1 / localhost / 局域网 IP / 域名均可，无需维护白名单）。
-  const devOrigins = new Set([
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-    'http://[::1]:5173',
-  ])
+  const devOrigins = new Set(['http://localhost:5173', 'http://127.0.0.1:5173', 'http://[::1]:5173'])
   /** 同源判定：Origin 与请求 Host 的 hostname + 端口一致（经 URL 规范化，默认端口 80/443 自动等价） */
   function isSameOrigin(origin: string | undefined, host: string | undefined): boolean {
     if (!origin || !host) return false
@@ -144,7 +140,8 @@ async function main(): Promise<void> {
   }
   app.addHook('onRequest', async (request, reply) => {
     const origin = request.headers.origin
-    const allowed = origin !== undefined && (devOrigins.has(origin) || isSameOrigin(origin, request.headers.host))
+    const allowed =
+      origin !== undefined && (devOrigins.has(origin) || isSameOrigin(origin, request.headers.host))
     if (allowed) {
       reply.header('Access-Control-Allow-Origin', origin)
       reply.header('Vary', 'Origin')

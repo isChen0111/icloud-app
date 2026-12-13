@@ -120,8 +120,7 @@ export function requestImportCancel(): boolean {
  */
 export function isImportBusy(): boolean {
   return (
-    importState.status === 'running' ||
-    (importState.status === 'cancelled' && importState.finishedAt == null)
+    importState.status === 'running' || (importState.status === 'cancelled' && importState.finishedAt == null)
   )
 }
 

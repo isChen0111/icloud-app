@@ -81,7 +81,11 @@ export function newSession(cookieDir: string, stage: AuthStage, hint: string): A
  *   ④ auth_error.html 的 `<label class="form-label">Wrong …</label>`（提交被拒 400）
  */
 export function extractError(html: string): string | undefined {
-  const clean = (s: string): string => s.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim()
+  const clean = (s: string): string =>
+    s
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .trim()
   // ① 表单上的 bootstrap alert（如「Incorrect password」）
   const alert = html.match(/<div[^>]*class="[^"]*\balert\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
   if (alert) {
@@ -99,7 +103,11 @@ export function extractError(html: string): string | undefined {
   if (bold) {
     const text = clean(bold[1])
     // no_input.html 的 fw-bold 里混着「No input is needed」等状态文案，只有以这些词开头才算错误
-    if (text && !/^(No input is needed|Photos Download|Global Configuration|Last Message|Waiting)/i.test(text)) return text
+    if (
+      text &&
+      !/^(No input is needed|Photos Download|Global Configuration|Last Message|Waiting)/i.test(text)
+    )
+      return text
   }
   // ④ auth_error.html：Wrong Two-Factor Code / Wrong password …
   const wrong = html.match(/<label[^>]*>\s*(Wrong\b[\s\S]*?)<\/label>/i)
@@ -184,9 +192,7 @@ function stopPolling(): void {
 /** cookie 是否已落盘（存在非 .session 的 cookie 文件） */
 export function cookieExists(cookieDir: string): boolean {
   try {
-    return fs
-      .readdirSync(cookieDir)
-      .some((f) => f.endsWith('.session') === false && !f.startsWith('.'))
+    return fs.readdirSync(cookieDir).some((f) => f.endsWith('.session') === false && !f.startsWith('.'))
   } catch {
     return false
   }
@@ -224,7 +230,9 @@ export function cleanStaleSessionFiles(cookieDir: string): string[] {
     }
   }
   if (removed.length > 0) {
-    log.warn(`[auth] 已清理 ${removed.length} 个半成品 session 文件（无主 cookie，避免 icloudpd 直接跳验证码）`)
+    log.warn(
+      `[auth] 已清理 ${removed.length} 个半成品 session 文件（无主 cookie，避免 icloudpd 直接跳验证码）`,
+    )
   }
   return removed
 }
@@ -237,9 +245,7 @@ export function cleanStaleSessionFiles(cookieDir: string): string[] {
 function killResidualIcloudpd(): void {
   try {
     const out = execSync('netstat -ano -p tcp', { encoding: 'utf8' }) as string
-    const line = out
-      .split(/\r?\n/)
-      .find((l) => new RegExp(`:${WEBUI_PORT}\\s+.*LISTENING`).test(l))
+    const line = out.split(/\r?\n/).find((l) => new RegExp(`:${WEBUI_PORT}\\s+.*LISTENING`).test(l))
     if (!line) return
     const pid = Number.parseInt(line.trim().split(/\s+/).pop() ?? '', 10)
     if (!Number.isFinite(pid) || pid <= 0) return
@@ -288,11 +294,16 @@ export function startAuth(username: string, cookieDir: string, options: StartAut
   session = s
 
   const args = [
-    '--username', username,
-    '--password-provider', 'webui',
-    '--mfa-provider', 'webui',
-    '--cookie-directory', cookieDir,
-    '--domain', 'cn',
+    '--username',
+    username,
+    '--password-provider',
+    'webui',
+    '--mfa-provider',
+    'webui',
+    '--cookie-directory',
+    cookieDir,
+    '--domain',
+    'cn',
     '--auth-only',
   ]
   const child = spawn(config.icloudpdExe, args, {
@@ -399,7 +410,7 @@ export function applyAuthExit(code: number | null, onSuccess?: (() => void) | nu
   successHandler = null
 }
 
-/** 提交防重锁：同一时刻只处理一次提交，避免并发/连点造成重复发验证请求（用户手机重复收到验证码） */let inputLock = false
+/** 提交防重锁：同一时刻只处理一次提交，避免并发/连点造成重复发验证请求（用户手机重复收到验证码） */ let inputLock = false
 /**
  * 提交确认窗口：提交后置 true，轮询确认「需要新输入（密码/验证码错误）或进入下一步」才解锁。
  * 校验中（webui 显示 NO_INPUT_NEEDED）保持锁定——即使前端异常连发两次，第二次也会被拒，
@@ -526,7 +537,10 @@ function teardownAuthProcess(): void {
  * 覆盖主进程给出的更准确判断，因此已移除该调用。函数保留给未来的「启动时巡检 / 定时巡检」。
  * 使用前提：同一 cookie 目录上不能同时有另一个 icloudpd 在跑。
  */
-export function checkAuthValid(username: string, cookieDir: string): Promise<{ valid: boolean; message: string }> {
+export function checkAuthValid(
+  username: string,
+  cookieDir: string,
+): Promise<{ valid: boolean; message: string }> {
   return new Promise((resolve) => {
     if (!fs.existsSync(path.join(cookieDir))) {
       resolve({ valid: false, message: '无 cookie 目录，尚未认证' })
@@ -535,11 +549,16 @@ export function checkAuthValid(username: string, cookieDir: string): Promise<{ v
     const child = spawn(
       config.icloudpdExe,
       [
-        '--username', username,
-        '--password-provider', 'console',
-        '--mfa-provider', 'console',
-        '--cookie-directory', cookieDir,
-        '--domain', 'cn',
+        '--username',
+        username,
+        '--password-provider',
+        'console',
+        '--mfa-provider',
+        'console',
+        '--cookie-directory',
+        cookieDir,
+        '--domain',
+        'cn',
         '--auth-only',
       ],
       { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
@@ -570,7 +589,10 @@ export function checkAuthValid(username: string, cookieDir: string): Promise<{ v
       if (code === 0 && cookieExists(cookieDir)) {
         resolve({ valid: true, message: '会话有效' })
       } else {
-        resolve({ valid: false, message: `会话无效（code=${code}）${/expired|invalid|401|失效/i.test(out) ? '：cookie 已过期' : ''}` })
+        resolve({
+          valid: false,
+          message: `会话无效（code=${code}）${/expired|invalid|401|失效/i.test(out) ? '：cookie 已过期' : ''}`,
+        })
       }
     })
   })

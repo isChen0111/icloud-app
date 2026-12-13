@@ -142,7 +142,10 @@ export function useTicker(interval = 1000): { seconds: Ref<number>; start: () =>
  * 「等待后端自动重试」这类场景要把剩余秒数显示出来，否则用户只能看到一个不动的
  * 「稍后重试」，会以为卡住了。清零即停，不需要调用方再判一次。
  */
-export function useCountdown(from: number, interval = 1000): {
+export function useCountdown(
+  from: number,
+  interval = 1000,
+): {
   remaining: Ref<number>
   start: (next?: number) => void
   stop: () => void

@@ -188,8 +188,8 @@ async function ensureActive(action: string): Promise<boolean> {
   if (libActive.value) return true
   const ok = await confirmAsk(
     `切换到「${name.value}」并${action}？`,
-    `「${name.value}」还不是当前照片库。继续会立即把它切换为当前库，主界面的照片墙也会换成它`
-      + `（之后随时可以在顶部库名菜单或设置中心切回）。`,
+    `「${name.value}」还不是当前照片库。继续会立即把它切换为当前库，主界面的照片墙也会换成它` +
+      `（之后随时可以在顶部库名菜单或设置中心切回）。`,
     `切换并${action}`,
   )
   if (!ok) return false
@@ -312,7 +312,15 @@ onBeforeUnmount(() => {
         <span class="onboard-brand">iCloud 本地库</span>
         <h1>新建照片库</h1>
         <p>把 iCloud 照片或你已有的本地照片归置进来，离线浏览、永不丢失。</p>
-        <button class="onboard-close" type="button" aria-label="关闭" title="关闭（已创建的库会保留，可稍后在设置中心继续）" @click="emit('close')">×</button>
+        <button
+          class="onboard-close"
+          type="button"
+          aria-label="关闭"
+          title="关闭（已创建的库会保留，可稍后在设置中心继续）"
+          @click="emit('close')"
+        >
+          ×
+        </button>
       </header>
 
       <!-- 步骤条 -->
@@ -395,23 +403,44 @@ onBeforeUnmount(() => {
               <div v-if="sync && sync.status !== 'idle'" class="onboard-sync">
                 <div class="onboard-sync-line">
                   <span class="spinner" v-if="syncRunning()" />
-                  <svg v-else-if="sync.status === 'done'" class="sync-check" viewBox="0 0 16 16"><path d="m3.1 8.1 3.1 3.1 6.7-6.7" /></svg>
-                  <svg v-else class="sync-err" viewBox="0 0 16 16"><path d="M8 1.5 15 14H1L8 1.5Z" /><path d="M8 5.2v4.2M8 11.7v.1" /></svg>
+                  <svg v-else-if="sync.status === 'done'" class="sync-check" viewBox="0 0 16 16">
+                    <path d="m3.1 8.1 3.1 3.1 6.7-6.7" />
+                  </svg>
+                  <svg v-else class="sync-err" viewBox="0 0 16 16">
+                    <path d="M8 1.5 15 14H1L8 1.5Z" />
+                    <path d="M8 5.2v4.2M8 11.7v.1" />
+                  </svg>
                   <strong>{{ sync.message }}</strong>
                 </div>
                 <p v-if="sync.downloaded > 0" class="onboard-sync-count">已下载 {{ sync.downloaded }} 项</p>
               </div>
 
-              <button v-if="syncRunning()" class="onboard-btn" type="button" @click="cancelFullSync">取消拉取</button>
+              <button v-if="syncRunning()" class="onboard-btn" type="button" @click="cancelFullSync">
+                取消拉取
+              </button>
               <button
                 v-else-if="sync?.status === 'done'"
                 class="onboard-btn"
                 type="button"
                 :disabled="syncing"
                 @click="startFullSync"
-              >再拉取一次</button>
-              <button v-else class="onboard-btn primary" type="button" :disabled="syncing" @click="startFullSync">
-                {{ syncing ? '启动中…' : (sync?.status === 'error' || sync?.status === 'cancelled' ? '重新拉取' : '开始全量拉取') }}
+              >
+                再拉取一次
+              </button>
+              <button
+                v-else
+                class="onboard-btn primary"
+                type="button"
+                :disabled="syncing"
+                @click="startFullSync"
+              >
+                {{
+                  syncing
+                    ? '启动中…'
+                    : sync?.status === 'error' || sync?.status === 'cancelled'
+                      ? '重新拉取'
+                      : '开始全量拉取'
+                }}
               </button>
               <p v-if="!sync || sync.status === 'idle'" class="src-note">
                 首次拉取会下载全部 iCloud 照片，耗时取决于数量和网络，可随时取消，已下载的不会重复下载。
@@ -425,7 +454,9 @@ onBeforeUnmount(() => {
           <header class="src-head">
             <span class="src-ico" :class="{ ok: imported != null }">
               <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3.5 7.6A2 2 0 0 1 5.5 5.6h3.1l1.8 2.2h8.1a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />
+                <path
+                  d="M3.5 7.6A2 2 0 0 1 5.5 5.6h3.1l1.8 2.2h8.1a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"
+                />
               </svg>
             </span>
             <div class="src-text">
@@ -491,7 +522,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-
 .onboard-card {
   position: relative;
   width: min(480px, 100%);
@@ -521,7 +551,10 @@ onBeforeUnmount(() => {
   line-height: 1;
   cursor: pointer;
 }
-.onboard-close:hover { background: var(--bg-field-hover); color: var(--text-1); }
+.onboard-close:hover {
+  background: var(--bg-field-hover);
+  color: var(--text-1);
+}
 .onboard-brand {
   display: block;
   margin-bottom: 10px;
@@ -530,8 +563,16 @@ onBeforeUnmount(() => {
   font-weight: 600;
   letter-spacing: 0.4px;
 }
-.onboard-header h1 { margin: 0 0 6px; font-size: 21px; }
-.onboard-header p { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.55; }
+.onboard-header h1 {
+  margin: 0 0 6px;
+  font-size: 21px;
+}
+.onboard-header p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
 .onboard-steps {
   display: flex;
   align-items: center;
@@ -558,19 +599,40 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   font-size: 10px;
 }
-.onboard-steps li.current { color: #4384ee; }
-.onboard-steps li.current span { border-color: #4384ee; }
-.onboard-steps li.done { color: #2c9a61; }
-.onboard-steps li.done span { border-color: #2c9a61; background: #2c9a61; color: #fff; }
+.onboard-steps li.current {
+  color: #4384ee;
+}
+.onboard-steps li.current span {
+  border-color: #4384ee;
+}
+.onboard-steps li.done {
+  color: #2c9a61;
+}
+.onboard-steps li.done span {
+  border-color: #2c9a61;
+  background: #2c9a61;
+  color: #fff;
+}
 .onboard-steps li + li::before {
   content: '';
   width: 18px;
   height: 1.5px;
   background: var(--border);
 }
-.onboard-body { display: grid; gap: 13px; padding: 20px 26px 24px; }
-.onboard-field { display: grid; gap: 6px; }
-.onboard-field span { color: var(--text-1); font-size: 12px; font-weight: 600; }
+.onboard-body {
+  display: grid;
+  gap: 13px;
+  padding: 20px 26px 24px;
+}
+.onboard-field {
+  display: grid;
+  gap: 6px;
+}
+.onboard-field span {
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+}
 /* 与认证弹窗输入框同款三态：默认白底+边框；聚焦蓝边框+光晕；禁用浅灰底 */
 .onboard-field input {
   width: 100%;
@@ -583,12 +645,28 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 13.5px;
   outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    background 0.15s;
 }
-.onboard-field input::placeholder { color: var(--text-3); }
-.onboard-field input:focus { border-color: #4384ee; box-shadow: 0 0 0 3px rgb(67 132 238 / 14%); }
-.onboard-field input:disabled { background: #f5f6f8; color: var(--text-3); cursor: wait; }
-.onboard-field small { color: var(--text-2); font-size: 10px; line-height: 1.5; }
+.onboard-field input::placeholder {
+  color: var(--text-3);
+}
+.onboard-field input:focus {
+  border-color: #4384ee;
+  box-shadow: 0 0 0 3px rgb(67 132 238 / 14%);
+}
+.onboard-field input:disabled {
+  background: #f5f6f8;
+  color: var(--text-3);
+  cursor: wait;
+}
+.onboard-field small {
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 1.5;
+}
 
 /* 创建成功提示 */
 .onboard-success {
@@ -617,14 +695,32 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.onboard-success strong { font-size: 14px; }
-.onboard-success small { color: var(--text-2); font-size: 11px; line-height: 1.55; max-width: 320px; }
+.onboard-success strong {
+  font-size: 14px;
+}
+.onboard-success small {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.55;
+  max-width: 320px;
+}
 @keyframes onboard-pop {
-  0% { transform: scale(0.4); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 /* 步骤② 引言：先说清「可都做、可都不做」，避免用户以为必须选一条 */
-.onboard-lead { margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.6; }
+.onboard-lead {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
 /* 非激活库提示：提前告知「等会儿会问你切不切」，而不是等到点了才知道 */
 .onboard-notice {
   margin: 0;
@@ -645,10 +741,19 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-panel);
-  transition: border-color 0.2s ease, background 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease;
 }
-.src-card.done { border-color: rgb(44 154 97 / 34%); background: rgb(44 154 97 / 4%); }
-.src-head { display: flex; align-items: flex-start; gap: 10px; }
+.src-card.done {
+  border-color: rgb(44 154 97 / 34%);
+  background: rgb(44 154 97 / 4%);
+}
+.src-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
 .src-ico {
   display: grid;
   width: 30px;
@@ -658,9 +763,14 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   background: rgb(67 132 238 / 10%);
   color: #3577dc;
-  transition: background 0.2s ease, color 0.2s ease;
+  transition:
+    background 0.2s ease,
+    color 0.2s ease;
 }
-.src-ico.ok { background: rgb(44 154 97 / 13%); color: #2c9a61; }
+.src-ico.ok {
+  background: rgb(44 154 97 / 13%);
+  color: #2c9a61;
+}
 .src-ico svg {
   width: 16px;
   height: 16px;
@@ -670,9 +780,19 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.src-text { display: grid; gap: 3px; min-width: 0; }
-.src-text strong { font-size: 12.5px; }
-.src-text small { color: var(--text-3); font-size: 11px; line-height: 1.5; }
+.src-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.src-text strong {
+  font-size: 12.5px;
+}
+.src-text small {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
 .src-tag {
   margin-left: auto;
   flex: 0 0 auto;
@@ -683,14 +803,40 @@ onBeforeUnmount(() => {
   font-size: 10px;
   font-weight: 600;
 }
-.src-tag.ok { background: rgb(44 154 97 / 13%); color: #2c9a61; }
-.src-body { display: grid; gap: 9px; }
-.src-body > .onboard-btn { width: 100%; }
-.src-note { margin: 0; color: var(--text-3); font-size: 10.5px; line-height: 1.55; }
-.src-result { margin: 0; color: var(--text-2); font-size: 11px; }
+.src-tag.ok {
+  background: rgb(44 154 97 / 13%);
+  color: #2c9a61;
+}
+.src-body {
+  display: grid;
+  gap: 9px;
+}
+.src-body > .onboard-btn {
+  width: 100%;
+}
+.src-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+.src-result {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11px;
+}
 
-.onboard-error { margin: 0; color: #d05245; font-size: 11px; line-height: 1.5; }
-.onboard-actions { display: flex; justify-content: flex-end; gap: 9px; }
+.onboard-error {
+  margin: 0;
+  color: #d05245;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.onboard-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
 .onboard-btn {
   display: inline-flex;
   align-items: center;
@@ -705,17 +851,52 @@ onBeforeUnmount(() => {
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
-.onboard-btn:hover { border-color: rgb(67 132 238 / 45%); }
-.onboard-btn .spinner { width: 12px; height: 12px; }
-.onboard-btn.primary { border-color: #4384ee; background: #4384ee; color: #fff; }
-.onboard-btn.primary:hover { background: #3577dc; border-color: #3577dc; }
-.onboard-btn:disabled { opacity: 0.55; cursor: wait; }
-.onboard-sync { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-field); }
-.onboard-sync-line { display: flex; align-items: center; gap: 8px; }
-.onboard-sync-line strong { font-size: 12px; font-weight: 650; }
-.onboard-sync-count { margin: 0; color: var(--text-2); font-size: 11px; }
+.onboard-btn:hover {
+  border-color: rgb(67 132 238 / 45%);
+}
+.onboard-btn .spinner {
+  width: 12px;
+  height: 12px;
+}
+.onboard-btn.primary {
+  border-color: #4384ee;
+  background: #4384ee;
+  color: #fff;
+}
+.onboard-btn.primary:hover {
+  background: #3577dc;
+  border-color: #3577dc;
+}
+.onboard-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.onboard-sync {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-field);
+}
+.onboard-sync-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.onboard-sync-line strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+.onboard-sync-count {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11px;
+}
 .spinner {
   display: inline-block;
   width: 14px;
@@ -726,7 +907,11 @@ onBeforeUnmount(() => {
   animation: onboard-spin 0.8s linear infinite;
   flex: 0 0 auto;
 }
-@keyframes onboard-spin { to { transform: rotate(360deg); } }
+@keyframes onboard-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .sync-check {
   width: 16px;
   height: 16px;

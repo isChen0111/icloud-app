@@ -95,7 +95,12 @@ test('实况照片：content_identifier 相同即命中，文件名/时间不同
 test('普通照片：文件名 + 拍摄时间相同即命中，判据标 filename-date', () => {
   const db = libraryDb()
   try {
-    const cloud = insert(db, { path: '2025/02/17/IMG_1.HEIC', filename: 'IMG_1.HEIC', dateTaken: T, source: 'icloud' })
+    const cloud = insert(db, {
+      path: '2025/02/17/IMG_1.HEIC',
+      filename: 'IMG_1.HEIC',
+      dateTaken: T,
+      source: 'icloud',
+    })
     const imported = insert(db, {
       path: '2025/02/17/IMG_1.HEIC',
       filename: 'IMG_1.HEIC',
@@ -116,7 +121,12 @@ test('文件名相同但拍摄时间不同 → 不算重复（宁可漏判）', 
   const db = libraryDb()
   try {
     insert(db, { path: 'a/IMG_2.HEIC', filename: 'IMG_2.HEIC', dateTaken: T, source: 'icloud' })
-    insert(db, { path: 'b/IMG_2.HEIC', filename: 'IMG_2.HEIC', dateTaken: '2025-02-18T10:00:00+08:00', source: 'import' })
+    insert(db, {
+      path: 'b/IMG_2.HEIC',
+      filename: 'IMG_2.HEIC',
+      dateTaken: '2025-02-18T10:00:00+08:00',
+      source: 'import',
+    })
     assert.deepEqual(findSuspectedDuplicates(db), [])
   } finally {
     db.close()
@@ -227,7 +237,12 @@ test('反向标记也允许：用户可以选择保留导入那份、隐藏云�
   const db = libraryDb()
   try {
     const cloud = insert(db, { path: 'a/IMG_6.HEIC', filename: 'IMG_6.HEIC', dateTaken: T, source: 'icloud' })
-    const imported = insert(db, { path: 'b/IMG_6.HEIC', filename: 'IMG_6.HEIC', dateTaken: T, source: 'import' })
+    const imported = insert(db, {
+      path: 'b/IMG_6.HEIC',
+      filename: 'IMG_6.HEIC',
+      dateTaken: T,
+      source: 'import',
+    })
 
     markDuplicate(db, cloud, imported)
 
@@ -266,7 +281,12 @@ test('「不是重复」：从待确认移到已忽略，重新检查可恢复',
   const db = libraryDb()
   try {
     const cloud = insert(db, { path: 'a/IMG_8.HEIC', filename: 'IMG_8.HEIC', dateTaken: T, source: 'icloud' })
-    const imported = insert(db, { path: 'b/IMG_8.HEIC', filename: 'IMG_8.HEIC', dateTaken: T, source: 'import' })
+    const imported = insert(db, {
+      path: 'b/IMG_8.HEIC',
+      filename: 'IMG_8.HEIC',
+      dateTaken: T,
+      source: 'import',
+    })
 
     ignoreDuplicate(db, imported)
 
@@ -291,7 +311,12 @@ test('「不是重复」不影响已经确认的重复标记（两列互不干�
   const db = libraryDb()
   try {
     const cloud = insert(db, { path: 'a/IMG_9.HEIC', filename: 'IMG_9.HEIC', dateTaken: T, source: 'icloud' })
-    const imported = insert(db, { path: 'b/IMG_9.HEIC', filename: 'IMG_9.HEIC', dateTaken: T, source: 'import' })
+    const imported = insert(db, {
+      path: 'b/IMG_9.HEIC',
+      filename: 'IMG_9.HEIC',
+      dateTaken: T,
+      source: 'import',
+    })
 
     markDuplicate(db, imported, cloud)
     ignoreDuplicate(db, imported)

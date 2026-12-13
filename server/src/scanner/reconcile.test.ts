@@ -29,10 +29,7 @@ test('collectOrphanIds：确认消失的资产 → 判为孤儿', () => {
 test('collectOrphanIds：stat 失败的文件不判孤儿（R-03 核心）', () => {
   const dbRows = [{ id: 7, file_path: '2024/09/02/IMG_7.HEIC' }]
   // 本轮遍历没见到它（stat 失败被跳过），但它在白名单里 → 必须保留
-  assert.deepEqual(
-    collectOrphanIds(dbRows, new Set(), new Set(['2024/09/02/IMG_7.HEIC']), true),
-    [],
-  )
+  assert.deepEqual(collectOrphanIds(dbRows, new Set(), new Set(['2024/09/02/IMG_7.HEIC']), true), [])
 })
 
 test('collectOrphanIds：遍历不完整（enabled=false）→ 一个都不删', () => {
@@ -71,7 +68,11 @@ test('walkDir：指向目录的链接计入 errors（不静默跳过）', async 
     // Windows 用 junction（普通用户即可创建）；其他平台用普通目录符号链接
     fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
   } catch {
-    try { fs.unlinkSync(link) } catch { /* 链接未创建成功 */ }
+    try {
+      fs.unlinkSync(link)
+    } catch {
+      /* 链接未创建成功 */
+    }
     fs.rmSync(root, { recursive: true, force: true })
     t.skip('当前环境无创建符号链接的权限')
     return
@@ -85,7 +86,11 @@ test('walkDir：指向目录的链接计入 errors（不静默跳过）', async 
     assert.equal(r.files.length, 1)
   } finally {
     // 先断开链接再删目录：某些平台递归删除会跟随目录链接
-    try { fs.unlinkSync(link) } catch { /* 已不存在 */ }
+    try {
+      fs.unlinkSync(link)
+    } catch {
+      /* 已不存在 */
+    }
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
@@ -97,7 +102,13 @@ test('walkDir：遍历期间让出事件循环（R-19）', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-yield-'))
   try {
     for (let i = 0; i < 120; i++) {
-      const d = path.join(root, `${2024 + (i % 2)}`, String((i % 12) + 1).padStart(2, '0'), String((i % 28) + 1).padStart(2, '0'), `sub${i}`)
+      const d = path.join(
+        root,
+        `${2024 + (i % 2)}`,
+        String((i % 12) + 1).padStart(2, '0'),
+        String((i % 28) + 1).padStart(2, '0'),
+        `sub${i}`,
+      )
       fs.mkdirSync(d, { recursive: true })
       fs.writeFileSync(path.join(d, `IMG_${i}.HEIC`), 'x')
     }

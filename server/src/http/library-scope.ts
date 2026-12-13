@@ -21,7 +21,12 @@
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { currentUserOf } from './session.js'
-import { enterLibraryScope, inRequestScope, libraryPathsOf, mountedLibraryPaths } from '../core/libraryRuntime.js'
+import {
+  enterLibraryScope,
+  inRequestScope,
+  libraryPathsOf,
+  mountedLibraryPaths,
+} from '../core/libraryRuntime.js'
 import { getActiveLibrary, getLibraryById, type LibraryRow } from '../db/libraries.js'
 import { libraryRole, listLibraryIdsForUser, type LibraryRole } from '../core/registry/members.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
@@ -339,7 +344,9 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
       return
     }
     if (!result.ok) {
-      log.warn(`[scope] 拒绝 ${request.method} ${request.url} → ${result.status} ${result.code}：${result.message}`)
+      log.warn(
+        `[scope] 拒绝 ${request.method} ${request.url} → ${result.status} ${result.code}：${result.message}`,
+      )
       return reply.code(result.status).send({ error: result.message, code: result.code })
     }
 
@@ -353,7 +360,9 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
     // 是因为 handler 里有几十条分支，漏判一次就是一次越权写入，而且不会报错。
     const denied = checkWrite(request, request.libraryScope)
     if (denied) {
-      log.warn(`[scope] 拒绝写 ${request.method} ${request.url} → ${denied.status} ${denied.code}：${denied.message}`)
+      log.warn(
+        `[scope] 拒绝写 ${request.method} ${request.url} → ${denied.status} ${denied.code}：${denied.message}`,
+      )
       return reply.code(denied.status).send({ error: denied.message, code: denied.code })
     }
   })
@@ -361,4 +370,3 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
 
 /** 是否已在请求作用域内（启动自检与测试用：正常请求期必须为 true） */
 export { inRequestScope }
-

@@ -104,9 +104,9 @@ test('认领时同名：改名「原名 (2)」而不是整批失败', () => {
 
     const result = bootstrapOwner()
     assert.equal(result.adopted, 2)
-    const names = (getMetaDb().prepare(`SELECT name FROM libraries ORDER BY id`).all() as { name: string }[]).map(
-      (r) => r.name,
-    )
+    const names = (
+      getMetaDb().prepare(`SELECT name FROM libraries ORDER BY id`).all() as { name: string }[]
+    ).map((r) => r.name)
     assert.equal(new Set(names).size, 2, '认领后同属下不能重名')
     assert.ok(names.includes('同名库'))
     assert.ok(names.some((n) => n.startsWith('同名库 (')))

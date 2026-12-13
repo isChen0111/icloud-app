@@ -73,7 +73,10 @@ export function checkImportSource(
       return { ok: false, reason: '不能导入照片库自己的目录，请选择库外的源目录' }
     }
     if (isWithin(src, libRoot)) {
-      return { ok: false, reason: '不能导入照片库内部的目录（icloud/ 与 import/ 由程序管理，重复导入会产生副本）' }
+      return {
+        ok: false,
+        reason: '不能导入照片库内部的目录（icloud/ 与 import/ 由程序管理，重复导入会产生副本）',
+      }
     }
     if (isWithin(libRoot, src)) {
       return {

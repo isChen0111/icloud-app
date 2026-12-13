@@ -84,7 +84,8 @@ export async function registerThumbnailErrorRoutes(app: FastifyInstance): Promis
   app.post('/api/thumbnails/retry', async (req, reply) => {
     if (sendBusy(reply)) return
     const selection = readSelection(req.body)
-    if (!selection) return reply.code(400).send({ error: 'body must contain all=true or up to 1000 positive asset ids' })
+    if (!selection)
+      return reply.code(400).send({ error: 'body must contain all=true or up to 1000 positive asset ids' })
 
     const assets = getFailedAssets(selection, false)
     if (assets.length === 0) return reply.send({ retried: 0 })

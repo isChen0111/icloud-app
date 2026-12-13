@@ -263,13 +263,19 @@ onBeforeUnmount(() => {
           </svg>
         </span>
         <span class="status-summary">{{ statusSummary }}</span>
-        <svg class="status-chevron" :class="{ expanded: statusDetailsOpen }" viewBox="0 0 12 12" aria-hidden="true">
+        <svg
+          class="status-chevron"
+          :class="{ expanded: statusDetailsOpen }"
+          viewBox="0 0 12 12"
+          aria-hidden="true"
+        >
           <path d="m3 4.5 3 3 3-3" />
         </svg>
       </button>
       <span class="status-divider" aria-hidden="true" />
       <span v-if="stats" class="stat asset-counts">
-        <b>{{ numberFormat.format(photoCount) }}</b> 张照片 · <b>{{ numberFormat.format(videoCount) }}</b> 个视频
+        <b>{{ numberFormat.format(photoCount) }}</b> 张照片 ·
+        <b>{{ numberFormat.format(videoCount) }}</b> 个视频
       </span>
       <span v-else class="stat warn">等待后端启动…</span>
 
@@ -278,7 +284,9 @@ onBeforeUnmount(() => {
         <button class="dup-hint-main" type="button" title="进设置页逐项确认" @click="emit('open-settings')">
           疑似重复 <b>{{ dupCount }}</b> 项 · 查看
         </button>
-        <button class="dup-hint-x" type="button" aria-label="先不处理" title="先不处理" @click="dismissDup">×</button>
+        <button class="dup-hint-x" type="button" aria-label="先不处理" title="先不处理" @click="dismissDup">
+          ×
+        </button>
       </span>
 
       <section
@@ -309,29 +317,29 @@ onBeforeUnmount(() => {
                 @cancel="cancelSyncRun"
               />
             </div>
-              <!-- 状态/提示行：按钮下方独立一行。颜色信号走前置小圆点，文字保持中性灰。
+            <!-- 状态/提示行：按钮下方独立一行。颜色信号走前置小圆点，文字保持中性灰。
                    同步进行中隐藏这里——进度与计数由下面新增的同步行承担，否则同一句话出现两遍 -->
-              <div v-if="!syncRunning || authNeedsLink" class="sync-meta">
-                <span v-if="syncDisplayText" class="sync-note" :class="syncStatusClass">
-                  <i class="sync-dot" aria-hidden="true" />
-                  {{ syncDisplayText }}
-                </span>
-                <!-- 同步按钮被锁时，这里就是出口：未完登录 → 「继续登录」，过期 → 「重新登录」。
+            <div v-if="!syncRunning || authNeedsLink" class="sync-meta">
+              <span v-if="syncDisplayText" class="sync-note" :class="syncStatusClass">
+                <i class="sync-dot" aria-hidden="true" />
+                {{ syncDisplayText }}
+              </span>
+              <!-- 同步按钮被锁时，这里就是出口：未完登录 → 「继续登录」，过期 → 「重新登录」。
                      纯本地库不出现这个按钮（authNeedsLink），以前统一写「需要重新链接」，
                      对从未登录过的库是错的措辞，对纯本地库更是凭空多一个「差一步」的暗示 -->
-                <button
-                  v-if="authNeedsLink && stats?.library"
-                  class="relink-btn"
-                  type="button"
-                  @click="linkAccount"
-                >
-                  {{ authActionText }}
-                </button>
-              </div>
+              <button
+                v-if="authNeedsLink && stats?.library"
+                class="relink-btn"
+                type="button"
+                @click="linkAccount"
+              >
+                {{ authActionText }}
+              </button>
             </div>
+          </div>
           <div v-if="stats" class="popover-count-area">
             <div class="popover-counts">
-              <b>{{ numberFormat.format(photoCount) }}</b> 张照片<br>
+              <b>{{ numberFormat.format(photoCount) }}</b> 张照片<br />
               <b>{{ numberFormat.format(videoCount) }}</b> 个视频
             </div>
             <button
@@ -376,9 +384,7 @@ onBeforeUnmount(() => {
             <span :style="{ width: `${importPercent}%` }" />
           </div>
           <div class="import-row-actions">
-            <button class="row-action" type="button" @click="openImportProgress">
-              查看导入详情 ›
-            </button>
+            <button class="row-action" type="button" @click="openImportProgress">查看导入详情 ›</button>
             <button v-if="importCanCancel" class="row-action danger" type="button" @click="cancelImportRun">
               取消导入
             </button>
@@ -435,7 +441,9 @@ onBeforeUnmount(() => {
             <template v-else-if="scanPhase === 'error'">未完成</template>
             <template v-else-if="scanPhase === 'idle'">等待启动</template>
             <template v-else>
-              <svg class="row-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.1 8.1 3.1 3.1 6.7-6.7" /></svg>
+              <svg class="row-check" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m3.1 8.1 3.1 3.1 6.7-6.7" />
+              </svg>
               完成
             </template>
           </span>
@@ -454,9 +462,7 @@ onBeforeUnmount(() => {
             <small>{{ thumbHint }}</small>
           </span>
           <span class="row-value">
-            <template v-if="thumbPhase === 'scanning'">
-              扫描后统计
-            </template>
+            <template v-if="thumbPhase === 'scanning'"> 扫描后统计 </template>
             <template v-else-if="thumbPhase === 'preparing'">
               <span class="spinner" />
               {{ thumbnailPercent }}%
@@ -466,20 +472,38 @@ onBeforeUnmount(() => {
               需处理
             </template>
             <template v-else-if="thumbPhase === 'ready'">
-              <svg class="row-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.1 8.1 3.1 3.1 6.7-6.7" /></svg>
+              <svg class="row-check" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m3.1 8.1 3.1 3.1 6.7-6.7" />
+              </svg>
               完成
             </template>
             <template v-else>{{ landingBusy ? '等待入库' : '无需处理' }}</template>
           </span>
         </div>
         <template v-if="thumbPhase !== 'scanning' && stats && stats.thumbnails.total > 0">
-          <div class="progress-track" role="progressbar" :aria-valuenow="thumbnailPercent" aria-valuemin="0" aria-valuemax="100">
+          <div
+            class="progress-track"
+            role="progressbar"
+            :aria-valuenow="thumbnailPercent"
+            aria-valuemin="0"
+            aria-valuemax="100"
+          >
             <span :style="{ width: `${thumbnailPercent}%` }" />
           </div>
           <div class="thumbnail-stats">
-            <span>已处理 <b>{{ numberFormat.format(stats.thumbnails.processed) }} / {{ numberFormat.format(stats.thumbnails.total) }}</b></span>
-            <span>已生成 <b>{{ numberFormat.format(stats.thumbnails.completed) }}</b></span>
-            <span>待处理 <b>{{ numberFormat.format(stats.thumbnails.pending) }}</b></span>
+            <span
+              >已处理
+              <b
+                >{{ numberFormat.format(stats.thumbnails.processed) }} /
+                {{ numberFormat.format(stats.thumbnails.total) }}</b
+              ></span
+            >
+            <span
+              >已生成 <b>{{ numberFormat.format(stats.thumbnails.completed) }}</b></span
+            >
+            <span
+              >待处理 <b>{{ numberFormat.format(stats.thumbnails.pending) }}</b></span
+            >
             <!-- F-07 系列三态：有未忽略失败 →「失败 N 项 >」；无失败但有忽略项 →「已忽略 N 项 >」；都没有 →「失败 0」。
                  入口常驻保证忽略项始终可查看/取消忽略（否则 failed=0 时按钮消失，用户找不到忽略清单）。 -->
             <button
@@ -504,10 +528,18 @@ onBeforeUnmount(() => {
 
         <!-- F-02 队列指标：快速滚动/诊断用，只读展示，不影响任何逻辑 -->
         <div v-if="stats?.thumbQueueMetrics" class="queue-metrics">
-          <span>运行 <b>{{ stats.thumbQueueMetrics.running }}</b></span>
-          <span>交互运行 <b>{{ stats.thumbQueueMetrics.interactiveRunning }}</b></span>
-          <span>交互等待 <b>{{ stats.thumbQueueMetrics.interactiveWaiting }}</b></span>
-          <span>已跳过 <b>{{ stats.thumbQueueMetrics.cancelled }}</b></span>
+          <span
+            >运行 <b>{{ stats.thumbQueueMetrics.running }}</b></span
+          >
+          <span
+            >交互运行 <b>{{ stats.thumbQueueMetrics.interactiveRunning }}</b></span
+          >
+          <span
+            >交互等待 <b>{{ stats.thumbQueueMetrics.interactiveWaiting }}</b></span
+          >
+          <span
+            >已跳过 <b>{{ stats.thumbQueueMetrics.cancelled }}</b></span
+          >
           <button
             class="count-info"
             type="button"
@@ -524,12 +556,7 @@ onBeforeUnmount(() => {
              不该还要先分辨自己是同步、导入还是迁移。 -->
         <div v-if="runningTask" class="stop-all-row">
           <span class="stop-all-hint">一次停掉同步、导入、对齐检查与视频迁移（扫描需等本轮结束）</span>
-          <button
-            class="row-action danger"
-            type="button"
-            :disabled="stoppingAll"
-            @click="stopAllTasks"
-          >
+          <button class="row-action danger" type="button" :disabled="stoppingAll" @click="stopAllTasks">
             {{ stoppingAll ? '正在停止…' : '全部停止' }}
           </button>
         </div>
@@ -586,7 +613,12 @@ onBeforeUnmount(() => {
     <button class="theme-btn" :title="'设置'" type="button" @click="emit('open-settings')">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.8" />
-        <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        <path
+          d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        />
       </svg>
     </button>
 
@@ -596,12 +628,29 @@ onBeforeUnmount(() => {
       :title="themeStore.theme === 'dark' ? '切换到浅色' : '切换到深色'"
       @click="themeStore.toggleTheme()"
     >
-      <svg v-if="themeStore.theme === 'dark'" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <svg
+        v-if="themeStore.theme === 'dark'"
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
         <circle cx="12" cy="12" r="4.5" stroke="currentColor" stroke-width="1.8" />
-        <path d="M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        <path
+          d="M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        />
       </svg>
       <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        <path
+          d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        />
       </svg>
     </button>
   </header>
@@ -630,14 +679,26 @@ onBeforeUnmount(() => {
    早期版本是顶栏下的流内条，出现时会把 .view-host 压矮 30px 左右，
    触发 GridScroller 的 ResizeObserver → 重算行高 → 照片墙轻微跳动。
    层级 50：高于顶栏(10)与资源状态 popover(30)，低于设置中心(105)/引导(110)/认证(120) */
-.spacer { flex: 1; }
+.spacer {
+  flex: 1;
+}
 .stat {
   font-size: 12px;
   color: var(--text-2);
 }
-.asset-counts { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.asset-counts b { color: var(--text-1); font-weight: 600; }
-.warn { color: #ff9f0a; }
+.asset-counts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asset-counts b {
+  color: var(--text-1);
+  font-weight: 600;
+}
+.warn {
+  color: #ff9f0a;
+}
 .resource-status {
   position: relative;
   display: flex;
@@ -659,16 +720,27 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 .status-trigger:hover,
 .status-trigger[aria-expanded='true'] {
   background: rgb(67 132 238 / 8%);
   color: #4384ee;
 }
-.status-trigger.tone-done { color: var(--text-1); }
-.status-trigger.tone-warning { color: #a87515; }
-.status-summary { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.status-trigger.tone-done {
+  color: var(--text-1);
+}
+.status-trigger.tone-warning {
+  color: #a87515;
+}
+.status-summary {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .status-chevron {
   width: 12px;
   height: 12px;
@@ -680,8 +752,15 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
   transition: transform 0.18s ease;
 }
-.status-chevron.expanded { transform: rotate(180deg); }
-.status-divider { width: 1px; height: 18px; flex: 0 0 1px; background: var(--border); }
+.status-chevron.expanded {
+  transform: rotate(180deg);
+}
+.status-divider {
+  width: 1px;
+  height: 18px;
+  flex: 0 0 1px;
+  background: var(--border);
+}
 /* 待办提示（疑似重复）：橙色系而不是红色 —— 它不是错误，是一件还没做的小事。
    颜色走 --warn* 令牌，浅/深两套主题各自可读（写死 #a87515 在深色下会糊） */
 .dup-hint {
@@ -704,8 +783,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
   white-space: nowrap;
 }
-.dup-hint-main b { font-weight: 600; }
-.dup-hint-main:hover { text-decoration: underline; }
+.dup-hint-main b {
+  font-weight: 600;
+}
+.dup-hint-main:hover {
+  text-decoration: underline;
+}
 .dup-hint-x {
   padding: 2px 5px;
   border: 0;
@@ -716,26 +799,64 @@ onBeforeUnmount(() => {
   opacity: 0.7;
   cursor: pointer;
 }
-.dup-hint-x:hover { opacity: 1; }
+.dup-hint-x:hover {
+  opacity: 1;
+}
 .dup-hint-x:focus-visible,
-.dup-hint-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
+.dup-hint-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
 .status-icon,
 .popover-icon,
-.row-icon { display: inline-grid; flex: 0 0 auto; place-items: center; }
-.status-icon { width: 16px; height: 16px; }
+.row-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+}
+.status-icon {
+  width: 16px;
+  height: 16px;
+}
 .status-icon svg,
 .popover-icon svg,
-.row-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.tone-active { color: #4384ee; }
-.tone-idle { color: var(--text-3); }
-.tone-done { color: #2c9a61; }
-.tone-warning { color: #c78a20; }
-.tone-error { color: #d05245; }
-.tone-neutral { color: var(--text-3); }
+.row-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tone-active {
+  color: #4384ee;
+}
+.tone-idle {
+  color: var(--text-3);
+}
+.tone-done {
+  color: #2c9a61;
+}
+.tone-warning {
+  color: #c78a20;
+}
+.tone-error {
+  color: #d05245;
+}
+.tone-neutral {
+  color: var(--text-3);
+}
 .status-icon.tone-error svg path:first-child,
 .popover-icon.tone-error svg path:first-child,
-.row-icon.tone-error svg path:first-child { fill: currentColor; stroke: currentColor; }
-.icon-cutout { stroke: #fff !important; }
+.row-icon.tone-error svg path:first-child {
+  fill: currentColor;
+  stroke: currentColor;
+}
+.icon-cutout {
+  stroke: #fff !important;
+}
 .spinner {
   display: inline-block;
   width: 13px;
@@ -745,7 +866,11 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   animation: resource-spin 0.8s linear infinite;
 }
-@keyframes resource-spin { to { transform: rotate(360deg); } }
+@keyframes resource-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .status-popover {
   position: absolute;
   z-index: 30;
@@ -766,11 +891,30 @@ onBeforeUnmount(() => {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
 }
-.popover-icon { width: 18px; height: 18px; margin-top: 1px; }
-.heading-copy { display: grid; min-width: 0; flex: 1; gap: 4px; }
-.heading-copy strong { font-size: 13px; font-weight: 650; }
-.heading-copy > span { color: var(--text-2); font-size: 11px; line-height: 1.5; }
-.heading-copy .error-message { color: #d05245; overflow-wrap: anywhere; }
+.popover-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+.heading-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+.heading-copy strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+.heading-copy > span {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.heading-copy .error-message {
+  color: #d05245;
+  overflow-wrap: anywhere;
+}
 .popover-counts {
   color: var(--text-2);
   font-size: 10px;
@@ -778,7 +922,10 @@ onBeforeUnmount(() => {
   text-align: right;
   white-space: nowrap;
 }
-.popover-counts b { color: var(--text-1); font-size: 11px; }
+.popover-counts b {
+  color: var(--text-1);
+  font-size: 11px;
+}
 .popover-count-area {
   position: relative;
   display: flex;
@@ -825,28 +972,58 @@ onBeforeUnmount(() => {
   opacity: 0;
   pointer-events: none;
   transform: translateY(-3px);
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
 }
 .count-info:hover::after,
 .count-info:focus-visible::after {
   opacity: 1;
   transform: translateY(0);
 }
-.count-info:focus-visible { outline: 2px solid #4384ee; outline-offset: 2px; }
-.status-row { display: flex; align-items: center; gap: 10px; padding-top: 13px; }
+.count-info:focus-visible {
+  outline: 2px solid #4384ee;
+  outline-offset: 2px;
+}
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 13px;
+}
 .row-icon {
   width: 27px;
   height: 27px;
   border-radius: 8px;
   background: var(--bg-field);
 }
-.row-icon.tone-active { background: rgb(67 132 238 / 12%); }
-.row-icon.tone-done { background: rgb(44 154 97 / 12%); }
-.row-icon.tone-warning { background: rgb(199 138 32 / 12%); }
-.row-icon.tone-error { background: rgb(208 82 69 / 12%); }
-.row-copy { display: grid; min-width: 0; flex: 1; gap: 3px; }
-.row-copy strong { font-size: 11px; font-weight: 650; }
-.row-copy small { color: var(--text-2); font-size: 10px; line-height: 1.45; }
+.row-icon.tone-active {
+  background: rgb(67 132 238 / 12%);
+}
+.row-icon.tone-done {
+  background: rgb(44 154 97 / 12%);
+}
+.row-icon.tone-warning {
+  background: rgb(199 138 32 / 12%);
+}
+.row-icon.tone-error {
+  background: rgb(208 82 69 / 12%);
+}
+.row-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 3px;
+}
+.row-copy strong {
+  font-size: 11px;
+  font-weight: 650;
+}
+.row-copy small {
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 1.45;
+}
 .row-value {
   display: inline-flex;
   align-items: center;
@@ -857,7 +1034,10 @@ onBeforeUnmount(() => {
   font-size: 10px;
   text-align: right;
 }
-.row-value .spinner { width: 11px; height: 11px; }
+.row-value .spinner {
+  width: 11px;
+  height: 11px;
+}
 .row-check {
   width: 13px;
   height: 13px;
@@ -867,7 +1047,12 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.row-warning-dot { width: 6px; height: 6px; border-radius: 50%; background: #c78a20; }
+.row-warning-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c78a20;
+}
 /* 导入行的两个出口（查看详情 / 取消）。与进度条同样左缩进 37px，对齐行图标右侧文字 */
 .import-row-actions {
   display: flex;
@@ -884,10 +1069,19 @@ onBeforeUnmount(() => {
   font-size: 10px;
   cursor: pointer;
 }
-.row-action:hover { text-decoration: underline; }
-.row-action.danger { color: #d05245; }
-.row-action.muted { color: var(--text-3); cursor: default; }
-.row-action.muted:hover { text-decoration: none; }
+.row-action:hover {
+  text-decoration: underline;
+}
+.row-action.danger {
+  color: #d05245;
+}
+.row-action.muted {
+  color: var(--text-3);
+  cursor: default;
+}
+.row-action.muted:hover {
+  text-decoration: none;
+}
 /* 一键叫停：贴在浮层最底部，用虚线分隔——它不属于上面任何一行任务，
    管的是「所有行」。说明文字在前、按钮在后，视线读完说明正好落在按钮上 */
 .stop-all-row {
@@ -904,8 +1098,16 @@ onBeforeUnmount(() => {
   font-size: 10px;
   line-height: 1.5;
 }
-.stop-all-row .row-action { flex: 0 0 auto; font-size: 10.5px; font-weight: 600; }
-.stop-all-row .row-action:disabled { color: var(--text-3); cursor: default; text-decoration: none; }
+.stop-all-row .row-action {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.stop-all-row .row-action:disabled {
+  color: var(--text-3);
+  cursor: default;
+  text-decoration: none;
+}
 .progress-track {
   height: 5px;
   margin: 11px 0 8px 37px;
@@ -929,9 +1131,14 @@ onBeforeUnmount(() => {
   color: var(--text-2);
   font-size: 10px;
 }
-.thumbnail-stats b { color: var(--text-1); font-weight: 600; }
+.thumbnail-stats b {
+  color: var(--text-1);
+  font-weight: 600;
+}
 .thumbnail-stats .error-message,
-.thumbnail-stats .error-message b { color: #d05245; }
+.thumbnail-stats .error-message b {
+  color: #d05245;
+}
 /* F-02 队列指标行：与缩略图统计对齐（margin-left 37px），上边框虚线区分 */
 .queue-metrics {
   position: relative;
@@ -946,7 +1153,10 @@ onBeforeUnmount(() => {
   color: var(--text-2);
   font-size: 10px;
 }
-.queue-metrics b { color: var(--text-1); font-weight: 600; }
+.queue-metrics b {
+  color: var(--text-1);
+  font-weight: 600;
+}
 .failure-link {
   padding: 0;
   border: 0;
@@ -955,9 +1165,13 @@ onBeforeUnmount(() => {
   font: inherit;
   cursor: pointer;
 }
-.failure-link b { font: inherit; font-weight: 650; }
-.failure-link:hover { text-decoration: underline; }
-
+.failure-link b {
+  font: inherit;
+  font-weight: 650;
+}
+.failure-link:hover {
+  text-decoration: underline;
+}
 
 /* ===== P0 同步按钮：按钮本体样式已移入共享组件 SyncButton.vue；此处仅保留状态提示行 ===== */
 /* 状态/提示行：按钮下方独立一行，不再跟按钮横向挤 */
@@ -978,13 +1192,25 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sync-meta:empty { display: none; }
+.sync-meta:empty {
+  display: none;
+}
 /* 状态行：文字中性灰，颜色信号走前置小圆点 */
-.sync-note.info { color: var(--text-2); }
-.sync-note.warn { color: var(--text-2); }
-.sync-note.ok { color: var(--text-2); }
-.sync-note.err { color: var(--text-2); }
-.sync-note.muted { color: var(--text-3); }
+.sync-note.info {
+  color: var(--text-2);
+}
+.sync-note.warn {
+  color: var(--text-2);
+}
+.sync-note.ok {
+  color: var(--text-2);
+}
+.sync-note.err {
+  color: var(--text-2);
+}
+.sync-note.muted {
+  color: var(--text-3);
+}
 .sync-dot {
   display: inline-block;
   width: 6px;
@@ -994,16 +1220,33 @@ onBeforeUnmount(() => {
   background: var(--text-3);
   vertical-align: 1px;
 }
-.sync-note.info .sync-dot { background: #4384ee; }
-.sync-note.warn .sync-dot { background: #d97706; }
-.sync-note.ok .sync-dot { background: #16a34a; }
-.sync-note.err .sync-dot { background: #d05245; }
+.sync-note.info .sync-dot {
+  background: #4384ee;
+}
+.sync-note.warn .sync-dot {
+  background: #d97706;
+}
+.sync-note.ok .sync-dot {
+  background: #16a34a;
+}
+.sync-note.err .sync-dot {
+  background: #d05245;
+}
 /* 进行中/等待时圆点 pulse 动画 */
 .sync-note.info .sync-dot,
-.sync-note.warn .sync-dot { animation: sync-dot-pulse 1.6s ease-in-out infinite; }
+.sync-note.warn .sync-dot {
+  animation: sync-dot-pulse 1.6s ease-in-out infinite;
+}
 @keyframes sync-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
 }
 
 /* ===== P0 认证过期入口（同步按钮旁，仅 expired 显示） ===== */
@@ -1018,10 +1261,14 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   cursor: pointer;
 }
-.relink-btn:hover { background: rgb(255 159 10 / 16%); }
+.relink-btn:hover {
+  background: rgb(255 159 10 / 16%);
+}
 
 /* ===== P0 右上角库切换下拉 ===== */
-.lib-menu-wrap { position: relative; }
+.lib-menu-wrap {
+  position: relative;
+}
 .lib-trigger {
   display: inline-flex;
   align-items: center;
@@ -1036,7 +1283,10 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
 .lib-trigger:hover,
 .lib-trigger[aria-expanded='true'] {
@@ -1044,7 +1294,11 @@ onBeforeUnmount(() => {
   border-color: #4384ee;
   color: #4384ee;
 }
-.lib-trigger-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-trigger-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .lib-trigger .chev {
   width: 11px;
   height: 11px;
@@ -1056,7 +1310,9 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
   transition: transform 0.15s;
 }
-.lib-trigger .chev.open { transform: rotate(180deg); }
+.lib-trigger .chev.open {
+  transform: rotate(180deg);
+}
 .lib-menu {
   position: absolute;
   top: 36px;
@@ -1089,17 +1345,45 @@ onBeforeUnmount(() => {
   font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
-.lib-item:hover { color: #4384ee; }
+.lib-item:hover {
+  color: #4384ee;
+}
 /* 当前库：蓝色浅底 + 蓝色 ✓（唯一带底色的项，避免双底色） */
-.lib-item.current { background: rgb(67 132 238 / 10%); }
-.lib-check { color: #4384ee; font-weight: 700; width: 14px; flex: 0 0 auto; }
-.lib-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-item.new { color: #4384ee; }
-.lib-item.new:hover { color: #356fd6; }
-.lib-plus { font-weight: 700; width: 14px; flex: 0 0 auto; }
-.lib-menu-sep { height: 1px; margin: 6px 0; background: var(--border); }
+.lib-item.current {
+  background: rgb(67 132 238 / 10%);
+}
+.lib-check {
+  color: #4384ee;
+  font-weight: 700;
+  width: 14px;
+  flex: 0 0 auto;
+}
+.lib-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-item.new {
+  color: #4384ee;
+}
+.lib-item.new:hover {
+  color: #356fd6;
+}
+.lib-plus {
+  font-weight: 700;
+  width: 14px;
+  flex: 0 0 auto;
+}
+.lib-menu-sep {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--border);
+}
 
 /* 主题切换按钮（顶栏最右） */
 .theme-btn {
@@ -1113,7 +1397,10 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--text-1);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, transform 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    transform 0.15s;
 }
 .theme-btn:hover {
   background: rgb(67 132 238 / 8%);
@@ -1131,15 +1418,35 @@ onBeforeUnmount(() => {
 
 /* 窄屏：顶栏保持一行，把「张照片 · 个视频」让位给状态摘要 */
 @media (max-width: 760px) {
-  .topbar { gap: 8px; padding: 0 10px; }
-  .resource-status { gap: 5px; }
-  .status-trigger { max-width: min(45vw, 300px); padding: 5px; font-size: 11px; }
-  .status-divider { display: none; }
-  .asset-counts { display: none; }
-  .status-popover { left: auto; right: -38px; }
+  .topbar {
+    gap: 8px;
+    padding: 0 10px;
+  }
+  .resource-status {
+    gap: 5px;
+  }
+  .status-trigger {
+    max-width: min(45vw, 300px);
+    padding: 5px;
+    font-size: 11px;
+  }
+  .status-divider {
+    display: none;
+  }
+  .asset-counts {
+    display: none;
+  }
+  .status-popover {
+    left: auto;
+    right: -38px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner { animation: none; }
-  .progress-track > span { transition: none; }
+  .spinner {
+    animation: none;
+  }
+  .progress-track > span {
+    transition: none;
+  }
 }
 </style>

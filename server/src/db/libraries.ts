@@ -186,7 +186,10 @@ export function libraryImportDir(libraryRoot: string): string {
  * （SQLite 认为 NULL 互不相等），所以路由层的显式检查才是真正的第一道。
  * 这里不用 `listLibraries()` 过滤，而是直接查库：调用点在建库前，不必把整张表读出来。
  */
-export function findLibraryByName(name: string, ownerUserId: number | null): { id: number; name: string } | undefined {
+export function findLibraryByName(
+  name: string,
+  ownerUserId: number | null,
+): { id: number; name: string } | undefined {
   const trimmed = name.trim()
   const row =
     ownerUserId === null
@@ -217,46 +220,49 @@ export function createLibrary(name: string, ownerUserId: number | null = null): 
   const now = new Date().toISOString()
   // 单活跃库：仅当当前没有任何激活库（首次建库）时才激活新库；
   // 已有激活库时新建库不激活——创建完不自动切换主页面/下拉/设置中心的当前库
-  const existingActive = meta.prepare(`SELECT id FROM libraries WHERE active = 1`).get() as { id: number } | undefined
+  const existingActive = meta.prepare(`SELECT id FROM libraries WHERE active = 1`).get() as
+    { id: number } | undefined
   const active = existingActive ? 0 : 1
 
   // P2-1：INSERT（占位路径）+ 回填路径 + 清其他 active 用同一事务包裹。
   // 否则进程在两步之间崩溃会留下 library_root='' 的半成品库（服务能起但一张图没有）。
   // 阶段 3.5-A：`library_members` 的 owner 行也放进同一个事务——库建出来了却没人能看见它，
   // 比建库失败更难解释（用户在管理台找不到刚建的库）。
-  const writeReg = meta.transaction((): { id: number; photosRoot: string; cacheDir: string; cookieDir: string } => {
-    const info = meta
-      .prepare(
-        `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
-         VALUES (?, '', '', '', ?, ?, ?)`,
-      )
-      .run(trimmed, now, active, ownerUserId)
-    const id = info.lastInsertRowid as number
-    // 照片根：<项目根>/PhotoLib/lib<id>
-    const photosRoot = path.join(projectRoot, 'PhotoLib', `lib${id}`)
-    const cacheDir = path.join(path.dirname(config.metaDbPath), `lib${id}`)
-    const cookieDir = path.join(cacheDir, 'cookies')
-    meta
-      .prepare(`UPDATE libraries SET library_root = ?, cache_dir = ?, cookie_dir = ? WHERE id = ?`)
-      .run(photosRoot, cacheDir, cookieDir, id)
-    // 激活新库时（首次建库）清掉其他库的 active 标记
-    if (active === 1) {
-      meta.prepare(`UPDATE libraries SET active = 0 WHERE id <> ?`).run(id)
-    }
-    // 归属可见性：owner_user_id 是「谁的」，library_members 是「谁能看」，成对写。
-    // 这里直接写 SQL 而不调 core/registry/members.ts：那个模块已经 import 本文件取
-    // getMetaDb，反过来 import 会形成环（库里层不该依赖 registry 层）。
-    if (ownerUserId !== null) {
-      meta
+  const writeReg = meta.transaction(
+    (): { id: number; photosRoot: string; cacheDir: string; cookieDir: string } => {
+      const info = meta
         .prepare(
-          `INSERT INTO library_members (library_id, user_id, role, created_at)
+          `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
+         VALUES (?, '', '', '', ?, ?, ?)`,
+        )
+        .run(trimmed, now, active, ownerUserId)
+      const id = info.lastInsertRowid as number
+      // 照片根：<项目根>/PhotoLib/lib<id>
+      const photosRoot = path.join(projectRoot, 'PhotoLib', `lib${id}`)
+      const cacheDir = path.join(path.dirname(config.metaDbPath), `lib${id}`)
+      const cookieDir = path.join(cacheDir, 'cookies')
+      meta
+        .prepare(`UPDATE libraries SET library_root = ?, cache_dir = ?, cookie_dir = ? WHERE id = ?`)
+        .run(photosRoot, cacheDir, cookieDir, id)
+      // 激活新库时（首次建库）清掉其他库的 active 标记
+      if (active === 1) {
+        meta.prepare(`UPDATE libraries SET active = 0 WHERE id <> ?`).run(id)
+      }
+      // 归属可见性：owner_user_id 是「谁的」，library_members 是「谁能看」，成对写。
+      // 这里直接写 SQL 而不调 core/registry/members.ts：那个模块已经 import 本文件取
+      // getMetaDb，反过来 import 会形成环（库里层不该依赖 registry 层）。
+      if (ownerUserId !== null) {
+        meta
+          .prepare(
+            `INSERT INTO library_members (library_id, user_id, role, created_at)
            VALUES (?, ?, 'owner', ?)
            ON CONFLICT(library_id, user_id) DO UPDATE SET role = 'owner'`,
-        )
-        .run(id, ownerUserId, now)
-    }
-    return { id, photosRoot, cacheDir, cookieDir }
-  })
+          )
+          .run(id, ownerUserId, now)
+      }
+      return { id, photosRoot, cacheDir, cookieDir }
+    },
+  )
   const { id, photosRoot, cacheDir, cookieDir } = writeReg()
 
   // 建库即建目录（2026-10-28 三层 → 2026-10-30 加 icloud/import 两子目录）：
@@ -279,17 +285,22 @@ export function createLibrary(name: string, ownerUserId: number | null = null): 
 }
 
 export function listLibraries(): LibraryRow[] {
-  const rows = getMetaDb().prepare(`SELECT * FROM libraries ORDER BY id ASC`).all() as Record<string, unknown>[]
+  const rows = getMetaDb().prepare(`SELECT * FROM libraries ORDER BY id ASC`).all() as Record<
+    string,
+    unknown
+  >[]
   return rows.map(toRow)
 }
 
 export function getLibraryById(id: number): LibraryRow | null {
-  const row = getMetaDb().prepare(`SELECT * FROM libraries WHERE id = ?`).get(id) as Record<string, unknown> | undefined
+  const row = getMetaDb().prepare(`SELECT * FROM libraries WHERE id = ?`).get(id) as
+    Record<string, unknown> | undefined
   return row ? toRow(row) : null
 }
 
 export function getActiveLibrary(): LibraryRow | null {
-  const row = getMetaDb().prepare(`SELECT * FROM libraries WHERE active = 1`).get() as Record<string, unknown> | undefined
+  const row = getMetaDb().prepare(`SELECT * FROM libraries WHERE active = 1`).get() as
+    Record<string, unknown> | undefined
   return row ? toRow(row) : null
 }
 
@@ -343,7 +354,10 @@ export function findLibraryByAccount(
     .get(excludeId, account) as { id: number; name: string } | undefined
 }
 
-export function updateLibraryAuth(id: number, patch: { account?: string; auth_status?: LibraryRow['auth_status'] }): void {
+export function updateLibraryAuth(
+  id: number,
+  patch: { account?: string; auth_status?: LibraryRow['auth_status'] },
+): void {
   const sets: string[] = []
   const vals: unknown[] = []
   if (patch.account !== undefined) {
@@ -360,7 +374,9 @@ export function updateLibraryAuth(id: number, patch: { account?: string; auth_st
   }
   if (sets.length === 0) return
   vals.push(id)
-  getMetaDb().prepare(`UPDATE libraries SET ${sets.join(', ')} WHERE id = ?`).run(...vals)
+  getMetaDb()
+    .prepare(`UPDATE libraries SET ${sets.join(', ')} WHERE id = ?`)
+    .run(...vals)
 }
 
 /** 记录最近同步时间 */
@@ -391,7 +407,9 @@ export function updateLibraryConfig(
   }
   if (sets.length === 0) return
   vals.push(id)
-  getMetaDb().prepare(`UPDATE libraries SET ${sets.join(', ')} WHERE id = ?`).run(...vals)
+  getMetaDb()
+    .prepare(`UPDATE libraries SET ${sets.join(', ')} WHERE id = ?`)
+    .run(...vals)
 }
 
 /**
@@ -402,9 +420,9 @@ export function updateLibraryConfig(
  */
 export function activeDetailCacheDays(): number {
   try {
-    const row = getMetaDb().prepare(`SELECT detail_cache_days FROM libraries WHERE active = 1 LIMIT 1`).get() as
-      | { detail_cache_days: number }
-      | undefined
+    const row = getMetaDb()
+      .prepare(`SELECT detail_cache_days FROM libraries WHERE active = 1 LIMIT 1`)
+      .get() as { detail_cache_days: number } | undefined
     if (row && Number.isFinite(row.detail_cache_days) && row.detail_cache_days >= 0) {
       return Math.floor(row.detail_cache_days)
     }

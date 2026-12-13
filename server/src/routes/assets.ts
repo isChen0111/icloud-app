@@ -96,7 +96,6 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     })
   })
 
-
   /** 单个资产详情 + 前后邻居 id */
   app.get('/api/assets/:id', async (req, reply) => {
     const idNum = Number((req.params as { id: string }).id)
@@ -145,8 +144,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
          ORDER BY date_taken ASC, id ASC LIMIT 1`,
       )
       .get(...filterArgs, row.date_taken, row.date_taken, row.id) as
-      | { id: number; file_mtime: number | null }
-      | undefined
+      { id: number; file_mtime: number | null } | undefined
 
     // 后一张 = 更旧的一张
     const next = db
@@ -156,8 +154,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
          ORDER BY date_taken DESC, id DESC LIMIT 1`,
       )
       .get(...filterArgs, row.date_taken, row.date_taken, row.id) as
-      | { id: number; file_mtime: number | null }
-      | undefined
+      { id: number; file_mtime: number | null } | undefined
 
     // 实况照片的播放视频相对路径（供前端拼 /api/video/stream）
     const liveVideo = row.live_video ?? null
@@ -166,9 +163,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     // 排在该资产之前（更新）的数量 = 序号 - 1。走 idx_assets_date 索引，毫秒级。
     // 带来源 / 类型筛选时口径必须一致，否则「筛了 iCloud 或实况，顶栏却显示全库总数」。
     const total = (
-      db
-        .prepare(`SELECT COUNT(*) AS c FROM assets ${filterWhere}`)
-        .get(...filterArgs) as { c: number }
+      db.prepare(`SELECT COUNT(*) AS c FROM assets ${filterWhere}`).get(...filterArgs) as { c: number }
     ).c
     const before = (
       db

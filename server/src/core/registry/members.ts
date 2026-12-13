@@ -53,7 +53,9 @@ export function addMember(libraryId: number, userId: number, role: LibraryRole =
 }
 
 export function removeMember(libraryId: number, userId: number): void {
-  getMetaDb().prepare(`DELETE FROM library_members WHERE library_id = ? AND user_id = ?`).run(libraryId, userId)
+  getMetaDb()
+    .prepare(`DELETE FROM library_members WHERE library_id = ? AND user_id = ?`)
+    .run(libraryId, userId)
 }
 
 export function listMembers(libraryId: number): MemberRow[] {
@@ -83,7 +85,9 @@ function ownerHasLibraryNamed(ownerUserId: number, name: string, excludeId = 0):
  */
 export function adoptOrphanLibraries(ownerUserId: number): number {
   const meta = getMetaDb()
-  const orphans = meta.prepare(`SELECT id, name FROM libraries WHERE owner_user_id IS NULL ORDER BY id ASC`).all() as {
+  const orphans = meta
+    .prepare(`SELECT id, name FROM libraries WHERE owner_user_id IS NULL ORDER BY id ASC`)
+    .all() as {
     id: number
     name: string
   }[]
@@ -97,7 +101,9 @@ export function adoptOrphanLibraries(ownerUserId: number): number {
       for (let n = 2; ownerHasLibraryNamed(ownerUserId, name, row.id) !== null && n < 100; n++) {
         name = `${row.name} (${n})`
       }
-      meta.prepare(`UPDATE libraries SET owner_user_id = ?, name = ? WHERE id = ?`).run(ownerUserId, name, row.id)
+      meta
+        .prepare(`UPDATE libraries SET owner_user_id = ?, name = ? WHERE id = ?`)
+        .run(ownerUserId, name, row.id)
       addMember(row.id, ownerUserId, 'owner')
       adopted++
     }

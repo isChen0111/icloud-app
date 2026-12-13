@@ -37,7 +37,11 @@ import { countAssetsCached, countCacheToken } from '../libraries/counts.js'
 import { devicesOf, revokeDeviceOf } from './session.js'
 
 const createBody = z.object({
-  username: z.string({ message: '请输入用户名' }).trim().min(1, '请输入用户名').max(32, '用户名不能超过 32 个字'),
+  username: z
+    .string({ message: '请输入用户名' })
+    .trim()
+    .min(1, '请输入用户名')
+    .max(32, '用户名不能超过 32 个字'),
   displayName: z.string().trim().max(32, '显示名不能超过 32 个字').optional(),
   /** 不传 = 不设口令（只能在本机使用）；传了就要求达到口令强度 */
   password: z.string().min(1, '口令不能为空').optional(),
@@ -166,7 +170,10 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
         setPassword(target.id, request.body.password)
         // 改口令必须让旧会话失效，否则「改口令」对已经登录的设备毫无作用。
         // 改的是自己 → 保留当前这一条，别把自己也踢出去。
-        revokeUserSessions(target.id, target.id === guard.user.id ? (request.currentSessionHash ?? undefined) : undefined)
+        revokeUserSessions(
+          target.id,
+          target.id === guard.user.id ? (request.currentSessionHash ?? undefined) : undefined,
+        )
       }
       const updated = updateUser(target.id, {
         displayName: request.body.displayName,

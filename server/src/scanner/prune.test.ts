@@ -70,14 +70,10 @@ test('目录里还有文件时不删，且不继续往上删父级', () => {
 test('rmdir 失败（被占用/权限）立即停止整条链', () => {
   const root = makeLib(['import/2023/01/15'])
   const attempted: string[] = []
-  const removed = pruneEmptyDateDirs(
-    root,
-    [path.join(root, 'import/2023/01/15')],
-    (dir) => {
-      attempted.push(path.relative(root, dir).replace(/\\/g, '/'))
-      throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
-    },
-  )
+  const removed = pruneEmptyDateDirs(root, [path.join(root, 'import/2023/01/15')], (dir) => {
+    attempted.push(path.relative(root, dir).replace(/\\/g, '/'))
+    throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+  })
 
   assert.deepEqual(removed, [])
   // 只尝试了最里面那一级，没有继续往上

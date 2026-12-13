@@ -166,7 +166,12 @@ test('口令正确：下发 plib_sid，之后远程请求就认成这个人', as
     const cookie = sidCookie(login.headers)
     assert.ok(cookie, '登录成功必须带 set-cookie')
 
-    const me = await app.inject({ method: 'GET', url: '/api/session', remoteAddress: REMOTE, headers: { cookie: cookie! } })
+    const me = await app.inject({
+      method: 'GET',
+      url: '/api/session',
+      remoteAddress: REMOTE,
+      headers: { cookie: cookie! },
+    })
     const body = me.json() as { user: { username: string } | null; local: boolean }
     assert.equal(body.user?.username, owner.username)
     // 远程设备即使登录了，local 仍然是 false：它决定前端显不显示「这台是主机」
@@ -194,11 +199,19 @@ test('设备列表：current 只标自己，踢别人的 key 回 404，踢完列
     })
     const cookie = sidCookie(login.headers)!
 
-    const list = await app.inject({ method: 'GET', url: '/api/session/devices', remoteAddress: REMOTE, headers: { cookie } })
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/session/devices',
+      remoteAddress: REMOTE,
+      headers: { cookie },
+    })
     const { devices } = list.json() as { devices: Array<{ key: string; current: boolean }> }
     assert.equal(devices.length, 2)
     assert.equal(devices.filter((d) => d.current).length, 1, 'current 有且只有一条')
-    assert.ok(devices.some((d) => d.key === phoneHash && !d.current), '手机那条应存在且不是 current')
+    assert.ok(
+      devices.some((d) => d.key === phoneHash && !d.current),
+      '手机那条应存在且不是 current',
+    )
 
     // 不是自己的会话摘要 → 不能踢（key 是客户端可控参数，必须校验归属）
     const foreign = await app.inject({
@@ -255,7 +268,9 @@ test('管理台：成员调 /api/users 回 403，超管回 200 且能看到所�
 
     const ownerRes = await app.inject({ method: 'GET', url: '/api/users' })
     assert.equal(ownerRes.statusCode, 200)
-    const { users } = ownerRes.json() as { users: Array<{ username: string; libraryCount: number; deviceCount: number }> }
+    const { users } = ownerRes.json() as {
+      users: Array<{ username: string; libraryCount: number; deviceCount: number }>
+    }
     assert.equal(users.length, 2)
     assert.ok(users.some((u) => u.username === '家人'))
     // 聚合字段存在（值在这里是 0：没有库、也没有会话）

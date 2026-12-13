@@ -17,7 +17,10 @@ test('探针目录内的绝对路径 → 相对路径（正斜杠）', () => {
 
 test('正斜杠 / 大小写差异也能归一（icloudpd 输出风格可能变）', () => {
   assert.equal(
-    toRelFromProbe(PROBE, 'f:/app/server/cache/lib1/cloud-probe/20261205-173000-abcd/2026/08/14/IMG_4821.HEIC'),
+    toRelFromProbe(
+      PROBE,
+      'f:/app/server/cache/lib1/cloud-probe/20261205-173000-abcd/2026/08/14/IMG_4821.HEIC',
+    ),
     '2026/08/14/IMG_4821.HEIC',
   )
 })

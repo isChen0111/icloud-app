@@ -35,10 +35,7 @@ test('清单行：严格 Tab 分隔，三段都要原样输出', () => {
 })
 
 test('清单行：多份保持入参顺序（行号 = ids 下标 + 1）', () => {
-  const built = buildDeleteList([
-    entry({ id: 7, filename: 'A.MOV' }),
-    entry({ id: 9, filename: 'B.MOV' }),
-  ])
+  const built = buildDeleteList([entry({ id: 7, filename: 'A.MOV' }), entry({ id: 9, filename: 'B.MOV' })])
   assert.deepEqual(built.ids, [7, 9])
   assert.equal(built.text.split('\n')[0], 'A.MOV\t336300000\t2026-11-18T14:22:31+08:00')
   assert.equal(built.text.split('\n')[1], 'B.MOV\t336300000\t2026-11-18T14:22:31+08:00')
@@ -119,12 +116,12 @@ test('整段解析：汇总 + 逐行问题都归位', () => {
 })
 
 test('同名多份按 FIFO 归位：日志只给文件名，也要能对回正确行号', () => {
-  const list = [
-    entry({ id: 11, filename: 'IMG_0001.MOV' }),
-    entry({ id: 12, filename: 'IMG_0001.MOV' }),
-  ]
+  const list = [entry({ id: 11, filename: 'IMG_0001.MOV' }), entry({ id: 12, filename: 'IMG_0001.MOV' })]
   const hit = mapSucceededToLines([11, 12], list, ['IMG_0001.MOV', 'IMG_0001.MOV'])
-  assert.deepEqual([...hit].sort((a, b) => a - b), [11, 12])
+  assert.deepEqual(
+    [...hit].sort((a, b) => a - b),
+    [11, 12],
+  )
 
   // 只成功一条时，只应归到队列里的第一条，第二条保持「未确认」
   const partial = mapSucceededToLines([11, 12], list, ['IMG_0001.MOV'])

@@ -51,7 +51,11 @@ test('已是最新：第二次运行不执行任何迁移（幂等）', () => {
     runMigrations(db, SAMPLE, 'test.db')
     const again = runMigrations(db, SAMPLE, 'test.db')
     assert.deepEqual(again, { from: 2, to: 2, applied: [] }, '第二次应一条都不跑')
-    assert.equal((db.prepare(`SELECT count(*) AS c FROM t`).get() as { c: number }).c, 1, '数据不能被再写一遍')
+    assert.equal(
+      (db.prepare(`SELECT count(*) AS c FROM t`).get() as { c: number }).c,
+      1,
+      '数据不能被再写一遍',
+    )
   } finally {
     db.close()
   }
@@ -78,7 +82,9 @@ test('中途失败：整条回滚且不记账，修复后的下一版能接上',
     assert.equal(half, undefined, '同一条迁移里先建的表必须一起回滚（否则下次重启会撞「表已存在」）')
 
     // 修好 v3 后再跑：只补 v3，前面两条不重复执行
-    const fixed = migrations.map((m) => (m.version === 3 ? { ...m, up: (d: Database.Database) => d.exec(`CREATE TABLE ok (id INTEGER)`) } : m))
+    const fixed = migrations.map((m) =>
+      m.version === 3 ? { ...m, up: (d: Database.Database) => d.exec(`CREATE TABLE ok (id INTEGER)`) } : m,
+    )
     const report = runMigrations(db, fixed, 'test.db')
     assert.deepEqual(report.applied, [3])
   } finally {

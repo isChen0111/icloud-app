@@ -89,11 +89,7 @@ const active = computed(() => {
 const terminal = computed(() => {
   const s = importState.value
   if (!s || s.libraryId !== props.libraryId) return false
-  return (
-    s.status === 'done' ||
-    s.status === 'error' ||
-    (s.status === 'cancelled' && s.finishedAt != null)
-  )
+  return s.status === 'done' || s.status === 'error' || (s.status === 'cancelled' && s.finishedAt != null)
 })
 
 /** 已请求取消、流水线还在收尾（后端 status 仍是 running，只是 cancelRequested 置真） */
@@ -263,12 +259,19 @@ onBeforeUnmount(() => {
           <strong>{{ importState?.message || (preparing ? '正在准备导入…' : '正在导入…') }}</strong>
         </div>
         <div v-if="!scanning" class="import-progress">
-          <div class="import-progress-bar" :style="{ width: `${importState?.totalFiles ? Math.round(((importState?.processedFiles ?? 0) / importState.totalFiles) * 100) : 0}%` }" />
+          <div
+            class="import-progress-bar"
+            :style="{
+              width: `${importState?.totalFiles ? Math.round(((importState?.processedFiles ?? 0) / importState.totalFiles) * 100) : 0}%`,
+            }"
+          />
         </div>
         <p v-if="!scanning" class="import-count">
           已处理 {{ importState?.processedFiles ?? 0 }} / {{ importState?.totalFiles ?? 0 }}
           <template v-if="(importState?.skipped ?? 0) > 0"> · 跳过 {{ importState?.skipped }}</template>
-          <template v-if="(importState?.failedCount ?? 0) > 0"> · 失败 {{ importState?.failedCount }}</template>
+          <template v-if="(importState?.failedCount ?? 0) > 0">
+            · 失败 {{ importState?.failedCount }}</template
+          >
         </p>
         <!-- 落库阶段没有可展示的百分比：扫描是全库遍历，进度在顶栏的扫描指示里 -->
         <p v-else class="import-count">
@@ -304,7 +307,9 @@ onBeforeUnmount(() => {
       <!-- 上传中（字节进度） -->
       <div v-else-if="uploading" class="import-body">
         <div class="import-status-line"><span class="spinner" /><strong>正在上传…</strong></div>
-        <div class="import-progress"><div class="import-progress-bar" :style="{ width: `${uploadPct}%` }" /></div>
+        <div class="import-progress">
+          <div class="import-progress-bar" :style="{ width: `${uploadPct}%` }" />
+        </div>
         <p class="import-count">{{ uploadPct }}%</p>
         <footer class="import-actions">
           <button class="onboard-btn" type="button" @click="cancelUploading">取消上传</button>
@@ -314,20 +319,31 @@ onBeforeUnmount(() => {
       <!-- 完成 / 失败 / 取消 结果（仅当本次确实发起过，避免看到上一次的旧结果） -->
       <div v-else-if="showResult" class="import-body">
         <div class="import-status-line">
-          <svg v-if="importState?.status === 'done'" class="import-check" viewBox="0 0 16 16"><path d="m3.1 8.1 3.1 3.1 6.7-6.7" /></svg>
-          <svg v-else class="import-err" viewBox="0 0 16 16"><path d="M8 1.5 15 14H1L8 1.5Z" /><path d="M8 5.2v4.2M8 11.7v.1" /></svg>
+          <svg v-if="importState?.status === 'done'" class="import-check" viewBox="0 0 16 16">
+            <path d="m3.1 8.1 3.1 3.1 6.7-6.7" />
+          </svg>
+          <svg v-else class="import-err" viewBox="0 0 16 16">
+            <path d="M8 1.5 15 14H1L8 1.5Z" />
+            <path d="M8 5.2v4.2M8 11.7v.1" />
+          </svg>
           <strong>{{ importState?.message }}</strong>
         </div>
         <p class="import-count">
           已处理 {{ importState?.processedFiles ?? 0 }} / {{ importState?.totalFiles ?? 0 }}
           <template v-if="(importState?.skipped ?? 0) > 0"> · 跳过 {{ importState?.skipped }}</template>
-          <template v-if="(importState?.exifPatched ?? 0) > 0"> · 补写时间 {{ importState?.exifPatched }}</template>
-          <template v-if="(importState?.failedCount ?? 0) > 0"> · 失败 {{ importState?.failedCount }}</template>
+          <template v-if="(importState?.exifPatched ?? 0) > 0">
+            · 补写时间 {{ importState?.exifPatched }}</template
+          >
+          <template v-if="(importState?.failedCount ?? 0) > 0">
+            · 失败 {{ importState?.failedCount }}</template
+          >
         </p>
         <div v-if="(importState?.failures?.length ?? 0) > 0" class="import-failures">
           <div class="import-failures-title">失败清单（{{ importState?.failedCount }} 项）</div>
           <ul class="import-failures-list">
-            <li v-for="(f, i) in importState?.failures ?? []" :key="i"><code>{{ f.relPath }}</code><span>{{ f.reason }}</span></li>
+            <li v-for="(f, i) in importState?.failures ?? []" :key="i">
+              <code>{{ f.relPath }}</code><span>{{ f.reason }}</span>
+            </li>
           </ul>
         </div>
         <footer class="import-actions">
@@ -348,8 +364,18 @@ onBeforeUnmount(() => {
             :disabled="!localAccess"
             :title="localAccess ? '' : '只能在运行本服务的电脑上使用，远程请用「上传」'"
             @click="pickMode('local')"
-          >本机迁移</button>
-          <button class="import-tab" :class="{ active: mode === 'upload' }" type="button" role="tab" @click="pickMode('upload')">上传</button>
+          >
+            本机迁移
+          </button>
+          <button
+            class="import-tab"
+            :class="{ active: mode === 'upload' }"
+            type="button"
+            role="tab"
+            @click="pickMode('upload')"
+          >
+            上传
+          </button>
         </div>
 
         <p v-if="!localAccess" class="import-remote-note">
@@ -361,7 +387,9 @@ onBeforeUnmount(() => {
           <label class="import-field">
             <span>目录路径（本机绝对路径）</span>
             <input v-model="localPath" type="text" placeholder="例如：D:\照片\2024 或 F:\Photos\旅行" />
-            <small>这是运行本应用的那台电脑上的目录路径，程序会递归遍历其中的照片/视频，按拍摄日期归置到照片库。</small>
+            <small
+              >这是运行本应用的那台电脑上的目录路径，程序会递归遍历其中的照片/视频，按拍摄日期归置到照片库。</small
+            >
           </label>
           <label class="import-option">
             <input v-model="localMove" type="checkbox" />
@@ -379,7 +407,9 @@ onBeforeUnmount(() => {
             <label class="file-pick" :class="{ picked: files.length > 0 }">
               <input type="file" webkitdirectory multiple @change="onPickFiles" />
               <svg class="file-ico" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3.5 7.6A2 2 0 0 1 5.5 5.6h3.1l1.8 2.2h8.1a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />
+                <path
+                  d="M3.5 7.6A2 2 0 0 1 5.5 5.6h3.1l1.8 2.2h8.1a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"
+                />
                 <path d="M12 11.2v4.4M9.9 13.4 12 11.2l2.1 2.2" />
               </svg>
               <span>{{ files.length ? '重新选择文件夹' : '选择文件夹' }}</span>
@@ -387,7 +417,9 @@ onBeforeUnmount(() => {
             <small>浏览器会保留目录结构，保证实况照片（同目录同名的 HEIC+MOV）能正确配对。</small>
           </div>
           <div v-if="files.length" class="import-picked">
-            <svg class="picked-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.1 8.1 3.1 3.1 6.7-6.7" /></svg>
+            <svg class="picked-ico" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m3.1 8.1 3.1 3.1 6.7-6.7" />
+            </svg>
             <span class="picked-name">{{ pickedFolder }}</span>
             <span class="picked-sum">{{ files.length }} 个文件 · {{ totalSizeText }}</span>
           </div>
@@ -397,8 +429,18 @@ onBeforeUnmount(() => {
 
         <footer class="import-actions">
           <button class="onboard-btn" type="button" @click="close">取消</button>
-          <button v-if="mode === 'local'" class="onboard-btn primary" type="button" @click="startLocal">开始导入</button>
-          <button v-else class="onboard-btn primary" type="button" :disabled="files.length === 0" @click="startUpload">开始上传</button>
+          <button v-if="mode === 'local'" class="onboard-btn primary" type="button" @click="startLocal">
+            开始导入
+          </button>
+          <button
+            v-else
+            class="onboard-btn primary"
+            type="button"
+            :disabled="files.length === 0"
+            @click="startUpload"
+          >
+            开始上传
+          </button>
         </footer>
       </div>
     </section>
@@ -422,7 +464,9 @@ onBeforeUnmount(() => {
   padding: 14px 18px;
   border-bottom: 1px solid var(--border);
 }
-.import-header strong { font-size: 14px; }
+.import-header strong {
+  font-size: 14px;
+}
 .import-close {
   width: 26px;
   height: 26px;
@@ -434,8 +478,15 @@ onBeforeUnmount(() => {
   line-height: 1;
   cursor: pointer;
 }
-.import-close:hover { background: var(--bg-field-hover); color: var(--text-1); }
-.import-body { display: grid; gap: 16px; padding: 18px 20px; }
+.import-close:hover {
+  background: var(--bg-field-hover);
+  color: var(--text-1);
+}
+.import-body {
+  display: grid;
+  gap: 16px;
+  padding: 18px 20px;
+}
 
 /* 模式切换：胶囊分段控件。比下划线 tab 更像「二选一」，也让下面两块内容有明确归属 */
 .import-tabs {
@@ -456,9 +507,14 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
 }
-.import-tab:hover { color: var(--text-1); }
+.import-tab:hover {
+  color: var(--text-1);
+}
 .import-tab:disabled {
   opacity: 0.4;
   cursor: not-allowed;
@@ -479,9 +535,19 @@ onBeforeUnmount(() => {
   box-shadow: 0 1px 3px rgb(15 23 42 / 10%);
 }
 
-.import-pane { display: grid; gap: 11px; }
-.import-field { display: grid; gap: 6px; }
-.import-field > span { color: var(--text-1); font-size: 12px; font-weight: 600; }
+.import-pane {
+  display: grid;
+  gap: 11px;
+}
+.import-field {
+  display: grid;
+  gap: 6px;
+}
+.import-field > span {
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+}
 .import-field input[type='text'] {
   width: 100%;
   box-sizing: border-box;
@@ -493,11 +559,22 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 13px;
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
-.import-field input[type='text']::placeholder { color: var(--text-3); }
-.import-field input[type='text']:focus { border-color: #4384ee; box-shadow: 0 0 0 3px rgb(67 132 238 / 14%); }
-.import-field small { color: var(--text-2); font-size: 11px; line-height: 1.55; }
+.import-field input[type='text']::placeholder {
+  color: var(--text-3);
+}
+.import-field input[type='text']:focus {
+  border-color: #4384ee;
+  box-shadow: 0 0 0 3px rgb(67 132 238 / 14%);
+}
+.import-field small {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.55;
+}
 
 /* 文件夹选择：原生 input[type=file] 在各浏览器长得都不一样且无法改样式，
    所以把它变成一层透明覆盖层，外面用 label 画出统一按钮 */
@@ -515,16 +592,24 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
-.file-pick:hover { border-color: #4384ee; background: rgb(67 132 238 / 11%); }
+.file-pick:hover {
+  border-color: #4384ee;
+  background: rgb(67 132 238 / 11%);
+}
 .file-pick.picked {
   border-style: solid;
   border-color: rgb(44 154 97 / 45%);
   background: rgb(44 154 97 / 7%);
   color: #2c9a61;
 }
-.file-pick.picked:hover { border-color: #2c9a61; background: rgb(44 154 97 / 12%); }
+.file-pick.picked:hover {
+  border-color: #2c9a61;
+  background: rgb(44 154 97 / 12%);
+}
 .file-pick input[type='file'] {
   position: absolute;
   inset: 0;
@@ -565,8 +650,18 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.picked-name { color: var(--text-1); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picked-sum { margin-left: auto; flex: 0 0 auto; color: var(--text-3); }
+.picked-name {
+  color: var(--text-1);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picked-sum {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
 
 /* 「导入后删除源文件」：主文案 + 小字说明分两行，checkbox 用主题蓝 */
 .import-option {
@@ -577,9 +672,14 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 9px;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
-.import-option:hover { border-color: rgb(67 132 238 / 40%); background: rgb(67 132 238 / 4%); }
+.import-option:hover {
+  border-color: rgb(67 132 238 / 40%);
+  background: rgb(67 132 238 / 4%);
+}
 .import-option input[type='checkbox'] {
   width: 14px;
   height: 14px;
@@ -588,12 +688,29 @@ onBeforeUnmount(() => {
   accent-color: #4384ee;
   cursor: pointer;
 }
-.import-option-text { display: grid; gap: 2px; }
-.import-option-text > span { color: var(--text-1); font-size: 12px; }
-.import-option-text > small { color: var(--text-3); font-size: 10.5px; line-height: 1.45; }
+.import-option-text {
+  display: grid;
+  gap: 2px;
+}
+.import-option-text > span {
+  color: var(--text-1);
+  font-size: 12px;
+}
+.import-option-text > small {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
 
-.import-status-line { display: flex; align-items: center; gap: 8px; }
-.import-status-line strong { font-size: 12.5px; font-weight: 650; }
+.import-status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.import-status-line strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
 .spinner {
   display: inline-block;
   width: 14px;
@@ -604,25 +721,94 @@ onBeforeUnmount(() => {
   animation: import-spin 0.8s linear infinite;
   flex: 0 0 auto;
 }
-@keyframes import-spin { to { transform: rotate(360deg); } }
+@keyframes import-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 /* 完成态对勾图标。注意：这个类名曾与「导入后删除源文件」的 label 同名，
    后者的 width/height 被这条规则覆盖成 16px，导致文字挤压错位；label 已改名 .import-option */
-.import-check { width: 16px; height: 16px; fill: none; stroke: #2c9a61; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.import-err { width: 16px; height: 16px; fill: none; stroke: #d05245; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.import-check {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #2c9a61;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.import-err {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #d05245;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
-.import-progress { height: 6px; border-radius: 3px; background: var(--bg-field); overflow: hidden; }
-.import-progress-bar { height: 100%; background: #4384ee; border-radius: 3px; transition: width 0.3s; }
-.import-count { margin: 0; color: var(--text-2); font-size: 11.5px; }
+.import-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-field);
+  overflow: hidden;
+}
+.import-progress-bar {
+  height: 100%;
+  background: #4384ee;
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+.import-count {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
 
-.import-failures { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
-.import-failures-title { padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--bg-field); color: #d05245; font-size: 11px; font-weight: 600; }
-.import-failures-list { margin: 0; padding: 6px 0; max-height: 160px; overflow: auto; list-style: none; }
-.import-failures-list li { display: flex; flex-direction: column; gap: 2px; padding: 5px 10px; }
-.import-failures-list code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-1); word-break: break-all; }
-.import-failures-list span { font-size: 10.5px; color: var(--text-3); }
+.import-failures {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.import-failures-title {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-field);
+  color: #d05245;
+  font-size: 11px;
+  font-weight: 600;
+}
+.import-failures-list {
+  margin: 0;
+  padding: 6px 0;
+  max-height: 160px;
+  overflow: auto;
+  list-style: none;
+}
+.import-failures-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 10px;
+}
+.import-failures-list code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-1);
+  word-break: break-all;
+}
+.import-failures-list span {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
 
 /* 关窗语义说明：比正文弱一档，不抢「取消导入」按钮的注意力 */
-.import-note { margin: 0; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
+.import-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
 /* 底部操作区：加一条分隔线，让「取消/开始」从表单里独立出来 */
 .import-actions {
   display: flex;
@@ -646,6 +832,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   cursor: pointer;
 }
-.onboard-btn.primary { border-color: #4384ee; background: #4384ee; color: #fff; }
-.onboard-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.onboard-btn.primary {
+  border-color: #4384ee;
+  background: #4384ee;
+  color: #fff;
+}
+.onboard-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 </style>

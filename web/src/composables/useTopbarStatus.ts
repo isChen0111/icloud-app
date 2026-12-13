@@ -99,18 +99,14 @@ export function useTopbarStatus() {
     // 落库阶段只给结果（共导入多少），进度看扫描行，避免同一件事两处各说一遍
     if (i.phase === 'scanning') return `共 ${numberFormat.format(i.processedFiles)} 个文件`
     if (i.totalFiles <= 0) return '正在遍历源目录，统计待导入的文件'
-    const parts = [
-      `${numberFormat.format(i.processedFiles)} / ${numberFormat.format(i.totalFiles)}`,
-    ]
+    const parts = [`${numberFormat.format(i.processedFiles)} / ${numberFormat.format(i.totalFiles)}`]
     if (i.skipped > 0) parts.push(`跳过 ${numberFormat.format(i.skipped)}`)
     if (i.failedCount > 0) parts.push(`失败 ${numberFormat.format(i.failedCount)}`)
     return parts.join(' · ')
   })
 
   /** 可取消：落库阶段后端会 409，已请求取消时按钮也该锁住（否则用户会反复点） */
-  const importCanCancel = computed(
-    () => tasks.importBusy && !importScanning.value && !importCancelling.value,
-  )
+  const importCanCancel = computed(() => tasks.importBusy && !importScanning.value && !importCancelling.value)
 
   /**
    * 落库中的一句话——顶栏摘要与浮层大标题的**唯一来源**。
@@ -176,9 +172,7 @@ export function useTopbarStatus() {
     }
     if (scan.status === 'idle') return '等待照片库检查'
     if (scan.status === 'done' && thumbnails.status === 'preparing') {
-      const percent = thumbnails.total > 0
-        ? Math.floor((thumbnails.processed / thumbnails.total) * 100)
-        : 100
+      const percent = thumbnails.total > 0 ? Math.floor((thumbnails.processed / thumbnails.total) * 100) : 100
       return `正在生成预览图 · ${percent}%`
     }
     if (scan.status === 'done' && thumbnails.status === 'done' && thumbnails.failed > 0) {
@@ -218,11 +212,16 @@ export function useTopbarStatus() {
 
   const scanTitle = computed(() => {
     switch (scanPhase.value) {
-      case 'scanning': return '照片库扫描中'
-      case 'waiting': return '等待落库完成后扫描'
-      case 'error': return '扫描未完成'
-      case 'idle': return '等待扫描启动'
-      default: return '照片库扫描完成'
+      case 'scanning':
+        return '照片库扫描中'
+      case 'waiting':
+        return '等待落库完成后扫描'
+      case 'error':
+        return '扫描未完成'
+      case 'idle':
+        return '等待扫描启动'
+      default:
+        return '照片库扫描完成'
     }
   })
 
@@ -278,23 +277,33 @@ export function useTopbarStatus() {
 
   const thumbTitle = computed(() => {
     switch (thumbPhase.value) {
-      case 'scanning': return '预览图'
-      case 'preparing': return '正在生成预览图'
-      case 'failed': return '部分预览图未生成'
-      case 'ready': return '预览图已就绪'
+      case 'scanning':
+        return '预览图'
+      case 'preparing':
+        return '正在生成预览图'
+      case 'failed':
+        return '部分预览图未生成'
+      case 'ready':
+        return '预览图已就绪'
       // empty：库里确实没有待生成项。落库中说明新照片还没入库，
       // 说「已就绪」会像在敷衍，如实说「等待新照片入库」
-      default: return landingBusy.value ? '等待新照片入库' : '暂无预览图任务'
+      default:
+        return landingBusy.value ? '等待新照片入库' : '暂无预览图任务'
     }
   })
 
   const thumbHint = computed(() => {
     switch (thumbPhase.value) {
-      case 'scanning': return '浏览中的照片按需准备；其余项目在扫描结束后进入后台队列'
-      case 'preparing': return '用于照片墙浏览，不会修改原始照片'
-      case 'failed': return '下方失败数量可查看文件、重试或忽略提醒'
-      case 'ready': return '无需生成的项目会直接跳过'
-      default: return landingBusy.value ? '落库完成后会自动准备预览图' : '库里还没有需要生成预览图的项目'
+      case 'scanning':
+        return '浏览中的照片按需准备；其余项目在扫描结束后进入后台队列'
+      case 'preparing':
+        return '用于照片墙浏览，不会修改原始照片'
+      case 'failed':
+        return '下方失败数量可查看文件、重试或忽略提醒'
+      case 'ready':
+        return '无需生成的项目会直接跳过'
+      default:
+        return landingBusy.value ? '落库完成后会自动准备预览图' : '库里还没有需要生成预览图的项目'
     }
   })
 
@@ -303,11 +312,15 @@ export function useTopbarStatus() {
    *  ready 走 done（绿底）：完成态若还是灰点，右侧却是绿色对勾，两个信号自相矛盾 */
   const thumbnailIconTone = computed<RowTone>(() => {
     switch (thumbPhase.value) {
-      case 'preparing': return 'active'
-      case 'failed': return 'warning'
-      case 'ready': return 'done'
+      case 'preparing':
+        return 'active'
+      case 'failed':
+        return 'warning'
+      case 'ready':
+        return 'done'
       // scanning（批次还没建立）/ empty（没有要生成的项目）都不是「完成」，保持中性
-      default: return 'neutral'
+      default:
+        return 'neutral'
     }
   })
 
@@ -363,15 +376,14 @@ export function useTopbarStatus() {
   })
 
   /** 等待重试倒计时（后端 60 秒后自动重试，前端倒数让用户知道还要等多久） */
-  const {
-    remaining: retryCountdown,
-    start: startRetryCountdown,
-    stop: stopRetryCountdown,
-  } = useCountdown(60)
-  watch(() => stats.value?.sync.status, (status, prev) => {
-    if (status === 'waiting_retry' && prev !== 'waiting_retry') startRetryCountdown(60)
-    else if (status !== 'waiting_retry') stopRetryCountdown()
-  })
+  const { remaining: retryCountdown, start: startRetryCountdown, stop: stopRetryCountdown } = useCountdown(60)
+  watch(
+    () => stats.value?.sync.status,
+    (status, prev) => {
+      if (status === 'waiting_retry' && prev !== 'waiting_retry') startRetryCountdown(60)
+      else if (status !== 'waiting_retry') stopRetryCountdown()
+    },
+  )
 
   /** 状态行文案：直接显示后端人话 message，done/cancelled 给本地总结 */
   const syncDisplayText = computed(() => {
@@ -388,12 +400,18 @@ export function useTopbarStatus() {
   /** 状态行颜色：蓝=进行中 黄=等待 绿=完成 红=失败 */
   const syncStatusClass = computed(() => {
     switch (stats.value?.sync.status) {
-      case 'running': return 'info'
-      case 'waiting_retry': return 'warn'
-      case 'done': return 'ok'
-      case 'error': return 'err'
-      case 'cancelled': return 'muted'
-      default: return ''
+      case 'running':
+        return 'info'
+      case 'waiting_retry':
+        return 'warn'
+      case 'done':
+        return 'ok'
+      case 'error':
+        return 'err'
+      case 'cancelled':
+        return 'muted'
+      default:
+        return ''
     }
   })
 

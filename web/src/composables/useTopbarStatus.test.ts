@@ -113,9 +113,7 @@ describe('useTopbarStatus', () => {
     })
 
     it('扫描完成但预览图还在生成 → 报百分比（不是「已同步」）', async () => {
-      await load(
-        makeStats({ thumbnails: { status: 'preparing', total: 100, processed: 40 } }),
-      )
+      await load(makeStats({ thumbnails: { status: 'preparing', total: 100, processed: 40 } }))
       expect(bar.statusSummary.value).toBe('正在生成预览图 · 40%')
     })
 
@@ -160,9 +158,7 @@ describe('useTopbarStatus', () => {
     })
 
     it('导入落库阶段的提示词与同步不同：说清是谁完成后扫描', async () => {
-      await load(
-        makeStats({ scan: { status: 'done' }, import: { status: 'running', phase: 'copying' } }),
-      )
+      await load(makeStats({ scan: { status: 'done' }, import: { status: 'running', phase: 'copying' } }))
       expect(bar.scanHint.value).toBe('导入的照片归置完成后会自动扫描')
     })
 
@@ -231,7 +227,11 @@ describe('useTopbarStatus', () => {
 
   describe('同步按钮锁定与出口', () => {
     it('纯本地库（未绑 iCloud）不出现「去登录」出口', async () => {
-      await load(makeStats({ library: { id: 1, name: '本地库', account: null, authStatus: 'none', lastSyncAt: null } }))
+      await load(
+        makeStats({
+          library: { id: 1, name: '本地库', account: null, authStatus: 'none', lastSyncAt: null },
+        }),
+      )
       expect(bar.libAuth.value).toBe('local')
       expect(bar.syncLocked.value).toBe(true)
       expect(bar.authNeedsLink.value).toBe(false)
@@ -239,7 +239,9 @@ describe('useTopbarStatus', () => {
 
     it('会话过期 → 锁定并给「重新登录」出口', async () => {
       await load(
-        makeStats({ library: { id: 1, name: '我的相册', account: 'a@b.c', authStatus: 'expired', lastSyncAt: null } }),
+        makeStats({
+          library: { id: 1, name: '我的相册', account: 'a@b.c', authStatus: 'expired', lastSyncAt: null },
+        }),
       )
       expect(bar.syncLocked.value).toBe(true)
       expect(bar.authNeedsLink.value).toBe(true)
@@ -254,9 +256,7 @@ describe('useTopbarStatus', () => {
     })
 
     it('有任务时带出库名，供顶栏显示「正在… · 库名」', async () => {
-      await load(
-        makeStats({ task: { kind: 'sync', libraryId: 3, libraryName: '老家', message: '' } }),
-      )
+      await load(makeStats({ task: { kind: 'sync', libraryId: 3, libraryName: '老家', message: '' } }))
       expect(bar.runningTask.value?.libraryName).toBe('老家')
     })
   })

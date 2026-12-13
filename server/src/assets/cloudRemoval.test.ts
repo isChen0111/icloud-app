@@ -45,10 +45,7 @@ type RowResult = 'deleted' | 'not-found' | 'ambiguous' | 'failed'
  */
 function fakeRunner(outcomeAt: (index: number, name: string) => RowResult = () => 'deleted') {
   const calls: { dryRun: boolean; listText: string }[] = []
-  const runner = async (input: {
-    listPath: string
-    dryRun: boolean
-  }): Promise<CloudDeleteResult> => {
+  const runner = async (input: { listPath: string; dryRun: boolean }): Promise<CloudDeleteResult> => {
     const listText = fs.readFileSync(input.listPath, 'utf8')
     calls.push({ dryRun: input.dryRun, listText })
     const rows = listText.split('\n').filter(Boolean)
@@ -132,16 +129,10 @@ test('部分不可信：可信的照常删，不可信的单独标出（不因�
   const { runner, calls } = fakeRunner()
   const res = await runIn([asset({ id: 1 }), asset({ id: 2, filename: 'IMG_0002.HEIC' })], runner, {
     verify: (a) =>
-      a.id === 2
-        ? { ok: false, reason: '本机文件大小已变（索引 1000 → 实际 999）' }
-        : { ok: true },
+      a.id === 2 ? { ok: false, reason: '本机文件大小已变（索引 1000 → 实际 999）' } : { ok: true },
   })
   assert.equal(calls.length, 1)
-  assert.equal(
-    calls[0].listText.split('\n').filter(Boolean).length,
-    1,
-    '清单里只能有可信的那一条',
-  )
+  assert.equal(calls[0].listText.split('\n').filter(Boolean).length, 1, '清单里只能有可信的那一条')
   assert.ok(!calls[0].listText.includes('IMG_0002.HEIC'))
   assert.equal(res.checked, 1)
   assert.equal(res.cloudDeleted, 1)
@@ -217,10 +208,7 @@ test('同名两份：按行号判定，不会把成功的结论安到另一行�
 
 test('单条 not-found → 云端本来就没有，可删本地', async () => {
   const { runner } = fakeRunner((i) => (i === 0 ? 'not-found' : 'deleted'))
-  const res = await runIn(
-    [asset({ id: 41 }), asset({ id: 42, filename: 'IMG_0002.HEIC' })],
-    runner,
-  )
+  const res = await runIn([asset({ id: 41 }), asset({ id: 42, filename: 'IMG_0002.HEIC' })], runner)
   assert.equal(res.outcomes[0].cloud, 'missing')
   assert.match(res.outcomes[0].note ?? '', /本来就没有/)
   assert.ok(res.localDeletable.includes(41))

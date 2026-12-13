@@ -131,7 +131,10 @@ test('getMovedIds：缓存按目录隔离，写台账后立刻失效', () => {
 
   // 同一目录再写一批：缓存必须被 writeBatch 置空，否则新条目看不到
   writeBatch(batch([entry({ id: 22, status: 'moved' })]))
-  assert.deepEqual([...getMovedIds()].sort((a, b) => a - b), [21, 22])
+  assert.deepEqual(
+    [...getMovedIds()].sort((a, b) => a - b),
+    [21, 22],
+  )
 
   // 换库（cacheDir 变）→ 缓存不能串到新库
   const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-other-'))
@@ -140,7 +143,10 @@ test('getMovedIds：缓存按目录隔离，写台账后立刻失效', () => {
 
   // 切回 A：重新读盘，仍是 A 的台账
   overridePathsForTest({ cacheDir: dirA })
-  assert.deepEqual([...getMovedIds()].sort((a, b) => a - b), [21, 22])
+  assert.deepEqual(
+    [...getMovedIds()].sort((a, b) => a - b),
+    [21, 22],
+  )
 })
 
 test('getFixups：与 getMovedIds 同源的缓存，写台账与切库都会失效', () => {

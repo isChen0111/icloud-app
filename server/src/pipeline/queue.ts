@@ -123,12 +123,12 @@ export function beginThumbnailBatch(): void {
        FROM assets`,
     )
     .get() as {
-      total: number
-      completed: number | null
-      pending: number | null
-      allFailed: number | null
-      failed: number | null
-    }
+    total: number
+    completed: number | null
+    pending: number | null
+    allFailed: number | null
+    failed: number | null
+  }
   const completed = counts.completed ?? 0
   const pending = counts.pending ?? 0
   ledger.progress = {
@@ -207,11 +207,9 @@ export function enqueueAsset(item: EnqueueItem, priority: 'background' | 'user' 
   }
   // 不 await：任务完成通过 batch 记录/缓存就绪反馈，调用方不需要本任务的 Promise。
   // 末尾的 catch 是双保险：即使 job 内部还有未预料到的抛出，也不会升级成 unhandledRejection。
-  void scheduler
-    .submit(job, priority === 'user' ? 'interactive' : 'background')
-    .catch((error: unknown) => {
-      log.error(`[thumb] 队列任务异常 asset=${item.id} size=${size}:`, error)
-    })
+  void scheduler.submit(job, priority === 'user' ? 'interactive' : 'background').catch((error: unknown) => {
+    log.error(`[thumb] 队列任务异常 asset=${item.id} size=${size}:`, error)
+  })
 }
 
 function recordThumbnailResult(ledger: LibraryLedger, batchId: number, succeeded: boolean): void {

@@ -13,7 +13,9 @@ export function fetchThumbnailFailures(): Promise<ThumbnailFailuresResult> {
   return get<ThumbnailFailuresResult>('/thumbnails/failed')
 }
 
-export function retryThumbnailFailures(selection: { ids: number[] } | { all: true }): Promise<{ retried: number }> {
+export function retryThumbnailFailures(
+  selection: { ids: number[] } | { all: true },
+): Promise<{ retried: number }> {
   return post('/thumbnails/retry', selection)
 }
 

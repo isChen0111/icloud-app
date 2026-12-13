@@ -13,7 +13,13 @@ import { getCurrentLibrary } from '../context.js'
 import { mountedLibraryPaths, type LibraryPaths } from '../core/libraryRuntime.js'
 import { getDb } from '../db/index.js'
 import { registerThumbnailCancelled, runInteractiveThumbnail } from '../pipeline/queue.js'
-import { ensureThumbnail, ensureSize, isCacheUsable, thumbCachePath, type ThumbSize } from '../pipeline/thumbnails.js'
+import {
+  ensureThumbnail,
+  ensureSize,
+  isCacheUsable,
+  thumbCachePath,
+  type ThumbSize,
+} from '../pipeline/thumbnails.js'
 import { touchDetailCache } from '../pipeline/detailCache.js'
 
 const VALID_SIZES = new Set<ThumbSize>(['grid', 'detail'])
@@ -102,8 +108,7 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     if (!Number.isInteger(assetId) || assetId <= 0) return reply.code(400).send({ error: 'invalid id' })
     // 查的是**作用域库**的 DB（getDb 已按库池化）：同一句 SQL 在 A 的请求里查库 1、在 B 的里查库 2
     const row = db.prepare(`SELECT type, width, height FROM assets WHERE id = ?`).get(assetId) as
-      | { type: string; width: number | null; height: number | null }
-      | undefined
+      { type: string; width: number | null; height: number | null } | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
 
     // 跨库：只发已有缓存，不生成（理由见 sendCached / crossLibrary 注释）
@@ -111,9 +116,7 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     if (other) {
       const cached = thumbCachePath(size, assetId, other.paths.cacheDir)
       if (!isCacheUsable(cached)) {
-        return reply
-          .code(404)
-          .send({ error: '该库当前未激活，缩略图尚未生成；切换过去即可浏览' })
+        return reply.code(404).send({ error: '该库当前未激活，缩略图尚未生成；切换过去即可浏览' })
       }
       return sendCached(req, reply, cached)
     }

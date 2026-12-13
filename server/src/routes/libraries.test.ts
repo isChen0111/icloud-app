@@ -77,10 +77,7 @@ test('assertIdle：注入库名 → 文案带库名；不注入 → 保持旧文
   syncState.libraryId = 7
 
   // 不注入：旧文案（单测与无库场景）
-  assert.equal(
-    assertIdle('switch'),
-    '同步任务执行中，请先等待完成或取消后再切换照片库',
-  )
+  assert.equal(assertIdle('switch'), '同步任务执行中，请先等待完成或取消后再切换照片库')
 
   // 注入：前缀带「照片库「名」」，且解析器收到的是**同步任务所属库**的 id
   const seen: (number | null)[] = []
@@ -211,7 +208,9 @@ test('countAssetsCached：缺 source 列的旧库按 file_path 首段拆分（�
     const dbPath = path.join(dir, 'library.db')
     // 2026-12-05 之前的结构：没有 source 列（非激活库不会走启动补列，只能现算）
     const db = new Database(dbPath)
-    db.exec(`CREATE TABLE assets (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, file_path TEXT NOT NULL)`)
+    db.exec(
+      `CREATE TABLE assets (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, file_path TEXT NOT NULL)`,
+    )
     const stmt = db.prepare(`INSERT INTO assets (type, file_path) VALUES (?, ?)`)
     stmt.run('photo', 'icloud\\2026\\08\\14\\A.HEIC')
     stmt.run('live', 'icloud\\2026\\08\\14\\B.HEIC')

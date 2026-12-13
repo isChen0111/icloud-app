@@ -23,9 +23,8 @@ function stat(over: { size?: number; mtimeMs?: number; isFile?: boolean } = {}):
 }
 
 test('文件在、大小与 mtime 都一致 → ok', () => {
-  const v = verifyLocalFile(
-    { absPath: '/lib/icloud/a.HEIC', size: 1000, mtime: 1_700_000_000_000 },
-    () => stat(),
+  const v = verifyLocalFile({ absPath: '/lib/icloud/a.HEIC', size: 1000, mtime: 1_700_000_000_000 }, () =>
+    stat(),
   )
   assert.equal(v.ok, true)
 })
@@ -45,9 +44,7 @@ test('大小不符（被截断或换成同名的另一份）→ 不可信', () =
 })
 
 test('mtime 漂移（扫描后被别的软件改写）→ 不可信', () => {
-  const v = verifyLocalFile({ absPath: '/lib/a.HEIC', size: 1000, mtime: 5 }, () =>
-    stat({ mtimeMs: 90_000 }),
-  )
+  const v = verifyLocalFile({ absPath: '/lib/a.HEIC', size: 1000, mtime: 5 }, () => stat({ mtimeMs: 90_000 }))
   assert.equal(v.ok, false)
   assert.match(v.ok === false ? v.reason : '', /修改过/)
 })

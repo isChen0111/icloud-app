@@ -35,7 +35,6 @@ const loading = ref(true)
 const error = ref('')
 const dialogOpen = ref(false)
 
-
 const icloudVideos = computed(() => lib.value?.icloud?.videos ?? 0)
 const icloudBytes = computed(() => status.value?.progress.totalBytes ?? 0)
 const importedVideos = computed(() => lib.value?.imported?.videos ?? 0)
@@ -130,7 +129,11 @@ async function onDialogChanged(): Promise<void> {
 
     <div class="sv-stat">
       <span class="k">iCloud 视频</span>
-      <span class="v">{{ icloudVideos.toLocaleString('zh-CN') }} 个<em v-if="icloudBytes > 0"> · {{ formatBytes(icloudBytes) }}</em></span>
+      <span class="v"
+        >{{ icloudVideos.toLocaleString('zh-CN') }} 个<em v-if="icloudBytes > 0">
+          · {{ formatBytes(icloudBytes) }}</em
+        ></span
+      >
     </div>
     <div class="sv-stat">
       <span class="k">导入目录视频</span>
@@ -139,7 +142,12 @@ async function onDialogChanged(): Promise<void> {
 
     <div class="sv-entry">
       <p>按容量从大到小挑，迁到导入目录后删除云端。</p>
-      <button class="sv-btn primary" type="button" :disabled="running || !status?.canMigrate" @click="dialogOpen = true">
+      <button
+        class="sv-btn primary"
+        type="button"
+        :disabled="running || !status?.canMigrate"
+        @click="dialogOpen = true"
+      >
         {{ running ? '迁移进行中…' : '打开空间释放窗口' }}
       </button>
       <p class="sv-note">提示：删除只进「最近删除」，空间要等你在 iCloud 端清空后才释放。</p>
@@ -159,7 +167,9 @@ async function onDialogChanged(): Promise<void> {
         <span>已迁移</span>
         <span>
           {{ progress?.movedCount ?? 0 }} 个
-          <template v-if="(progress?.movedBytes ?? 0) > 0"> · {{ formatBytes(progress?.movedBytes ?? 0) }}</template>
+          <template v-if="(progress?.movedBytes ?? 0) > 0">
+            · {{ formatBytes(progress?.movedBytes ?? 0) }}</template
+          >
         </span>
       </div>
       <div class="sv-bar"><i :style="{ width: `${movedPct.toFixed(1)}%` }"></i></div>
@@ -168,8 +178,10 @@ async function onDialogChanged(): Promise<void> {
     <div v-if="hasStuck" class="sv-stuck">
       <div class="sv-stuck-head">
         <span>
-          有 {{ status?.ledger.stuckCount }} 个视频云端已删除但本地还没搬成<template v-if="fixups.totalBytes > 0">，合计
-            {{ formatBytes(fixups.totalBytes) }}</template>。补搬只动本机文件，不会再碰云端。
+          有 {{ status?.ledger.stuckCount }} 个视频云端已删除但本地还没搬成<template
+            v-if="fixups.totalBytes > 0"
+            >，合计 {{ formatBytes(fixups.totalBytes) }}</template
+          >。补搬只动本机文件，不会再碰云端。
         </span>
         <button class="sv-btn small" type="button" :disabled="fixing || running" @click="runFixups">
           {{ fixing ? '正在启动…' : `补搬 ${fixups.total || status?.ledger.stuckCount} 项` }}
@@ -183,7 +195,8 @@ async function onDialogChanged(): Promise<void> {
         </li>
       </ul>
       <p v-if="fixups.total > fixups.items.length" class="sv-stuck-more">
-        还有 {{ fixups.total - fixups.items.length }} 条未列出（按容量从大到小显示前 {{ fixups.items.length }} 条）
+        还有 {{ fixups.total - fixups.items.length }} 条未列出（按容量从大到小显示前
+        {{ fixups.items.length }} 条）
       </p>
       <p v-if="fixupMsg" class="sv-stuck-msg">{{ fixupMsg }}</p>
     </div>
@@ -204,10 +217,26 @@ async function onDialogChanged(): Promise<void> {
 </template>
 
 <style scoped>
-.sv-page { padding-bottom: 8px; }
-.sv-title { font-size: 15px; font-weight: 700; color: var(--text-1); }
-.sv-chip { margin-left: 9px; font-size: 11px; font-weight: 400; color: var(--text-3); letter-spacing: 0.2px; }
-.sv-sub { margin: 4px 0 18px; font-size: 12px; color: var(--text-2); }
+.sv-page {
+  padding-bottom: 8px;
+}
+.sv-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+.sv-chip {
+  margin-left: 9px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+  letter-spacing: 0.2px;
+}
+.sv-sub {
+  margin: 4px 0 18px;
+  font-size: 12px;
+  color: var(--text-2);
+}
 
 .sv-stat {
   display: flex;
@@ -216,15 +245,40 @@ async function onDialogChanged(): Promise<void> {
   padding: 11px 0;
   border-bottom: 1px solid var(--border);
 }
-.sv-stat .k { flex: 0 0 108px; font-size: 12px; color: var(--text-2); }
-.sv-stat .v { font-size: 12.5px; color: var(--text-1); }
-.sv-stat .v em { font-style: normal; color: var(--text-3); }
+.sv-stat .k {
+  flex: 0 0 108px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.sv-stat .v {
+  font-size: 12.5px;
+  color: var(--text-1);
+}
+.sv-stat .v em {
+  font-style: normal;
+  color: var(--text-3);
+}
 
-.sv-entry { margin-top: 22px; }
-.sv-entry p { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-2); }
-.sv-entry .sv-btn { margin-top: 12px; }
-.sv-note { margin-top: 14px !important; font-size: 11px !important; color: var(--text-3) !important; }
-.sv-note.warn { color: #b07400 !important; }
+.sv-entry {
+  margin-top: 22px;
+}
+.sv-entry p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.sv-entry .sv-btn {
+  margin-top: 12px;
+}
+.sv-note {
+  margin-top: 14px !important;
+  font-size: 11px !important;
+  color: var(--text-3) !important;
+}
+.sv-note.warn {
+  color: #b07400 !important;
+}
 
 .sv-btn {
   padding: 5px 11px;
@@ -235,13 +289,36 @@ async function onDialogChanged(): Promise<void> {
   font-size: 11.5px;
   cursor: pointer;
 }
-.sv-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.sv-btn:disabled { cursor: not-allowed; color: var(--text-3); opacity: 0.7; }
-.sv-btn.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
-.sv-btn.primary:hover:not(:disabled) { filter: brightness(1.06); color: #fff; }
-.sv-btn.primary:disabled { background: var(--bg-field); border-color: var(--border); color: var(--text-3); }
+.sv-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.sv-btn:disabled {
+  cursor: not-allowed;
+  color: var(--text-3);
+  opacity: 0.7;
+}
+.sv-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.sv-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  color: #fff;
+}
+.sv-btn.primary:disabled {
+  background: var(--bg-field);
+  border-color: var(--border);
+  color: var(--text-3);
+}
 /* 小号按钮：存储页的两处内联操作（补搬 / 清理缓存）共用 */
-.sv-btn.small { padding: 4px 10px; font-size: 11px; border-radius: 6px; }
+.sv-btn.small {
+  padding: 4px 10px;
+  font-size: 11px;
+  border-radius: 6px;
+}
 .sv-running {
   display: flex;
   align-items: center;
@@ -257,13 +334,42 @@ async function onDialogChanged(): Promise<void> {
   background: var(--accent);
   animation: sv-pulse 1.4s ease-in-out infinite;
 }
-.sv-running .what { color: var(--text-3); }
-@keyframes sv-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.sv-running .what {
+  color: var(--text-3);
+}
+@keyframes sv-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
 
-.sv-done { margin-top: 26px; }
-.sv-done-row { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 11px; color: var(--text-3); }
-.sv-bar { height: 4px; border-radius: 2px; background: var(--bg-field); overflow: hidden; }
-.sv-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.4s ease; }
+.sv-done {
+  margin-top: 26px;
+}
+.sv-done-row {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.sv-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-field);
+  overflow: hidden;
+}
+.sv-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.4s ease;
+}
 
 .sv-stuck {
   margin-top: 14px;
@@ -274,10 +380,25 @@ async function onDialogChanged(): Promise<void> {
   font-size: 11px;
   line-height: 1.6;
 }
-.sv-stuck-head { display: flex; align-items: flex-start; gap: 10px; }
-.sv-stuck-head > span { flex: 1 1 auto; }
-.sv-stuck-head .sv-btn { flex: 0 0 auto; margin-top: 1px; }
-.sv-stuck-list { margin: 8px 0 0; padding: 0; list-style: none; max-height: 132px; overflow: auto; }
+.sv-stuck-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.sv-stuck-head > span {
+  flex: 1 1 auto;
+}
+.sv-stuck-head .sv-btn {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.sv-stuck-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 132px;
+  overflow: auto;
+}
 .sv-stuck-list li {
   display: flex;
   align-items: baseline;
@@ -286,16 +407,48 @@ async function onDialogChanged(): Promise<void> {
   font-size: 10.5px;
   color: #8f4a47;
 }
-.sv-stuck-list .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sv-stuck-list .s { flex: 0 0 auto; color: #a8605c; }
-.sv-stuck-list .e { flex: 0 1 auto; color: #a8605c; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sv-stuck-more { margin: 6px 0 0; font-size: 10.5px; color: #a8605c; }
-.sv-stuck-msg { margin: 8px 0 0; font-size: 10.5px; color: #8f4a47; }
+.sv-stuck-list .n {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-stuck-list .s {
+  flex: 0 0 auto;
+  color: #a8605c;
+}
+.sv-stuck-list .e {
+  flex: 0 1 auto;
+  color: #a8605c;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-stuck-more {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  color: #a8605c;
+}
+.sv-stuck-msg {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  color: #8f4a47;
+}
 
-
-
-.sv-rules { margin: 22px 0 0; padding: 0; list-style: none; }
-.sv-rules li { position: relative; padding: 3px 0 3px 13px; font-size: 11px; line-height: 1.6; color: var(--text-3); }
+.sv-rules {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-rules li {
+  position: relative;
+  padding: 3px 0 3px 13px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
 .sv-rules li::before {
   content: '';
   position: absolute;

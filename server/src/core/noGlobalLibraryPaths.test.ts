@@ -97,7 +97,11 @@ test('3-5：当前库路径只能由 libraryRuntime 自己改写', () => {
       offenders.push(path.relative(SRC, file))
     }
   }
-  assert.deepEqual(offenders, [], `不许直接改运行时字段，请用 applyLibrary/resetLibrary/overridePathsForTest：\n${offenders.join('\n')}`)
+  assert.deepEqual(
+    offenders,
+    [],
+    `不许直接改运行时字段，请用 applyLibrary/resetLibrary/overridePathsForTest：\n${offenders.join('\n')}`,
+  )
 })
 
 test('3-5：config 里确实没有那三个字段（防止有人手滑加回来）', async () => {

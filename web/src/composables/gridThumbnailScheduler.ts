@@ -18,7 +18,8 @@ interface PendingThumbnail {
   load: () => void
 }
 
-export const gridThumbnailSchedulerKey: InjectionKey<GridThumbnailScheduler> = Symbol('gridThumbnailScheduler')
+export const gridThumbnailSchedulerKey: InjectionKey<GridThumbnailScheduler> =
+  Symbol('gridThumbnailScheduler')
 
 /**
  * 网格缩略图前端调度器（三层防线之一：几何距离排队；外层有 IO 懒加载，后端有 F-02 断开跳过）。

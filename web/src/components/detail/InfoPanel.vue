@@ -51,114 +51,113 @@ const provenanceText: Record<string, string> = {
 <template>
   <ModalShell :z="Z.panel" align="drawer" name="info-panel" @close="emit('close')">
     <div class="panel">
-        <!-- 头部：标题 + 关闭 -->
-        <div class="head">
-          <span class="title">信息</span>
-          <button class="close" aria-label="关闭" @click="emit('close')">×</button>
-        </div>
-
-        <div v-if="loading" class="loading">加载中…</div>
-
-        <template v-else-if="info">
-          <div class="type-tag">{{ typeLabel[info.type] ?? info.type }}</div>
-
-          <!-- 常规字段（label 左 / value 右，对齐 iCloud） -->
-          <dl class="rows">
-            <template v-if="info.takenAt">
-              <div class="row">
-                <dt>拍摄时间</dt>
-                <dd>{{ formatTakenFull(info.takenAt) }}</dd>
-              </div>
-            </template>
-            <div class="row">
-              <dt>文件名</dt>
-              <dd class="mono">{{ info.filename }}</dd>
-            </div>
-            <div class="row">
-              <dt>来源</dt>
-              <dd>{{ provenanceText[info.provenance] ?? info.provenance }}</dd>
-            </div>
-            <template v-if="info.device">
-              <div class="row">
-                <dt>拍摄设备</dt>
-                <dd>{{ info.device }}</dd>
-              </div>
-            </template>
-            <template v-if="info.format">
-              <div class="row">
-                <dt>格式</dt>
-                <dd>{{ info.format }}</dd>
-              </div>
-            </template>
-            <template v-if="info.lens">
-              <div class="row">
-                <dt>镜头</dt>
-                <dd>{{ info.lens }}</dd>
-              </div>
-            </template>
-            <template v-if="info.megaPixels != null">
-              <div class="row">
-                <dt>像素</dt>
-                <dd>{{ info.megaPixels.toFixed(1) }} MP • {{ formatPixels(info.width, info.height) }}</dd>
-              </div>
-            </template>
-            <template v-if="info.type === 'video' && info.duration != null">
-              <div class="row">
-                <dt>时长</dt>
-                <dd>{{ formatDuration(info.duration) }}</dd>
-              </div>
-            </template>
-            <template v-if="info.width != null && info.type === 'video'">
-              <div class="row">
-                <dt>分辨率</dt>
-                <dd>{{ formatPixels(info.width, info.height) }}</dd>
-              </div>
-            </template>
-            <div class="row">
-              <dt>文件大小</dt>
-              <dd>{{ formatBytes(info.sizeBytes) }}</dd>
-            </div>
-            <template v-if="info.codec">
-              <div class="row">
-                <dt>编码</dt>
-                <dd class="mono">{{ info.codec.toUpperCase() }}</dd>
-              </div>
-            </template>
-            <template v-if="info.bitRate">
-              <div class="row">
-                <dt>码率</dt>
-                <dd>{{ formatBitRate(info.bitRate) }}</dd>
-              </div>
-            </template>
-          </dl>
-
-          <!-- 照片拍摄参数行（对齐 iCloud：ISO / 焦距 / 曝光补偿 / 光圈 / 快门 一行） -->
-          <div v-if="info.type !== 'video'" class="params">
-            <div v-if="info.iso != null" class="param">
-              <span class="k">ISO</span><span class="v">{{ info.iso }}</span>
-            </div>
-            <div v-if="info.focalLength != null" class="param">
-              <span class="k">焦距</span><span class="v">{{ info.focalLength }} 毫米</span>
-            </div>
-            <div v-if="info.exposureBias != null" class="param">
-              <span class="k">曝光补偿</span><span class="v">{{ formatExposureBias(info.exposureBias) }}</span>
-            </div>
-            <div v-if="info.fNumber != null" class="param">
-              <span class="k">光圈</span><span class="v">{{ formatAperture(info.fNumber) }}</span>
-            </div>
-            <div v-if="info.exposureTime != null" class="param">
-              <span class="k">快门</span><span class="v">{{ formatShutter(info.exposureTime) }}</span>
-            </div>
-          </div>
-        </template>
-
-        <div v-else class="loading">信息不可用</div>
+      <!-- 头部：标题 + 关闭 -->
+      <div class="head">
+        <span class="title">信息</span>
+        <button class="close" aria-label="关闭" @click="emit('close')">×</button>
       </div>
+
+      <div v-if="loading" class="loading">加载中…</div>
+
+      <template v-else-if="info">
+        <div class="type-tag">{{ typeLabel[info.type] ?? info.type }}</div>
+
+        <!-- 常规字段（label 左 / value 右，对齐 iCloud） -->
+        <dl class="rows">
+          <template v-if="info.takenAt">
+            <div class="row">
+              <dt>拍摄时间</dt>
+              <dd>{{ formatTakenFull(info.takenAt) }}</dd>
+            </div>
+          </template>
+          <div class="row">
+            <dt>文件名</dt>
+            <dd class="mono">{{ info.filename }}</dd>
+          </div>
+          <div class="row">
+            <dt>来源</dt>
+            <dd>{{ provenanceText[info.provenance] ?? info.provenance }}</dd>
+          </div>
+          <template v-if="info.device">
+            <div class="row">
+              <dt>拍摄设备</dt>
+              <dd>{{ info.device }}</dd>
+            </div>
+          </template>
+          <template v-if="info.format">
+            <div class="row">
+              <dt>格式</dt>
+              <dd>{{ info.format }}</dd>
+            </div>
+          </template>
+          <template v-if="info.lens">
+            <div class="row">
+              <dt>镜头</dt>
+              <dd>{{ info.lens }}</dd>
+            </div>
+          </template>
+          <template v-if="info.megaPixels != null">
+            <div class="row">
+              <dt>像素</dt>
+              <dd>{{ info.megaPixels.toFixed(1) }} MP • {{ formatPixels(info.width, info.height) }}</dd>
+            </div>
+          </template>
+          <template v-if="info.type === 'video' && info.duration != null">
+            <div class="row">
+              <dt>时长</dt>
+              <dd>{{ formatDuration(info.duration) }}</dd>
+            </div>
+          </template>
+          <template v-if="info.width != null && info.type === 'video'">
+            <div class="row">
+              <dt>分辨率</dt>
+              <dd>{{ formatPixels(info.width, info.height) }}</dd>
+            </div>
+          </template>
+          <div class="row">
+            <dt>文件大小</dt>
+            <dd>{{ formatBytes(info.sizeBytes) }}</dd>
+          </div>
+          <template v-if="info.codec">
+            <div class="row">
+              <dt>编码</dt>
+              <dd class="mono">{{ info.codec.toUpperCase() }}</dd>
+            </div>
+          </template>
+          <template v-if="info.bitRate">
+            <div class="row">
+              <dt>码率</dt>
+              <dd>{{ formatBitRate(info.bitRate) }}</dd>
+            </div>
+          </template>
+        </dl>
+
+        <!-- 照片拍摄参数行（对齐 iCloud：ISO / 焦距 / 曝光补偿 / 光圈 / 快门 一行） -->
+        <div v-if="info.type !== 'video'" class="params">
+          <div v-if="info.iso != null" class="param">
+            <span class="k">ISO</span><span class="v">{{ info.iso }}</span>
+          </div>
+          <div v-if="info.focalLength != null" class="param">
+            <span class="k">焦距</span><span class="v">{{ info.focalLength }} 毫米</span>
+          </div>
+          <div v-if="info.exposureBias != null" class="param">
+            <span class="k">曝光补偿</span><span class="v">{{ formatExposureBias(info.exposureBias) }}</span>
+          </div>
+          <div v-if="info.fNumber != null" class="param">
+            <span class="k">光圈</span><span class="v">{{ formatAperture(info.fNumber) }}</span>
+          </div>
+          <div v-if="info.exposureTime != null" class="param">
+            <span class="k">快门</span><span class="v">{{ formatShutter(info.exposureTime) }}</span>
+          </div>
+        </div>
+      </template>
+
+      <div v-else class="loading">信息不可用</div>
+    </div>
   </ModalShell>
 </template>
 
 <style scoped>
-
 .panel {
   width: min(380px, 92vw);
   height: 100%;
@@ -171,8 +170,12 @@ const provenanceText: Record<string, string> = {
   animation: slideIn 0.25s ease;
 }
 @keyframes slideIn {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
 }
 .head {
   display: flex;
@@ -181,7 +184,10 @@ const provenanceText: Record<string, string> = {
   padding: 16px 18px 12px;
   flex-shrink: 0;
 }
-.title { font-size: 16px; font-weight: 600; }
+.title {
+  font-size: 16px;
+  font-weight: 600;
+}
 .close {
   width: 32px;
   height: 32px;
@@ -193,7 +199,9 @@ const provenanceText: Record<string, string> = {
   line-height: 1;
   cursor: pointer;
 }
-.close:hover { background: var(--bg-hover-strong); }
+.close:hover {
+  background: var(--bg-hover-strong);
+}
 .loading {
   padding: 40px 18px;
   text-align: center;
@@ -221,7 +229,9 @@ const provenanceText: Record<string, string> = {
   padding: 9px 0;
   border-top: 1px solid var(--border);
 }
-.row:first-child { border-top: none; }
+.row:first-child {
+  border-top: none;
+}
 .row dt {
   flex-shrink: 0;
   width: 64px;
@@ -236,7 +246,9 @@ const provenanceText: Record<string, string> = {
   word-break: break-all;
   text-align: right;
 }
-.mono { font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+.mono {
+  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+}
 /* 拍摄参数行：横向排列（对齐 iCloud） */
 .params {
   display: flex;
@@ -254,6 +266,13 @@ const provenanceText: Record<string, string> = {
   flex-direction: column;
   gap: 4px;
 }
-.param .k { font-size: 11px; color: var(--text-3); }
-.param .v { font-size: 13px; color: var(--text-1); font-weight: 500; }
+.param .k {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.param .v {
+  font-size: 13px;
+  color: var(--text-1);
+  font-weight: 500;
+}
 </style>

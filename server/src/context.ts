@@ -11,7 +11,13 @@
  */
 import { applyLibrary, libraryPaths, resetLibrary } from './core/libraryRuntime.js'
 import type { LibraryRow } from './db/libraries.js'
-import { ensureDirs, getActiveLibrary, getLibraryById, libraryIcloudDir, libraryImportDir } from './db/libraries.js'
+import {
+  ensureDirs,
+  getActiveLibrary,
+  getLibraryById,
+  libraryIcloudDir,
+  libraryImportDir,
+} from './db/libraries.js'
 import { createLogger } from './core/logger.js'
 
 const log = createLogger('context')

@@ -9,7 +9,10 @@ import assert from 'node:assert/strict'
 import { createLogger, resolveLevel, type LogLevel } from './logger.js'
 
 /** 收集器：把日志行留下来断言，不真的写 stdout */
-function collector(): { lines: { text: string; level: LogLevel }[]; sink: (text: string, level: LogLevel) => void } {
+function collector(): {
+  lines: { text: string; level: LogLevel }[]
+  sink: (text: string, level: LogLevel) => void
+} {
   const lines: { text: string; level: LogLevel }[] = []
   return { lines, sink: (text, level) => lines.push({ text, level }) }
 }

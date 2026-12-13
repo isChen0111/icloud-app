@@ -18,12 +18,7 @@
  *
  * 这个文件不读磁盘、不查库，只吃两份清单，便于把每条规则钉进单测。
  */
-import type {
-  CloudOnlyItem,
-  DiffCounts,
-  LocalOnlyItem,
-  ReviewItem,
-} from './types.js'
+import type { CloudOnlyItem, DiffCounts, LocalOnlyItem, ReviewItem } from './types.js'
 
 /** 本地资产（来自 assets 表，source='icloud'） */
 export interface LocalAssetInput {

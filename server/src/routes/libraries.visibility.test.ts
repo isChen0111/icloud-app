@@ -59,7 +59,16 @@ function seed(tmp: string, ownerUserId: number, guestUserId: number): void {
         `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
          VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?, ?)`,
       )
-      .run(id, name, path.join(tmp, `photos${id}`), cacheDir, path.join(cacheDir, 'cookies'), now, id === 1 ? 1 : 0, owner)
+      .run(
+        id,
+        name,
+        path.join(tmp, `photos${id}`),
+        cacheDir,
+        path.join(cacheDir, 'cookies'),
+        now,
+        id === 1 ? 1 : 0,
+        owner,
+      )
   }
 }
 
@@ -142,9 +151,11 @@ test('共享来的库 cookieDir 打码，自己的原样；超管只看得到自
       remoteAddress: REMOTE,
       cookies: { plib_sid: h.guestToken },
     })
-    const guestLibs = (guestRes.json() as {
-      libraries: Array<{ id: number; cookieDir: string | null; ownedByMe: boolean }>
-    }).libraries
+    const guestLibs = (
+      guestRes.json() as {
+        libraries: Array<{ id: number; cookieDir: string | null; ownedByMe: boolean }>
+      }
+    ).libraries
     const shared = guestLibs.find((l) => l.id === 2)!
     const own = guestLibs.find((l) => l.id === 3)!
     assert.equal(shared.ownedByMe, false)
@@ -159,7 +170,11 @@ test('共享来的库 cookieDir 打码，自己的原样；超管只看得到自
       cookies: { plib_sid: h.ownerToken },
     })
     const ownerLibs = (ownerRes.json() as { libraries: Array<{ id: number }> }).libraries
-    assert.deepEqual(ownerLibs.map((l) => l.id).sort(), [1, 2], '超管不代进别人的库；库 3 只在管理台聚合视图里可见')
+    assert.deepEqual(
+      ownerLibs.map((l) => l.id).sort(),
+      [1, 2],
+      '超管不代进别人的库；库 3 只在管理台聚合视图里可见',
+    )
   } finally {
     await h.app.close()
     h.done()

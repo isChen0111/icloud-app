@@ -231,13 +231,11 @@ export const useTaskStore = defineStore('tasks', () => {
     const galleryEmpty = assetStore.totalCount === 0
     /** 本次扫描刚结束（runId 变了，或上一轮还在 scanning） */
     const justFinished =
-      (status === 'done' || status === 'error') &&
-      (runId !== baselineRunId || baselineStatus === 'scanning')
+      (status === 'done' || status === 'error') && (runId !== baselineRunId || baselineStatus === 'scanning')
     /** 扫描进行中已入库一批、照片墙还是空的 → 先出一屏，不必等扫描结束 */
     const needFirstScreen = status === 'scanning' && next.assets > 0 && galleryEmpty
     /** 冷启动首份快照就是终态（后端先跑完扫描，前端才打开） */
-    const firstBaseline =
-      baselineRunId === null && galleryEmpty && (status === 'done' || status === 'error')
+    const firstBaseline = baselineRunId === null && galleryEmpty && (status === 'done' || status === 'error')
 
     baselineRunId = runId
     baselineStatus = status

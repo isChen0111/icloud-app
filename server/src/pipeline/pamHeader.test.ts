@@ -10,15 +10,16 @@ function makePam(
   opts: { eol?: string; payloadBytes?: number; maxval?: number } = {},
 ): Buffer {
   const eol = opts.eol ?? '\n'
-  const header = [
-    'P7',
-    `WIDTH ${width}`,
-    `HEIGHT ${height}`,
-    `DEPTH ${depth}`,
-    `MAXVAL ${opts.maxval ?? 255}`,
-    'TUPLTYPE RGB',
-    'ENDHDR',
-  ].join(eol) + eol
+  const header =
+    [
+      'P7',
+      `WIDTH ${width}`,
+      `HEIGHT ${height}`,
+      `DEPTH ${depth}`,
+      `MAXVAL ${opts.maxval ?? 255}`,
+      'TUPLTYPE RGB',
+      'ENDHDR',
+    ].join(eol) + eol
   const payload = Buffer.alloc(opts.payloadBytes ?? width * height * depth, 7)
   return Buffer.concat([Buffer.from(header, 'latin1'), payload])
 }

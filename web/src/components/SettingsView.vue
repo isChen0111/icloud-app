@@ -41,35 +41,38 @@ import { Z } from '../utils/layers'
 const tasks = useTaskStore()
 const stats = computed(() => tasks.stats)
 
-const props = withDefaults(defineProps<{
-  /**
-   * 认证纪元：App 在「认证成功 / 认证面板关闭」时 +1。
-   *
-   * 为什么需要它：本页的库列表刷新依赖 taskSignature，而 stats.library 只返回
-   * **当前激活库**。在非激活库上完成认证时，后端已经把 auth_status 改成 authed，
-   * 但签名不变 → 列表不重拉 → 卡片继续显示「未链接」，要切库才恢复
-   * （2026-11-03 修复的「认证成功仍显示未链接」就是这条）。
-   */
-  authEpoch?: number
-  /**
-   * 视图重建纪元（切库 +1）。
-   *
-   * 「云端对齐检查」「云端空间释放」两页都只对当前库有意义，切库时必须整页重来：
-   * 否则会出现「页面显示 A 库的候选、点下去写进 B 库」——迁移要删云端，这类错位代价最高。
-   */
-  libraryEpoch?: number
-  /**
-   * App 发来的「打开该库的导入弹窗」请求（顶栏/浮层点「查看导入详情」）。
-   *
-   * 为什么用对象而不是 libId：同一个库连点两次时 id 不变，watch 不会触发；
-   * 每次都是新对象（带自增 seq）则天然可靠。App 关闭设置页时会把请求清空，
-   * 否则下次手动打开设置页（组件重新挂载 + watch immediate）会莫名其妙弹出导入窗。
-   */
-  importRequest?: { libId: number; seq: number } | null
-}>(), {
-  authEpoch: 0,
-  importRequest: null,
-})
+const props = withDefaults(
+  defineProps<{
+    /**
+     * 认证纪元：App 在「认证成功 / 认证面板关闭」时 +1。
+     *
+     * 为什么需要它：本页的库列表刷新依赖 taskSignature，而 stats.library 只返回
+     * **当前激活库**。在非激活库上完成认证时，后端已经把 auth_status 改成 authed，
+     * 但签名不变 → 列表不重拉 → 卡片继续显示「未链接」，要切库才恢复
+     * （2026-11-03 修复的「认证成功仍显示未链接」就是这条）。
+     */
+    authEpoch?: number
+    /**
+     * 视图重建纪元（切库 +1）。
+     *
+     * 「云端对齐检查」「云端空间释放」两页都只对当前库有意义，切库时必须整页重来：
+     * 否则会出现「页面显示 A 库的候选、点下去写进 B 库」——迁移要删云端，这类错位代价最高。
+     */
+    libraryEpoch?: number
+    /**
+     * App 发来的「打开该库的导入弹窗」请求（顶栏/浮层点「查看导入详情」）。
+     *
+     * 为什么用对象而不是 libId：同一个库连点两次时 id 不变，watch 不会触发；
+     * 每次都是新对象（带自增 seq）则天然可靠。App 关闭设置页时会把请求清空，
+     * 否则下次手动打开设置页（组件重新挂载 + watch immediate）会莫名其妙弹出导入窗。
+     */
+    importRequest?: { libId: number; seq: number } | null
+  }>(),
+  {
+    authEpoch: 0,
+    importRequest: null,
+  },
+)
 
 const emit = defineEmits<{
   close: []
@@ -154,7 +157,10 @@ watch(taskSignature, (next, prev) => {
  * 认证成功/关闭面板是低频且明确的「列表一定变了」事件，等下一次 stats 签名变化
  * 在非激活库场景下根本等不到（见 props.authEpoch 注释）。
  */
-watch(() => props.authEpoch, () => void loadLibraries())
+watch(
+  () => props.authEpoch,
+  () => void loadLibraries(),
+)
 
 /**
  * 子页里的处置动作改动了库内容（对齐检查清理了本地副本 / 空间释放迁移了云端视频）。
@@ -193,7 +199,12 @@ onBeforeUnmount(() => {
         <!-- 左侧导航 -->
         <nav class="settings-nav">
           <div class="settings-nav-label">照片库</div>
-          <button class="settings-nav-item" :class="{ selected: tab === 'libs' }" type="button" @click="selectTab('libs')">
+          <button
+            class="settings-nav-item"
+            :class="{ selected: tab === 'libs' }"
+            type="button"
+            @click="selectTab('libs')"
+          >
             照片库管理
           </button>
           <button
@@ -213,7 +224,12 @@ onBeforeUnmount(() => {
             云端空间释放
           </button>
           <div class="settings-nav-label gap">应用</div>
-          <button class="settings-nav-item" :class="{ selected: tab === 'about' }" type="button" @click="selectTab('about')">
+          <button
+            class="settings-nav-item"
+            :class="{ selected: tab === 'about' }"
+            type="button"
+            @click="selectTab('about')"
+          >
             关于
           </button>
         </nav>
@@ -280,7 +296,9 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
-.settings-header strong { font-size: 14px; }
+.settings-header strong {
+  font-size: 14px;
+}
 .settings-close {
   width: 26px;
   height: 26px;
@@ -292,10 +310,17 @@ onBeforeUnmount(() => {
   line-height: 1;
   cursor: pointer;
 }
-.settings-close:hover { background: var(--bg-field-hover); color: var(--text-1); }
+.settings-close:hover {
+  background: var(--bg-field-hover);
+  color: var(--text-1);
+}
 /* flex:1 必须写：窗口高度固定后，body 不拉伸就只有内容那么高，
    面板的 overflow:auto 永远不生效（内容溢出会顶出窗口而不是内部滚动） */
-.settings-body { display: flex; flex: 1; min-height: 0; }
+.settings-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .settings-hint {
   margin: 12px 0 0;
   font-size: 11px;
@@ -319,7 +344,9 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: 0.6px;
 }
-.settings-nav-label.gap { margin-top: 20px; }
+.settings-nav-label.gap {
+  margin-top: 20px;
+}
 .settings-nav-item {
   position: relative;
   display: block;
@@ -335,12 +362,20 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 /* hover 用中性底、选中用「左侧竖线 + 蓝字」：
    原来两者都是淡蓝色块（8% 与 12%），几乎分不清，两项挨着时还会连成一大块蓝色。 */
-.settings-nav-item:hover { background: var(--bg-field); color: var(--text-1); }
-.settings-nav-item.selected { color: #4384ee; font-weight: 600; }
+.settings-nav-item:hover {
+  background: var(--bg-field);
+  color: var(--text-1);
+}
+.settings-nav-item.selected {
+  color: #4384ee;
+  font-weight: 600;
+}
 .settings-nav-item.selected::before {
   content: '';
   position: absolute;
@@ -352,7 +387,20 @@ onBeforeUnmount(() => {
   border-radius: 1px;
   background: #4384ee;
 }
-.settings-panel { flex: 1; padding: 18px 22px 24px; overflow: auto; min-width: 0; }
-.settings-title { font-size: 15px; font-weight: 700; }
-.settings-sub { margin-top: 3px; margin-bottom: 14px; color: var(--text-2); font-size: 12px; }
+.settings-panel {
+  flex: 1;
+  padding: 18px 22px 24px;
+  overflow: auto;
+  min-width: 0;
+}
+.settings-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+.settings-sub {
+  margin-top: 3px;
+  margin-bottom: 14px;
+  color: var(--text-2);
+  font-size: 12px;
+}
 </style>

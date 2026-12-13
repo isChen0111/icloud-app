@@ -173,7 +173,9 @@ describe('取消语义', () => {
 
     // 收尾写完 finishedAt 才算真的结束
     await load(
-      makeStats({ import: { status: 'cancelled', cancelRequested: true, finishedAt: '2026-12-14T00:00:00Z' } }),
+      makeStats({
+        import: { status: 'cancelled', cancelRequested: true, finishedAt: '2026-12-14T00:00:00Z' },
+      }),
     )
     expect(store.importBusy).toBe(false)
     expect(store.pollInterval).toBe(IDLE_INTERVAL_MS)
@@ -181,7 +183,10 @@ describe('取消语义', () => {
 
   it('取消同步保留已有日志（用户常要回看），状态写回为 cancelled', async () => {
     await load(makeStats({ sync: { status: 'running', log: ['下载中 1/9', '下载中 2/9'] } }))
-    mockCancelSync.mockResolvedValueOnce({ ok: true, sync: lite(makeStats({ sync: { status: 'cancelled' } }).sync) })
+    mockCancelSync.mockResolvedValueOnce({
+      ok: true,
+      sync: lite(makeStats({ sync: { status: 'cancelled' } }).sync),
+    })
 
     await store.cancelSync(1)
     expect(store.sync?.status).toBe('cancelled')
@@ -191,7 +196,10 @@ describe('取消语义', () => {
 
   it('启动同步时日志从空开始（/sync 接口不带 log）', async () => {
     await load(makeStats({ sync: { status: 'done', log: ['上一轮的最后一行'] } }))
-    mockStartSync.mockResolvedValueOnce({ ok: true, sync: lite(makeStats({ sync: { status: 'running' } }).sync) })
+    mockStartSync.mockResolvedValueOnce({
+      ok: true,
+      sync: lite(makeStats({ sync: { status: 'running' } }).sync),
+    })
 
     await store.startSync(1, 'inc')
     expect(store.sync?.status).toBe('running')
@@ -224,7 +232,10 @@ describe('请求合并与写回', () => {
     mockFetchStats.mockReturnValueOnce(d.promise)
 
     const p = store.refresh({ force: true })
-    mockStartSync.mockResolvedValueOnce({ ok: true, sync: lite(makeStats({ sync: { status: 'running' } }).sync) })
+    mockStartSync.mockResolvedValueOnce({
+      ok: true,
+      sync: lite(makeStats({ sync: { status: 'running' } }).sync),
+    })
     await store.startSync(1, 'inc')
     expect(store.sync?.status).toBe('running')
 
@@ -239,7 +250,10 @@ describe('请求合并与写回', () => {
   })
 
   it('没有基准快照时写回不伪造：直接强拉一次', async () => {
-    mockStartSync.mockResolvedValueOnce({ ok: true, sync: lite(makeStats({ sync: { status: 'running' } }).sync) })
+    mockStartSync.mockResolvedValueOnce({
+      ok: true,
+      sync: lite(makeStats({ sync: { status: 'running' } }).sync),
+    })
     await store.startSync(1, 'inc')
 
     // 还没有 snapshot，patch 只能触发一次 force 请求（假时间下 timer 0 才跑）
@@ -251,15 +265,21 @@ describe('请求合并与写回', () => {
 
 describe('扫描基线与库切换', () => {
   it('同一库同一 runId 不重复重建照片墙；换库后首个终态快照要重建', async () => {
-    await load(makeStats({ library: { id: 1, name: 'A', account: null, authStatus: 'authed', lastSyncAt: null } }))
+    await load(
+      makeStats({ library: { id: 1, name: 'A', account: null, authStatus: 'authed', lastSyncAt: null } }),
+    )
     const afterFirst = mockFetchAssets.mock.calls.length
     expect(afterFirst).toBeGreaterThan(0) // 冷启动首份终态快照 → 建一屏
 
-    await load(makeStats({ library: { id: 1, name: 'A', account: null, authStatus: 'authed', lastSyncAt: null } }))
+    await load(
+      makeStats({ library: { id: 1, name: 'A', account: null, authStatus: 'authed', lastSyncAt: null } }),
+    )
     expect(mockFetchAssets.mock.calls.length).toBe(afterFirst) // runId 没变，不重建
 
     // 热切换库：runId 可能恰好相同（新库第一次扫描就是从 1 起），基线必须作废
-    await load(makeStats({ library: { id: 2, name: 'B', account: null, authStatus: 'authed', lastSyncAt: null } }))
+    await load(
+      makeStats({ library: { id: 2, name: 'B', account: null, authStatus: 'authed', lastSyncAt: null } }),
+    )
     expect(mockFetchAssets.mock.calls.length).toBe(afterFirst + 1)
   })
 

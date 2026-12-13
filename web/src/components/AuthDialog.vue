@@ -18,7 +18,12 @@ import { Z } from '../utils/layers'
 import { usePolling } from '../composables/usePolling'
 import type { AuthSession } from '../types'
 
-const props = defineProps<{ libraryId: number; libraryName: string; account?: string | null; autoStart?: boolean }>()
+const props = defineProps<{
+  libraryId: number
+  libraryName: string
+  account?: string | null
+  autoStart?: boolean
+}>()
 const emit = defineEmits<{ done: []; close: [] }>()
 
 const username = ref('')
@@ -41,7 +46,6 @@ const stepIndex = computed(() => {
   if (submitting.value && lastStage === 'waiting_code') return 2
   return 1
 })
-
 
 /** 开始链接：已链接库用固定邮箱（props.account），新建库用输入邮箱 */
 async function begin(): Promise<void> {
@@ -229,10 +233,16 @@ onMounted(() => {
         <div>
           <h2 id="auth-dialog-title">链接 iCloud 照片库</h2>
           <p>
-            {{ started ? '凭据仅本次使用，认证成功后保存为本地 cookie，不会上传到本应用以外的任何地方。' : '使用 Apple ID 登录，应用将读取你的 iCloud 照片。' }}
+            {{
+              started
+                ? '凭据仅本次使用，认证成功后保存为本地 cookie，不会上传到本应用以外的任何地方。'
+                : '使用 Apple ID 登录，应用将读取你的 iCloud 照片。'
+            }}
           </p>
         </div>
-        <button class="dialog-close" type="button" aria-label="关闭" :disabled="busy" @click="handleClose">×</button>
+        <button class="dialog-close" type="button" aria-label="关闭" :disabled="busy" @click="handleClose">
+          ×
+        </button>
       </header>
 
       <!-- 步骤指示（设计稿认证面板：密码 → 验证码 → 完成；已完成打 ✓，当前步高亮） -->
@@ -245,9 +255,7 @@ onMounted(() => {
           <span class="pill">{{ stepIndex > 2 ? '✓' : '2' }}</span> 验证码
         </span>
         <span class="ln" />
-        <span class="as" :class="{ on: stepIndex === 3 }">
-          <span class="pill">3</span> 完成
-        </span>
+        <span class="as" :class="{ on: stepIndex === 3 }"> <span class="pill">3</span> 完成 </span>
       </div>
 
       <!-- 第一步：邮箱（新建链接）；已链接库固定邮箱、直接开始认证 -->
@@ -300,7 +308,9 @@ onMounted(() => {
             </div>
           </div>
           <footer class="auth-actions">
-            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">取消</button>
+            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">
+              取消
+            </button>
           </footer>
         </template>
 
@@ -337,7 +347,10 @@ onMounted(() => {
         <template v-else-if="stage === 'error'">
           <div class="auth-result err">
             <span class="auth-result-icon">
-              <svg viewBox="0 0 24 24"><path d="M12 3 21 20H3L12 3Z" /><path d="M12 9.5v4.5M12 16.8v.2" /></svg>
+              <svg viewBox="0 0 24 24">
+                <path d="M12 3 21 20H3L12 3Z" />
+                <path d="M12 9.5v4.5M12 16.8v.2" />
+              </svg>
             </span>
             <strong>链接失败</strong>
             <small>{{ message || '认证服务异常，请重试' }}</small>
@@ -369,11 +382,17 @@ onMounted(() => {
           </label>
           <ErrorBox v-if="message">
             {{ message }}
-            <template v-if="passwordTried && !submitting">（若密码正确，请检查 Apple 是否要求双重验证）</template>
+            <template v-if="passwordTried && !submitting"
+              >（若密码正确，请检查 Apple 是否要求双重验证）</template
+            >
           </ErrorBox>
           <footer class="auth-actions">
-            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">取消</button>
-            <button class="action-button primary" type="submit" :disabled="busy || submitting">提交密码</button>
+            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">
+              取消
+            </button>
+            <button class="action-button primary" type="submit" :disabled="busy || submitting">
+              提交密码
+            </button>
           </footer>
         </template>
 
@@ -400,8 +419,12 @@ onMounted(() => {
           </label>
           <ErrorBox :text="message" />
           <footer class="auth-actions">
-            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">取消</button>
-            <button class="action-button primary" type="submit" :disabled="busy || submitting">确认验证码</button>
+            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">
+              取消
+            </button>
+            <button class="action-button primary" type="submit" :disabled="busy || submitting">
+              确认验证码
+            </button>
           </footer>
         </template>
       </form>
@@ -426,8 +449,16 @@ onMounted(() => {
   padding: 19px 20px 14px;
   border-bottom: 1px solid var(--border);
 }
-.auth-dialog-header h2 { margin: 0 0 4px; font-size: 16px; }
-.auth-dialog-header p { margin: 0; color: var(--text-2); font-size: 11px; line-height: 1.5; }
+.auth-dialog-header h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.auth-dialog-header p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
 .dialog-close {
   width: 30px;
   height: 30px;
@@ -439,10 +470,24 @@ onMounted(() => {
   line-height: 1;
   cursor: pointer;
 }
-.dialog-close:disabled { opacity: 0.5; cursor: wait; }
-.auth-form { display: grid; gap: 13px; padding: 17px 20px 15px; }
-.auth-field { display: grid; gap: 5px; }
-.auth-field span { color: var(--text-2); font-size: 11px; font-weight: 600; }
+.dialog-close:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.auth-form {
+  display: grid;
+  gap: 13px;
+  padding: 17px 20px 15px;
+}
+.auth-field {
+  display: grid;
+  gap: 5px;
+}
+.auth-field span {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
 /* 输入框三态（设计稿 .field input）：默认白底+边框；聚焦蓝边框+光晕；禁用浅灰底（可读但不可输入） */
 .auth-field input {
   width: 100%;
@@ -455,11 +500,23 @@ onMounted(() => {
   font: inherit;
   font-size: 13.5px;
   outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    background 0.15s;
 }
-.auth-field input::placeholder { color: var(--text-3); }
-.auth-field input:focus { border-color: #4384ee; box-shadow: 0 0 0 3px rgb(67 132 238 / 14%); }
-.auth-field input:disabled { background: #f5f6f8; color: var(--text-3); cursor: wait; }
+.auth-field input::placeholder {
+  color: var(--text-3);
+}
+.auth-field input:focus {
+  border-color: #4384ee;
+  box-shadow: 0 0 0 3px rgb(67 132 238 / 14%);
+}
+.auth-field input:disabled {
+  background: #f5f6f8;
+  color: var(--text-3);
+  cursor: wait;
+}
 
 /* 步骤指示（设计稿 auth-steps） */
 .auth-steps {
@@ -472,9 +529,18 @@ onMounted(() => {
   font-size: 11px;
   font-weight: 600;
 }
-.auth-steps .as { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.auth-steps .as.on { color: #4384ee; }
-.auth-steps .as.ok { color: #2c9a61; }
+.auth-steps .as {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.auth-steps .as.on {
+  color: #4384ee;
+}
+.auth-steps .as.ok {
+  color: #2c9a61;
+}
 .auth-steps .pill {
   display: inline-grid;
   width: 17px;
@@ -484,9 +550,19 @@ onMounted(() => {
   background: var(--bg-field);
   font-size: 10px;
 }
-.auth-steps .as.on .pill { background: #4384ee; color: #fff; }
-.auth-steps .as.ok .pill { background: #2c9a61; color: #fff; }
-.auth-steps .ln { width: 26px; height: 1px; background: var(--border); }
+.auth-steps .as.on .pill {
+  background: #4384ee;
+  color: #fff;
+}
+.auth-steps .as.ok .pill {
+  background: #2c9a61;
+  color: #fff;
+}
+.auth-steps .ln {
+  width: 26px;
+  height: 1px;
+  background: var(--border);
+}
 .auth-fixed-account {
   display: grid;
   gap: 5px;
@@ -495,7 +571,11 @@ onMounted(() => {
   border-radius: 9px;
   background: var(--bg-field);
 }
-.auth-fixed-label { color: var(--text-2); font-size: 11px; font-weight: 600; }
+.auth-fixed-label {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
 .auth-fixed-account code {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 13px;
@@ -510,7 +590,13 @@ onMounted(() => {
   border-radius: 10px;
   background: var(--bg-field);
 }
-.auth-stage-icon { display: inline-grid; width: 22px; height: 22px; flex: 0 0 auto; place-items: center; }
+.auth-stage-icon {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  place-items: center;
+}
 .auth-stage-icon svg {
   width: 16px;
   height: 16px;
@@ -520,12 +606,29 @@ onMounted(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.auth-stage-icon .icon-cutout { stroke: #fff !important; }
-.auth-stage-icon.ok { color: #2c9a61; }
-.auth-stage-icon.err { color: #d05245; }
-.auth-stage-copy { display: grid; gap: 2px; min-width: 0; }
-.auth-stage-copy strong { font-size: 12px; font-weight: 650; }
-.auth-stage-copy small { color: var(--text-2); font-size: 10px; line-height: 1.45; }
+.auth-stage-icon .icon-cutout {
+  stroke: #fff !important;
+}
+.auth-stage-icon.ok {
+  color: #2c9a61;
+}
+.auth-stage-icon.err {
+  color: #d05245;
+}
+.auth-stage-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.auth-stage-copy strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+.auth-stage-copy small {
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 1.45;
+}
 
 /* 认证结果视图（成功/失败终态，动画图标提醒） */
 .auth-result {
@@ -543,8 +646,14 @@ onMounted(() => {
   border-radius: 50%;
   animation: auth-result-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
-.auth-result.ok .auth-result-icon { background: rgb(44 154 97 / 12%); color: #2c9a61; }
-.auth-result.err .auth-result-icon { background: rgb(208 82 69 / 12%); color: #d05245; }
+.auth-result.ok .auth-result-icon {
+  background: rgb(44 154 97 / 12%);
+  color: #2c9a61;
+}
+.auth-result.err .auth-result-icon {
+  background: rgb(208 82 69 / 12%);
+  color: #d05245;
+}
 .auth-result-icon svg {
   width: 26px;
   height: 26px;
@@ -554,13 +663,31 @@ onMounted(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.auth-result strong { font-size: 15px; }
-.auth-result small { color: var(--text-2); font-size: 11px; line-height: 1.55; max-width: 320px; }
-@keyframes auth-result-pop {
-  0% { transform: scale(0.4); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
+.auth-result strong {
+  font-size: 15px;
 }
-.auth-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 2px; }
+.auth-result small {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.55;
+  max-width: 320px;
+}
+@keyframes auth-result-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.auth-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
 .action-button {
   padding: 6px 11px;
   border: 1px solid var(--border);
@@ -572,8 +699,15 @@ onMounted(() => {
   white-space: nowrap;
   cursor: pointer;
 }
-.action-button.primary { border-color: #4384ee; background: #4384ee; color: #fff; }
-.action-button:disabled { opacity: 0.55; cursor: wait; }
+.action-button.primary {
+  border-color: #4384ee;
+  background: #4384ee;
+  color: #fff;
+}
+.action-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
 .spinner {
   display: inline-block;
   width: 14px;
@@ -583,8 +717,14 @@ onMounted(() => {
   border-radius: 50%;
   animation: auth-spin 0.8s linear infinite;
 }
-@keyframes auth-spin { to { transform: rotate(360deg); } }
+@keyframes auth-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @media (max-width: 480px) {
-  .auth-backdrop { padding: 10px; }
+  .auth-backdrop {
+    padding: 10px;
+  }
 }
 </style>

@@ -31,7 +31,10 @@ const log = createLogger('video')
  * 多段一律解析失败 → 调用方见到「有 Range 头但解析不出」直接 416，
  * 表现为 Safari 里视频完全播不了。
  */
-export function parseRange(rangeHeader: string | undefined, total: number): { start: number; end: number } | null {
+export function parseRange(
+  rangeHeader: string | undefined,
+  total: number,
+): { start: number; end: number } | null {
   if (!rangeHeader) return null
   const first = rangeHeader.split(',')[0].trim()
   const m = first.match(/^bytes=(\d*)-(\d*)$/)
@@ -57,7 +60,11 @@ export function parseRange(rangeHeader: string | undefined, total: number): { st
  * 文件被删/IO 错误 → Node 触发 unhandled 'error' → 进程崩溃。
  * 现在：记录日志 + 终止挂起的响应连接（浏览器侧会自行报错/重试，进程不再崩）。
  */
-function createSafeStream(abs: string, reply: { raw: import('node:http').ServerResponse }, opts?: { start: number; end: number }): fs.ReadStream {
+function createSafeStream(
+  abs: string,
+  reply: { raw: import('node:http').ServerResponse },
+  opts?: { start: number; end: number },
+): fs.ReadStream {
   const stream = fs.createReadStream(abs, opts)
   stream.on('error', (err) => {
     log.error(`[video] 流读取错误 ${abs}:`, err.message)
@@ -89,8 +96,7 @@ export async function registerVideoRoutes(app: FastifyInstance): Promise<void> {
     const idNum = Number((req.params as { id: string }).id)
     if (!Number.isInteger(idNum) || idNum <= 0) return reply.code(400).send({ error: 'invalid id' })
     const row = db.prepare(`SELECT type, file_path, live_video FROM assets WHERE id = ?`).get(idNum) as
-      | { type: string; file_path: string; live_video: string | null }
-      | undefined
+      { type: string; file_path: string; live_video: string | null } | undefined
 
     const rel = row ? resolvePlaybackPath(row.type, row.file_path, row.live_video) : null
     if (!rel) return reply.code(404).send({ error: 'not a video asset' })

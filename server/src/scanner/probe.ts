@@ -9,11 +9,7 @@
  *   - 新增 / 内容变化的图片 → exifr 顺带取（MakerNote 就在同一个 EXIF 段里）
  *   - 新增 / 内容变化的视频 → ffprobe（219ms/个）；批量首扫走纯 JS 快路径（#5）
  */
-import {
-  readImageMeta,
-  readVideoMeta,
-  type VideoMeta,
-} from '../metadata/index.js'
+import { readImageMeta, readVideoMeta, type VideoMeta } from '../metadata/index.js'
 import { readContentIdentifier } from '../metadata/exifWrite.js'
 import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
 import { createLogger } from '../core/logger.js'
@@ -59,8 +55,10 @@ function buildImageKeySet(files: RawFile[]): Set<string> {
  */
 function sameVideoMeta(a: VideoMeta, b: VideoMeta): boolean {
   if (a.contentIdentifier !== b.contentIdentifier) return false
-  const adim = a.width != null && a.height != null ? [a.width, a.height].sort((x, y) => x - y).join('x') : null
-  const bdim = b.width != null && b.height != null ? [b.width, b.height].sort((x, y) => x - y).join('x') : null
+  const adim =
+    a.width != null && a.height != null ? [a.width, a.height].sort((x, y) => x - y).join('x') : null
+  const bdim =
+    b.width != null && b.height != null ? [b.width, b.height].sort((x, y) => x - y).join('x') : null
   if (adim !== bdim) return false
   if (a.duration != null && b.duration != null) {
     if (Math.abs(a.duration - b.duration) >= 1) return false
@@ -84,7 +82,10 @@ export function signatureUnchanged(exist: ExistingMeta | undefined, f: RawFile):
  * @param files        本轮待入库文件（已按目录日期排好）
  * @param existingMeta 已入库资产的元数据快照（签名未变则跳过 IO）
  */
-export async function probeAll(files: RawFile[], existingMeta: Map<string, ExistingMeta>): Promise<ProbeCache> {
+export async function probeAll(
+  files: RawFile[],
+  existingMeta: Map<string, ExistingMeta>,
+): Promise<ProbeCache> {
   /** 图片元数据缓存（仅探测过的文件有值；入库段优先用它） */
   const imageMeta = new Map<string, import('../metadata/index.js').ImageMeta>()
   /** 视频元数据缓存（同上；探测段读标识，入库段直接复用，同一个视频只读一遍） */
@@ -104,7 +105,9 @@ export async function probeAll(files: RawFile[], existingMeta: Map<string, Exist
    * 日常增量一律走 ffprobe。未来新格式（新 iOS 改 meta 写法）的文件根本不会碰到纯 JS
    * 解析器，风险归零；增量只有几百个文件，ffprobe 本来就不慢。
    */
-  const pendingVideoCount = files.filter((f) => f.kind === 'video' && !signatureUnchanged(existingMeta.get(f.relPath), f)).length
+  const pendingVideoCount = files.filter(
+    (f) => f.kind === 'video' && !signatureUnchanged(existingMeta.get(f.relPath), f),
+  ).length
   const useFastPath = pendingVideoCount >= FAST_PATH_MIN_VIDEOS
 
   /** 图片「配对基名」集合（L2 判定是否存在同名静止帧） */

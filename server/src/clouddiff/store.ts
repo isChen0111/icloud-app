@@ -105,4 +105,3 @@ export function setActiveReport(report: DiffReport | null): void {
 export function clearActiveReport(): void {
   activeReport = null
 }
-

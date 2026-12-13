@@ -147,7 +147,11 @@ const inFlight = new Map<string, Promise<string | null>>()
  * 抽出为独立函数是为了让单测能直接验证「不同库的同 id 不共键」（R-07），
  * 生产代码统一经 ensureThumbnail 使用，不直接调用。
  */
-export function inFlightKey(assetId: number, size: ThumbSize, dbPath: string = libraryPaths().dbPath): string {
+export function inFlightKey(
+  assetId: number,
+  size: ThumbSize,
+  dbPath: string = libraryPaths().dbPath,
+): string {
   return `${dbPath}|${assetId}:${size}`
 }
 
@@ -208,8 +212,11 @@ function persistOriginalSize(
   if (!meta.width || !meta.height) return
   const swap = (meta.orientation ?? 1) >= 5
   try {
-    db.prepare(`UPDATE assets SET width=?, height=? WHERE id=? AND (width IS NULL OR height IS NULL)`)
-      .run(swap ? meta.height : meta.width, swap ? meta.width : meta.height, assetId)
+    db.prepare(`UPDATE assets SET width=?, height=? WHERE id=? AND (width IS NULL OR height IS NULL)`).run(
+      swap ? meta.height : meta.width,
+      swap ? meta.width : meta.height,
+      assetId,
+    )
   } catch (err) {
     log.warn(`[thumb] 写回尺寸失败 asset=${assetId}`, err instanceof Error ? err.message : err)
   }
@@ -277,9 +284,7 @@ async function generate(
           }
         }
         await writeAtomicWebp(
-          frame.image
-            .resize(target, target, { fit: 'inside', withoutEnlargement: true })
-            .webp({ quality }),
+          frame.image.resize(target, target, { fit: 'inside', withoutEnlargement: true }).webp({ quality }),
           outPath,
         )
       } finally {
@@ -315,12 +320,16 @@ async function generate(
     if (size === 'grid') {
       // 先查旧状态（必须在 UPDATE 之前）：失败项重新生成成功 → 打自愈日志，解释失败清单里「项消失」的原因
       const prev = db
-        .prepare(`SELECT thumb_status, thumb_error FROM assets WHERE id = ? AND (thumb_status = 'error' OR thumb_error IS NOT NULL)`)
+        .prepare(
+          `SELECT thumb_status, thumb_error FROM assets WHERE id = ? AND (thumb_status = 'error' OR thumb_error IS NOT NULL)`,
+        )
         .get(assetId) as { thumb_status: string; thumb_error: string | null } | undefined
       // 修复（F-07 系列）：失败保留 ignored——不无条件清 0，避免「忽略 → 被浏览重试失败 → 弹回失败」反复横跳
       db.prepare(`UPDATE assets SET thumb_status='done', thumb_error=NULL WHERE id=?`).run(assetId)
       if (prev) {
-        log.info(`[thumb] 失败项已恢复 asset=${assetId}（重新生成成功，原错误: ${(prev.thumb_error ?? '').slice(0, 120)}）`)
+        log.info(
+          `[thumb] 失败项已恢复 asset=${assetId}（重新生成成功，原错误: ${(prev.thumb_error ?? '').slice(0, 120)}）`,
+        )
       }
     }
     if (size === 'detail') db.prepare(`UPDATE assets SET detail_status='done' WHERE id=?`).run(assetId)
@@ -335,8 +344,10 @@ async function generate(
     if (size === 'grid' && libraryPaths().dbPath === ownerDbPath) {
       // grid 失败持久化 thumb_status='error' → 进失败清单（浮层可忽略/重试）。
       // 修复（F-07 系列）：不再覆盖 thumb_ignored——忽略状态由用户显式管理，失败不清除
-      db.prepare(`UPDATE assets SET thumb_status='error', thumb_error=? WHERE id=?`)
-        .run(message.slice(0, 1000), assetId)
+      db.prepare(`UPDATE assets SET thumb_status='error', thumb_error=? WHERE id=?`).run(
+        message.slice(0, 1000),
+        assetId,
+      )
     }
     // detail 档失败有意「不进失败清单」：失败清单只管理网格预览图（照片墙入口）。
     // detail_status 保持 pending，下次进详情页会重新懒生成；grid 已成功的资产不受影响。
@@ -694,8 +705,7 @@ export async function ensureSize(assetId: number): Promise<{ width: number; heig
   const ownerDbPath = lib.dbPath
   const ownsLibrary = (): boolean => libraryPaths().dbPath === ownerDbPath
   const row = db.prepare(`SELECT file_path, width, height FROM assets WHERE id = ?`).get(assetId) as
-    | { file_path: string; width: number | null; height: number | null }
-    | undefined
+    { file_path: string; width: number | null; height: number | null } | undefined
   if (!row) return null
   if (row.width && row.height) return { width: row.width, height: row.height }
 

@@ -96,7 +96,9 @@ test('端到端：UUID 优先配对（含跨目录改名）+ 落库 + 二次扫�
     const db = getDb()
     const readAll = (): AssetRow[] =>
       db
-        .prepare(`SELECT file_path, type, live_video, content_identifier, live_video_cid FROM assets ORDER BY file_path`)
+        .prepare(
+          `SELECT file_path, type, live_video, content_identifier, live_video_cid FROM assets ORDER BY file_path`,
+        )
         .all() as AssetRow[]
 
     const rows = readAll()

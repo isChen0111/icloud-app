@@ -259,6 +259,19 @@ function closeSettings(): void {
   importRequest.value = null
 }
 
+/**
+ * 设置页「新建照片库」：先关设置页再开引导页。
+ *
+ * 写成函数而不是内联两句（`@new-library="closeSettings(); onboardingOpen = true"`）：
+ * Prettier 在 `semi: false` 下会把内联多语句拆成多行并丢掉分号，
+ * Vue 模板就变成「两个表达式之间没有分隔符」而编译失败（vite build 当场报错，
+ * 但 vue-tsc 不解析模板表达式，所以 typecheck 是绿的）。
+ */
+function startOnboarding(): void {
+  closeSettings()
+  onboardingOpen.value = true
+}
+
 /** 删除库后的处理：删激活库 → 整页刷新；删非激活库 → 仅从主界面库切换下拉移除 */
 function onLibraryDeleted(payload: { id: number; wasActive: boolean }): void {
   if (payload.wasActive) {
@@ -514,7 +527,7 @@ onBeforeUnmount(() => {
       :import-request="importRequest"
       @close="closeSettings"
       @open-auth="openAuth"
-      @new-library="closeSettings(); onboardingOpen = true"
+      @new-library="startOnboarding"
       @library-deleted="onLibraryDeleted"
       @library-switched="applyLibrarySwitch($event.id)"
     />
@@ -539,7 +552,11 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   animation: resource-spin 0.8s linear infinite;
 }
-@keyframes resource-spin { to { transform: rotate(360deg); } }
+@keyframes resource-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 
 .app-shell {
   display: flex;
@@ -574,7 +591,9 @@ onBeforeUnmount(() => {
    注意 transform 必须带上 -50% 维持水平居中，否则动画期间会跳到左边 */
 .toast-enter-active,
 .toast-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 .toast-enter-from,
 .toast-leave-to {
@@ -588,7 +607,11 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: currentColor;
 }
-.top-error-text { flex: 1; min-width: 0; word-break: break-word; }
+.top-error-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
 .top-error-close {
   flex-shrink: 0;
   padding: 0 2px;
@@ -600,7 +623,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
   opacity: 0.7;
 }
-.top-error-close:hover { opacity: 1; }
+.top-error-close:hover {
+  opacity: 1;
+}
 
 .view-host {
   flex: 1;
@@ -608,6 +633,8 @@ onBeforeUnmount(() => {
   position: relative;
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner { animation: none; }
+  .spinner {
+    animation: none;
+  }
 }
 </style>

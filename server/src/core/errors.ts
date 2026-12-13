@@ -114,7 +114,9 @@ function describeValidation(validation: { instancePath?: string; message?: strin
   return where ? `${where}：${message}` : message
 }
 
-/** 是否已是「带 code 的错误响应」——用于避免重复加工 */function isErrorBody(value: unknown): value is ErrorBody {
+/** 是否已是「带 code 的错误响应」——用于避免重复加工 */ function isErrorBody(
+  value: unknown,
+): value is ErrorBody {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const body = value as Record<string, unknown>
   return typeof body.error === 'string' && typeof body.code === 'string'
@@ -139,7 +141,9 @@ export function registerErrorHandler(app: FastifyInstance): void {
     }
     // Fastify schema 校验失败（2-3 起由 zod 校验器产出）：把「哪个字段、错在哪」拼成人话
     if (err.validation) {
-      return reply.code(400).send({ error: describeValidation(err.validation), code: ErrorCodes.INVALID_ARGUMENT })
+      return reply
+        .code(400)
+        .send({ error: describeValidation(err.validation), code: ErrorCodes.INVALID_ARGUMENT })
     }
     const status = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500
     if (status >= 500) {

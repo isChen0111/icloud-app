@@ -41,7 +41,16 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
     const idNum = Number((req.params as { id: string }).id)
     if (!Number.isInteger(idNum) || idNum <= 0) return reply.code(400).send({ error: 'invalid id' })
     const row = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(idNum) as
-      | (Record<string, unknown> & { id: number; type: string; filename: string; file_path: string; date_taken: string; width: number | null; height: number | null; duration: number | null })
+      | (Record<string, unknown> & {
+          id: number
+          type: string
+          filename: string
+          file_path: string
+          date_taken: string
+          width: number | null
+          height: number | null
+          duration: number | null
+        })
       | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
 
@@ -102,7 +111,12 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
       source,
       provenance,
       takenAt: m.takenAt ?? row.date_taken,
-      device: m.make && m.model ? (m.make === m.model ? m.model : `${m.make} ${m.model}`) : (m.make ?? m.model ?? null),
+      device:
+        m.make && m.model
+          ? m.make === m.model
+            ? m.model
+            : `${m.make} ${m.model}`
+          : (m.make ?? m.model ?? null),
       format,
       lens: m.lens,
       width: row.width,

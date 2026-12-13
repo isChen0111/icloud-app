@@ -20,7 +20,8 @@ import type { LibraryRow } from '../db/libraries.js'
 const { config } = await import('../config.js')
 config.metaDbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-sync-test-')), 'meta.db')
 
-const { handleSyncExit, handleLine, clearTimers, resetRetries, startSync, isSyncBusy } = await import('./sync.js')
+const { handleSyncExit, handleLine, clearTimers, resetRetries, startSync, isSyncBusy } =
+  await import('./sync.js')
 const { getMetaDb, getLibraryById } = await import('../db/libraries.js')
 const { syncState, resetSyncState } = await import('./state.js')
 
@@ -192,9 +193,18 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
-      row.id, row.name, row.library_root, row.cache_dir, row.cookie_dir,
-      row.account, row.auth_status, row.last_sync_at, row.created_at,
-      row.active, row.until_found, row.recent_limit,
+      row.id,
+      row.name,
+      row.library_root,
+      row.cache_dir,
+      row.cookie_dir,
+      row.account,
+      row.auth_status,
+      row.last_sync_at,
+      row.created_at,
+      row.active,
+      row.until_found,
+      row.recent_limit,
     )
   return row
 }
@@ -243,7 +253,11 @@ test('startSync：状态说已链接但 cookie 不在盘 → 拒绝，并把库�
     const r = startSync(getLibraryById(993)!, 'full')
     assert.equal(r.ok, false)
     assert.match(r.message, /cookie 文件缺失/)
-    assert.equal(getLibraryById(993)!.auth_status, 'expired', '状态与磁盘不符时要自愈成 expired，提示用户重登')
+    assert.equal(
+      getLibraryById(993)!.auth_status,
+      'expired',
+      '状态与磁盘不符时要自愈成 expired，提示用户重登',
+    )
   } finally {
     fs.rmSync(emptyDir, { recursive: true, force: true })
   }

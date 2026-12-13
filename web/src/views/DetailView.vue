@@ -57,7 +57,9 @@ const currentId = computed(() => Number(route.params.id))
 const bigSrc = computed(() => (detail.value ? thumbUrl(detail.value.id, 'detail', detail.value.rev) : ''))
 
 /** 占位图 URL（grid 档，照片墙已生成 + 浏览器已缓存 → 秒出；detail 加载完前模糊铺底） */
-const placeholderSrc = computed(() => (detail.value ? thumbUrl(detail.value.id, 'grid', detail.value.rev) : ''))
+const placeholderSrc = computed(() =>
+  detail.value ? thumbUrl(detail.value.id, 'grid', detail.value.rev) : '',
+)
 
 /** 根据类型选择展示器 */
 const isLive = computed(() => detail.value?.type === 'live')
@@ -224,9 +226,15 @@ function onKeydown(e: KeyboardEvent): void {
   // 信息面板打开时这里**不会**收到 Esc：InfoPanel 的 ModalShell 已在 window 捕获阶段
   // 响应并 stopImmediatePropagation（见 composables/useEscapeStack.ts）。
   // 原来这里守着 `if (infoOpen && Escape) closeInfo()`，现在那条分支是死代码，删掉
-  if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1) }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1) }
-  else if (e.key === 'Escape') { void router.push({ name: 'grid' }) }
+  if (e.key === 'ArrowRight' || e.key === ' ') {
+    e.preventDefault()
+    go(1)
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    go(-1)
+  } else if (e.key === 'Escape') {
+    void router.push({ name: 'grid' })
+  }
 }
 
 onMounted(() => {
@@ -254,17 +262,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
       <div class="tb-center">
         <div class="time">{{ timeText }}</div>
-        <div v-if="detail" class="count">{{ detail.position.toLocaleString() }} / {{ detail.total.toLocaleString() }} 项</div>
+        <div v-if="detail" class="count">
+          {{ detail.position.toLocaleString() }} / {{ detail.total.toLocaleString() }} 项
+        </div>
       </div>
 
       <div class="tb-right">
         <button class="del-btn" title="删除此项目" @click="openDeleteConfirm">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path
+              d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
-        <button class="info-btn" aria-label="信息" :class="{ active: infoOpen }" @click="infoOpen ? closeInfo() : openInfo()">
+        <button
+          class="info-btn"
+          aria-label="信息"
+          :class="{ active: infoOpen }"
+          @click="infoOpen ? closeInfo() : openInfo()"
+        >
           i
         </button>
       </div>
@@ -371,7 +392,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   cursor: pointer;
   flex-shrink: 0;
 }
-.back:hover { background: var(--bg-hover); }
+.back:hover {
+  background: var(--bg-hover);
+}
 .name {
   font-size: 13px;
   color: var(--detail-text-1);
@@ -391,17 +414,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-family: Georgia, serif;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
-.info-btn:hover { background: var(--bg-hover); color: #0a84ff; }
-.info-btn.active { background: #0a84ff; color: #fff; border-color: #0a84ff; }
+.info-btn:hover {
+  background: var(--bg-hover);
+  color: #0a84ff;
+}
+.info-btn.active {
+  background: #0a84ff;
+  color: #fff;
+  border-color: #0a84ff;
+}
 .stage {
   flex: 1;
   min-height: 0;
   position: relative;
   transition: opacity 0.2s ease;
 }
-.stage.dim { opacity: 0.6; }
+.stage.dim {
+  opacity: 0.6;
+}
 .photo-stage {
   /* 同 LivePhoto/VideoStage：flex item 内 height:100% 不解析，absolute 撑满 */
   position: absolute;
@@ -432,7 +466,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   opacity: 0;
   animation: fadeIn 0.3s ease forwards; /* 对标 iCloud 0.3s 淡入 */
 }
-@keyframes fadeIn { to { opacity: 1; } }
+@keyframes fadeIn {
+  to {
+    opacity: 1;
+  }
+}
 .center-hint {
   position: absolute;
   inset: 0;
@@ -458,10 +496,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   transition: opacity 0.2s ease;
   z-index: 5;
 }
-.detail-view:hover .nav { opacity: 1; }
-.nav:hover { background: rgba(0, 0, 0, 0.7); }
-.nav.prev { left: 14px; }
-.nav.next { right: 14px; }
+.detail-view:hover .nav {
+  opacity: 1;
+}
+.nav:hover {
+  background: rgba(0, 0, 0, 0.7);
+}
+.nav.prev {
+  left: 14px;
+}
+.nav.next {
+  right: 14px;
+}
 
 /* 删除按钮（信息按钮旁）：同款圆形描边，垃圾桶图标蓝色（与信息按钮统一） */
 .del-btn {
@@ -475,8 +521,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   background: none;
   color: #0a84ff;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
-.del-btn:hover:not(:disabled) { background: var(--bg-hover); }
-.del-btn:disabled { opacity: 0.4; cursor: default; }
+.del-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.del-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 </style>

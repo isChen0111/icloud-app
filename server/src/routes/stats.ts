@@ -50,11 +50,7 @@ function statsCachePath(): string {
  * shouldAbort 用于「遍历期间切了库」时提前收尾 —— 结果会被 sizeCache 丢弃，
  * 不必为了一个注定作废的结果把整个旧库走完。
  */
-async function walkSize(
-  dir: string,
-  batchSize = 256,
-  shouldAbort?: () => boolean,
-): Promise<number> {
+async function walkSize(dir: string, batchSize = 256, shouldAbort?: () => boolean): Promise<number> {
   let total = 0
   const stack = [dir]
   let pending = 0 // 本批已 stat 的文件数，用于周期性让出事件循环
@@ -195,8 +191,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     const bytes = sizeCache.bytes
 
     const thumbnailProgress = getThumbnailProgress()
-    const { active: activeThumbnailFailures, ignored: ignoredThumbnailFailures } =
-      countThumbFailures(db)
+    const { active: activeThumbnailFailures, ignored: ignoredThumbnailFailures } = countThumbFailures(db)
     const adjustedThumbnailProgress = {
       ...thumbnailProgress,
       failed: activeThumbnailFailures,
@@ -225,7 +220,13 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
         if (!lib) return null
         // account 脱敏（is***@domain 形式）后再返回给前端
         // 本地单机应用：账号原样返回（与 /api/libraries 一致，供设置中心/认证弹窗完整显示与固定邮箱）
-        return { id: lib.id, name: lib.name, account: lib.account, authStatus: lib.auth_status, lastSyncAt: lib.last_sync_at }
+        return {
+          id: lib.id,
+          name: lib.name,
+          account: lib.account,
+          authStatus: lib.auth_status,
+          lastSyncAt: lib.last_sync_at,
+        }
       })(),
       sync: {
         status: syncState.status,

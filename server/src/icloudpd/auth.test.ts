@@ -196,7 +196,9 @@ test('认证成功 → 立刻调用 onSuccess（不再依赖前端轮询写库�
     fs.writeFileSync(path.join(dir, 'user@example.com'), 'cookie')
     newSession(dir, 'waiting_code', '')
     let called = 0
-    applyAuthExit(0, () => { called++ })
+    applyAuthExit(0, () => {
+      called++
+    })
     assert.equal(authStatus()?.stage, 'done')
     assert.equal(called, 1, 'code=0 且 cookie 落盘时必须回调（否则关面板就永久显示未链接）')
   } finally {
@@ -210,7 +212,9 @@ test('认证失败（非零退出/无 cookie）→ 不调用 onSuccess，避免�
   try {
     stopAuth()
     let called = 0
-    const spy = (): void => { called++ }
+    const spy = (): void => {
+      called++
+    }
 
     // ① 非零退出
     newSession(dir, 'waiting_password', '')

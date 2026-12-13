@@ -24,11 +24,11 @@ import { isCloudDiffBusy } from '../clouddiff/state.js'
  * 但**大小写与内部空格必须原样保留**——trim 不能写成 replace。
  */
 const authBody = z.object({
-  libraryId: z.coerce
-    .number({ message: 'libraryId 无效' })
-    .int('libraryId 无效')
-    .positive('libraryId 无效'),
-  username: z.string({ message: '邮箱格式不正确' }).trim().regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, '邮箱格式不正确'),
+  libraryId: z.coerce.number({ message: 'libraryId 无效' }).int('libraryId 无效').positive('libraryId 无效'),
+  username: z
+    .string({ message: '邮箱格式不正确' })
+    .trim()
+    .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, '邮箱格式不正确'),
 })
 
 /** 密码/验证码：不 trim（口令里的空格是有效字符），只要求非空 */

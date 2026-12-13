@@ -136,11 +136,10 @@ export class MtimeRestoreError extends Error {
 export async function writeDateTaken(absPath: string, localIso: string): Promise<void> {
   const exifDt = toExifDateTime(localIso)
   const before = fs.statSync(absPath)
-  await getTool().write(
-    absPath,
-    { DateTimeOriginal: exifDt, CreateDate: exifDt },
-    ['-overwrite_original', '-P'],
-  )
+  await getTool().write(absPath, { DateTimeOriginal: exifDt, CreateDate: exifDt }, [
+    '-overwrite_original',
+    '-P',
+  ])
   // 兜底：-P 未生效时手动还原 mtime（判重键不能被写 EXIF 带跑）
   const after = fs.statSync(absPath)
   if (Math.trunc(after.mtimeMs) !== Math.trunc(before.mtimeMs)) {

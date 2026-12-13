@@ -141,17 +141,21 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     })
   })
 
-  typed.patch('/api/libraries/:id/active', { schema: { params: positiveIdParams } }, async (request, reply) => {
-    const { id } = request.params
-    const target = getLibraryById(id)
-    if (!target) return reply.code(404).send({ error: '库不存在' })
-    if (target.active === 1) return reply.send({ ok: true, activeId: id, unchanged: true })
+  typed.patch(
+    '/api/libraries/:id/active',
+    { schema: { params: positiveIdParams } },
+    async (request, reply) => {
+      const { id } = request.params
+      const target = getLibraryById(id)
+      if (!target) return reply.code(404).send({ error: '库不存在' })
+      if (target.active === 1) return reply.send({ ok: true, activeId: id, unchanged: true })
 
-    const busy = assertIdle('switch', { nameOf: busyLibraryName })
-    if (busy) return reply.code(409).send({ error: busy })
-    switchToLibrary(id)
-    return reply.send({ ok: true, activeId: id })
-  })
+      const busy = assertIdle('switch', { nameOf: busyLibraryName })
+      if (busy) return reply.code(409).send({ error: busy })
+      switchToLibrary(id)
+      return reply.send({ ok: true, activeId: id })
+    },
+  )
 
   /**
    * 更新单库同步参数：untilFound（增量：连续 N 个已存在则停，默认 20）
@@ -207,5 +211,4 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     const result = await deleteLibraryFlow(lib, body?.removePhotos === true)
     return reply.code(result.status).send(result.body)
   })
-
 }

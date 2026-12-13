@@ -60,7 +60,10 @@ test('云端清单为空 → 不可信（认证/网络问题不等于云端真�
 })
 
 test('无法识别的行超过阈值 → 不可信（输出格式变化）', () => {
-  const files = Array.from({ length: 100 }, (_, i) => ({ relPath: `2026/08/14/A${i}.HEIC`, absPath: `F:\\p\\A${i}` }))
+  const files = Array.from({ length: 100 }, (_, i) => ({
+    relPath: `2026/08/14/A${i}.HEIC`,
+    absPath: `F:\\p\\A${i}`,
+  }))
   const unparsed = Array.from({ length: 30 }, (_, i) => `garbage line ${i}`)
   const result = evaluateIntegrity({
     inventory: inventory({ files, stdoutLines: 130, unparsed }),
@@ -71,7 +74,10 @@ test('无法识别的行超过阈值 → 不可信（输出格式变化）', () 
 })
 
 test('云端数量不足本地 10%（本地 > 100）→ 不可信，交人工确认', () => {
-  const files = Array.from({ length: 5 }, (_, i) => ({ relPath: `2026/08/14/A${i}.HEIC`, absPath: `F:\\p\\A${i}` }))
+  const files = Array.from({ length: 5 }, (_, i) => ({
+    relPath: `2026/08/14/A${i}.HEIC`,
+    absPath: `F:\\p\\A${i}`,
+  }))
   const result = evaluateIntegrity({ inventory: inventory({ files, stdoutLines: 5 }), localFiles: 500 })
   assert.equal(result.ok, false)
   assert.ok(result.reasons.some((r) => /10%/.test(r)))

@@ -155,8 +155,9 @@ test('last_seen 节流：5 分钟内重复访问不写盘', () => {
     const user = createUser({ username: 'gina' })
     const issued = issueSession(user.id)
     const hash = hashToken(issued.token)
-    const before = (getMetaDb().prepare(`SELECT last_seen_at FROM sessions`).get() as { last_seen_at: string })
-      .last_seen_at
+    const before = (
+      getMetaDb().prepare(`SELECT last_seen_at FROM sessions`).get() as { last_seen_at: string }
+    ).last_seen_at
 
     touchSession(hash, before) // 刚访问过 → 不写
     const after = (getMetaDb().prepare(`SELECT last_seen_at FROM sessions`).get() as { last_seen_at: string })
@@ -166,8 +167,9 @@ test('last_seen 节流：5 分钟内重复访问不写盘', () => {
     // 十分钟前访问过 → 写
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     touchSession(hash, stale)
-    const touched = (getMetaDb().prepare(`SELECT last_seen_at FROM sessions`).get() as { last_seen_at: string })
-      .last_seen_at
+    const touched = (
+      getMetaDb().prepare(`SELECT last_seen_at FROM sessions`).get() as { last_seen_at: string }
+    ).last_seen_at
     assert.ok(touched > stale)
   } finally {
     done()

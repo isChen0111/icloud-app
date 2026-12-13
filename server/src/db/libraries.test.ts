@@ -146,8 +146,7 @@ test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大�
   // 大小写不同 = 同一个账号（Apple ID 是邮箱，本身大小写不敏感）
   assert.throws(
     () => updateLibraryAuth(2, { account: 'A@Example.com' }),
-    (err: unknown) =>
-      err instanceof AccountTakenError && /已绑定到库「库A」/.test((err as Error).message),
+    (err: unknown) => err instanceof AccountTakenError && /已绑定到库「库A」/.test((err as Error).message),
     '同账号绑第二个库必须被拒，且报错要点名占用它的库',
   )
 

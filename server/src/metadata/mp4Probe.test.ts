@@ -80,7 +80,10 @@ test('validateProbe：UUID 非 null 但形态错 → 整文件判失败（null�
   // 含非十六进制字符
   assert.equal(validateProbe({ ...base(), contentIdentifier: '02DCEE37-674E-45DB-8827-6F9247450Z30' }), null)
   // 小写也合法，不应误判
-  assert.equal(validateProbe({ ...base(), contentIdentifier: UUID.toLowerCase() })?.contentIdentifier, UUID.toLowerCase())
+  assert.equal(
+    validateProbe({ ...base(), contentIdentifier: UUID.toLowerCase() })?.contentIdentifier,
+    UUID.toLowerCase(),
+  )
 })
 
 test('validateProbe：UUID 为 null 是合法结果（独立视频无实况标识）', () => {
@@ -110,5 +113,8 @@ test('validateProbe：拍摄时间年份越界或缺失置 null', () => {
   assert.equal(validateProbe({ ...base(), creationTime: '1980-01-01T00:00:00.000Z' })!.creationTime, null)
   assert.equal(validateProbe({ ...base(), creationTime: null })!.creationTime, null)
   // 合法年份保留
-  assert.equal(validateProbe({ ...base(), creationTime: '2024-09-13T00:40:28.000Z' })!.creationTime, '2024-09-13T00:40:28.000Z')
+  assert.equal(
+    validateProbe({ ...base(), creationTime: '2024-09-13T00:40:28.000Z' })!.creationTime,
+    '2024-09-13T00:40:28.000Z',
+  )
 })

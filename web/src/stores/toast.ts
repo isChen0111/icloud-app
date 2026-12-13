@@ -64,7 +64,11 @@ function dismiss(id: number): void {
 
 function schedule(id: number, timeout: number): void {
   clearTimer(id)
-  if (timeout > 0) timers.set(id, window.setTimeout(() => dismiss(id), timeout))
+  if (timeout > 0)
+    timers.set(
+      id,
+      window.setTimeout(() => dismiss(id), timeout),
+    )
 }
 
 function push(opts: ToastOptions): number {

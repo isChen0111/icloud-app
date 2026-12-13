@@ -87,7 +87,7 @@ export async function searchAssets(
     throw new Error(message)
   }
   return res.json() as Promise<SearchResult>
-}/** 批量删除资产（客户端删除：DB 行 + 缓存 + 磁盘源文件；可选同时删云端原片）
+} /** 批量删除资产（客户端删除：DB 行 + 缓存 + 磁盘源文件；可选同时删云端原片）
  * 详情页删除单张 = 传 [id]；照片墙多选删除 = 传选中集合 */
 export interface DeleteAssetsResult {
   /** 已连 DB 记录一起删除的资产数 */

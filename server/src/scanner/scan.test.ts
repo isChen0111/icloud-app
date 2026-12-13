@@ -100,7 +100,20 @@ function writeVideo(ffmpeg: string, absPath: string, size: number, seconds: numb
   fs.mkdirSync(path.dirname(absPath), { recursive: true })
   const r = spawnSync(
     ffmpeg,
-    ['-v', 'error', '-f', 'lavfi', '-i', `color=c=black:s=${size}x${size}:d=${seconds}`, '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-y', absPath],
+    [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=black:s=${size}x${size}:d=${seconds}`,
+      '-c:v',
+      'libopenh264',
+      '-pix_fmt',
+      'yuv420p',
+      '-y',
+      absPath,
+    ],
     { encoding: 'utf8' },
   )
   assert.equal(r.status, 0, `ffmpeg 生成测试视频失败: ${r.stderr}`)
@@ -197,9 +210,9 @@ test('runScan：稳态（签名与配对都没变）不产生任何写库', asyn
     const written = totalChanges() - before
 
     assert.equal(written, 0, `稳态扫描不得产生任何写库（含 FTS），实际写了 ${written} 次`)
-    const sentinel = getDb()
-      .prepare(`SELECT filename FROM assets WHERE file_path LIKE '%A.jpg'`)
-      .get() as { filename: string }
+    const sentinel = getDb().prepare(`SELECT filename FROM assets WHERE file_path LIKE '%A.jpg'`).get() as {
+      filename: string
+    }
     assert.equal(sentinel.filename, 'SENTINEL', '稳态下不应重写已有行')
     assert.equal(scanProgress.assetsAdded, 0, '稳态没有新增')
     assert.equal(scanProgress.assetsFound, 2, 'assetsFound 语义不变：本轮处理过的资产数（含跳过）')
@@ -296,7 +309,11 @@ test('runScan：无 EXIF 时目录与 mtime 印证（同日取 mtime、异日取
     const diffRow = rows.find((r) => r.file_path.endsWith('DIFF.jpg'))!
 
     // 同一天：用 mtime 恢复秒级精度
-    assert.equal(sameRow.date_taken, toLocalIso(new Date(2024, 8, 13, 13, 0, 0)), 'mtime 与目录同日 → 取 mtime（秒级）')
+    assert.equal(
+      sameRow.date_taken,
+      toLocalIso(new Date(2024, 8, 13, 13, 0, 0)),
+      'mtime 与目录同日 → 取 mtime（秒级）',
+    )
     // 不同天：mtime 被污染，退回目录零点
     assert.equal(diffRow.date_taken, toLocalIso(new Date(2024, 8, 13)), 'mtime 与目录异日 → 保守取目录零点')
   } finally {

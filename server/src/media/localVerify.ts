@@ -36,10 +36,7 @@ export type LocalVerdict = { ok: true } | { ok: false; reason: string }
 /** stat 注入点：单测不碰真实磁盘 */
 export type StatFn = (absPath: string) => fs.Stats
 
-export function verifyLocalFile(
-  exp: LocalExpectation,
-  statFn: StatFn = (p) => fs.statSync(p),
-): LocalVerdict {
+export function verifyLocalFile(exp: LocalExpectation, statFn: StatFn = (p) => fs.statSync(p)): LocalVerdict {
   let st: fs.Stats
   try {
     st = statFn(exp.absPath)

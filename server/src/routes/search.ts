@@ -72,7 +72,13 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
   const db = getDb()
 
   app.get('/api/search', async (req, reply) => {
-    const { q, limit: limitRaw, offset: offsetRaw, source: sourceRaw, type: typeRaw } = req.query as {
+    const {
+      q,
+      limit: limitRaw,
+      offset: offsetRaw,
+      source: sourceRaw,
+      type: typeRaw,
+    } = req.query as {
       q?: string
       limit?: string
       offset?: string
@@ -139,7 +145,14 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
     // try/catch 兜底（审查 P2-B6）：清洗后仍有极少数输入会让 FTS5 抛语法错误
     // （如超长输入/畸形 token 组合），此时返回空结果而非 500。
     let total = 0
-    let months: { ym: string; label: string; count: number; offset: number; thumbId: number | null; thumbRev: number }[] = []
+    let months: {
+      ym: string
+      label: string
+      count: number
+      offset: number
+      thumbId: number | null
+      thumbRev: number
+    }[] = []
     let rows: AssetRow[] = []
     try {
       // 性能优化（审查）：total/months 只在首屏（offset=0）计算——
@@ -175,7 +188,12 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
              )
              GROUP BY ym ORDER BY ym DESC`,
           )
-          .all(query, ...exactArgs, ...sourceArgs) as { ym: string; cnt: number; thumb_id: number | null; thumb_rev: number | null }[]
+          .all(query, ...exactArgs, ...sourceArgs) as {
+          ym: string
+          cnt: number
+          thumb_id: number | null
+          thumb_rev: number | null
+        }[]
 
         let acc = 0
         months = groups.map((g) => {

@@ -66,30 +66,38 @@ function fmt(bytes?: number): string {
     <div class="confirm-card" role="alertdialog" aria-modal="true">
       <div class="trash-icon">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path
+            d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
         </svg>
       </div>
 
       <h3 class="title">确定删除选中的 {{ count }} 个项目？</h3>
 
       <template v-if="withCloud">
-        <p class="desc">
-          将从本机删除 {{ count }} 项；其中 {{ cloudCount }} 项会同时从 iCloud 云端删除。
-        </p>
+        <p class="desc">将从本机删除 {{ count }} 项；其中 {{ cloudCount }} 项会同时从 iCloud 云端删除。</p>
         <ul class="tally">
           <li>
             <span class="k">本机文件</span>
-            <span class="v">{{ count }} 项<template v-if="fmt(totalBytes)"> · {{ fmt(totalBytes) }}</template></span>
+            <span class="v"
+              >{{ count }} 项<template v-if="fmt(totalBytes)"> · {{ fmt(totalBytes) }}</template></span
+            >
           </li>
           <li class="danger">
             <span class="k">iCloud 云端原片</span>
-            <span class="v">{{ cloudCount }} 项<template v-if="fmt(cloudBytes)"> · {{ fmt(cloudBytes) }}</template></span>
+            <span class="v"
+              >{{ cloudCount }} 项<template v-if="fmt(cloudBytes)"> · {{ fmt(cloudBytes) }}</template></span
+            >
           </li>
         </ul>
         <p class="note">
-          两边后果不一样：<b>本机</b>这份删了不进回收站，无法恢复；<b>iCloud</b> 那份会进入「最近删除」，
-          30 天内可以找回，但这段时间里仍占用云端配额——想立刻释放需要你自己去 iCloud 清空最近删除。
+          两边后果不一样：<b>本机</b>这份删了不进回收站，无法恢复；<b>iCloud</b> 那份会进入「最近删除」， 30
+          天内可以找回，但这段时间里仍占用云端配额——想立刻释放需要你自己去 iCloud 清空最近删除。
         </p>
         <label class="ack">
           <input v-model="ackCloud" type="checkbox" />
@@ -129,8 +137,17 @@ function fmt(bytes?: number): string {
   align-items: center;
   justify-content: center;
 }
-.title { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
-.desc { font-size: 13px; color: var(--text-2); margin: 0 0 16px; line-height: 1.5; }
+.title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+.desc {
+  font-size: 13px;
+  color: var(--text-2);
+  margin: 0 0 16px;
+  line-height: 1.5;
+}
 /* 两行数字：让用户一眼看出「哪些是真删云端」，而不是只给一个总数 */
 .tally {
   margin: 0 0 12px;
@@ -148,10 +165,19 @@ function fmt(bytes?: number): string {
   font-size: 12.5px;
   line-height: 1.7;
 }
-.tally .k { color: var(--text-3); }
-.tally .v { color: var(--text-1); font-weight: 500; }
-.tally li.danger .k { color: #c0453f; }
-.tally li.danger .v { color: #c0453f; }
+.tally .k {
+  color: var(--text-3);
+}
+.tally .v {
+  color: var(--text-1);
+  font-weight: 500;
+}
+.tally li.danger .k {
+  color: #c0453f;
+}
+.tally li.danger .v {
+  color: #c0453f;
+}
 .note {
   margin: 0 0 14px;
   padding: 0 2px;
@@ -175,8 +201,15 @@ function fmt(bytes?: number): string {
   text-align: left;
   cursor: pointer;
 }
-.ack input { margin: 1px 0 0; flex: 0 0 auto; cursor: pointer; }
-.actions { display: flex; gap: 12px; }
+.ack input {
+  margin: 1px 0 0;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.actions {
+  display: flex;
+  gap: 12px;
+}
 .btn {
   flex: 1;
   height: 36px;
@@ -187,8 +220,19 @@ function fmt(bytes?: number): string {
   cursor: pointer;
   font-family: inherit;
 }
-.btn.cancel { background: var(--bg-field); color: var(--text-1); }
-.btn.cancel:hover { background: var(--bg-field-hover); }
-.btn.danger { background: #ff3b30; color: #fff; }
-.btn.danger:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.cancel {
+  background: var(--bg-field);
+  color: var(--text-1);
+}
+.btn.cancel:hover {
+  background: var(--bg-field-hover);
+}
+.btn.danger {
+  background: #ff3b30;
+  color: #fff;
+}
+.btn.danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 </style>

@@ -57,7 +57,16 @@ function seedTwoLibraries(tmp: string, ownerUserId: number): void {
         `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
          VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?, ?)`,
       )
-      .run(id, `库${id}`, path.join(tmp, `photos${id}`), cacheDir, cookieDir, now, id === 1 ? 1 : 0, ownerUserId)
+      .run(
+        id,
+        `库${id}`,
+        path.join(tmp, `photos${id}`),
+        cacheDir,
+        cookieDir,
+        now,
+        id === 1 ? 1 : 0,
+        ownerUserId,
+      )
   }
   // 每个库的 library.db 各写一行标记（getDb 首次访问会建表并跑迁移）
   const paths = (id: number) => ({
@@ -98,7 +107,8 @@ async function buildApp() {
     const scope = req.libraryScope
     if (!scope) return reply.code(400).send({ error: 'no scope' })
     const verdict = canWrite(scope as LibraryScope, '删除照片')
-    if (verdict.ok === false) return reply.code(verdict.status).send({ error: verdict.message, code: verdict.code })
+    if (verdict.ok === false)
+      return reply.code(verdict.status).send({ error: verdict.message, code: verdict.code })
     return { ok: true }
   })
 

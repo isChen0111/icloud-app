@@ -62,7 +62,11 @@ export function resolveLevel(raw: string | undefined = process.env.LOG_LEVEL): L
  * 老代码里 `[db]` / `[shutdown]` / `[libraries]` 这些前缀是人工维护的、已经写得到处都是，
  * 强行改掉既无收益又会让 100 处日志的文案一起变；等全部迁完再统一收掉前缀。
  */
-export function createLogger(scope: string, sink: LogSink = consoleSink, level: LogLevel = resolveLevel()): Logger {
+export function createLogger(
+  scope: string,
+  sink: LogSink = consoleSink,
+  level: LogLevel = resolveLevel(),
+): Logger {
   const threshold = LEVEL_WEIGHT[level]
   const tagged = /^\[([^\]]+)\]\s*/
 

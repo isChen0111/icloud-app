@@ -28,9 +28,9 @@ function columnsOf(db: Database.Database, table: string): string[] {
 
 function indexesOf(db: Database.Database): string[] {
   return (
-    db
-      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`)
-      .all() as { name: string }[]
+    db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`).all() as {
+      name: string
+    }[]
   ).map((row) => row.name)
 }
 
@@ -117,7 +117,9 @@ test('老库升级：补 source 列、回填来源、建索引、统一时间基
   const db = memoryDb()
   try {
     db.exec(LEGACY_SQL)
-    const insert = db.prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (?, ?, 'photo', ?, ?)`)
+    const insert = db.prepare(
+      `INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (?, ?, 'photo', ?, ?)`,
+    )
     // 三条：icloud 下载 / import 导入 / 旧版本直接放在库根（本质也是 iCloud）
     insert.run(1, 'icloud\\2026\\08\\14\\A.HEIC', 'A.HEIC', '2026-08-14T10:00:00.000Z')
     insert.run(2, 'import\\2026\\08\\14\\B.HEIC', 'B.HEIC', '2026-08-14T11:00:00.000Z')
@@ -133,7 +135,9 @@ test('老库升级：补 source 列、回填来源、建索引、统一时间基
     const dups = db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE dup_of IS NULL`).get() as { c: number }
     assert.equal(dups.c, 3, '存量行升级后 dup_of 应为 NULL（= 正常展示，不改变原行为）')
     assert.ok(columnsOf(db, 'assets').includes('dup_ignored'), '升级后应补上 dup_ignored 列（v5）')
-    const ignored = db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE dup_ignored = 0`).get() as { c: number }
+    const ignored = db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE dup_ignored = 0`).get() as {
+      c: number
+    }
     assert.equal(ignored.c, 3, '存量行 dup_ignored 应为 0（= 没判断过），不改变原行为')
     assert.ok(indexesOf(db).includes('idx_assets_source_date'), '补列后必须建上来源索引')
     assert.equal(currentSchemaVersion(db), LIBRARY_MIGRATIONS.length)
@@ -176,11 +180,9 @@ test('老库已有 date_basis=1（改造前跑过 R-08）：不能再二次换�
     db.exec(`CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
     db.prepare(`INSERT INTO app_meta (key, value) VALUES ('date_basis', '1')`).run()
     const done = '2026-08-14T10:00:00+08:00'
-    db.prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`).run(
-      'icloud\\2026\\08\\14\\A.HEIC',
-      'A.HEIC',
-      done,
-    )
+    db.prepare(
+      `INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`,
+    ).run('icloud\\2026\\08\\14\\A.HEIC', 'A.HEIC', done)
 
     initializeLibraryDb(db)
 
@@ -195,11 +197,9 @@ test('幂等：第二次初始化不执行任何迁移、不改动数据', () =>
   const db = memoryDb()
   try {
     db.exec(LEGACY_SQL)
-    db.prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`).run(
-      'icloud\\2026\\08\\14\\A.HEIC',
-      'A.HEIC',
-      '2026-08-14T10:00:00.000Z',
-    )
+    db.prepare(
+      `INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`,
+    ).run('icloud\\2026\\08\\14\\A.HEIC', 'A.HEIC', '2026-08-14T10:00:00.000Z')
     initializeLibraryDb(db)
     const snapshot = db.prepare(`SELECT id, source, date_taken FROM assets ORDER BY id`).all()
 
@@ -240,12 +240,14 @@ test('升级路径与全新库产出同一套 schema（守住「已落账的迁�
 
     /** 列按名字排序：两条路径的列**顺序**本来就不同（老库是追加，新库按建表语句），那不是不变量 */
     const columns = (db: Database.Database) =>
-      (db.prepare(`PRAGMA table_info(assets)`).all() as {
-        name: string
-        type: string
-        notnull: number
-        dflt_value: string | null
-      }[])
+      (
+        db.prepare(`PRAGMA table_info(assets)`).all() as {
+          name: string
+          type: string
+          notnull: number
+          dflt_value: string | null
+        }[]
+      )
         .map((c) => ({ name: c.name, type: c.type, notnull: c.notnull, dflt: c.dflt_value }))
         .sort((a, b) => a.name.localeCompare(b.name))
 
@@ -269,7 +271,11 @@ test('升级路径与全新库产出同一套 schema（守住「已落账的迁�
     )
 
     // 3) 索引与版本号
-    assert.deepEqual(indexesOf(upgraded).sort(), indexesOf(fresh).sort(), '索引必须一致（缺索引=慢，不是错，但同样是漂移）')
+    assert.deepEqual(
+      indexesOf(upgraded).sort(),
+      indexesOf(fresh).sort(),
+      '索引必须一致（缺索引=慢，不是错，但同样是漂移）',
+    )
     assert.equal(currentSchemaVersion(upgraded), currentSchemaVersion(fresh), '两条路径都应停在最新版')
   } finally {
     upgraded.close()
@@ -284,15 +290,20 @@ test('v6 自愈：dup_of 指向已删除的行 → 升级时置空（那份照�
     const insert = db.prepare(
       `INSERT INTO assets (file_path, type, filename, date_taken, source) VALUES (?, 'photo', 'X.HEIC', ?, ?)`,
     )
-    const keep = Number(insert.run('icloud\\2026\\12\\06\\X.HEIC', '2026-12-06T18:50:32', 'icloud').lastInsertRowid)
-    const dup = Number(insert.run('import\\2026\\12\\6\\X.HEIC', '2026-12-06T18:50:32', 'import').lastInsertRowid)
+    const keep = Number(
+      insert.run('icloud\\2026\\12\\06\\X.HEIC', '2026-12-06T18:50:32', 'icloud').lastInsertRowid,
+    )
+    const dup = Number(
+      insert.run('import\\2026\\12\\6\\X.HEIC', '2026-12-06T18:50:32', 'import').lastInsertRowid,
+    )
     db.prepare(`UPDATE assets SET dup_of = ? WHERE id = ?`).run(keep, dup)
 
     // 制造幽灵：保留项被删（旧版删除路径没清标记），账本退回 v5 让 v6 有待执行
     db.prepare(`DELETE FROM assets WHERE id = ?`).run(keep)
     db.prepare(`DELETE FROM schema_migrations WHERE version = 6`).run()
 
-    const visible = () => db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE id = ? AND dup_of IS NULL`).get(dup) as { c: number }
+    const visible = () =>
+      db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE id = ? AND dup_of IS NULL`).get(dup) as { c: number }
     assert.equal(visible().c, 0, '前置：这一行确实被 dup_of 藏起来了')
 
     const report = initializeLibraryDb(db)
@@ -302,7 +313,9 @@ test('v6 自愈：dup_of 指向已删除的行 → 升级时置空（那份照�
     // 幂等：再跑一次没有待执行迁移，也不会把正常的标记清掉
     db.prepare(`UPDATE assets SET dup_of = ? WHERE id = ?`).run(dup, dup)
     assert.deepEqual(initializeLibraryDb(db).applied, [], '第二次不该再跑任何迁移')
-    const stillMarked = db.prepare(`SELECT dup_of FROM assets WHERE id = ?`).get(dup) as { dup_of: number | null }
+    const stillMarked = db.prepare(`SELECT dup_of FROM assets WHERE id = ?`).get(dup) as {
+      dup_of: number | null
+    }
     assert.equal(stillMarked.dup_of, dup, 'v6 只清指向不存在行的标记，不碰自指的合法标记（此处仅验证不误伤）')
   } finally {
     db.close()

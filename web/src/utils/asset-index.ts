@@ -11,10 +11,7 @@
 import type { AssetDto } from '../api/client'
 
 /** 从若干「页」里按 id 收集资产；找不到的不会出现在结果里 */
-export function findAssetsByIds(
-  pages: Map<number, AssetDto[]>,
-  ids: number[],
-): Map<number, AssetDto> {
+export function findAssetsByIds(pages: Map<number, AssetDto[]>, ids: number[]): Map<number, AssetDto> {
   const want = new Set(ids)
   const out = new Map<number, AssetDto>()
   if (want.size === 0) return out

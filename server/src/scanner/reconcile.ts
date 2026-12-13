@@ -100,7 +100,13 @@ export interface ReconcileResult {
  * 以配对后的**主资产路径**对账，而非原始媒体路径。实况 MOV 虽仍存在于磁盘，
  * 但已作为照片资产的 live_video 附件；若它此前曾以独立视频入库，应清掉旧记录。
  */
-export function reconcileMissingAssets({ db, assets, statFailed, enabled, cacheDir }: ReconcileArgs): ReconcileResult {
+export function reconcileMissingAssets({
+  db,
+  assets,
+  statFailed,
+  enabled,
+  cacheDir,
+}: ReconcileArgs): ReconcileResult {
   const assetPaths = new Set(assets.map((asset) => asset.image.relPath))
   const dbRows = db.prepare(`SELECT id, file_path FROM assets`).all() as { id: number; file_path: string }[]
   const orphanIds = collectOrphanIds(dbRows, assetPaths, statFailed, enabled)

@@ -198,8 +198,7 @@ export function markDuplicate(db: Database.Database, id: number, keepId: number)
   if (!dup) throw new DuplicateMarkError(`资产 ${id} 不存在`, 'NOT_FOUND')
 
   const keep = db.prepare(`SELECT id, dup_of FROM assets WHERE id = ?`).get(keepId) as
-    | { id: number; dup_of: number | null }
-    | undefined
+    { id: number; dup_of: number | null } | undefined
   if (!keep) throw new DuplicateMarkError(`保留项 ${keepId} 不存在`, 'NOT_FOUND')
   if (keep.dup_of !== null) {
     throw new DuplicateMarkError('保留项本身已被标记为重复，请先解除那一条的标记', 'CHAIN')

@@ -183,7 +183,15 @@ function dmsToDecimal(v: unknown): number | null {
 export async function readImageMeta(absPath: string): Promise<ImageMeta> {
   try {
     const exif = await exifr.parse(absPath, {
-      pick: ['DateTimeOriginal', 'CreateDate', 'Orientation', 'ImageWidth', 'ImageHeight', 'GPSLatitude', 'GPSLongitude'],
+      pick: [
+        'DateTimeOriginal',
+        'CreateDate',
+        'Orientation',
+        'ImageWidth',
+        'ImageHeight',
+        'GPSLatitude',
+        'GPSLongitude',
+      ],
       // 不翻译值：Orientation 返回数字 1~8（默认会转成 "Rotate 90 CW" 这种字符串，前端用不了）
       translateValues: false,
       /**
@@ -298,8 +306,16 @@ export async function readImageFullMeta(absPath: string): Promise<ImageFullMeta>
   } catch {
     // 解析失败（损坏文件等）：返回全空，由调用方兜底展示
     return {
-      takenAt: null, make: null, model: null, lens: null, iso: null,
-      fNumber: null, focalLength: null, exposureTime: null, exposureBias: null, gps: null,
+      takenAt: null,
+      make: null,
+      model: null,
+      lens: null,
+      iso: null,
+      fNumber: null,
+      focalLength: null,
+      exposureTime: null,
+      exposureBias: null,
+      gps: null,
     }
   }
 }
@@ -327,8 +343,13 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
     const data = await ffprobeJson(absPath)
     if (!data.format) {
       return {
-        duration: null, width: null, height: null, creationTime: null,
-        contentIdentifier: null, codec: null, bitRate: null,
+        duration: null,
+        width: null,
+        height: null,
+        creationTime: null,
+        contentIdentifier: null,
+        codec: null,
+        bitRate: null,
       }
     }
     const stream = data.streams?.find((s) => s.codec_type === 'video')
@@ -346,8 +367,13 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
     }
   } catch {
     return {
-      duration: null, width: null, height: null, creationTime: null,
-      contentIdentifier: null, codec: null, bitRate: null,
+      duration: null,
+      width: null,
+      height: null,
+      creationTime: null,
+      contentIdentifier: null,
+      codec: null,
+      bitRate: null,
     }
   }
 }

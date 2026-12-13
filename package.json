@@ -1,0 +1,13 @@
+{
+  "name": "icloud-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "本地 iCloud 照片浏览器 · 仓库根（只放跨端工具链：格式化）",
+  "scripts": {
+    "format": "prettier --write \"server/src/**/*.ts\" \"web/src/**/*.{ts,vue}\" \"web/index.html\" \"web/vite.config.ts\" \"web/vitest.config.ts\"",
+    "format:check": "prettier --check \"server/src/**/*.ts\" \"web/src/**/*.{ts,vue}\" \"web/index.html\" \"web/vite.config.ts\" \"web/vitest.config.ts\""
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2"
+  }
+}

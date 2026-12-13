@@ -177,17 +177,10 @@ onBeforeUnmount(() => {
       <span>{{ diffMessage || '正在对比云端清单…' }}</span>
     </template>
     <template v-else-if="diffReport">
-      <span
-        class="cd-sum-dot"
-        :class="diffReport.integrity.ok ? 'ok' : 'bad'"
-        aria-hidden="true"
-      />
+      <span class="cd-sum-dot" :class="diffReport.integrity.ok ? 'ok' : 'bad'" aria-hidden="true" />
       <span>上次对比 {{ formatWhen(diffReport.createdAt) }}</span>
       <span class="cd-sum-sep">·</span>
-      <span>
-        本地 {{ diffReport.counts.localFiles }} 文件 / 云端
-        {{ diffReport.counts.cloudFiles }} 项
-      </span>
+      <span> 本地 {{ diffReport.counts.localFiles }} 文件 / 云端 {{ diffReport.counts.cloudFiles }} 项 </span>
       <span class="cd-sum-sep">·</span>
       <span>两侧一致 {{ diffReport.counts.matched }}</span>
       <span class="cd-sum-sep">·</span>
@@ -304,8 +297,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.settings-title { font-size: 15px; font-weight: 700; }
-.settings-sub { margin-top: 3px; margin-bottom: 14px; color: var(--text-2); font-size: 12px; }
+.settings-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+.settings-sub {
+  margin-top: 3px;
+  margin-bottom: 14px;
+  color: var(--text-2);
+  font-size: 12px;
+}
 /* 内容页标题右侧的「当前库」限定语：不并进主标题（库名可改、可能很长） */
 .settings-title-chip {
   margin-left: 9px;
@@ -343,13 +344,30 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: var(--text-3, #8a8f98);
 }
-.cd-sum-dot.ok { background: var(--ok, #30a46c); }
-.cd-sum-dot.bad { background: var(--bad, #d05245); }
-.cd-sum-dot.busy { background: var(--accent); animation: cd-sum-pulse 1.1s ease-in-out infinite; }
-@keyframes cd-sum-pulse { 50% { opacity: 0.35; } }
-.cd-sum-sep { color: var(--text-3, #8a8f98); opacity: 0.7; }
+.cd-sum-dot.ok {
+  background: var(--ok, #30a46c);
+}
+.cd-sum-dot.bad {
+  background: var(--bad, #d05245);
+}
+.cd-sum-dot.busy {
+  background: var(--accent);
+  animation: cd-sum-pulse 1.1s ease-in-out infinite;
+}
+@keyframes cd-sum-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.cd-sum-sep {
+  color: var(--text-3, #8a8f98);
+  opacity: 0.7;
+}
 /* 有差异的两项加粗：这是用户真正要找的信息 */
-.cd-summary .emph { color: var(--text-1); font-weight: 600; }
+.cd-summary .emph {
+  color: var(--text-1);
+  font-weight: 600;
+}
 .cd-sum-result {
   margin-left: 2px;
   padding: 1px 7px;
@@ -357,10 +375,18 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   font-weight: 600;
 }
-.cd-sum-result.ok { background: rgb(48 164 108 / 12%); color: var(--ok, #30a46c); }
-.cd-sum-result.bad { background: rgb(208 82 69 / 12%); color: var(--bad, #d05245); }
+.cd-sum-result.ok {
+  background: rgb(48 164 108 / 12%);
+  color: var(--ok, #30a46c);
+}
+.cd-sum-result.bad {
+  background: rgb(208 82 69 / 12%);
+  color: var(--bad, #d05245);
+}
 @media (prefers-reduced-motion: reduce) {
-  .cd-sum-dot.busy { animation: none; }
+  .cd-sum-dot.busy {
+    animation: none;
+  }
 }
 
 /* 云端对齐检查页的三类结果：一行一条，左色点 + 「类别」，中「处置」，右「能不能动手」。
@@ -387,14 +413,35 @@ onBeforeUnmount(() => {
   gap: 4px 10px;
   padding: 11px 14px;
 }
-.cd-facts li + li { border-top: 1px solid var(--border); }
+.cd-facts li + li {
+  border-top: 1px solid var(--border);
+}
 /* 色点只做语义锚点（蓝=能补回、琥珀=能清掉、灰=只读），不参与文字层级 */
-.cd-dot { width: 6px; height: 6px; border-radius: 50%; }
-.cd-dot.add { background: #4384ee; }
-.cd-dot.clean { background: #d29a04; }
-.cd-dot.hold { background: var(--text-3, #8a8f98); }
-.cd-k { color: var(--text-1); font-size: 12px; font-weight: 600; white-space: nowrap; }
-.cd-v { color: var(--text-2); font-size: 11.5px; line-height: 1.5; }
+.cd-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.cd-dot.add {
+  background: #4384ee;
+}
+.cd-dot.clean {
+  background: #d29a04;
+}
+.cd-dot.hold {
+  background: var(--text-3, #8a8f98);
+}
+.cd-k {
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cd-v {
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
 /* 右侧动作标签：直接回答「这行能不能动手」，与左侧色点同色系、但更淡 */
 .cd-flag {
   padding: 2px 8px;
@@ -403,9 +450,18 @@ onBeforeUnmount(() => {
   font-weight: 600;
   white-space: nowrap;
 }
-.cd-flag.add { background: rgb(67 132 238 / 10%); color: #4384ee; }
-.cd-flag.clean { background: rgb(210 154 4 / 12%); color: #b17f04; }
-.cd-flag.hold { border: 1px solid var(--border); color: var(--text-3, #8a8f98); }
+.cd-flag.add {
+  background: rgb(67 132 238 / 10%);
+  color: #4384ee;
+}
+.cd-flag.clean {
+  background: rgb(210 154 4 / 12%);
+  color: #b17f04;
+}
+.cd-flag.hold {
+  border: 1px solid var(--border);
+  color: var(--text-3, #8a8f98);
+}
 /* 动作行：发起（主）在左、看结果（次）在右，窄屏自然换行。
  * 主按钮用淡蓝底的理由见下方 .btn-ghost.lib-action.accent —— 整页只有这一个动作。 */
 .cd-actions {
@@ -433,9 +489,15 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   animation: cd-spin 0.8s linear infinite;
 }
-@keyframes cd-spin { to { transform: rotate(360deg); } }
+@keyframes cd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .cd-spin { animation-duration: 3s; }
+  .cd-spin {
+    animation-duration: 3s;
+  }
 }
 
 /* ---- 与库卡片页共用的按钮基类（scoped 不穿透，各页各留一份） ---- */
@@ -449,8 +511,14 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   cursor: pointer;
 }
-.btn-ghost:hover { background: var(--bg-field-hover); color: var(--text-1); }
-.btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-ghost:hover {
+  background: var(--bg-field-hover);
+  color: var(--text-1);
+}
+.btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 /* 动作栏按钮：白底 + 灰边 + 深色字 + 极轻阴影，尺寸对齐 SyncButton 的 .sync-btn。
  * 淡蓝底只留给「发起对齐」这一颗（整页唯一动作），不与并排按钮抢主次。 */
 .btn-ghost.lib-action {
@@ -476,7 +544,10 @@ onBeforeUnmount(() => {
   color: #4384ee;
   box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
 }
-.btn-ghost.lib-action:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn-ghost.lib-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 .btn-ghost.lib-action.accent {
   border-color: rgb(67 132 238 / 40%);
   background: rgb(67 132 238 / 8%);

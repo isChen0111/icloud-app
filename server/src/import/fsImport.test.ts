@@ -16,13 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { importDirectory, collectSourceFiles, copyAtomically, importDoneMessage } from './fsImport.js'
-import {
-  importState,
-  resetImportState,
-  beginImportRun,
-  requestImportCancel,
-  isImportBusy,
-} from './state.js'
+import { importState, resetImportState, beginImportRun, requestImportCancel, isImportBusy } from './state.js'
 import { toLocalIso } from '../utils/date.js'
 import { closeExifTool, isExifToolAvailable, writeDateTaken } from '../metadata/exifWrite.js'
 
@@ -54,7 +48,13 @@ test('importDirectory：copy 模式按日期归置 + 实况同目录 + 保留源
 
     resetImportState()
     importState.status = 'running' // 编排层启动时设置
-    const result = await importDirectory({ libraryId: 1, sourceDir: src, targetRoot: target, mode: 'copy', source: 'local' })
+    const result = await importDirectory({
+      libraryId: 1,
+      sourceDir: src,
+      targetRoot: target,
+      mode: 'copy',
+      source: 'local',
+    })
 
     // C-06：归置结束**不写终态**——落库扫描还没跑，此刻报「完成」是假完成
     assert.equal(result.cancelled, false)
@@ -67,7 +67,9 @@ test('importDirectory：copy 模式按日期归置 + 实况同目录 + 保留源
     assert.equal(importState.failedCount, 0)
 
     // 落盘目录 = 源 jpg 的 mtime 日期（无 EXIF → mtime 兜底）
-    const ymd = toLocalIso(fs.statSync(path.join(src, 'IMG_1.jpg')).mtime)!.slice(0, 10).replace(/-/g, '/')
+    const ymd = toLocalIso(fs.statSync(path.join(src, 'IMG_1.jpg')).mtime)!
+      .slice(0, 10)
+      .replace(/-/g, '/')
     const dstJpg = path.join(target, ymd, 'IMG_1.jpg')
     const dstMov = path.join(target, ymd, 'IMG_1.mov')
     assert.ok(fs.existsSync(dstJpg), '图片应落到日期目录')
@@ -156,7 +158,13 @@ test('importDirectory：move 模式导入后删除源文件', async () => {
 
     resetImportState()
     importState.status = 'running'
-    const result = await importDirectory({ libraryId: 1, sourceDir: src, targetRoot: target, mode: 'move', source: 'local' })
+    const result = await importDirectory({
+      libraryId: 1,
+      sourceDir: src,
+      targetRoot: target,
+      mode: 'move',
+      source: 'local',
+    })
 
     assert.equal(result.cancelled, false)
     assert.equal(importState.status, 'running', '终态归编排层（C-06）')
@@ -568,7 +576,13 @@ test('C-10 补漏：改名后的名字是稳定判重键 —— 重导全部 ski
     await writeJpeg(path.join(src, 'CON.JPG'), 4)
     await writeJpeg(path.join(src, 'AUX.jpg'), 4)
 
-    const opts = { libraryId: 1, sourceDir: src, targetRoot: target, mode: 'copy' as const, source: 'local' as const }
+    const opts = {
+      libraryId: 1,
+      sourceDir: src,
+      targetRoot: target,
+      mode: 'copy' as const,
+      source: 'local' as const,
+    }
 
     resetImportState()
     importState.status = 'running'

@@ -48,6 +48,15 @@ const router = useRouter()
 const { src, rootRef, onLoadFinished } = useLazyImage(props.asset.id, 'grid', () => props.asset.rev)
 const imageLoaded = ref(false)
 
+/**
+ * 缩略图载入：先置 loaded（触发淡入），再通知懒加载队列腾出并发位。
+ * 两句必须留在同一个处理器里；内联写法会被 Prettier 拆行丢分号（见 App.vue `startOnboarding`）。
+ */
+function onImageLoad(): void {
+  imageLoaded.value = true
+  onLoadFinished()
+}
+
 /** 占位底色：按 id 生成一个稳定的浅灰渐变（视觉上比纯灰更柔和） */
 const placeholderBg = computed(() => {
   const hue = (props.asset.id * 37) % 360
@@ -70,7 +79,6 @@ const sourceBadge = computed<{ text: string; tip: string } | null>(() => {
   return null
 })
 
-
 /** 单击 = 单选；Ctrl/⌘+单击 = 追加多选（stop 冒泡防触发空白清空） */
 function onSelect(e: MouseEvent): void {
   e.stopPropagation()
@@ -85,7 +93,6 @@ function openDetail(): void {
   props.clearSelection()
   router.push({ name: 'detail', params: { id: String(props.asset.id) } })
 }
-
 </script>
 <template>
   <div
@@ -108,10 +115,7 @@ function openDetail(): void {
         :class="{ loaded: imageLoaded }"
         alt=""
         decoding="async"
-        @load="
-          imageLoaded = true;
-          onLoadFinished()
-        "
+        @load="onImageLoad"
         @error="onLoadFinished"
       />
     </div>
@@ -124,13 +128,17 @@ function openDetail(): void {
     <!-- 类型徽标：实况 LIVE（右上）/ 视频时长胶囊（右下，对齐 iCloud 缩略图视频时长条） -->
     <span v-if="asset.type === 'live'" class="badge live">LIVE</span>
     <span v-else-if="asset.type === 'video'" class="badge duration">
-      <svg width="7" height="8" viewBox="0 0 7 8" fill="currentColor" aria-hidden="true"><path d="M0 0l7 4-7 4z" /></svg>
+      <svg width="7" height="8" viewBox="0 0 7 8" fill="currentColor" aria-hidden="true">
+        <path d="M0 0l7 4-7 4z" />
+      </svg>
       {{ formatDuration(asset.duration) }}
     </span>
     <!-- 来源徽标（左下）：只有导入目录下的资产需要区分，云端目录不打。
          极密网格（12 列时单格约 60px）会和右下角时长胶囊挤到一起，此时不显示——
          那个密度下本来也读不清三个字，详情页里有完整说明。 -->
-    <span v-if="sourceBadge && width >= 72" class="badge src" :title="sourceBadge.tip">{{ sourceBadge.text }}</span>
+    <span v-if="sourceBadge && width >= 72" class="badge src" :title="sourceBadge.tip">{{
+      sourceBadge.text
+    }}</span>
 
     <!-- 删除中：不摘掉这一格（摘掉会让行内出现空白），只压低存在感 + 转圈 -->
     <div v-if="pending" class="pending-veil" aria-hidden="true">
@@ -149,11 +157,18 @@ function openDetail(): void {
   user-select: none;
   transition: transform 0.12s ease;
 }
-.grid-item:hover { transform: scale(1.02); z-index: 2; }
+.grid-item:hover {
+  transform: scale(1.02);
+  z-index: 2;
+}
 
 /* 删除中：整格压低存在感，但不留空、不位移 */
-.grid-item.pending { cursor: default; }
-.grid-item.pending:hover { transform: none; }
+.grid-item.pending {
+  cursor: default;
+}
+.grid-item.pending:hover {
+  transform: none;
+}
 .grid-item.pending .thumb-layer,
 .grid-item.pending .badge {
   opacity: 0.45;
@@ -178,11 +193,16 @@ function openDetail(): void {
   animation: grid-item-spin 0.8s linear infinite;
 }
 @keyframes grid-item-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 /* 系统降低动效：不转圈，改为静态半透明格（仍然不是空白） */
 @media (prefers-reduced-motion: reduce) {
-  .pending-ring { animation: none; opacity: 0.7; }
+  .pending-ring {
+    animation: none;
+    opacity: 0.7;
+  }
 }
 .thumb-layer {
   position: absolute;
@@ -196,8 +216,13 @@ function openDetail(): void {
   object-fit: cover;
 }
 /* 图片加载完成后淡入；加载期间显示容器底色 */
-.thumb.real { opacity: 0; transition: opacity 0.3s ease; }
-.thumb.real.loaded { opacity: 1; }
+.thumb.real {
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.thumb.real.loaded {
+  opacity: 1;
+}
 .badge {
   position: absolute;
   display: flex;
@@ -213,7 +238,10 @@ function openDetail(): void {
   color: #fff;
   line-height: 1.4;
 }
-.badge.live { top: 6px; right: 6px; }
+.badge.live {
+  top: 6px;
+  right: 6px;
+}
 .badge.duration {
   bottom: 6px;
   right: 6px;
@@ -222,7 +250,9 @@ function openDetail(): void {
   letter-spacing: 0.3px;
   padding: 2px 6px;
 }
-.badge.duration svg { flex-shrink: 0; }
+.badge.duration svg {
+  flex-shrink: 0;
+}
 /* 来源徽标：比类型徽标更轻——它只说明「云端有没有」，不该跟时长/LIVE 抢注意力。
  * 字号与字距按中文调：默认的 0.8px 字距是给拉丁字母留的，中文会显松散。 */
 .badge.src {

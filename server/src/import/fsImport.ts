@@ -24,16 +24,19 @@ import { dateToDir, pickTargetName } from './conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
 import { groupByPair, type RawImportFile } from './pair.js'
 import { importState, currentImportToken, isImportCancelRequested } from './state.js'
-import { isExifToolAvailable, isPatchableImage, writeDateTaken, MtimeRestoreError } from '../metadata/exifWrite.js'
+import {
+  isExifToolAvailable,
+  isPatchableImage,
+  writeDateTaken,
+  MtimeRestoreError,
+} from '../metadata/exifWrite.js'
 import type { ImportOptions } from './types.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('fs-import')
 
-
 /** 失败清单环形缓冲上限 */
 const MAX_FAILURES = 200
-
 
 /**
  * 跨盘安全移动：同盘走 rename（原子、快）；跨盘 rename 抛 EXDEV 时

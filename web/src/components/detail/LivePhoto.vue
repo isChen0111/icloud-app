@@ -105,16 +105,18 @@ function onVideoEnded(video: HTMLVideoElement): void {
 </script>
 
 <template>
-  <div
-    class="live-photo"
-    @pointerdown="onPointerDown"
-    @pointerup="onPointerUp"
-    @pointercancel="onPointerUp"
-  >
+  <div class="live-photo" @pointerdown="onPointerDown" @pointerup="onPointerUp" @pointercancel="onPointerUp">
     <!-- 静止帧占位（grid 档秒出，模糊铺底） -->
     <img :src="stillPlaceholder" class="stage still-placeholder" alt="" draggable="false" />
     <!-- 静止帧（detail 档，加载完成淡入覆盖占位） -->
-    <img :src="stillSrc" class="stage still" :class="{ loaded: stillLoaded }" alt="" draggable="false" @load="stillLoaded = true" />
+    <img
+      :src="stillSrc"
+      class="stage still"
+      :class="{ loaded: stillLoaded }"
+      alt=""
+      draggable="false"
+      @load="stillLoaded = true"
+    />
 
     <!-- 实况视频叠层：:muted="!playing" —— 按住播放带原声（iCloud 原版行为），松开复位静音属性 -->
     <video
@@ -134,12 +136,26 @@ function onVideoEnded(video: HTMLVideoElement): void {
     ></video>
 
     <!-- 顶部徽标（按住才高亮，对标 iCloud 的实况徽标反馈） -->
-    <span class="live-badge" :class="{ active: playing, loading: videoLoading }">LIVE<span v-if="videoLoading" class="spinner" /></span>
+    <span class="live-badge" :class="{ active: playing, loading: videoLoading }"
+      >LIVE<span v-if="videoLoading" class="spinner"
+    /></span>
     <span class="hint">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/>
-        <path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11"/>
-        <path d="M14 11.5V7a1.5 1.5 0 0 1 3 0v5.5a5.5 5.5 0 0 1-5.5 5.5H11a5.5 5.5 0 0 1-4.3-2.1L4 12.6a1.4 1.4 0 0 1 2.2-1.7L8 13"/>
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11" />
+        <path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11" />
+        <path
+          d="M14 11.5V7a1.5 1.5 0 0 1 3 0v5.5a5.5 5.5 0 0 1-5.5 5.5H11a5.5 5.5 0 0 1-4.3-2.1L4 12.6a1.4 1.4 0 0 1 2.2-1.7L8 13"
+        />
       </svg>
       按住播放
     </span>
@@ -170,7 +186,9 @@ function onVideoEnded(video: HTMLVideoElement): void {
   opacity: 0;
   transition: opacity 0.3s ease;
 }
-.still.loaded { opacity: 1; }
+.still.loaded {
+  opacity: 1;
+}
 /* 静止帧占位（grid 档）：模糊 + 轻微放大防边缘透底 */
 .still-placeholder {
   z-index: 0;
@@ -182,7 +200,9 @@ function onVideoEnded(video: HTMLVideoElement): void {
   opacity: 0;
   transition: opacity 0.5s ease; /* 对标 iCloud 500ms 过渡 */
 }
-.motion.on { opacity: 1; }
+.motion.on {
+  opacity: 1;
+}
 .live-badge {
   position: absolute;
   top: 16px;
@@ -210,8 +230,15 @@ function onVideoEnded(video: HTMLVideoElement): void {
   border-radius: 50%;
   animation: live-spin 0.7s linear infinite;
 }
-@keyframes live-spin { to { transform: rotate(360deg); } }
-.live-badge.active { background: #ffd60a; color: #1d1d1f; }
+@keyframes live-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.live-badge.active {
+  background: #ffd60a;
+  color: #1d1d1f;
+}
 .hint {
   position: absolute;
   bottom: 20px;
@@ -237,5 +264,7 @@ function onVideoEnded(video: HTMLVideoElement): void {
   transition: opacity 0.25s ease;
 }
 /* 按住播放中：提示淡出（正在播放不再需要提示），松开后淡回 */
-.live-photo:active .hint { opacity: 0; }
+.live-photo:active .hint {
+  opacity: 0;
+}
 </style>

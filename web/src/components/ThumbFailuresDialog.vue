@@ -193,7 +193,9 @@ onMounted(load)
 }
 .failure-dialog-header,
 .failure-toolbar,
-.failure-dialog-footer { flex: 0 0 auto; }
+.failure-dialog-footer {
+  flex: 0 0 auto;
+}
 .failure-dialog-header {
   display: flex;
   align-items: flex-start;
@@ -201,9 +203,16 @@ onMounted(load)
   gap: 16px;
   padding: 19px 20px 14px;
 }
-.failure-dialog-header h2 { margin: 0 0 4px; font-size: 16px; }
+.failure-dialog-header h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
 .failure-dialog-header p,
-.failure-dialog-footer { color: var(--text-2); font-size: 11px; line-height: 1.5; }
+.failure-dialog-footer {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
 .dialog-close {
   width: 30px;
   height: 30px;
@@ -223,7 +232,10 @@ onMounted(load)
   padding: 0 20px 12px;
   border-bottom: 1px solid var(--border);
 }
-.failure-tabs { display: flex; gap: 6px; }
+.failure-tabs {
+  display: flex;
+  gap: 6px;
+}
 .failure-tabs button {
   padding: 6px 9px;
   border: 1px solid transparent;
@@ -250,10 +262,26 @@ onMounted(load)
   white-space: nowrap;
   cursor: pointer;
 }
-.action-button.primary { border-color: #4384ee; background: #4384ee; color: #fff; }
-.action-button:disabled { opacity: 0.55; cursor: wait; }
-.failure-list { min-height: 100px; overflow: auto; overscroll-behavior: contain; }
-.failure-empty { padding: 28px 20px; color: var(--text-2); font-size: 12px; text-align: center; }
+.action-button.primary {
+  border-color: #4384ee;
+  background: #4384ee;
+  color: #fff;
+}
+.action-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.failure-list {
+  min-height: 100px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.failure-empty {
+  padding: 28px 20px;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+}
 .failure-item {
   display: flex;
   align-items: center;
@@ -262,8 +290,17 @@ onMounted(load)
   padding: 12px 20px;
   border-bottom: 1px solid var(--border);
 }
-.failure-item-copy { display: grid; min-width: 0; gap: 4px; }
-.failure-item-copy strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.failure-item-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.failure-item-copy strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .failure-item-copy code,
 .failure-reason {
   overflow-wrap: anywhere;
@@ -271,9 +308,21 @@ onMounted(load)
   font-size: 10px;
   line-height: 1.45;
 }
-.failure-item-copy code { font-family: ui-monospace, Consolas, monospace; }
-.failure-item-actions { display: flex; flex: 0 0 auto; gap: 6px; }
-.failure-dialog-footer { padding: 11px 20px; border-top: 1px solid var(--border); }
+.failure-item-copy code {
+  font-family: ui-monospace, Consolas, monospace;
+}
+.failure-item-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+.failure-dialog-footer {
+  padding: 11px 20px;
+  border-top: 1px solid var(--border);
+}
 /* ErrorBox 是通用块，这里只补上原来 .failure-error 的左右边距与顶部间隔 */
-:deep(.eb) { flex: 0 0 auto; margin: 10px 20px 0; }
+:deep(.eb) {
+  flex: 0 0 auto;
+  margin: 10px 20px 0;
+}
 </style>

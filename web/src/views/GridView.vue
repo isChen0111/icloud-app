@@ -123,10 +123,7 @@ watch(
 /** 搜索无结果（墙区中央空态条件；「未搜索」/「过短」都不算空结果） */
 const emptyResult = computed(
   () =>
-    searchActive.value &&
-    !searchStore.loading &&
-    !searchStore.searchError &&
-    searchStore.totalCount === 0,
+    searchActive.value && !searchStore.loading && !searchStore.searchError && searchStore.totalCount === 0,
 )
 
 /**
@@ -218,9 +215,7 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
   assetStore.hideAssets(ids)
   searchStore.hideAssets(ids)
   const progress = toast.loading(
-    deleteCloud
-      ? `正在删除 ${ids.length} 项（含 iCloud 云端原片）…`
-      : `正在删除 ${ids.length} 项…`,
+    deleteCloud ? `正在删除 ${ids.length} 项（含 iCloud 云端原片）…` : `正在删除 ${ids.length} 项…`,
   )
 
   try {
@@ -399,16 +394,28 @@ function onKeydown(e: KeyboardEvent): void {
       <span v-if="tooShort" class="search-hint">请至少输入 3 个字符</span>
       <span v-else-if="searchActive && searchStore.loading" class="search-spinner" title="搜索中" />
       <!-- 删除按钮（照片墙/搜索态均显示）：无选中灰禁，选中亮蓝；位置=搜索栏一行 -->
-      <span v-if="selectionStore.selectedCount > 0" class="sel-count">已选 {{ selectionStore.selectedCount }} 项</span>
+      <span v-if="selectionStore.selectedCount > 0" class="sel-count"
+        >已选 {{ selectionStore.selectedCount }} 项</span
+      >
       <button
         class="del-btn"
         :disabled="selectionStore.selectedCount === 0"
-        :title="selectionStore.selectedCount > 0 ? `删除选中的 ${selectionStore.selectedCount} 个项目` : '未选中项目'"
+        :title="
+          selectionStore.selectedCount > 0
+            ? `删除选中的 ${selectionStore.selectedCount} 个项目`
+            : '未选中项目'
+        "
         @click="openDeleteConfirm"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path
+            d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
         </svg>
       </button>
     </div>
@@ -481,9 +488,13 @@ function onKeydown(e: KeyboardEvent): void {
   font-size: 13px;
   font-family: inherit;
   outline: none;
-  transition: border-color 0.15s, background 0.15s;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
 }
-.search-input::placeholder { color: var(--text-3); }
+.search-input::placeholder {
+  color: var(--text-3);
+}
 .search-input:focus {
   background: var(--bg-field-hover);
   border-color: rgba(10, 132, 255, 0.6);
@@ -499,7 +510,9 @@ function onKeydown(e: KeyboardEvent): void {
   cursor: pointer;
   flex-shrink: 0;
 }
-.search-clear:hover { background: var(--bg-hover-strong); }
+.search-clear:hover {
+  background: var(--bg-hover-strong);
+}
 
 /* 来源筛选：iOS 分段控件风格（底槽 + 当前项白底） */
 .source-seg,
@@ -522,11 +535,16 @@ function onKeydown(e: KeyboardEvent): void {
   padding: 0 10px;
   border-radius: 7px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    box-shadow 0.15s;
   white-space: nowrap;
 }
 .source-seg button:hover:not(.on),
-.type-seg button:hover:not(.on) { color: var(--text-1); }
+.type-seg button:hover:not(.on) {
+  color: var(--text-1);
+}
 .source-seg button.on,
 .type-seg button.on {
   background: var(--bg-panel);
@@ -536,7 +554,9 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 /* 类型组与来源组之间留一道小间距：视觉上是两个独立维度，不是一个五选一 */
-.type-seg { margin-left: 2px; }
+.type-seg {
+  margin-left: 2px;
+}
 
 /* 搜索态行内反馈（不新增行，位于搜索栏行内） */
 .search-hint {
@@ -555,7 +575,9 @@ function onKeydown(e: KeyboardEvent): void {
   flex-shrink: 0;
 }
 @keyframes search-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* F-05 搜索失败态：错误色 + 内联重试按钮（墙区中央空态） */
@@ -570,9 +592,14 @@ function onKeydown(e: KeyboardEvent): void {
   font-size: 11px;
   cursor: pointer;
 }
-.search-retry:hover { background: var(--bg-field-hover); }
+.search-retry:hover {
+  background: var(--bg-field-hover);
+}
 
-.scroller { flex: 1; min-height: 0; }
+.scroller {
+  flex: 1;
+  min-height: 0;
+}
 
 /* 墙区容器（相对定位，供空态/错误态覆盖层定位） */
 .grid-wrap {
@@ -637,12 +664,23 @@ function onKeydown(e: KeyboardEvent): void {
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, transform 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    transform 0.15s;
   margin-left: auto;
 }
-.del-btn:hover:not(:disabled) { background: var(--bg-field-hover); }
-.del-btn:not(:disabled) { color: #0a84ff; background: rgba(10, 132, 255, 0.12); }
-.del-btn:disabled { opacity: 0.35; cursor: default; }
+.del-btn:hover:not(:disabled) {
+  background: var(--bg-field-hover);
+}
+.del-btn:not(:disabled) {
+  color: #0a84ff;
+  background: rgba(10, 132, 255, 0.12);
+}
+.del-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .sel-count {
   font-size: 12px;
   font-weight: 600;

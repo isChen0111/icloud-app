@@ -62,9 +62,7 @@ watch(
 
 /** 右栏：选中年份的月份列表（有照片的月份；**升序** = 1月在上，对标 iCloud） */
 const yearMonths = computed(() =>
-  props.months
-    .filter((m) => m.ym.startsWith(viewYear.value))
-    .sort((a, b) => (a.ym < b.ym ? -1 : 1)),
+  props.months.filter((m) => m.ym.startsWith(viewYear.value)).sort((a, b) => (a.ym < b.ym ? -1 : 1)),
 )
 
 /** 当前可视月份（高亮用） */
@@ -200,7 +198,9 @@ onUnmounted(() => {
   font-family: inherit;
   transition: background 0.15s;
 }
-.dn-close:hover { background: var(--bg-field-hover); }
+.dn-close:hover {
+  background: var(--bg-field-hover);
+}
 
 /* 主体：左右两栏 */
 .dn-body {
@@ -232,7 +232,9 @@ onUnmounted(() => {
   border-radius: 6px;
   cursor: pointer;
   font-family: inherit;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 .dn-year:hover {
   background: var(--bg-hover);
@@ -272,7 +274,9 @@ onUnmounted(() => {
   cursor: pointer;
   text-align: left;
   box-shadow: 0 0 0 1px var(--border);
-  transition: transform 0.15s, box-shadow 0.15s;
+  transition:
+    transform 0.15s,
+    box-shadow 0.15s;
 }
 .dn-month:hover {
   transform: scale(1.04);

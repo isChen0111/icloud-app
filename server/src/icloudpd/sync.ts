@@ -127,10 +127,14 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
 /** 真正 spawn 一次下载进程 */
 function spawnOnce(lib: LibraryRow, kind: 'full' | 'inc'): void {
   const args = [
-    '--username', lib.account!,
-    '--directory', libraryIcloudDir(lib.library_root),
-    '--domain', 'cn',
-    '--cookie-directory', lib.cookie_dir,
+    '--username',
+    lib.account!,
+    '--directory',
+    libraryIcloudDir(lib.library_root),
+    '--domain',
+    'cn',
+    '--cookie-directory',
+    lib.cookie_dir,
     '--set-exif-datetime',
   ]
   if (kind === 'inc') args.push('--until-found', String(Math.max(1, lib.until_found || 20)))

@@ -256,7 +256,13 @@ async function buildRow(
 }
 
 /** 逐资产入库：签名未变 → 至多写修正列（稳态直接跳过）；变化/新增 → 重新提取后写全行 */
-export async function ingestAssets({ db, assets, existingMeta, probe, cacheDir }: IngestArgs): Promise<IngestResult> {
+export async function ingestAssets({
+  db,
+  assets,
+  existingMeta,
+  probe,
+  cacheDir,
+}: IngestArgs): Promise<IngestResult> {
   // RETURNING id：UPSERT 后直接拿到主键，同步 FTS 索引（见下方 upsertFts）
   // F-03 修复：DO UPDATE 同时写入 file_size/file_mtime（签名列）。
   const insert = db.prepare(`

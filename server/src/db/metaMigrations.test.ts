@@ -74,7 +74,9 @@ test('老 meta.db：补三列，存量行取默认值（20 / 0 / DETAIL_CACHE_DA
 
     initializeMetaDb(db)
 
-    const row = db.prepare(`SELECT until_found, recent_limit, detail_cache_days FROM libraries WHERE id = 1`).get() as {
+    const row = db
+      .prepare(`SELECT until_found, recent_limit, detail_cache_days FROM libraries WHERE id = 1`)
+      .get() as {
       until_found: number
       recent_limit: number
       detail_cache_days: number
@@ -116,9 +118,9 @@ test('v2：老库升级数据不丢，库名唯一性从「全局」改成「每
     assert.equal(rows[0]!.owner_user_id, null, '老库先留无主，由启动引导认领')
 
     // 三张新表都在
-    const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]).map(
-      (t) => t.name,
-    )
+    const tables = (
+      db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]
+    ).map((t) => t.name)
     for (const name of ['users', 'sessions', 'library_members']) {
       assert.ok(tables.includes(name), `应建出 ${name} 表`)
     }

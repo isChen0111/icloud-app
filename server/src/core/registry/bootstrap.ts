@@ -16,7 +16,15 @@
 import { getMetaDb } from '../../db/libraries.js'
 import { createLogger } from '../logger.js'
 import { adoptOrphanLibraries } from './members.js'
-import { countUsers, createUser, findOwner, listUsers, toPublicUser, type PublicUser, type UserRow } from './users.js'
+import {
+  countUsers,
+  createUser,
+  findOwner,
+  listUsers,
+  toPublicUser,
+  type PublicUser,
+  type UserRow,
+} from './users.js'
 
 const log = createLogger('users')
 

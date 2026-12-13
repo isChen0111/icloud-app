@@ -60,9 +60,15 @@ function resolveToolPaths(): { ffmpegPath: string; ffprobePath: string } {
 
   if (ffmpegPath || ffprobePath) {
     const inferredFfmpeg =
-      ffmpegPath ?? (ffprobePath ? path.join(path.dirname(ffprobePath), process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg') : '')
+      ffmpegPath ??
+      (ffprobePath
+        ? path.join(path.dirname(ffprobePath), process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
+        : '')
     const inferredFfprobe =
-      ffprobePath ?? (ffmpegPath ? path.join(path.dirname(ffmpegPath), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe') : '')
+      ffprobePath ??
+      (ffmpegPath
+        ? path.join(path.dirname(ffmpegPath), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe')
+        : '')
     if (
       inferredFfmpeg &&
       inferredFfprobe &&
@@ -73,7 +79,9 @@ function resolveToolPaths(): { ffmpegPath: string; ffprobePath: string } {
     ) {
       return { ffmpegPath: inferredFfmpeg, ffprobePath: inferredFfprobe }
     }
-    throw new Error('FFMPEG_PATH / FFPROBE_PATH must point to existing executable files (or sibling executables).')
+    throw new Error(
+      'FFMPEG_PATH / FFPROBE_PATH must point to existing executable files (or sibling executables).',
+    )
   }
 
   const pair = findToolPair(config.ffmpegDir)

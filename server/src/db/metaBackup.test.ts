@@ -39,11 +39,7 @@ test('备份：WAL 里尚未 checkpoint 的行也在备份里，且产出一个�
   } finally {
     bak.close()
   }
-  assert.deepEqual(
-    fs.readdirSync(backupDir),
-    ['meta-2026-12-13.db'],
-    '按本地日期命名，且只有这一个文件',
-  )
+  assert.deepEqual(fs.readdirSync(backupDir), ['meta-2026-12-13.db'], '按本地日期命名，且只有这一个文件')
 })
 
 test('同一天只备一次：第二次调用不新建文件', () => {

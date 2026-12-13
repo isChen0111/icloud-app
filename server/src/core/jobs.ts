@@ -76,36 +76,37 @@ export interface JobInfo {
  *     文件仍在往库里拷、watcher 仍关着）
  *   - sync：`waiting_retry` 也算忙（进程还活着，正在等重试）
  */
-const BUSY: Record<JobKind, { busy: () => boolean; libraryId: () => number | null; message: () => string }> = {
-  import: {
-    busy: () =>
-      importState.status === 'running' ||
-      (importState.status === 'cancelled' && importState.finishedAt == null),
-    // 导入只作用于「当前库」：它没有 libraryId 字段，改造前也按当前库算
-    libraryId: () => null,
-    message: () => importState.message,
-  },
-  sync: {
-    busy: () => syncState.status === 'running' || syncState.status === 'waiting_retry',
-    libraryId: () => (syncState.libraryId > 0 ? syncState.libraryId : null),
-    message: () => syncState.message,
-  },
-  clouddiff: {
-    busy: () => cloudDiffState.status === 'running',
-    libraryId: () => (cloudDiffState.libraryId > 0 ? cloudDiffState.libraryId : null),
-    message: () => cloudDiffState.message,
-  },
-  migrate: {
-    busy: () => migrateState.status === 'running',
-    libraryId: () => (migrateState.libraryId > 0 ? migrateState.libraryId : null),
-    message: () => migrateState.message,
-  },
-  scan: {
-    busy: () => scanProgress.status === 'scanning',
-    libraryId: () => null,
-    message: () => scanProgress.message,
-  },
-}
+const BUSY: Record<JobKind, { busy: () => boolean; libraryId: () => number | null; message: () => string }> =
+  {
+    import: {
+      busy: () =>
+        importState.status === 'running' ||
+        (importState.status === 'cancelled' && importState.finishedAt == null),
+      // 导入只作用于「当前库」：它没有 libraryId 字段，改造前也按当前库算
+      libraryId: () => null,
+      message: () => importState.message,
+    },
+    sync: {
+      busy: () => syncState.status === 'running' || syncState.status === 'waiting_retry',
+      libraryId: () => (syncState.libraryId > 0 ? syncState.libraryId : null),
+      message: () => syncState.message,
+    },
+    clouddiff: {
+      busy: () => cloudDiffState.status === 'running',
+      libraryId: () => (cloudDiffState.libraryId > 0 ? cloudDiffState.libraryId : null),
+      message: () => cloudDiffState.message,
+    },
+    migrate: {
+      busy: () => migrateState.status === 'running',
+      libraryId: () => (migrateState.libraryId > 0 ? migrateState.libraryId : null),
+      message: () => migrateState.message,
+    },
+    scan: {
+      busy: () => scanProgress.status === 'scanning',
+      libraryId: () => null,
+      message: () => scanProgress.message,
+    },
+  }
 
 /** 单个任务是否在执行 */
 export function isJobBusy(kind: JobKind): boolean {

@@ -8,14 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import Fastify from 'fastify'
-import {
-  AppError,
-  ErrorCodes,
-  badRequest,
-  codeForStatus,
-  conflict,
-  registerErrorHandler,
-} from './errors.js'
+import { AppError, ErrorCodes, badRequest, codeForStatus, conflict, registerErrorHandler } from './errors.js'
 
 /** 造一个只挂错误契约 + 几条样例路由的 app（端口不监听，走 inject） */
 async function makeApp() {

@@ -81,7 +81,10 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/migrate/candidates', async (req, reply) => {
     const query = req.query as { minSize?: string; limit?: string }
     const minSize = query.minSize === undefined ? 0 : Number(query.minSize)
-    if (!Number.isInteger(minSize) || !MIN_SIZE_OPTIONS.includes(minSize as (typeof MIN_SIZE_OPTIONS)[number])) {
+    if (
+      !Number.isInteger(minSize) ||
+      !MIN_SIZE_OPTIONS.includes(minSize as (typeof MIN_SIZE_OPTIONS)[number])
+    ) {
       return reply.code(400).send({ error: `minSize 只能是 ${MIN_SIZE_OPTIONS.join(' / ')}` })
     }
     const limit = query.limit === undefined ? MAX_BATCH : Number(query.limit)

@@ -427,7 +427,9 @@ onMounted(load)
         </label>
         <ErrorBox :text="createError" />
         <div class="admin-actions">
-          <button class="admin-ghost" type="button" :disabled="creating" @click="createOpen = false">取消</button>
+          <button class="admin-ghost" type="button" :disabled="creating" @click="createOpen = false">
+            取消
+          </button>
           <button class="admin-primary" type="submit" :disabled="creating">
             {{ creating ? '创建中…' : '创建' }}
           </button>
@@ -448,7 +450,9 @@ onMounted(load)
         </label>
         <ErrorBox :text="passwordError" />
         <div class="admin-actions">
-          <button class="admin-ghost" type="button" :disabled="passwordBusy" @click="passwordTarget = null">取消</button>
+          <button class="admin-ghost" type="button" :disabled="passwordBusy" @click="passwordTarget = null">
+            取消
+          </button>
           <button class="admin-primary" type="submit" :disabled="passwordBusy">
             {{ passwordBusy ? '保存中…' : '保存' }}
           </button>

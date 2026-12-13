@@ -55,25 +55,28 @@ const stats = computed(() => tasks.stats)
 /** 库列表（与父级共用同一份 ref） */
 const libraries = defineModel<LibraryInfo[]>('libraries', { required: true })
 
-const props = withDefaults(defineProps<{
-  /** 父级正在拉库列表（首次为空时显示「正在读取照片库…」） */
-  loading?: boolean
-  /**
-   * App 发来的「打开该库的导入弹窗」请求（顶栏/浮层点「查看导入详情」）。
-   *
-   * 为什么用对象而不是 libId：同一个库连点两次时 id 不变，watch 不会触发；
-   * 每次都是新对象（带自增 seq）则天然可靠。App 关闭设置页时会把请求清空，
-   * 否则下次手动打开设置页（组件重新挂载 + watch immediate）会莫名其妙弹出导入窗。
-   */
-  importRequest?: { libId: number; seq: number } | null
-  /** 请父级重拉库列表（切库成功后用；父级是列表的唯一写入者） */
-  reload: () => Promise<void>
-  /** 取设置面板的滚动容器：切库后卡片被重排到顶部，必须把它带回视野，否则动画发生在视口外 */
-  getPanelEl: () => HTMLElement | null
-}>(), {
-  loading: false,
-  importRequest: null,
-})
+const props = withDefaults(
+  defineProps<{
+    /** 父级正在拉库列表（首次为空时显示「正在读取照片库…」） */
+    loading?: boolean
+    /**
+     * App 发来的「打开该库的导入弹窗」请求（顶栏/浮层点「查看导入详情」）。
+     *
+     * 为什么用对象而不是 libId：同一个库连点两次时 id 不变，watch 不会触发；
+     * 每次都是新对象（带自增 seq）则天然可靠。App 关闭设置页时会把请求清空，
+     * 否则下次手动打开设置页（组件重新挂载 + watch immediate）会莫名其妙弹出导入窗。
+     */
+    importRequest?: { libId: number; seq: number } | null
+    /** 请父级重拉库列表（切库成功后用；父级是列表的唯一写入者） */
+    reload: () => Promise<void>
+    /** 取设置面板的滚动容器：切库后卡片被重排到顶部，必须把它带回视野，否则动画发生在视口外 */
+    getPanelEl: () => HTMLElement | null
+  }>(),
+  {
+    loading: false,
+    importRequest: null,
+  },
+)
 
 const emit = defineEmits<{
   'open-auth': [lib: { id: number; name: string; account: string | null }]
@@ -166,7 +169,9 @@ async function saveConfig(lib: LibraryInfo): Promise<void> {
     if (idx >= 0) {
       libraries.value[idx] = { ...libraries.value[idx], untilFound, recentLimit }
     }
-    window.setTimeout(() => { d.saved = false }, 1500)
+    window.setTimeout(() => {
+      d.saved = false
+    }, 1500)
   } catch (err) {
     d.saving = false
     syncError.value = err instanceof Error ? err.message : String(err)
@@ -302,7 +307,9 @@ async function switchTo(lib: LibraryInfo): Promise<void> {
   // 脉冲与位移并行：位移说明「它上来了」，脉冲说明「就是这一张」
   window.clearTimeout(pulseTimer)
   justSwitchedId.value = lib.id
-  pulseTimer = window.setTimeout(() => { justSwitchedId.value = null }, 1400)
+  pulseTimer = window.setTimeout(() => {
+    justSwitchedId.value = null
+  }, 1400)
   switchingId.value = null
 }
 
@@ -472,7 +479,13 @@ async function loadCacheInfo(libId: number): Promise<void> {
   const prev = cacheInfo.value[libId]
   cacheInfo.value = {
     ...cacheInfo.value,
-    [libId]: { count: prev?.count ?? 0, bytes: prev?.bytes ?? 0, retainDays: prev?.retainDays ?? 0, loading: true, error: '' },
+    [libId]: {
+      count: prev?.count ?? 0,
+      bytes: prev?.bytes ?? 0,
+      retainDays: prev?.retainDays ?? 0,
+      loading: true,
+      error: '',
+    },
   }
   try {
     const stats = await fetchDetailCacheStats()
@@ -481,13 +494,25 @@ async function loadCacheInfo(libId: number): Promise<void> {
     if (active && active.id !== libId) {
       cacheInfo.value = {
         ...cacheInfo.value,
-        [libId]: { count: 0, bytes: 0, retainDays: prev?.retainDays ?? 0, loading: false, error: '只有当前激活库的缓存可以查看，切换到该库后再看' },
+        [libId]: {
+          count: 0,
+          bytes: 0,
+          retainDays: prev?.retainDays ?? 0,
+          loading: false,
+          error: '只有当前激活库的缓存可以查看，切换到该库后再看',
+        },
       }
       return
     }
     cacheInfo.value = {
       ...cacheInfo.value,
-      [libId]: { count: stats.count, bytes: stats.bytes, retainDays: stats.retainDays, loading: false, error: '' },
+      [libId]: {
+        count: stats.count,
+        bytes: stats.bytes,
+        retainDays: stats.retainDays,
+        loading: false,
+        error: '',
+      },
     }
   } catch (err) {
     cacheInfo.value = {
@@ -522,7 +547,9 @@ async function saveRetainDays(lib: LibraryInfo, days: number): Promise<void> {
 }
 
 function day0Text(days: number): string {
-  return days > 0 ? `已保存：超过 ${days} 天没打开过的会在下次清理时删掉` : '已保存：不再自动清理（手动按钮仍可用）'
+  return days > 0
+    ? `已保存：超过 ${days} 天没打开过的会在下次清理时删掉`
+    : '已保存：不再自动清理（手动按钮仍可用）'
 }
 
 /** 清理：永不自动清理档位时按「全部」处理（后端把窗口收到 1 天） */
@@ -597,6 +624,24 @@ function closeMenu(): void {
   menuLibId.value = null
 }
 
+/*
+ * 菜单里两个「两步」动作必须是具名函数，不能内联两句：
+ * Prettier 在 `semi: false` 下会把内联多语句拆成多行并丢掉分号，
+ * Vue 模板随即编译失败（vite build 报错，vue-tsc 却查不出来）。
+ */
+
+/** 菜单「绑定 / 刷新 iCloud」：先发事件，再收菜单 */
+function authFromMenu(lib: LibraryInfo): void {
+  emit('open-auth', { id: lib.id, name: lib.name, account: lib.account })
+  closeMenu()
+}
+
+/** 菜单「删除…」：打开确认框，再收菜单 */
+function deleteFromMenu(lib: LibraryInfo): void {
+  openDelete(lib)
+  closeMenu()
+}
+
 /* ---------------- 疑似重复（3.5-15） ---------------- */
 
 /**
@@ -654,7 +699,11 @@ watch(scanSignature, (next, prev) => {
   dupTimer = window.setTimeout(() => void loadDuplicateCount(), 300)
 })
 
-function onDuplicatesChanged(counts: { suspectedCount: number; resolvedCount: number; ignoredCount: number }): void {
+function onDuplicatesChanged(counts: {
+  suspectedCount: number
+  resolvedCount: number
+  ignoredCount: number
+}): void {
   dupCount.value = counts.suspectedCount
   dupHandled.value = counts.resolvedCount + counts.ignoredCount
 }
@@ -692,7 +741,9 @@ onBeforeUnmount(() => {
           <strong class="lib-card-name">{{ lib.name }}</strong>
           <!-- 两个状态维度并列：是否当前库 / iCloud 是否已链接。
                两边都有底色，多个库之间扫一眼就能比出差异 -->
-          <span class="pill" :class="lib.active ? 'current' : 'idle'">{{ lib.active ? '当前' : '未激活' }}</span>
+          <span class="pill" :class="lib.active ? 'current' : 'idle'">{{
+            lib.active ? '当前' : '未激活'
+          }}</span>
           <span class="pill" :class="libAuthTone(authState(lib))">
             {{ libAuthLabel(authState(lib)) }}
           </span>
@@ -730,7 +781,7 @@ onBeforeUnmount(() => {
                 v-if="authState(lib) === 'authed'"
                 type="button"
                 role="menuitem"
-                @click.stop="emit('open-auth', { id: lib.id, name: lib.name, account: lib.account }); closeMenu()"
+                @click.stop="authFromMenu(lib)"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M6.2 2.2a5.8 5.8 0 1 0 3.6 10.6" />
@@ -739,7 +790,7 @@ onBeforeUnmount(() => {
                 </svg>
                 重新登录 iCloud
               </button>
-              <button class="danger" type="button" role="menuitem" @click.stop="openDelete(lib); closeMenu()">
+              <button class="danger" type="button" role="menuitem" @click.stop="deleteFromMenu(lib)">
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M2.6 4.2h10.8" />
                   <path d="M6.2 4.2V2.9a.8.8 0 0 1 .8-.8h2a.8.8 0 0 1 .8.8v1.3" />
@@ -770,7 +821,9 @@ onBeforeUnmount(() => {
       <div v-if="lib.active && dupTotal > 0" class="lib-card-dup">
         <span class="dup-key">疑似重复</span>
         <span class="dup-desc">
-          <template v-if="dupCount > 0">{{ dupCount }} 项可能是同一张照片（云端与导入各一份，文件都还在）</template>
+          <template v-if="dupCount > 0"
+            >{{ dupCount }} 项可能是同一张照片（云端与导入各一份，文件都还在）</template
+          >
           <template v-else>已处理 {{ dupHandled }} 项重复，可随时撤销</template>
         </span>
         <button class="settings-link" type="button" @click="dupOpen = true">
@@ -778,7 +831,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div class="lib-card-meta">
-        <div class="meta-row"><span class="meta-key">账号</span><code>{{ lib.account ?? '—' }}</code></div>
+        <div class="meta-row">
+          <span class="meta-key">账号</span><code>{{ lib.account ?? '—' }}</code>
+        </div>
         <!-- 展示这三条路径是为了让用户能翻找、备份（只读用途）。写入必须走导入，
              否则库里会出现任意目录结构、任意 mtime、同名不同内容等无法判定的状态。
              这句话不占一整行，收在「目录」旁的提示图标里 -->
@@ -792,7 +847,8 @@ onBeforeUnmount(() => {
                 <path d="M8 4.9v.1" />
               </svg>
               <span class="hint-pop" role="tooltip">
-                <code>icloud/</code> 是云端目录，跟云端保持一致，云端删了它就跟着清；<code>import/</code> 是导入目录，迁移过来和其他来源的资源都放这里。要加自己的照片请用「导入」，直接复制进去会让日期取错、重复照片认不出来。
+                <code>icloud/</code> 是云端目录，跟云端保持一致，云端删了它就跟着清；<code>import/</code>
+                是导入目录，迁移过来和其他来源的资源都放这里。要加自己的照片请用「导入」，直接复制进去会让日期取错、重复照片认不出来。
               </span>
             </span>
           </span>
@@ -815,7 +871,10 @@ onBeforeUnmount(() => {
             {{ copiedKey === `${lib.id}:cookie` ? '已复制' : '复制' }}
           </button>
         </div>
-        <div class="meta-row"><span class="meta-key">最近同步</span><code>{{ lib.lastSyncAt ? new Date(lib.lastSyncAt).toLocaleString('zh-CN') : '从未' }}</code></div>
+        <div class="meta-row">
+          <span class="meta-key">最近同步</span
+          ><code>{{ lib.lastSyncAt ? new Date(lib.lastSyncAt).toLocaleString('zh-CN') : '从未' }}</code>
+        </div>
       </div>
 
       <!-- 激活库：一条动作栏 = 「往库里加东西」的两种方式。
@@ -834,7 +893,8 @@ onBeforeUnmount(() => {
             <path d="M3 11.4v1.4a.8.8 0 0 0 .8.8h8.4a.8.8 0 0 0 .8-.8v-1.4" />
           </svg>
           {{ importButtonText(lib) }}
-        </button>                <SyncButton
+        </button>
+        <SyncButton
           :busy="thisLibBusy(lib.id)"
           :picked="pick[lib.id] ?? null"
           :disabled="otherBusy(lib.id)"
@@ -847,9 +907,16 @@ onBeforeUnmount(() => {
         <!-- 云端对齐检查已移到左侧导航：它和「云端空间释放」都是库级功能，
              挤在卡片按钮行里会跟导入/同步抢位置，且卡片按钮无法表达
              「这是针对当前库的审计」这层语义 -->
-        <span v-if="syncError && (pick[lib.id] || thisLibBusy(lib.id))" class="sync-note err"><i class="sync-dot" aria-hidden="true" />{{ syncError }}</span>
-        <span v-else-if="thisLibBusy(lib.id)" class="sync-note" :class="syncStatusClass(stats!.sync.status)"><i class="sync-dot" aria-hidden="true" />{{ stats!.sync.message }}</span>
-        <span v-else-if="stats?.sync.status === 'done' && stats.sync.libraryId === lib.id" class="sync-note ok">
+        <span v-if="syncError && (pick[lib.id] || thisLibBusy(lib.id))" class="sync-note err"
+          ><i class="sync-dot" aria-hidden="true" />{{ syncError }}</span
+        >
+        <span v-else-if="thisLibBusy(lib.id)" class="sync-note" :class="syncStatusClass(stats!.sync.status)"
+          ><i class="sync-dot" aria-hidden="true" />{{ stats!.sync.message }}</span
+        >
+        <span
+          v-else-if="stats?.sync.status === 'done' && stats.sync.libraryId === lib.id"
+          class="sync-note ok"
+        >
           <i class="sync-dot" aria-hidden="true" />同步完成，本次下载 {{ stats.sync.downloaded }} 项
         </span>
         <span v-else-if="otherBusy(lib.id) && pick[lib.id]" class="sync-note warn">
@@ -874,7 +941,11 @@ onBeforeUnmount(() => {
             class="btn-ghost switch"
             type="button"
             :disabled="switchingId === lib.id || globalBusy()"
-            :title="globalBusy() ? '有同步任务正在执行，请等待完成或取消后再切换' : '切换到这个照片库（不会启动同步）'"
+            :title="
+              globalBusy()
+                ? '有同步任务正在执行，请等待完成或取消后再切换'
+                : '切换到这个照片库（不会启动同步）'
+            "
             @click="switchTo(lib)"
           >
             <span v-if="switchingId === lib.id" class="spinner" />
@@ -912,9 +983,11 @@ onBeforeUnmount(() => {
             <input
               :id="`uf-${lib.id}`"
               v-model.number="drafts[lib.id].untilFound"
-              type="number" min="1" max="999"
+              type="number"
+              min="1"
+              max="999"
               class="config-input"
-            >
+            />
             <p class="config-hint">往回扫描时连续 N 个本地已存在就停。默认 20。</p>
           </div>
           <div class="config-edit-field">
@@ -922,9 +995,11 @@ onBeforeUnmount(() => {
             <input
               :id="`rl-${lib.id}`"
               v-model.number="drafts[lib.id].recentLimit"
-              type="number" min="0" max="99999"
+              type="number"
+              min="0"
+              max="99999"
               class="config-input"
-            >
+            />
             <p class="config-hint">只处理最近 N 张。填 0 = 全量不限（推荐）。</p>
           </div>
           <div class="config-edit-actions">
@@ -933,16 +1008,29 @@ onBeforeUnmount(() => {
               type="button"
               :disabled="drafts[lib.id].saving"
               @click="saveConfig(lib)"
-            >{{ drafts[lib.id].saving ? '保存中…' : drafts[lib.id].saved ? '已保存 ✓' : '保存' }}</button>
+            >
+              {{ drafts[lib.id].saving ? '保存中…' : drafts[lib.id].saved ? '已保存 ✓' : '保存' }}
+            </button>
           </div>
         </div>
 
         <div class="config-readonly">
-          <div class="config-row"><span class="config-key">命令模式</span><code>download（只下载，不删除云端照片）</code></div>
-          <div class="config-row"><span class="config-key">区域</span><code>--domain cn（中国大陆区）</code></div>
-          <div class="config-row"><span class="config-key">目录结构</span><code>%Y/%m/%d（固定不可更改，代码按此读取）</code></div>
-          <div class="config-row"><span class="config-key">EXIF</span><code>--set-exif-datetime（写入拍摄时间标签）</code></div>
-          <div class="config-row"><span class="config-key">会话</span><code>cookie 存于各库 cookies 目录，过期后在主界面/本页重新链接</code></div>
+          <div class="config-row">
+            <span class="config-key">命令模式</span><code>download（只下载，不删除云端照片）</code>
+          </div>
+          <div class="config-row">
+            <span class="config-key">区域</span><code>--domain cn（中国大陆区）</code>
+          </div>
+          <div class="config-row">
+            <span class="config-key">目录结构</span><code>%Y/%m/%d（固定不可更改，代码按此读取）</code>
+          </div>
+          <div class="config-row">
+            <span class="config-key">EXIF</span><code>--set-exif-datetime（写入拍摄时间标签）</code>
+          </div>
+          <div class="config-row">
+            <span class="config-key">会话</span
+            ><code>cookie 存于各库 cookies 目录，过期后在主界面/本页重新链接</code>
+          </div>
         </div>
       </div>
 
@@ -999,7 +1087,9 @@ onBeforeUnmount(() => {
               :disabled="cacheSaving === lib.id"
               @click="cleanCache(lib)"
             >
-              {{ cacheSaving === lib.id ? '处理中…' : (lib.detailCacheDays ?? 90) > 0 ? '立即清理' : '全部清理' }}
+              {{
+                cacheSaving === lib.id ? '处理中…' : (lib.detailCacheDays ?? 90) > 0 ? '立即清理' : '全部清理'
+              }}
             </button>
             <span v-if="cacheMsg[lib.id]" class="cache-msg">{{ cacheMsg[lib.id] }}</span>
           </div>
@@ -1040,16 +1130,22 @@ onBeforeUnmount(() => {
       </ul>
       <label class="delete-check">
         <input v-model="removePhotos" type="checkbox" @change="photoConfirmArmed = false" />
-        <span>同时删除本地已下载的照片副本（<code>{{ deleteTarget.libraryRoot ?? '—' }}</code>，含你手动放入该目录的任何文件）</span>
+        <span
+          >同时删除本地已下载的照片副本（<code>{{ deleteTarget.libraryRoot ?? '—' }}</code
+          >，含你手动放入该目录的任何文件）</span
+        >
       </label>
       <!-- R-21：勾选后必须说清后果，并且要再点一次按钮才真正删（默认不勾选）。
            文案随二次确认状态切换，两段共用一个提示框（不在弹窗里堆两条红字） -->
       <p v-if="removePhotos" class="delete-danger" :class="{ armed: photoConfirmArmed }" role="alert">
         <template v-if="photoConfirmArmed">
-          <b>已进入确认状态</b>：再点一次下方按钮，该目录内的全部文件（含你手动放入的）将被永久删除，且不进回收站、无法恢复。云端 iCloud 原片不受影响。
+          <b>已进入确认状态</b
+          >：再点一次下方按钮，该目录内的全部文件（含你手动放入的）将被永久删除，且不进回收站、无法恢复。云端
+          iCloud 原片不受影响。
         </template>
         <template v-else>
-          勾选后上述目录内的<b>全部文件（含你手动放入的）会被永久删除且不进回收站</b>，无法恢复。云端 iCloud 原片不受影响。
+          勾选后上述目录内的<b>全部文件（含你手动放入的）会被永久删除且不进回收站</b>，无法恢复。云端 iCloud
+          原片不受影响。
         </template>
       </p>
       <ErrorBox v-if="deleteError" :text="deleteError" />
@@ -1066,17 +1162,21 @@ onBeforeUnmount(() => {
             <path d="M8 2.2 14.4 13.4H1.6L8 2.2Z" />
             <path d="M8 6.2v3.4M8 11.6v.1" />
           </svg>
-          {{ deleting ? '删除中…' : photoConfirmArmed ? '确认永久删除照片' : removePhotos ? '删除照片副本并移除库' : '确认删除' }}
+          {{
+            deleting
+              ? '删除中…'
+              : photoConfirmArmed
+                ? '确认永久删除照片'
+                : removePhotos
+                  ? '删除照片副本并移除库'
+                  : '确认删除'
+          }}
         </button>
       </footer>
     </section>
   </ModalShell>
 
-  <DuplicateReviewDialog
-    v-if="dupOpen"
-    @close="dupOpen = false"
-    @changed="onDuplicatesChanged"
-  />
+  <DuplicateReviewDialog v-if="dupOpen" @close="dupOpen = false" @changed="onDuplicatesChanged" />
 
   <!-- 导入本地照片目录弹窗（本机迁移 / 上传） -->
   <ImportDialog
@@ -1110,11 +1210,29 @@ onBeforeUnmount(() => {
   color: var(--text-2);
 }
 
-.settings-title { font-size: 15px; font-weight: 700; }
-.settings-sub { margin-top: 3px; margin-bottom: 14px; color: var(--text-2); font-size: 12px; }
+.settings-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+.settings-sub {
+  margin-top: 3px;
+  margin-bottom: 14px;
+  color: var(--text-2);
+  font-size: 12px;
+}
 
-.settings-empty { color: var(--text-2); font-size: 12px; }
-.settings-link { border: 0; background: transparent; color: #4384ee; font: inherit; font-size: 12px; cursor: pointer; }
+.settings-empty {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.settings-link {
+  border: 0;
+  background: transparent;
+  color: #4384ee;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
 
 .lib-card {
   position: relative;
@@ -1123,7 +1241,9 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 11px;
   background: var(--bg-panel);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 /* 当前库：一层描边 + 一层淡底，扫视时不用读文字就能定位。
  *
@@ -1139,23 +1259,34 @@ onBeforeUnmount(() => {
   border-color: rgb(67 132 238 / 55%);
   box-shadow: 0 0 0 1px rgb(67 132 238 / 28%);
   background:
-    linear-gradient(90deg, rgb(67 132 238 / 10%), rgb(67 132 238 / 3%) 52%, transparent 82%),
-    var(--bg-panel);
+    linear-gradient(90deg, rgb(67 132 238 / 10%), rgb(67 132 238 / 3%) 52%, transparent 82%), var(--bg-panel);
 }
 /* ── 切库动效 ────────────────────────────────────────────────
  * 只换文字时用户会以为没点动（2026-11-04 反馈）。位移交给 TransitionGroup 的 FLIP：
  * 当前库恒排第一，切库时被切的卡滑到顶部、原当前库下滑——「它跑上来了」本身就是结果。
  * move 只在「位置真的变了」时发生，所以切库后那次签名兜底的二次重拉（数据等价、
  * 顺序不变）不会把动画重播一遍。 */
-.lib-list { position: relative; }
-.lib-list-move { transition: transform 0.34s cubic-bezier(0.22, 0.61, 0.36, 1); }
+.lib-list {
+  position: relative;
+}
+.lib-list-move {
+  transition: transform 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
 /* 新建 / 删除库：淡入淡出。leave 期必须脱离文档流，否则它一消失，后面的卡片会瞬间
    弹上来和 move 的位移叠成两次跳动；left/right 撑满是为了让淡出中的卡片不变窄 */
 .lib-list-enter-active,
-.lib-list-leave-active { transition: opacity 0.18s ease; }
-.lib-list-leave-active { position: absolute; left: 0; right: 0; }
+.lib-list-leave-active {
+  transition: opacity 0.18s ease;
+}
+.lib-list-leave-active {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
 .lib-list-enter-from,
-.lib-list-leave-to { opacity: 0; }
+.lib-list-leave-to {
+  opacity: 0;
+}
 
 /* 一次性高亮脉冲：用伪元素而不是直接给 .lib-card 加动画，因为 .current 自己就在用
  * box-shadow 画同心环，两处抢同一个属性会互相清掉。inset:-1px 与那道环同宽。 */
@@ -1167,15 +1298,39 @@ onBeforeUnmount(() => {
   pointer-events: none;
   opacity: 0;
 }
-.lib-card.swapped::after { animation: lib-swap-ring 1.3s ease-out; }
+.lib-card.swapped::after {
+  animation: lib-swap-ring 1.3s ease-out;
+}
 @keyframes lib-swap-ring {
-  0% { opacity: 1; box-shadow: 0 0 0 0 rgb(67 132 238 / 45%); }
-  100% { opacity: 0; box-shadow: 0 0 0 12px rgb(67 132 238 / 0%); }
+  0% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgb(67 132 238 / 45%);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: 0 0 0 12px rgb(67 132 238 / 0%);
+  }
 }
 
-.lib-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
-.lib-card-title-wrap { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
-.lib-card-name { font-size: 14px; font-weight: 700; line-height: 1.3; }
+.lib-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.lib-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.lib-card-name {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
 .pill {
   display: inline-flex;
   align-items: center;
@@ -1187,15 +1342,35 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 /* 当前：蓝色实心胶囊，一眼识别激活库 */
-.pill.current { background: #4384ee; color: #fff; }
-.pill.ok { background: rgb(44 154 97 / 12%); color: #2c9a61; }
-.pill.warn { background: rgb(255 159 10 / 14%); color: #a87515; }
+.pill.current {
+  background: #4384ee;
+  color: #fff;
+}
+.pill.ok {
+  background: rgb(44 154 97 / 12%);
+  color: #2c9a61;
+}
+.pill.warn {
+  background: rgb(255 159 10 / 14%);
+  color: #a87515;
+}
 /* 未激活：中性灰。与蓝色「当前」成对，但比橙色「未链接」安静——
    未激活只是「当前没在用」，不是需要处理的异常 */
-.pill.idle { background: var(--bg-field); color: var(--text-2); }
-.lib-card-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.pill.idle {
+  background: var(--bg-field);
+  color: var(--text-2);
+}
+.lib-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 /* 「更多」：把低频/危险操作收进菜单，标题行只剩一个入口 */
-.more-wrap { position: relative; display: inline-flex; }
+.more-wrap {
+  position: relative;
+  display: inline-flex;
+}
 .btn-ghost.more {
   display: inline-flex;
   align-items: center;
@@ -1205,8 +1380,14 @@ onBeforeUnmount(() => {
   padding: 0;
   color: var(--text-2);
 }
-.btn-ghost.more svg { width: 14px; height: 14px; fill: currentColor; }
-.btn-ghost.more:hover { color: var(--text-1); }
+.btn-ghost.more svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.btn-ghost.more:hover {
+  color: var(--text-1);
+}
 .more-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -1221,8 +1402,14 @@ onBeforeUnmount(() => {
   animation: more-pop 0.12s ease;
 }
 @keyframes more-pop {
-  from { opacity: 0; transform: translateY(-3px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .more-menu button {
   display: flex;
@@ -1250,11 +1437,23 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.more-menu button:hover { background: rgb(67 132 238 / 9%); color: #3577dc; }
-.more-menu button:hover svg { stroke: #3577dc; }
-.more-menu button.danger { color: #d05245; }
-.more-menu button.danger svg { stroke: #d05245; }
-.more-menu button.danger:hover { background: rgb(208 82 69 / 9%); color: #d05245; }
+.more-menu button:hover {
+  background: rgb(67 132 238 / 9%);
+  color: #3577dc;
+}
+.more-menu button:hover svg {
+  stroke: #3577dc;
+}
+.more-menu button.danger {
+  color: #d05245;
+}
+.more-menu button.danger svg {
+  stroke: #d05245;
+}
+.more-menu button.danger:hover {
+  background: rgb(208 82 69 / 9%);
+  color: #d05245;
+}
 .btn-ghost {
   padding: 4px 10px;
   border: 1px solid var(--border);
@@ -1265,7 +1464,10 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   cursor: pointer;
 }
-.btn-ghost:hover { background: var(--bg-field-hover); color: var(--text-1); }
+.btn-ghost:hover {
+  background: var(--bg-field-hover);
+  color: var(--text-1);
+}
 /* 「切换照片库」：蓝色描边 + 图标，比灰描边的「刷新链接/删除」高一级，
    但不用实心块——卡片里已有蓝色「当前」徽标，再加实心按钮会打架 */
 .btn-ghost.switch {
@@ -1276,8 +1478,14 @@ onBeforeUnmount(() => {
   border-color: #4384ee;
   color: #4384ee;
 }
-.btn-ghost.switch:hover { background: rgb(67 132 238 / 10%); color: #4384ee; }
-.btn-ghost.switch:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-ghost.switch:hover {
+  background: rgb(67 132 238 / 10%);
+  color: #4384ee;
+}
+.btn-ghost.switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .switch-ico {
   width: 12px;
   height: 12px;
@@ -1288,7 +1496,10 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 /* 「链接 iCloud」「导入」：把照片弄进来的两条路径，是卡片里最主要的动作。
    淡蓝底 + 蓝字比灰描边高一级，又不用实心块——标题行已有蓝色「当前」胶囊，
    两个实心按钮会互相打架。同时这两个按钮带 inline-flex 以容纳锁图标 */
@@ -1313,7 +1524,12 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 4px;
 }
-.meta-row { display: flex; align-items: baseline; gap: 10px; font-size: 11.5px; }
+.meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11.5px;
+}
 .meta-key {
   flex: 0 0 56px;
   color: var(--text-3);
@@ -1338,7 +1554,10 @@ onBeforeUnmount(() => {
   line-height: 16px;
   cursor: pointer;
 }
-.meta-copy:hover { border-color: #4384ee; color: #4384ee; }
+.meta-copy:hover {
+  border-color: #4384ee;
+  color: #4384ee;
+}
 /* 目录说明：挂在「目录」二字旁的提示图标上，hover / 键盘聚焦时浮出气泡。
    不占一整行，也不与正文抢注意力 */
 .hint-wrap {
@@ -1360,7 +1579,9 @@ onBeforeUnmount(() => {
   transition: stroke 0.14s ease;
 }
 .hint-wrap:hover .hint-ico,
-.hint-wrap:focus-visible .hint-ico { stroke: #4384ee; }
+.hint-wrap:focus-visible .hint-ico {
+  stroke: #4384ee;
+}
 /* 气泡里的路径名与正文同字号同档，只换等宽字体，避免 monospace 默认尺寸把行撑高 */
 .hint-pop code {
   font-family: ui-monospace, Consolas, monospace;
@@ -1387,7 +1608,10 @@ onBeforeUnmount(() => {
   opacity: 0;
   visibility: hidden;
   transform: translateY(-3px);
-  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease,
+    visibility 0.14s;
   pointer-events: none;
 }
 .hint-wrap:hover .hint-pop,
@@ -1406,8 +1630,15 @@ onBeforeUnmount(() => {
   gap: 4px 8px;
   margin-top: 6px;
 }
-.count-total { color: var(--text-2); font-size: 12px; font-weight: 600; }
-.count-rest { color: var(--text-3); font-size: 11px; }
+.count-total {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.count-rest {
+  color: var(--text-3);
+  font-size: 11px;
+}
 /* 来源明细：一道 1px 竖线 + 9px 缩进，明确「这两行是上面那个数的拆解」。
  * 不画框、不上底色——竖线只是一条引导线，不是把一个区块框起来。
  * grid 的 auto 列让「云端目录」「导入目录」两个标签自然左对齐。 */
@@ -1445,7 +1676,9 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
 }
-.config-toggle-label { flex-shrink: 0; }
+.config-toggle-label {
+  flex-shrink: 0;
+}
 /* 参数摘要：跟在折叠箭头之后，灰字细体，靠颜色与字重区分层级；
    不做 flex:1 / 右对齐——那样会被中间留白拉成互不相干的左右两块。
    窄屏时先压缩这一段（ellipsis），保证标题与箭头始终可见 */
@@ -1470,7 +1703,9 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
   transition: transform 0.15s;
 }
-.config-toggle .chev.open { transform: rotate(180deg); }
+.config-toggle .chev.open {
+  transform: rotate(180deg);
+}
 .lib-config {
   margin-top: 8px;
   padding: 12px 14px 6px;
@@ -1488,8 +1723,18 @@ onBeforeUnmount(() => {
   margin-bottom: 8px;
   border-bottom: 1px solid var(--border);
 }
-.config-edit-field { display: flex; flex-direction: column; gap: 4px; min-width: 140px; }
-.config-edit-label { font-size: 11px; color: var(--text-3); font-weight: 600; line-height: 1.4; }
+.config-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+}
+.config-edit-label {
+  font-size: 11px;
+  color: var(--text-3);
+  font-weight: 600;
+  line-height: 1.4;
+}
 .config-input {
   width: 110px;
   height: 28px;
@@ -1502,14 +1747,40 @@ onBeforeUnmount(() => {
   font-size: 12px;
   box-sizing: border-box;
 }
-.config-input:focus { outline: none; border-color: #4384ee; box-shadow: 0 0 0 2px rgb(67 132 238 / 15%); }
-.config-hint { margin: 0; font-size: 10.5px; color: var(--text-3); line-height: 1.4; max-width: 220px; min-height: 2.8em; }
-.config-edit-actions { align-self: flex-end; padding-bottom: 1px; }
-.btn-ghost.primary { height: 28px; padding: 0 14px; border-color: #4384ee; color: #4384ee; }
-.btn-ghost.primary:hover { background: rgb(67 132 238 / 10%); }
-.btn-ghost.primary:disabled { opacity: 0.6; cursor: default; }
+.config-input:focus {
+  outline: none;
+  border-color: #4384ee;
+  box-shadow: 0 0 0 2px rgb(67 132 238 / 15%);
+}
+.config-hint {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--text-3);
+  line-height: 1.4;
+  max-width: 220px;
+  min-height: 2.8em;
+}
+.config-edit-actions {
+  align-self: flex-end;
+  padding-bottom: 1px;
+}
+.btn-ghost.primary {
+  height: 28px;
+  padding: 0 14px;
+  border-color: #4384ee;
+  color: #4384ee;
+}
+.btn-ghost.primary:hover {
+  background: rgb(67 132 238 / 10%);
+}
+.btn-ghost.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 /* 只读参数区 */
-.config-readonly { padding-bottom: 4px; }
+.config-readonly {
+  padding-bottom: 4px;
+}
 
 /* 详情大图缓存展开区：与 iCloud 同步设置共用 .lib-config 外壳，内部只需几行摘要 */
 .cache-summary {
@@ -1519,8 +1790,17 @@ onBeforeUnmount(() => {
   padding: 3px 0;
   font-size: 11.5px;
 }
-.cache-k { flex: 0 0 62px; color: var(--text-3); }
-.cache-v { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-1); }
+.cache-k {
+  flex: 0 0 62px;
+  color: var(--text-3);
+}
+.cache-v {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-1);
+}
 .cache-select {
   height: 26px;
   padding: 0 7px;
@@ -1532,13 +1812,42 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   cursor: pointer;
 }
-.cache-select:focus { outline: none; border-color: #4384ee; box-shadow: 0 0 0 2px rgb(67 132 238 / 15%); }
-.cache-select:disabled { opacity: 0.6; cursor: default; }
-.cache-hint-inline { color: var(--text-3); font-size: 10.5px; }
-.cache-hint { margin: 4px 0 0; font-size: 10.5px; line-height: 1.55; color: var(--text-3); }
-.cache-actions { display: flex; align-items: center; gap: 10px; margin-top: 9px; padding-bottom: 4px; }
-.cache-msg { font-size: 10.5px; color: var(--text-3); }
-.cache-err { margin: 2px 0 6px; font-size: 11px; color: #b07400; line-height: 1.5; }
+.cache-select:focus {
+  outline: none;
+  border-color: #4384ee;
+  box-shadow: 0 0 0 2px rgb(67 132 238 / 15%);
+}
+.cache-select:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.cache-hint-inline {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+.cache-hint {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-3);
+}
+.cache-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+  padding-bottom: 4px;
+}
+.cache-msg {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.cache-err {
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: #b07400;
+  line-height: 1.5;
+}
 /* 激活库动作栏：「导入照片」与「iCloud 同步」并排——两者都是往库里加内容，
    放同一行比散落在标题行/卡片底部更容易理解。窄屏允许换行，状态说明自然落到下一步 */
 .lib-sync-row {
@@ -1583,7 +1892,10 @@ onBeforeUnmount(() => {
   color: #4384ee;
   box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
 }
-.btn-ghost.lib-action:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn-ghost.lib-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 /* 入口页主动作「开始对齐检查」：这一页只有发起对比这一个动作，淡蓝底表达主次。
  * 它不在「导入 / 同步」那条三按钮行里，不违反上面「一行统一中性外观」的约定 ——
  * 那条说的是并排三颗按钮各上各的色会分不清主次，不是禁止单独一颗做主按钮。 */
@@ -1624,8 +1936,18 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   background: var(--bg-field);
 }
-.inactive-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.inactive-err { margin: 0; color: #d05245; font-size: 11px; line-height: 1.5; }
+.inactive-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.inactive-err {
+  margin: 0;
+  color: #d05245;
+  font-size: 11px;
+  line-height: 1.5;
+}
 .inactive-lock {
   width: 13px;
   height: 13px;
@@ -1636,8 +1958,15 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.inactive-text { color: var(--text-2); font-size: 11px; line-height: 1.5; }
-.inactive-line .btn-ghost.switch { margin-left: auto; flex-shrink: 0; }
+.inactive-text {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.inactive-line .btn-ghost.switch {
+  margin-left: auto;
+  flex-shrink: 0;
+}
 /* 「切换到此库」按钮的加载指示（现在这个按钮在非激活提示条里，
    选择器要跟着一起改，否则 spinner 会退化成无样式的 span） */
 .lib-inactive-bar .spinner {
@@ -1651,9 +1980,15 @@ onBeforeUnmount(() => {
   animation: lib-switch-spin 0.8s linear infinite;
   vertical-align: -1px;
 }
-@keyframes lib-switch-spin { to { transform: rotate(360deg); } }
+@keyframes lib-switch-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 /* 运行日志折叠面板（同步按钮行下方独立整行） */
-.lib-log { margin: 8px 0 2px; }
+.lib-log {
+  margin: 8px 0 2px;
+}
 .lib-log-toggle {
   display: flex;
   align-items: center;
@@ -1668,7 +2003,9 @@ onBeforeUnmount(() => {
   font-weight: 600;
   cursor: pointer;
 }
-.lib-log-toggle:hover { color: var(--text-1); }
+.lib-log-toggle:hover {
+  color: var(--text-1);
+}
 .lib-log-toggle .chev {
   width: 11px;
   height: 11px;
@@ -1680,7 +2017,9 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
   transition: transform 0.15s;
 }
-.lib-log-toggle .chev.open { transform: rotate(180deg); }
+.lib-log-toggle .chev.open {
+  transform: rotate(180deg);
+}
 .lib-log-box {
   margin: 6px 0 2px;
   max-height: 240px;
@@ -1690,16 +2029,30 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: var(--bg-log, rgb(0 0 0 / 55%));
   color: #9cdcfe;
-  font: 11px/1.5 Consolas, 'Courier New', monospace;
+  font:
+    11px/1.5 Consolas,
+    'Courier New',
+    monospace;
   white-space: pre-wrap;
   word-break: break-all;
 }
 
 /* 同步按钮本体样式统一在共享组件 SyncButton.vue（scoped），此处仅保留提示行 */
-.sync-note { color: var(--text-2); font-size: 11px; display: inline-flex; align-items: center; }
-.sync-note.err { color: var(--text-2); }
-.sync-note.ok { color: var(--text-2); }
-.sync-note.warn { color: var(--text-2); }
+.sync-note {
+  color: var(--text-2);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+}
+.sync-note.err {
+  color: var(--text-2);
+}
+.sync-note.ok {
+  color: var(--text-2);
+}
+.sync-note.warn {
+  color: var(--text-2);
+}
 .sync-dot {
   display: inline-block;
   width: 6px;
@@ -1709,13 +2062,29 @@ onBeforeUnmount(() => {
   background: var(--text-3);
   flex-shrink: 0;
 }
-.sync-note.info .sync-dot { background: #4384ee; }
-.sync-note.warn .sync-dot { background: #d97706; animation: sv-dot-pulse 1.6s ease-in-out infinite; }
-.sync-note.ok .sync-dot { background: #16a34a; }
-.sync-note.err .sync-dot { background: #d05245; }
+.sync-note.info .sync-dot {
+  background: #4384ee;
+}
+.sync-note.warn .sync-dot {
+  background: #d97706;
+  animation: sv-dot-pulse 1.6s ease-in-out infinite;
+}
+.sync-note.ok .sync-dot {
+  background: #16a34a;
+}
+.sync-note.err .sync-dot {
+  background: #d05245;
+}
 @keyframes sv-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
 }
 
 .add-lib-btn {
@@ -1732,9 +2101,17 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   cursor: pointer;
 }
-.add-lib-btn:hover { background: rgb(67 132 238 / 5%); }
-.add-lib-btn span { font-weight: 700; }
-.add-lib-btn small { color: var(--text-3); font-size: 11px; font-weight: 400; }
+.add-lib-btn:hover {
+  background: rgb(67 132 238 / 5%);
+}
+.add-lib-btn span {
+  font-weight: 700;
+}
+.add-lib-btn small {
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 400;
+}
 
 .config-card {
   padding: 13px 15px;
@@ -1742,10 +2119,27 @@ onBeforeUnmount(() => {
   border-radius: 11px;
   background: var(--bg-panel);
 }
-.config-row { display: flex; gap: 12px; padding: 6px 0; font-size: 12px; }
-.config-key { flex: 0 0 90px; color: #4384ee; font-weight: 600; }
-.config-row code { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; word-break: break-all; }
-.config-note { margin-top: 10px; color: var(--text-3); font-size: 11px; }
+.config-row {
+  display: flex;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.config-key {
+  flex: 0 0 90px;
+  color: #4384ee;
+  font-weight: 600;
+}
+.config-row code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  word-break: break-all;
+}
+.config-note {
+  margin-top: 10px;
+  color: var(--text-3);
+  font-size: 11px;
+}
 
 /* 删除确认弹窗 */
 .delete-dialog {
@@ -1757,9 +2151,23 @@ onBeforeUnmount(() => {
   color: var(--text-1);
   box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
 }
-.delete-dialog h3 { margin: 0 0 10px; font-size: 15px; }
-.delete-warn { margin: 0 0 8px; color: var(--text-2); font-size: 12px; line-height: 1.6; }
-.delete-list { margin: 0 0 12px; padding-left: 18px; color: var(--text-2); font-size: 12px; line-height: 1.8; }
+.delete-dialog h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.delete-warn {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.delete-list {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.8;
+}
 .delete-check {
   display: flex;
   align-items: flex-start;
@@ -1773,8 +2181,14 @@ onBeforeUnmount(() => {
   line-height: 1.55;
   cursor: pointer;
 }
-.delete-check input { margin-top: 2px; }
-.delete-check code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; word-break: break-all; }
+.delete-check input {
+  margin-top: 2px;
+}
+.delete-check code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
 /* 勾选「删除照片副本」后的后果说明（R-21：二次确认前置提示） */
 .delete-danger {
   margin: 8px 0 0;
@@ -1787,8 +2201,16 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 /* 进入二次确认：框线由淡红转实红、底色加深，与按钮的深红一起表达「已经进入下一步」 */
-.delete-danger.armed { border-color: #d05245; background: rgb(208 82 69 / 16%); }
-.delete-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
+.delete-danger.armed {
+  border-color: #d05245;
+  background: rgb(208 82 69 / 16%);
+}
+.delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 16px;
+}
 .onboard-btn {
   display: inline-flex;
   align-items: center;
@@ -1804,10 +2226,19 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   cursor: pointer;
 }
-.onboard-btn.danger { border-color: #d05245; background: #d05245; color: #fff; }
+.onboard-btn.danger {
+  border-color: #d05245;
+  background: #d05245;
+  color: #fff;
+}
 /* 预备态（勾选删副本后的第一次点击前）：描边而非实心，与最终确认拉开差异 */
-.onboard-btn.danger.armed-wait { background: transparent; color: #d05245; }
-.onboard-btn.danger.armed-wait:hover { background: rgb(208 82 69 / 9%); }
+.onboard-btn.danger.armed-wait {
+  background: transparent;
+  color: #d05245;
+}
+.onboard-btn.danger.armed-wait:hover {
+  background: rgb(208 82 69 / 9%);
+}
 /* 最终确认态：只把底色加深 + 弹跳一次。
    不再加 box-shadow 外光环——那圈半透明红外扩会和按钮自身的 1px 边框叠成「双层框」，很显脏 */
 .onboard-btn.armed {
@@ -1815,19 +2246,34 @@ onBeforeUnmount(() => {
   border-color: #b83c30;
   animation: armed-pop 0.32s ease-out;
 }
-.onboard-btn.armed:hover { background: #a5342a; border-color: #a5342a; }
+.onboard-btn.armed:hover {
+  background: #a5342a;
+  border-color: #a5342a;
+}
 @keyframes armed-pop {
-  0% { transform: scale(0.96); }
-  55% { transform: scale(1.03); }
-  100% { transform: scale(1); }
+  0% {
+    transform: scale(0.96);
+  }
+  55% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .onboard-btn.armed { animation: none; }
+  .onboard-btn.armed {
+    animation: none;
+  }
   /* 切库动效同样遵守系统设置：位移与脉冲全关，滚动改瞬时（switchTo 里按同一媒体查询决定） */
   .lib-list-move,
   .lib-list-enter-active,
-  .lib-list-leave-active { transition: none; }
-  .lib-card.swapped::after { animation: none; }
+  .lib-list-leave-active {
+    transition: none;
+  }
+  .lib-card.swapped::after {
+    animation: none;
+  }
 }
 .armed-ico {
   width: 12px;
@@ -1839,5 +2285,8 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.onboard-btn:disabled { opacity: 0.55; cursor: wait; }
+.onboard-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
 </style>

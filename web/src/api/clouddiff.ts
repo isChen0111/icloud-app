@@ -32,7 +32,9 @@ export function fetchCloudDiffItems(
 ): Promise<CloudDiffItemsResult> {
   const offset = opts.offset ?? 0
   const limit = opts.limit ?? 100
-  return get(`/clouddiff/items?runId=${encodeURIComponent(runId)}&group=${group}&offset=${offset}&limit=${limit}`)
+  return get(
+    `/clouddiff/items?runId=${encodeURIComponent(runId)}&group=${group}&offset=${offset}&limit=${limit}`,
+  )
 }
 
 /** 某组全部 id（「全选本组」用；localOnly 才有意义） */

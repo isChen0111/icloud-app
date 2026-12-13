@@ -62,7 +62,10 @@ test('代理链：对端是回环时取 XFF 最后一段（Vite dev 代理的真
   assert.equal(resolveClientAddress('127.0.0.1', '192.168.0.50'), '192.168.0.50')
   assert.equal(resolveClientAddress('::1', ['192.168.0.50']), '192.168.0.50')
   assert.equal(
-    isLocalRequest({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-for': '192.168.0.50' } }),
+    isLocalRequest({
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: { 'x-forwarded-for': '192.168.0.50' },
+    }),
     false,
   )
 })
@@ -75,7 +78,10 @@ test('代理链：XFF 有多段时取最后一段，左侧可被客户端伪造'
 test('远程直连时忽略 XFF（对端不是回环，头谁都能伪造）', () => {
   assert.equal(resolveClientAddress('192.168.0.50', '127.0.0.1'), '192.168.0.50')
   assert.equal(
-    isLocalRequest({ socket: { remoteAddress: '192.168.0.50' }, headers: { 'x-forwarded-for': '127.0.0.1' } }),
+    isLocalRequest({
+      socket: { remoteAddress: '192.168.0.50' },
+      headers: { 'x-forwarded-for': '127.0.0.1' },
+    }),
     false,
   )
 })

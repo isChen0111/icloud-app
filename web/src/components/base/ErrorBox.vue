@@ -33,7 +33,9 @@ defineSlots<{ default?: () => unknown }>()
 
 <template>
   <p v-if="text || $slots.default" class="eb" :class="[tone, { boxed }]" role="alert">
-    <span class="eb-text"><slot>{{ text }}</slot></span>
+    <span class="eb-text"
+      ><slot>{{ text }}</slot></span
+    >
   </p>
 </template>
 
@@ -47,12 +49,21 @@ defineSlots<{ default?: () => unknown }>()
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.eb-text { flex: 1; min-width: 0; }
+.eb-text {
+  flex: 1;
+  min-width: 0;
+}
 
 /* 默认形态：只有颜色，不占版面 */
-.eb.danger { color: #d05245; }
-.eb.warn { color: #b5751a; }
-.eb.info { color: var(--text-2); }
+.eb.danger {
+  color: #d05245;
+}
+.eb.warn {
+  color: #b5751a;
+}
+.eb.info {
+  color: var(--text-2);
+}
 
 /* 强调形态：给「读之前不该动手」的说明用 */
 .eb.boxed {

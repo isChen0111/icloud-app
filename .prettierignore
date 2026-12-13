@@ -1,0 +1,12 @@
+# 只约束代码。文档（docs/ 的 md/html 与原型）手写表格与版式多，
+# 过一遍 Prettier 会把正文与表格整片重排，diff 淹没真实改动，故排除。
+docs/
+node_modules/
+server/node_modules/
+web/node_modules/
+server/cache/
+server/vendor/
+web/dist/
+PhotoLib/
+*.md
+package-lock.json

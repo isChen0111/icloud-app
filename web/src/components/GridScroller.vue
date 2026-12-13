@@ -35,7 +35,10 @@ import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useThemeStore } from '../stores/theme'
 import { useSelectionStore } from '../stores/selection'
 import { formatDateRange, formatMonthRange } from '../utils/format'
-import { createGridThumbnailScheduler, gridThumbnailSchedulerKey } from '../composables/gridThumbnailScheduler'
+import {
+  createGridThumbnailScheduler,
+  gridThumbnailSchedulerKey,
+} from '../composables/gridThumbnailScheduler'
 import { useTaskStore } from '../stores/tasks'
 import type { AssetDto, GridDataSource, MonthGroup } from '../types'
 import GridItem from './GridItem.vue'
@@ -225,10 +228,7 @@ function rowAssets(index: number): AssetDto[] | null {
  * 逐个 ensureRange；store 内部幂等 + 并发去重，快速拖动不会产生请求风暴。
  */
 watch(
-  () =>
-    (rowVirtualizer.value?.getVirtualItems() ?? [])
-      .map((v) => v.index)
-      .join(','),
+  () => (rowVirtualizer.value?.getVirtualItems() ?? []).map((v) => v.index).join(','),
   () => {
     for (const v of rowVirtualizer.value?.getVirtualItems() ?? []) {
       const r = rows.value[v.index]
@@ -554,7 +554,9 @@ onBeforeUnmount(() => {
       <span class="label dim">{{ colCount }} 列 · {{ itemWidth }}px</span>
       <span class="spacer" />
       <span class="label dim"
-        >items={{ dataSource.loadedCount }} rows={{ rows.length }} virt={{ rowVirtualizer.getVirtualItems().length }}</span
+        >items={{ dataSource.loadedCount }} rows={{ rows.length }} virt={{
+          rowVirtualizer.getVirtualItems().length
+        }}</span
       >
       <span v-if="dataSource.loading" class="label dim">加载中…</span>
     </div>
@@ -574,10 +576,7 @@ onBeforeUnmount(() => {
       @click="onScrollAreaClick"
     >
       <!-- 撑高容器：height = 全量总高度（虚拟化的"纸"） -->
-      <div
-        class="grid-space"
-        :style="{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }"
-      >
+      <div class="grid-space" :style="{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }">
         <!-- 只渲染可视行（月份头行 / 资产行混合；类型信息在 rows[row.index]） -->
         <template v-for="row in rowVirtualizer.getVirtualItems()" :key="row.index">
           <!-- 月份头行（标签 = 真实月份区间，如「2021年4月-3月」） -->
@@ -650,10 +649,20 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
 }
-.label { font-size: 12px; color: var(--text-1); }
-.dim { color: var(--text-2); }
-.spacer { flex: 1; }
-.slider { width: 180px; accent-color: #0a84ff; }
+.label {
+  font-size: 12px;
+  color: var(--text-1);
+}
+.dim {
+  color: var(--text-2);
+}
+.spacer {
+  flex: 1;
+}
+.slider {
+  width: 180px;
+  accent-color: #0a84ff;
+}
 
 /* 日期导航按钮（工具栏最左侧） */
 .date-nav-btn {
@@ -671,7 +680,9 @@ onBeforeUnmount(() => {
   font-family: inherit;
   transition: background 0.15s;
 }
-.date-nav-btn:hover { background: var(--bg-field-hover); }
+.date-nav-btn:hover {
+  background: var(--bg-field-hover);
+}
 
 /* 吸顶日期跨度指示器 */
 .month-sticky {

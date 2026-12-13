@@ -24,62 +24,89 @@ import { version as appVersion } from '../../../package.json'
   </div>
 
   <p class="about-intro">
-    iCloud 同步先把云端照片在本机留一份；对齐检查清掉云端已删的残留；云端空间释放把占空间的大件搬进导入目录，腾出云端配额。三件事合起来是一个库，在照片墙上照常翻看。
+    iCloud
+    同步先把云端照片在本机留一份；对齐检查清掉云端已删的残留；云端空间释放把占空间的大件搬进导入目录，腾出云端配额。三件事合起来是一个库，在照片墙上照常翻看。
   </p>
 
   <div class="about-label">功能</div>
   <div class="about-feats">
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2" y="2" width="5" height="5" rx="1" />
+        <rect x="9" y="2" width="5" height="5" rx="1" />
+        <rect x="2" y="9" width="5" height="5" rx="1" />
+        <rect x="9" y="9" width="5" height="5" rx="1" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">照片墙</div>
         <div class="feat-d">虚拟滚动覆盖全库，几万张也能流畅翻</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2" /><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2" y="3" width="12" height="11" rx="2" />
+        <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">月份分组</div>
         <div class="feat-d">按拍摄时间归组，点年月直达任意一天</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" /><path d="M6.5 5.5v5l4-2.5-4-2.5Z" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.5" />
+        <path d="M6.5 5.5v5l4-2.5-4-2.5Z" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">实况照片</div>
         <div class="feat-d">按住即播，带原声，松开即停</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="2" /><path d="M6.5 6v4l3.5-2-3.5-2Z" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.5" y="3" width="13" height="10" rx="2" />
+        <path d="M6.5 6v4l3.5-2-3.5-2Z" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">视频播放</div>
         <div class="feat-d">流式播放不等待，进度随意拖</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" />
+        <path d="m10.5 10.5 3 3" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">全文检索</div>
         <div class="feat-d">文件名与日期都能搜，3 字符片段即可命中</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 11.5h6.8a2.4 2.4 0 0 0 .5-4.75 3.4 3.4 0 0 0-6.6-.85A2.6 2.6 0 0 0 4.5 11.5Z" /><path d="M8 6.8v4M6.5 9.3 8 10.8l1.5-1.5" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M4.5 11.5h6.8a2.4 2.4 0 0 0 .5-4.75 3.4 3.4 0 0 0-6.6-.85A2.6 2.6 0 0 0 4.5 11.5Z" />
+        <path d="M8 6.8v4M6.5 9.3 8 10.8l1.5-1.5" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">iCloud 同步</div>
         <div class="feat-d">icloudpd 增量拉取，登录凭据保存在本地</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2" /><path d="M11 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h1" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="5" y="5" width="9" height="9" rx="2" />
+        <path d="M11 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h1" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">多照片库</div>
         <div class="feat-d">各库独立目录与账号，家人各存各的</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1Z" /><path d="M8 11V8M6.2 9.3 8 7.5l1.8 1.8" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1Z" />
+        <path d="M8 11V8M6.2 9.3 8 7.5l1.8 1.8" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">本地导入</div>
         <div class="feat-d">自动按日期归置、补拍摄时间、配对实况</div>
@@ -88,14 +115,21 @@ import { version as appVersion } from '../../../package.json'
     <!-- 2026-12 新增：云端对齐检查与云端空间释放。排在最后，与上面「怎么把照片弄进来」
          形成「进来之后怎么核对、怎么腾空间」的收尾 -->
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M4.5 5.8h4M4.5 8.2h2.2M8.3 10.4l1.5 1.5 2.7-2.9" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="11" rx="2" />
+        <path d="M4.5 5.8h4M4.5 8.2h2.2M8.3 10.4l1.5 1.5 2.7-2.9" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">云端对齐检查</div>
         <div class="feat-d">用云端清单核对本地副本，补回缺失、清掉云端已删的残留</div>
       </div>
     </div>
     <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2.5h13v3.2h-13z" /><path d="M2.5 5.7h11v7.8h-11z" /><path d="M8 7.6v3.4M6.3 9.4 8 11.1l1.7-1.7" /></svg>
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M1.5 2.5h13v3.2h-13z" />
+        <path d="M2.5 5.7h11v7.8h-11z" />
+        <path d="M8 7.6v3.4M6.3 9.4 8 11.1l1.7-1.7" />
+      </svg>
       <div class="feat-body">
         <div class="feat-t">云端空间释放</div>
         <div class="feat-d">按容量把云端视频搬回本机，校验通过后再删云端原片</div>
@@ -118,7 +152,10 @@ import { version as appVersion } from '../../../package.json'
       删除直接作用于本地文件，不进系统回收站，重要内容请自行备份
     </li>
     <li>
-      <svg class="pt-ico warn" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14.5 13.5H1.5L8 2.5Z" /><path d="M8 6.5v3M8 11.4v.1" /></svg>
+      <svg class="pt-ico warn" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2.5 14.5 13.5H1.5L8 2.5Z" />
+        <path d="M8 6.5v3M8 11.4v.1" />
+      </svg>
       面向家庭网络设计，请勿暴露到公网
     </li>
   </ul>
@@ -129,9 +166,19 @@ import { version as appVersion } from '../../../package.json'
 <style scoped>
 /* ===== 关于页：身份卡式排版 ===== */
 /* 应用名 + 版本徽章 + 一句话定位：名字略大于正文即可，不压过「关于」标题 */
-.about-hero { margin: 2px 0 0; }
-.about-app { display: flex; align-items: center; gap: 10px; }
-.about-app-name { color: var(--text-1); font-size: 14.5px; font-weight: 700; }
+.about-hero {
+  margin: 2px 0 0;
+}
+.about-app {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.about-app-name {
+  color: var(--text-1);
+  font-size: 14.5px;
+  font-weight: 700;
+}
 .about-ver {
   padding: 2px 9px;
   border: 1px solid rgb(67 132 238 / 35%);
@@ -142,7 +189,11 @@ import { version as appVersion } from '../../../package.json'
   font-size: 11px;
   font-weight: 600;
 }
-.about-tagline { margin-top: 4px; color: var(--text-2); font-size: 12px; }
+.about-tagline {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
 
 /* 简介：左侧蓝色竖线的引言形态，和上面的副标题拉开角色差 */
 .about-intro {
@@ -170,7 +221,12 @@ import { version as appVersion } from '../../../package.json'
   gap: 4px 16px;
   margin-bottom: 18px;
 }
-.feat { display: flex; align-items: flex-start; gap: 9px; padding: 5px 2px; }
+.feat {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 5px 2px;
+}
 .feat-ico {
   width: 16px;
   height: 16px;
@@ -183,11 +239,24 @@ import { version as appVersion } from '../../../package.json'
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.feat-t { color: var(--text-1); font-size: 12.5px; font-weight: 600; }
-.feat-d { margin-top: 1px; color: var(--text-2); font-size: 12px; line-height: 1.55; }
+.feat-t {
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.feat-d {
+  margin-top: 1px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
 
 /* 数据与隐私：图标 + 文案的清单，绿勾表示承诺、黄三角表示提醒 */
-.about-points { margin: 0; padding: 0; list-style: none; }
+.about-points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .about-points li {
   display: flex;
   align-items: center;
@@ -196,9 +265,21 @@ import { version as appVersion } from '../../../package.json'
   color: var(--text-1);
   font-size: 12.5px;
 }
-.pt-ico { width: 14px; height: 14px; flex: 0 0 14px; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.pt-ico.ok { stroke: #34a853; }
-.pt-ico.warn { stroke: #d29a04; }
+.pt-ico {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pt-ico.ok {
+  stroke: #34a853;
+}
+.pt-ico.warn {
+  stroke: #d29a04;
+}
 
 /* 底部技术栈：整行弱化但保持可读 */
 .about-foot {

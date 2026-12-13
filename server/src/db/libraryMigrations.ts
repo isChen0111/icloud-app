@@ -92,7 +92,8 @@ function createDependentIndexes(db: Database.Database): void {
  * 只回填 NULL 行：迁移账本已经保证只跑一次，这里的 WHERE 是给「手工改过库」的兜底。
  */
 function backfillSource(db: Database.Database): void {
-  const missing = (db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE source IS NULL`).get() as { c: number }).c
+  const missing = (db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE source IS NULL`).get() as { c: number })
+    .c
   if (missing === 0) return
   db.prepare(
     `UPDATE assets
@@ -120,8 +121,7 @@ function unifyDateBasis(db: Database.Database): void {
   // 账本已保证只跑一次；这个 app_meta 标记是给「改造前就跑过 R-08」的库兜底，
   // 那种库的 date_basis 已是 1，不能重跑（重跑会把已经正确的时间二次换算）。
   const row = db.prepare(`SELECT value FROM app_meta WHERE key = 'date_basis'`).get() as
-    | { value: string }
-    | undefined
+    { value: string } | undefined
   if (row && Number(row.value) >= DATE_BASIS_VERSION) return
 
   const assets = db.prepare(`SELECT id, date_taken FROM assets`).all() as { id: number; date_taken: string }[]

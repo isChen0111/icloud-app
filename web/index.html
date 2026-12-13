@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
@@ -119,16 +119,21 @@
       }
 
       /* 全局基础样式：背景/文字跟随主题变量 */
-      html, body, #app {
+      html,
+      body,
+      #app {
         margin: 0;
         padding: 0;
         height: 100%;
         background: var(--bg-page);
         color: var(--text-1);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
         overflow: hidden;
       }
-      * { box-sizing: border-box; }
+      * {
+        box-sizing: border-box;
+      }
     </style>
   </head>
   <body>

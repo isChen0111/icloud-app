@@ -125,7 +125,10 @@ async function runJob(lib: LibraryRow, runId: string): Promise<void> {
     cloudDiffState.message = '正在对比本地与云端…'
     const local = loadLocalAssets(lib.library_root)
     cloudDiffState.localFiles = local.fileCount
-    const result = matchCloudDiff(local.assets, inventory.files.map((f) => ({ relPath: f.relPath })))
+    const result = matchCloudDiff(
+      local.assets,
+      inventory.files.map((f) => ({ relPath: f.relPath })),
+    )
 
     // ④ 可信度 + 落盘
     cloudDiffState.phase = 'saving'
@@ -144,8 +147,7 @@ async function runJob(lib: LibraryRow, runId: string): Promise<void> {
     saveReport(report, lib.cache_dir)
     cloudDiffState.status = 'done'
     cloudDiffState.phase = 'idle'
-    const sizeNote =
-      result.sizePaired > 0 ? `（其中 ${result.sizePaired} 个同名文件按字节数一一对齐）` : ''
+    const sizeNote = result.sizePaired > 0 ? `（其中 ${result.sizePaired} 个同名文件按字节数一一对齐）` : ''
     cloudDiffState.message = integrity.ok
       ? `对比完成：云端独有 ${result.counts.cloudOnly}、本地独有 ${result.counts.localOnly}、待确认 ${result.counts.review}${sizeNote}`
       : `对比完成，但结果不可信：${integrity.reasons[0]}`
@@ -352,7 +354,13 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
     const row = db
       .prepare(`SELECT file_path, live_video, file_size, file_mtime, source FROM assets WHERE id = ?`)
       .get(item.id) as
-      | { file_path: string; live_video: string | null; file_size: number | null; file_mtime: number | null; source: string | null }
+      | {
+          file_path: string
+          live_video: string | null
+          file_size: number | null
+          file_mtime: number | null
+          source: string | null
+        }
       | undefined
     // 第 5 条防线：DB 里已经没有 / 已不是 icloud 来源 → 跳过，不误伤
     if (!row || row.source !== 'icloud') {
@@ -360,11 +368,7 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
       continue
     }
 
-    const verdict = removeAssetFiles(
-      lib.root,
-      item,
-      { main: row.file_path, live: row.live_video },
-    )
+    const verdict = removeAssetFiles(lib.root, item, { main: row.file_path, live: row.live_video })
     if (verdict.kind === 'skipped') {
       // 报告过期 / 文件被覆盖：宁可跳过，也不删「已经不是当初那一份」的内容
       skipped++
@@ -404,4 +408,3 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
     remaining: report.groups.localOnly.length,
   }
 }
-

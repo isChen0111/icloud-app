@@ -201,7 +201,6 @@ export const useAssetStore = defineStore('assets', () => {
     }
   }
 
-
   /** 删除成功后同步本地状态（调用方负责调 API 与清空选中，这里只做缓存一致性）：
    *  ① 已加载页缓存移除被删资产（找不到 → 整体失效，靠下次 init 重拉）
    *  ② 月份分组 count 减 + offset 重算（骨架行数/总高度自动变化）

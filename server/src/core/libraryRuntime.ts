@@ -129,7 +129,12 @@ export function inRequestScope(): boolean {
 }
 
 /** 切到某个库（启动激活、切库、建库后激活都走这里） */
-export function applyLibrary(lib: { id: number; library_root: string; cache_dir: string; cookie_dir: string }): void {
+export function applyLibrary(lib: {
+  id: number
+  library_root: string
+  cache_dir: string
+  cookie_dir: string
+}): void {
   current = libraryPathsOf(lib)
 }
 

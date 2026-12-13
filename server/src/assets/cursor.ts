@@ -12,7 +12,8 @@ export function encodeCursor(dateTaken: string, id: number): string {
 /**
  * 解码分页游标；失败返回 null（视为首页）
  */
-export function decodeCursor(cursor: string | undefined): { dateTaken: string; id: number } | null {  if (!cursor) return null
+export function decodeCursor(cursor: string | undefined): { dateTaken: string; id: number } | null {
+  if (!cursor) return null
   try {
     const [dateTaken, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|')
     if (!dateTaken || !id) return null

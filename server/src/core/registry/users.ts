@@ -160,7 +160,8 @@ export function findUserByName(username: string): UserRow | null {
 }
 
 export function getUserById(id: number): UserRow | null {
-  const row = getMetaDb().prepare(`SELECT * FROM users WHERE id = ?`).get(id) as Record<string, unknown> | undefined
+  const row = getMetaDb().prepare(`SELECT * FROM users WHERE id = ?`).get(id) as
+    Record<string, unknown> | undefined
   return row ? toRow(row) : null
 }
 
@@ -182,7 +183,9 @@ export function countUsers(): number {
  * 提示「用户名或口令不正确」会让人反复重试，必须单独说「去电脑上设一个口令」。
  */
 export function countPasswordUsers(): number {
-  const row = getMetaDb().prepare(`SELECT COUNT(*) AS n FROM users WHERE password_hash IS NOT NULL`).get() as {
+  const row = getMetaDb()
+    .prepare(`SELECT COUNT(*) AS n FROM users WHERE password_hash IS NOT NULL`)
+    .get() as {
     n: number
   }
   return row.n
@@ -190,9 +193,9 @@ export function countPasswordUsers(): number {
 
 /** 超管（首个 owner）。多 owner 也只会返回最早那个，够用 */
 export function findOwner(): UserRow | null {
-  const row = getMetaDb().prepare(`SELECT * FROM users WHERE role = 'owner' ORDER BY id ASC LIMIT 1`).get() as
-    | Record<string, unknown>
-    | undefined
+  const row = getMetaDb()
+    .prepare(`SELECT * FROM users WHERE role = 'owner' ORDER BY id ASC LIMIT 1`)
+    .get() as Record<string, unknown> | undefined
   return row ? toRow(row) : null
 }
 

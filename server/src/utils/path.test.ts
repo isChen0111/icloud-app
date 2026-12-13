@@ -65,8 +65,11 @@ test('来源与类型互不牵连：各自解析，组合由调用方按 AND 拼
   // 两个都是「全部」时，调用方一个条件都不拼 —— 行为与未引入筛选时一致
   assert.deepEqual({ ...parseSourceParam('all'), ...parseTypeParam('all') }, {})
   // 两个都给了：各拿各的，顺序无关
-  assert.deepEqual({ ...parseSourceParam('icloud'), ...parseTypeParam('live') }, {
-    source: 'icloud',
-    type: 'live',
-  })
+  assert.deepEqual(
+    { ...parseSourceParam('icloud'), ...parseTypeParam('live') },
+    {
+      source: 'icloud',
+      type: 'live',
+    },
+  )
 })

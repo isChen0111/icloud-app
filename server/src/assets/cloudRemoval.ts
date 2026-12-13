@@ -233,7 +233,8 @@ export async function removeCloudCopies(
    * 本地文件与 DB 行全部保留（路由按 localDeletable 决定 unlink，不含它们）。
    */
   const verify =
-    opts.verify ?? ((a: RemovalAsset) => verifyLocalFile({ absPath: a.absPath, size: a.size, mtime: a.mtime }))
+    opts.verify ??
+    ((a: RemovalAsset) => verifyLocalFile({ absPath: a.absPath, size: a.size, mtime: a.mtime }))
   const cloudGroup: RemovalAsset[] = []
   for (const a of cloudAssets) {
     const v = verify(a)
@@ -370,10 +371,7 @@ export async function removeCloudCopies(
      * 注意这与「单张 not-found」不同：单张是可信的结论（云端确实没这份），照常删本地。
      */
     if (notFound > 0 && notFound === built.ids.length) {
-      failAll(
-        built.ids,
-        '云端没有找到这批中的任何一项（可能账号或照片库暂时不可见），本地已保留',
-      )
+      failAll(built.ids, '云端没有找到这批中的任何一项（可能账号或照片库暂时不可见），本地已保留')
       return {
         checked: built.ids.length,
         cloudDeleted: 0,

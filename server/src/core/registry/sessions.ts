@@ -53,7 +53,14 @@ export function issueSession(userId: number, userAgent?: string | null): IssuedS
       `INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, user_agent)
        VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .run(hashToken(token), userId, now.toISOString(), now.toISOString(), expires.toISOString(), userAgent ?? null)
+    .run(
+      hashToken(token),
+      userId,
+      now.toISOString(),
+      now.toISOString(),
+      expires.toISOString(),
+      userAgent ?? null,
+    )
   pruneUserSessions(userId)
   return { token, expiresAt: expires }
 }
@@ -100,8 +107,7 @@ export function resolveSession(token: string | undefined | null): ResolvedSessio
   if (!token) return null
   const tokenHash = hashToken(token)
   const row = getMetaDb().prepare(`SELECT * FROM sessions WHERE token_hash = ?`).get(tokenHash) as
-    | SessionRow
-    | undefined
+    SessionRow | undefined
   if (!row) return null
   if (Date.parse(row.expires_at) <= Date.now()) {
     revokeSessionByHash(tokenHash)
@@ -137,7 +143,9 @@ export function revokeSessionByHash(tokenHash: string): void {
  */
 export function revokeUserSessions(userId: number, exceptTokenHash?: string): number {
   const info = exceptTokenHash
-    ? getMetaDb().prepare(`DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?`).run(userId, exceptTokenHash)
+    ? getMetaDb()
+        .prepare(`DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?`)
+        .run(userId, exceptTokenHash)
     : getMetaDb().prepare(`DELETE FROM sessions WHERE user_id = ?`).run(userId)
   return info.changes
 }

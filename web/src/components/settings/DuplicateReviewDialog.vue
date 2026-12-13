@@ -247,23 +247,18 @@ onMounted(load)
               <span class="dup-match">{{ matchHint(pair.match) }}</span>
             </div>
             <div class="dup-actions">
-              <button
-                class="btn-primary"
-                type="button"
-                :disabled="busyId !== null"
-                @click="keepCloud(pair)"
-              >
+              <button class="btn-primary" type="button" :disabled="busyId !== null" @click="keepCloud(pair)">
                 保留云端版，隐藏导入版
               </button>
-              <button
-                class="btn-ghost"
-                type="button"
-                :disabled="busyId !== null"
-                @click="keepImported(pair)"
-              >
+              <button class="btn-ghost" type="button" :disabled="busyId !== null" @click="keepImported(pair)">
                 保留导入版，隐藏云端版
               </button>
-              <button class="btn-ghost quiet" type="button" :disabled="busyId !== null" @click="ignorePair(pair)">
+              <button
+                class="btn-ghost quiet"
+                type="button"
+                :disabled="busyId !== null"
+                @click="ignorePair(pair)"
+              >
                 不是同一张
               </button>
             </div>
@@ -310,7 +305,9 @@ onMounted(load)
               </button>
             </div>
             <div v-if="confirmingId === pair.dupId" class="dup-confirm">
-              <p>将从磁盘删除 <code>{{ pair.dupPath }}</code>。不进系统回收站，删除后不可恢复。</p>
+              <p>
+                将从磁盘删除 <code>{{ pair.dupPath }}</code>。不进系统回收站，删除后不可恢复。
+              </p>
               <div class="dup-confirm-actions">
                 <button class="btn-ghost" type="button" @click="confirmingId = null">取消</button>
                 <button class="btn-danger" type="button" :disabled="busyId !== null" @click="removeDup(pair)">

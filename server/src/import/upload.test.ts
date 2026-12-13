@@ -9,7 +9,17 @@ import path from 'node:path'
 import { createWriteStream } from 'node:fs'
 import Fastify from 'fastify'
 import fastifyMultipart from '@fastify/multipart'
-import { sanitizeRelPath, importTempDir, newImportSessionId, cleanImportTempDir, cleanStaleImportTemp, resolveMultipartFileSize, parseUploadMtimes, applyUploadMtimes, resolveMultipartOptions } from './upload.js'
+import {
+  sanitizeRelPath,
+  importTempDir,
+  newImportSessionId,
+  cleanImportTempDir,
+  cleanStaleImportTemp,
+  resolveMultipartFileSize,
+  parseUploadMtimes,
+  applyUploadMtimes,
+  resolveMultipartOptions,
+} from './upload.js'
 
 function tempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -83,13 +93,15 @@ test('resolveMultipartFileSize：0（不限）→ Infinity，>0 → 原值', () 
 })
 
 test('parseUploadMtimes：解析 JSON 并归一化 key，过滤非法值', () => {
-  const map = parseUploadMtimes(JSON.stringify({
-    '2024/三亚/IMG_1.jpg': 1720000000000,
-    'a\\b\\c.jpg': 1730000000000,
-    'bad': -1,
-    'zero': 0,
-    'notnum': 'abc',
-  }))
+  const map = parseUploadMtimes(
+    JSON.stringify({
+      '2024/三亚/IMG_1.jpg': 1720000000000,
+      'a\\b\\c.jpg': 1730000000000,
+      bad: -1,
+      zero: 0,
+      notnum: 'abc',
+    }),
+  )
   assert.equal(map['2024/三亚/IMG_1.jpg'], 1720000000000)
   assert.equal(map['a/b/c.jpg'], 1730000000000, '反斜杠 key 应归一化成正斜杠')
   assert.ok(!('bad' in map), '负值应被忽略')
@@ -108,10 +120,17 @@ test('applyUploadMtimes：把 lastModified 回设到落盘文件', async () => {
     fs.writeFileSync(dest, 'x')
 
     const target = new Date(2016, 2, 12, 12, 59, 5) // 一个明显不是「现在」的时间
-    await applyUploadMtimes([{ dest, rel: 'sub/IMG_1.jpg' }], JSON.stringify({ 'sub/IMG_1.jpg': target.getTime() }))
+    await applyUploadMtimes(
+      [{ dest, rel: 'sub/IMG_1.jpg' }],
+      JSON.stringify({ 'sub/IMG_1.jpg': target.getTime() }),
+    )
 
     const st = fs.statSync(dest)
-    assert.equal(Math.trunc(st.mtimeMs), Math.trunc(target.getTime()), 'mtime 应被回设为前端传来的 lastModified')
+    assert.equal(
+      Math.trunc(st.mtimeMs),
+      Math.trunc(target.getTime()),
+      'mtime 应被回设为前端传来的 lastModified',
+    )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -167,7 +186,10 @@ test('上传链路端到端：filename 保留相对目录，mtime 按 relPath �
         written.push({ dest, rel })
       }
       await applyUploadMtimes(written, mtimesJson)
-      return { rels: written.map((w) => w.rel), mtimes: written.map((w) => Math.trunc(fs.statSync(w.dest).mtimeMs)) }
+      return {
+        rels: written.map((w) => w.rel),
+        mtimes: written.map((w) => Math.trunc(fs.statSync(w.dest).mtimeMs)),
+      }
     })
 
     const boundary = '----wbTestBoundary'

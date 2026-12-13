@@ -30,7 +30,14 @@ test('清单参数不含任何删除 / 写本地 / 限量类参数', () => {
   const args = buildInventoryArgs(BASE)
   assert.deepEqual(findForbiddenArgs(args), [])
   // 显式点名：这些参数一旦出现，语义就不是「列清单」了
-  for (const forbidden of ['--delete-list', '--auto-delete', '--delete-after-download', '--recent', '--until-found', '--set-exif-datetime']) {
+  for (const forbidden of [
+    '--delete-list',
+    '--auto-delete',
+    '--delete-after-download',
+    '--recent',
+    '--until-found',
+    '--set-exif-datetime',
+  ]) {
     assert.ok(!args.includes(forbidden), `${forbidden} 不应出现在清单命令里`)
   }
 })

@@ -57,9 +57,7 @@ export const useFilterStore = defineStore('filter', () => {
   const apiSource = computed<AssetSource | undefined>(() =>
     source.value === 'all' ? undefined : source.value,
   )
-  const apiType = computed<AssetType | undefined>(() =>
-    type.value === 'all' ? undefined : type.value,
-  )
+  const apiType = computed<AssetType | undefined>(() => (type.value === 'all' ? undefined : type.value))
 
   function setSource(next: SourceFilter): void {
     source.value = next

@@ -48,27 +48,39 @@ const LABEL: Record<ToastKind, string> = {
 <template>
   <div class="toast-host" aria-live="polite">
     <TransitionGroup name="toast-pop">
-      <div
-        v-for="t in toastItems"
-        :key="t.id"
-        class="toast-item"
-        :class="t.kind"
-        role="status"
-      >
+      <div v-for="t in toastItems" :key="t.id" class="toast-item" :class="t.kind" role="status">
         <span class="toast-icon" aria-hidden="true">
           <!-- loading：旋转圆环（不确定进度，绝不显示百分比——icloudpd 不吐逐条进度，谎报更糟） -->
-          <svg v-if="t.kind === 'loading'" class="spin" width="15" height="15" viewBox="0 0 24 24" fill="none">
+          <svg
+            v-if="t.kind === 'loading'"
+            class="spin"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+          >
             <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2" opacity="0.25" />
             <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
           </svg>
           <!-- success -->
           <svg v-else-if="t.kind === 'success'" width="15" height="15" viewBox="0 0 24 24" fill="none">
             <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" />
-            <path d="m8 12.3 2.7 2.7L16 9.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path
+              d="m8 12.3 2.7 2.7L16 9.7"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </svg>
           <!-- warn -->
           <svg v-else-if="t.kind === 'warn'" width="15" height="15" viewBox="0 0 24 24" fill="none">
-            <path d="M12 3.6 21.2 19.8H2.8L12 3.6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            <path
+              d="M12 3.6 21.2 19.8H2.8L12 3.6Z"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
             <path d="M12 9.5v4.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             <circle cx="12" cy="16.6" r="1.1" fill="currentColor" />
           </svg>
@@ -90,12 +102,9 @@ const LABEL: Record<ToastKind, string> = {
           <p v-if="t.detail && expanded.has(t.id)" class="toast-detail">{{ t.detail }}</p>
         </div>
 
-        <button
-          v-if="t.detail"
-          type="button"
-          class="toast-link"
-          @click="toggleDetail(t.id)"
-        >{{ expanded.has(t.id) ? '收起' : '详情' }}</button>
+        <button v-if="t.detail" type="button" class="toast-link" @click="toggleDetail(t.id)">
+          {{ expanded.has(t.id) ? '收起' : '详情' }}
+        </button>
 
         <!-- loading 不给关闭按钮：它代表一个正在进行的操作，关掉之后结果就无处汇报了 -->
         <button
@@ -104,7 +113,9 @@ const LABEL: Record<ToastKind, string> = {
           class="toast-close"
           :aria-label="`关闭${LABEL[t.kind]}提示`"
           @click="close(t.id)"
-        >×</button>
+        >
+          ×
+        </button>
       </div>
     </TransitionGroup>
   </div>
@@ -166,11 +177,23 @@ const LABEL: Record<ToastKind, string> = {
   margin-top: -2px; /* 24px 方块与 19px 文字行视觉对齐 */
   border-radius: 7px;
 }
-.toast-item.success .toast-icon { color: #2f9e63; background: rgba(48, 164, 108, 0.14); }
-.toast-item.warn .toast-icon { color: #c1711a; background: rgba(217, 130, 43, 0.16); }
-.toast-item.error .toast-icon { color: #cf4a3d; background: rgba(208, 82, 69, 0.14); }
+.toast-item.success .toast-icon {
+  color: #2f9e63;
+  background: rgba(48, 164, 108, 0.14);
+}
+.toast-item.warn .toast-icon {
+  color: #c1711a;
+  background: rgba(217, 130, 43, 0.16);
+}
+.toast-item.error .toast-icon {
+  color: #cf4a3d;
+  background: rgba(208, 82, 69, 0.14);
+}
 .toast-item.info .toast-icon,
-.toast-item.loading .toast-icon { color: var(--accent); background: rgba(10, 132, 255, 0.13); }
+.toast-item.loading .toast-icon {
+  color: var(--accent);
+  background: rgba(10, 132, 255, 0.13);
+}
 
 /* 不确定进度的走条：比单看一个转圈更能表达「还在跑」，且不谎报百分比 */
 .toast-item.loading::after {
@@ -220,7 +243,9 @@ const LABEL: Record<ToastKind, string> = {
   line-height: 1.4;
 }
 .toast-link:hover,
-.toast-close:hover { text-decoration: underline; }
+.toast-close:hover {
+  text-decoration: underline;
+}
 .toast-close {
   color: var(--text-3);
   font-size: 15px;
@@ -230,7 +255,9 @@ const LABEL: Record<ToastKind, string> = {
 /* 进出场：下方 8px 滑入 + 淡入（位置在底部，从下往上更符合方向感） */
 .toast-pop-enter-active,
 .toast-pop-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 .toast-pop-enter-from,
 .toast-pop-leave-to {
@@ -245,10 +272,16 @@ const LABEL: Record<ToastKind, string> = {
   animation: toast-spin 0.9s linear infinite;
 }
 @keyframes toast-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 @keyframes toast-sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(320%); }
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(320%);
+  }
 }
 </style>

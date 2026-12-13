@@ -62,7 +62,18 @@ test('yieldEvery：只在整数倍让出，<=0 不让出', async () => {
     await yielded
     events.push(`after${i}`)
   }
-  assert.deepEqual(events, ['sync1', 'after1', 'sync2', 'after2', 'sync3', 'after3', 'sync4', 'after4', 'sync5', 'after5'])
+  assert.deepEqual(events, [
+    'sync1',
+    'after1',
+    'sync2',
+    'after2',
+    'sync3',
+    'after3',
+    'sync4',
+    'after4',
+    'sync5',
+    'after5',
+  ])
 
   // 间隔为 0 / 负数：直接返回，不排 setImmediate
   let scheduled = false
@@ -108,10 +119,7 @@ test('walkDir：空目录记入 emptyDirs，隐藏目录跳过，文件不按扩
       result.emptyDirs.some((d) => d.endsWith('empty-dir')),
       '空目录要单独收集（扫描收尾靠它清理）',
     )
-    assert.ok(
-      !result.emptyDirs.some((d) => d.includes('.git')),
-      '隐藏目录不进入遍历，也就不该出现在空目录里',
-    )
+    assert.ok(!result.emptyDirs.some((d) => d.includes('.git')), '隐藏目录不进入遍历，也就不该出现在空目录里')
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

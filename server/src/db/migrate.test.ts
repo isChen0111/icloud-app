@@ -97,8 +97,18 @@ function cleanup(dbPath: string): void {
 }
 
 const SAMPLE_ASSETS: SeedAsset[] = [
-  { id: 1, filePath: '2024/09/13/IMG_0001.HEIC', filename: 'IMG_0001.HEIC', dateTaken: '2024-09-13T08:40:28' },
-  { id: 2, filePath: '2024/09/14/IMG_0002.HEIC', filename: 'IMG_0002.HEIC', dateTaken: '2024-09-14T09:12:03' },
+  {
+    id: 1,
+    filePath: '2024/09/13/IMG_0001.HEIC',
+    filename: 'IMG_0001.HEIC',
+    dateTaken: '2024-09-13T08:40:28',
+  },
+  {
+    id: 2,
+    filePath: '2024/09/14/IMG_0002.HEIC',
+    filename: 'IMG_0002.HEIC',
+    dateTaken: '2024-09-14T09:12:03',
+  },
 ]
 
 test('R-26 回归：v2 库启动即重建 FTS，两种历史 date_compact 表示统一为同一种', () => {
@@ -133,7 +143,9 @@ test('R-26 回归：v2 库启动即重建 FTS，两种历史 date_compact 表示
       FTS_SCHEMA_VERSION,
       '重建后结构版本应提升到当前版本',
     )
-    const rows = db.prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`).all() as {
+    const rows = db
+      .prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`)
+      .all() as {
       rowid: number
       date_taken: string
       date_compact: string
@@ -147,7 +159,10 @@ test('R-26 回归：v2 库启动即重建 FTS，两种历史 date_compact 表示
       )
     }
     // 统一到「保留 T」的表示，而不是相反——这条是 R-26 的结论本身
-    assert.deepEqual(rows.map((r) => r.date_compact), ['20240913T084028', '20240914T091203'])
+    assert.deepEqual(
+      rows.map((r) => r.date_compact),
+      ['20240913T084028', '20240914T091203'],
+    )
   } finally {
     cleanup(dbPath)
   }
@@ -170,7 +185,9 @@ test('R-26 回归：结构版本已是最新但索引行数落后时，只补齐
       FTS_SCHEMA_VERSION,
       '回填路径不应改结构版本（否则下次启动又会走重建）',
     )
-    const rows = db.prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`).all() as {
+    const rows = db
+      .prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`)
+      .all() as {
       rowid: number
       date_taken: string
       date_compact: string
@@ -250,7 +267,9 @@ test('R-08 回归：date_taken 统一为本地偏移表示，跨月边界归到�
     assert.equal(rows[2].date_taken, '2024-10-01T00:00:00+08:00', '已完成的行不应被二次改写')
 
     // FTS 里的日期必须跟着主表一起更新，否则搜索与排序是两套数据
-    const ftsRows = db.prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`).all() as {
+    const ftsRows = db
+      .prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`)
+      .all() as {
       rowid: number
       date_taken: string
       date_compact: string
@@ -309,17 +328,33 @@ test('2026-12-05：启动时为存量行回填 assets.source（icloud / import�
   const dbPath = makeTmpDbPath()
   try {
     const assets: SeedAsset[] = [
-      { id: 1, filePath: 'icloud\\2026\\08\\14\\A.HEIC', filename: 'A.HEIC', dateTaken: '2026-08-14T10:00:00' },
-      { id: 2, filePath: 'import\\2026\\08\\14\\B.HEIC', filename: 'B.HEIC', dateTaken: '2026-08-14T11:00:00' },
+      {
+        id: 1,
+        filePath: 'icloud\\2026\\08\\14\\A.HEIC',
+        filename: 'A.HEIC',
+        dateTaken: '2026-08-14T10:00:00',
+      },
+      {
+        id: 2,
+        filePath: 'import\\2026\\08\\14\\B.HEIC',
+        filename: 'B.HEIC',
+        dateTaken: '2026-08-14T11:00:00',
+      },
       // 旧版本直接把文件放在库根：本质仍是 iCloud 下载，不能变成「两边都不算」
       { id: 3, filePath: '2024\\09\\13\\C.HEIC', filename: 'C.HEIC', dateTaken: '2024-09-13T09:00:00' },
     ]
     seedLegacyDb({ dbPath, assets, ftsVersion: FTS_SCHEMA_VERSION })
 
     const seeded = new Database(dbPath, { readonly: true })
-    const before = seeded.prepare(`SELECT source FROM assets ORDER BY id`).all() as { source: string | null }[]
+    const before = seeded.prepare(`SELECT source FROM assets ORDER BY id`).all() as {
+      source: string | null
+    }[]
     seeded.close()
-    assert.deepEqual(before.map((r) => r.source), [null, null, null], '前置：迁移前 source 应为 NULL')
+    assert.deepEqual(
+      before.map((r) => r.source),
+      [null, null, null],
+      '前置：迁移前 source 应为 NULL',
+    )
 
     overridePathsForTest({ dbPath })
     const migrated = getDb().prepare(`SELECT source FROM assets ORDER BY id`).all() as {
@@ -336,7 +371,10 @@ test('2026-12-05：启动时为存量行回填 assets.source（icloud / import�
     const again = getDb().prepare(`SELECT source FROM assets ORDER BY id`).all() as {
       source: string | null
     }[]
-    assert.deepEqual(again.map((r) => r.source), ['icloud', 'import', 'icloud'])
+    assert.deepEqual(
+      again.map((r) => r.source),
+      ['icloud', 'import', 'icloud'],
+    )
   } finally {
     cleanup(dbPath)
   }
