@@ -181,7 +181,7 @@ watch(query, (q) => {
 /**
  * 打开删除确认弹窗；上一批还在删时给明确解释，而不是把按钮灰掉让人猜。
  *
- * 后端删除有 libraryBusyGuard，并发发起会直接 409；提前拦住比让用户看到报错好。
+ * 后端删除有 assertIdle 守卫，并发发起会直接 409；提前拦住比让用户看到报错好。
  */
 function openDeleteConfirm(): void {
   if (deleting.value) {

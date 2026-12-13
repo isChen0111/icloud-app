@@ -9,7 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { unlinkAssetFiles, filterDeletable, selectDeletable, resolveProvenance } from './assets.js'
-import { libraryBusyGuard } from './libraries.js'
+import { assertIdle } from '../core/jobs.js'
 import { scanProgress } from '../scanner/index.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
 
@@ -80,25 +80,25 @@ test('selectDeletable：全部通过时才全部删', () => {
   assert.deepEqual(selectDeletable(rows, new Set([1, 2]), new Set()).map((r) => r.id), [1, 2])
 })
 
-test('libraryBusyGuard(delete-asset)：扫描中 → 409，文案指向「删除照片」', () => {
+test('assertIdle(delete-asset)：扫描中 → 409，文案指向「删除照片」', () => {
   resetSyncState()
   scanProgress.status = 'scanning'
-  assert.equal(libraryBusyGuard('delete-asset'), '照片库扫描进行中，请稍候再删除照片')
+  assert.equal(assertIdle('delete-asset'), '照片库扫描进行中，请稍候再删除照片')
   scanProgress.status = 'idle'
 })
 
-test('libraryBusyGuard(delete-asset)：同步中 → 409，文案指向「删除照片」', () => {
+test('assertIdle(delete-asset)：同步中 → 409，文案指向「删除照片」', () => {
   scanProgress.status = 'idle'
   resetSyncState()
   syncState.status = 'running'
-  assert.equal(libraryBusyGuard('delete-asset'), '同步任务执行中，请先等待完成或取消后再删除照片')
+  assert.equal(assertIdle('delete-asset'), '同步任务执行中，请先等待完成或取消后再删除照片')
   resetSyncState()
 })
 
-test('libraryBusyGuard(delete-asset)：空闲 → 放行', () => {
+test('assertIdle(delete-asset)：空闲 → 放行', () => {
   resetSyncState()
   scanProgress.status = 'idle'
-  assert.equal(libraryBusyGuard('delete-asset'), null)
+  assert.equal(assertIdle('delete-asset'), null)
 })
 
 test('resolveProvenance：云端目录一律 cloud，导入目录按台账分 migrated / local', () => {

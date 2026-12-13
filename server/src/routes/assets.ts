@@ -26,7 +26,8 @@ import { markSelfUnlinks } from '../scanner/watcher.js'
 import { getMovedIds } from '../migrate/store.js'
 import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from '../assets/cloudRemoval.js'
 import { isMigrateBusy } from '../migrate/state.js'
-import { busyLibraryName, libraryBusyGuard } from './libraries.js'
+import { busyLibraryName } from './libraries.js'
+import { assertIdle } from '../core/jobs.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('assets')
@@ -34,7 +35,7 @@ const log = createLogger('assets')
 /**
  * 删除互斥：同一时刻只允许一个 DELETE 在跑。
  *
- * `libraryBusyGuard` 只管「扫描 / 同步 / 云端对齐 / 迁移 / 导入」那几种忙碌，管不到
+ * `assertIdle` 只管「扫描 / 同步 / 云端对齐 / 迁移 / 导入」那几种忙碌，管不到
  * 删除自己。两个删除并发进来会各自构造清单、各自 spawn 一个 icloudpd、共用同一个
  * cookie 目录和会话，清单与令牌都会互相打乱。前端虽有 `deleting` 拦截，但那只是
  * UI 层的一道门，接口必须自己守住。
@@ -401,7 +402,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/assets', async (req, reply) => {
     // ① 守卫（R-16）：扫描在途时删除会与删除对账互相踩（对账基于本轮遍历快照），
     //    同步在途时 icloudpd 正在写同一目录 —— 两者都等结束后再删。
-    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
+    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     // 迁移会删云端并搬文件，与本接口共用同一个 iCloud 账号与 cookie：并发会互相打乱清单
     if (isMigrateBusy()) return reply.code(409).send({ error: '视频迁移正在进行，请结束后再删除' })

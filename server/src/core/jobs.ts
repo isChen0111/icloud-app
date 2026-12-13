@@ -144,3 +144,81 @@ export function activeJob(ctx: JobContext = {}): JobInfo | null {
   }
   return null
 }
+
+/** 守卫要拦的动作：切库 / 删库 / 删照片 */
+export type GuardedAction = 'switch' | 'delete' | 'delete-asset'
+
+/** 动作在文案里的说法（「再 + 做什么」） */
+function actionTail(action: GuardedAction): string {
+  if (action === 'switch') return '再切换照片库'
+  if (action === 'delete-asset') return '再删除照片'
+  return '再删除照片库'
+}
+
+/** 文案前缀：有库名就带上，没有就退回旧文案（测试与无库场景） */
+function tag(name: string | null): string {
+  return name ? `照片库「${name}」` : ''
+}
+
+/**
+ * 忙碌守卫（阶段 3-2 从 `routes/libraries.ts` 迁来，**文案逐字未改**）。
+ *
+ * 返回 null = 放行；返回字符串 = 该拒绝的原因（调用方原样 409 回去）。
+ *
+ * 为什么放在 core/jobs：它和 `activeJob()` 是同一组判定。改造前两处各写一遍——
+ * 顶栏按「导入→同步→对齐→迁移→扫描」，守卫里却是「导入→同步→对齐→迁移→扫描」
+ * 另外加了三段导入文案分支，任何一边加了新任务，另一边就会说错话。
+ *
+ * 判定顺序不动：即便同一时刻真有两条状态为真（导入收尾时它自己那次扫描还在跑），
+ * 也必须报用户更该等的那一条。
+ */
+export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameOf }): string | null {
+  const nameOf = opts?.nameOf ?? (() => null)
+
+  // 导入任务在跑时拒绝切库/删库/删照片（导入会向 import/ 目录写文件并依赖 runScan 落库）
+  if (isJobBusy('import')) {
+    // 三个阶段文案不同（C-06）：归置中可取消、取消后正在收尾、落库中不可取消。
+    // 一律说「请等待完成或取消」会在后两种情况下误导用户去点一个已经无效的取消。
+    const what =
+      importState.phase === 'scanning'
+        ? '导入的照片正在入库，请稍候'
+        : importState.cancelRequested
+          ? '导入正在收尾，请稍候'
+          : '正在导入照片，请等待完成或取消'
+    return `${tag(nameOf(null))}${what}${actionTail(action)}`
+  }
+  if (isJobBusy('sync')) {
+    const prefix = tag(nameOf(syncState.libraryId > 0 ? syncState.libraryId : null))
+    if (action === 'switch') return `${prefix}同步任务执行中，请先等待完成或取消后再切换照片库`
+    // 删库/删照片共用旧文案里「再删除照片（库）」的区分
+    return action === 'delete-asset'
+      ? `${prefix}同步任务执行中，请先等待完成或取消后再删除照片`
+      : `${prefix}同步任务执行中，请先等待完成或取消后再删除照片库`
+  }
+  // 云端对齐检查会跑 icloudpd（共用 cookie 目录）并增删本地文件，切库/删库/删照片都必须等它结束
+  if (isJobBusy('clouddiff')) {
+    const prefix = tag(nameOf(null))
+    if (action === 'switch') return `${prefix}云端对齐检查执行中，请先等待完成或取消后再切换照片库`
+    return action === 'delete-asset'
+      ? `${prefix}云端对齐检查执行中，请先等待完成或取消后再删除照片`
+      : `${prefix}云端对齐检查执行中，请先等待完成或取消后再删除照片库`
+  }
+  // 迁移会 spawn icloudpd 删云端并 rename 本地文件：切库会让 spawn 用错 cookie 目录、
+  // rename 跨库移动，比对齐检查更危险，必须等它结束。
+  if (isJobBusy('migrate')) {
+    const prefix = tag(nameOf(null))
+    if (action === 'switch') return `${prefix}视频迁移执行中，请先等待完成或停止后再切换照片库`
+    return action === 'delete-asset'
+      ? `${prefix}视频迁移执行中，请先等待完成或停止后再删除照片`
+      : `${prefix}视频迁移执行中，请先等待完成或停止后再删除照片库`
+  }
+  // 在途扫描未完成时拒绝切换/删除（审查 P1）：旧扫描会在切库后继续经 getDb() 代理写入新库，
+  // 其删除对账会把新库资产判为孤儿批量删除 → 数据记录被清空/污染
+  if (isJobBusy('scan')) {
+    const prefix = tag(nameOf(null))
+    if (action === 'switch') return `${prefix}照片库扫描进行中，请稍候再切换`
+    if (action === 'delete-asset') return `${prefix}照片库扫描进行中，请稍候再删除照片`
+    return `${prefix}照片库扫描进行中，请稍候再删除`
+  }
+  return null
+}

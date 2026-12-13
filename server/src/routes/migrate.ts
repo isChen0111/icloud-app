@@ -8,7 +8,7 @@
  *   DELETE /api/migrate/apply        取消
  *   GET    /api/migrate/state        任务状态 + 进度 + 上一批结果（前端 1s 轮询）
  *
- * 所有写操作先过 libraryBusyGuard：导入/同步/对齐检查/扫描在跑时一律 409。
+ * 所有写操作先过 assertIdle：导入/同步/对齐检查/扫描在跑时一律 409。
  * 这里额外检查「迁移自己在跑」，避免同一批文件被两次删除。
  */
 import type { FastifyInstance } from 'fastify'
@@ -24,7 +24,8 @@ import { isMigrateBusy, migrateState } from '../migrate/state.js'
 import { buildProgress, listCandidates, MAX_BATCH, MIN_SIZE_OPTIONS } from '../migrate/candidates.js'
 import { listBatches, listFixups, summarizeLedger } from '../migrate/store.js'
 import { cookieExists } from '../icloudpd/auth.js'
-import { busyLibraryName, libraryBusyGuard } from './libraries.js'
+import { busyLibraryName } from './libraries.js'
+import { assertIdle } from '../core/jobs.js'
 
 /** 对外状态（去掉 pid 这类内部字段） */
 function publicState(): Record<string, unknown> {
@@ -102,7 +103,7 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
   })
 
   app.post('/api/migrate/apply', async (req, reply) => {
-    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
+    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     const reason = busyReason(true)
     if (reason) return reply.code(409).send({ error: reason })
@@ -130,7 +131,7 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
    * 这样既不会漏掉用户看不见的条目，也不会让前端有机会指定任意 assetId。
    */
   app.post('/api/migrate/fixups/move', async (_req, reply) => {
-    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
+    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     const reason = busyReason(true)
     if (reason) return reply.code(409).send({ error: reason })

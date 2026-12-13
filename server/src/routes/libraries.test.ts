@@ -2,8 +2,8 @@
  * 切库/删除守卫单元测试（审查 P1：在途扫描时拒绝切库/删除，防旧扫描经 getDb()
  * 动态代理写入新库、删除对账删空新库资产）。
  *
- * libraryBusyGuard 是纯守卫函数（routes/libraries.ts 抽出），
- * 其状态来源 syncState（icloudpd/state.ts 单例）与 scanProgress（scanner/index.ts）
+ * assertIdle 是纯守卫函数（core/jobs.ts，阶段 3-2 从 routes/libraries.ts 迁入；文案逐字未改），
+ * 其状态来源 syncState（icloudpd/state.ts 单例）与 scanProgress（scanner/state.ts）
  * 均为模块级导出对象，测试直接改写状态验证 409 文案与放行分支。
  */
 import test from 'node:test'
@@ -13,15 +13,15 @@ import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import {
-  libraryBusyGuard,
   countAssetsCached,
   countCacheToken,
   resetCountCache,
   prepareLibrarySwitch,
 } from './libraries.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
+import { assertIdle } from '../core/jobs.js'
 import { importState } from '../import/state.js'
-import { scanProgress } from '../scanner/index.js'
+import { scanProgress } from '../scanner/state.js'
 import { newSession, authStatus, stopAuth } from '../icloudpd/auth.js'
 
 function resetBusyState(): void {
@@ -30,44 +30,44 @@ function resetBusyState(): void {
   scanProgress.message = ''
 }
 
-test('libraryBusyGuard：空闲（无同步、无扫描）→ 切库/删除均放行', () => {
+test('assertIdle：空闲（无同步、无扫描）→ 切库/删除均放行', () => {
   resetBusyState()
-  assert.equal(libraryBusyGuard('switch'), null)
-  assert.equal(libraryBusyGuard('delete'), null)
+  assert.equal(assertIdle('switch'), null)
+  assert.equal(assertIdle('delete'), null)
 })
 
-test('libraryBusyGuard：同步任务执行中 → 切库/删除 409 文案', () => {
+test('assertIdle：同步任务执行中 → 切库/删除 409 文案', () => {
   resetBusyState()
   syncState.status = 'running'
-  assert.match(libraryBusyGuard('switch')!, /同步任务执行中.*切换照片库/)
-  assert.match(libraryBusyGuard('delete')!, /同步任务执行中.*删除照片库/)
+  assert.match(assertIdle('switch')!, /同步任务执行中.*切换照片库/)
+  assert.match(assertIdle('delete')!, /同步任务执行中.*删除照片库/)
 
   resetBusyState()
   syncState.status = 'waiting_retry'
-  assert.match(libraryBusyGuard('switch')!, /同步任务执行中/)
+  assert.match(assertIdle('switch')!, /同步任务执行中/)
 })
 
-test('libraryBusyGuard：在途扫描（P1）→ 切库/删除 409 文案', () => {
+test('assertIdle：在途扫描（P1）→ 切库/删除 409 文案', () => {
   resetBusyState()
   scanProgress.status = 'scanning'
-  assert.equal(libraryBusyGuard('switch'), '照片库扫描进行中，请稍候再切换')
-  assert.equal(libraryBusyGuard('delete'), '照片库扫描进行中，请稍候再删除')
+  assert.equal(assertIdle('switch'), '照片库扫描进行中，请稍候再切换')
+  assert.equal(assertIdle('delete'), '照片库扫描进行中，请稍候再删除')
 })
 
-test('libraryBusyGuard：同步与扫描同时忙 → 同步守卫优先（先报同步）', () => {
+test('assertIdle：同步与扫描同时忙 → 同步守卫优先（先报同步）', () => {
   resetBusyState()
   syncState.status = 'running'
   scanProgress.status = 'scanning'
-  assert.match(libraryBusyGuard('switch')!, /同步任务执行中/)
-  assert.match(libraryBusyGuard('delete')!, /同步任务执行中/)
+  assert.match(assertIdle('switch')!, /同步任务执行中/)
+  assert.match(assertIdle('delete')!, /同步任务执行中/)
 })
 
-test('libraryBusyGuard：扫描结束（error/done 态）→ 放行', () => {
+test('assertIdle：扫描结束（error/done 态）→ 放行', () => {
   resetBusyState()
   scanProgress.status = 'error'
-  assert.equal(libraryBusyGuard('switch'), null)
+  assert.equal(assertIdle('switch'), null)
   scanProgress.status = 'done'
-  assert.equal(libraryBusyGuard('delete'), null)
+  assert.equal(assertIdle('delete'), null)
 })
 
 /**
@@ -75,21 +75,21 @@ test('libraryBusyGuard：扫描结束（error/done 态）→ 放行', () => {
  * 用户看到 409 不知道该等哪一边。守卫本身保持纯函数，名字由路由注入 ——
  * 不注入时必须退回旧文案（否则单测会读到本机真实库名，文案断言全碎）。
  */
-test('libraryBusyGuard：注入库名 → 文案带库名；不注入 → 保持旧文案', () => {
+test('assertIdle：注入库名 → 文案带库名；不注入 → 保持旧文案', () => {
   resetBusyState()
   syncState.status = 'running'
   syncState.libraryId = 7
 
   // 不注入：旧文案（单测与无库场景）
   assert.equal(
-    libraryBusyGuard('switch'),
+    assertIdle('switch'),
     '同步任务执行中，请先等待完成或取消后再切换照片库',
   )
 
   // 注入：前缀带「照片库「名」」，且解析器收到的是**同步任务所属库**的 id
   const seen: (number | null)[] = []
-  const named = libraryBusyGuard('switch', {
-    libraryName: (id) => {
+  const named = assertIdle('switch', {
+    nameOf: (id: number | null) => {
       seen.push(id)
       return '家庭相册'
     },
@@ -98,7 +98,7 @@ test('libraryBusyGuard：注入库名 → 文案带库名；不注入 → 保持
   assert.deepEqual(seen, [7], '同步守卫应把 syncState.libraryId 交给解析器')
 
   // 解析器返回 null（库已删/查不到）→ 不能出现空括号
-  const unnamed = libraryBusyGuard('delete', { libraryName: () => null })
+  const unnamed = assertIdle('delete', { nameOf: () => null })
   assert.equal(unnamed, '同步任务执行中，请先等待完成或取消后再删除照片库')
 
   resetBusyState()

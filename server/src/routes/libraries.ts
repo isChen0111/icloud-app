@@ -32,12 +32,12 @@ import { closeDb, getDb } from '../db/index.js'
 import { stopWatcher, startWatcher } from '../scanner/watcher.js'
 import { runScan, scanProgress } from '../scanner/index.js'
 import { clearThumbnailQueue } from '../pipeline/queue.js'
-import { isSyncBusy } from '../icloudpd/sync.js'
-import { resetSyncState, syncState } from '../icloudpd/state.js'
-import { isImportBusy, importState } from '../import/state.js'
+import { resetSyncState } from '../icloudpd/state.js'
+import { importState } from '../import/state.js'
 import { stopAuth } from '../icloudpd/auth.js'
-import { isCloudDiffBusy, resetCloudDiffState } from '../clouddiff/state.js'
-import { isMigrateBusy, resetMigrateState } from '../migrate/state.js'
+import { resetCloudDiffState } from '../clouddiff/state.js'
+import { resetMigrateState } from '../migrate/state.js'
+import { assertIdle } from '../core/jobs.js'
 import { clearPrecheck } from '../migrate/index.js'
 import { clearActiveReport } from '../clouddiff/store.js'
 import fs from 'node:fs'
@@ -182,17 +182,9 @@ function toPublic(row: LibraryRow) {
 }
 
 /**
- * 切库 / 删库 / 删照片 守卫：同步任务执行中或照片库扫描进行中 → 返回错误文案（null = 放行）。
- * 抽出为独立函数便于单元测试（审查 P1 在途扫描守卫 + 同步任务守卫）。
- *
- * 'delete-asset' 用于 DELETE /api/assets（R-15/R-16）：扫描在途时删除会与删除对账互相踩
- * （对账基于本轮遍历快照，刚删掉的文件可能被重新插入或被判孤儿），同步在途时 icloudpd
- * 正在写同一目录，所以同样拒绝。
- */
-/**
  * 库名解析器：`null` 表示「当前激活库」。
  *
- * 为什么让路由注入而不是守卫自己查库：守卫要保持纯函数（单测不碰 DB、不依赖真实 cache），
+ * 让路由注入而不是守卫自己查库：守卫要能纯函数单测（不碰 DB、不依赖真实 cache），
  * 一旦它自己去读 meta.db，测试就会读到你本机的库名，文案断言立刻碎掉。
  */
 export type LibraryNameOf = (id: number | null) => string | null
@@ -203,67 +195,8 @@ export function busyLibraryName(id: number | null): string | null {
   return lib?.name ?? null
 }
 
-/** 文案前缀：有库名就带上，没有就退回旧文案（测试与无库场景） */
-function tag(name: string | null): string {
-  return name ? `照片库「${name}」` : ''
-}
-
-/**
- * 忙碌守卫（15 个分支的矩阵，见 §5.1）。文案带库名：多库之后「正在同步」不说是哪个库，
- * 用户看到 409 不知道该等哪一边，也不知道该去哪个库取消。
- */
-export function libraryBusyGuard(
-  action: 'switch' | 'delete' | 'delete-asset',
-  opts?: { libraryName?: LibraryNameOf },
-): string | null {
-  const nameOf = (id: number | null): string | null => opts?.libraryName?.(id) ?? null
-
-  // 导入任务在跑时拒绝切库/删库/删照片（导入会向 import/ 目录写文件并依赖 runScan 落库）
-  if (isImportBusy()) {
-    // 三个阶段文案不同（C-06）：归置中可取消、取消后正在收尾、落库中不可取消。
-    // 一律说「请等待完成或取消」会在后两种情况下误导用户去点一个已经无效的取消。
-    const what =
-      importState.phase === 'scanning'
-        ? '导入的照片正在入库，请稍候'
-        : importState.cancelRequested
-          ? '导入正在收尾，请稍候'
-          : '正在导入照片，请等待完成或取消'
-    const prefix = tag(nameOf(null))
-    if (action === 'switch') return `${prefix}${what}再切换照片库`
-    if (action === 'delete-asset') return `${prefix}${what}再删除照片`
-    return `${prefix}${what}再删除照片库`
-  }
-  if (isSyncBusy()) {
-    const prefix = tag(nameOf(syncState.libraryId))
-    if (action === 'switch') return `${prefix}同步任务执行中，请先等待完成或取消后再切换照片库`
-    if (action === 'delete-asset') return `${prefix}同步任务执行中，请先等待完成或取消后再删除照片`
-    return `${prefix}同步任务执行中，请先等待完成或取消后再删除照片库`
-  }
-  // 云端对齐检查会跑 icloudpd（共用 cookie 目录）并增删本地文件，切库/删库/删照片都必须等它结束
-  if (isCloudDiffBusy()) {
-    const prefix = tag(nameOf(null))
-    if (action === 'switch') return `${prefix}云端对齐检查执行中，请先等待完成或取消后再切换照片库`
-    if (action === 'delete-asset') return `${prefix}云端对齐检查执行中，请先等待完成或取消后再删除照片`
-    return `${prefix}云端对齐检查执行中，请先等待完成或取消后再删除照片库`
-  }
-  // 迁移会 spawn icloudpd 删云端并 rename 本地文件：切库会让 spawn 用错 cookie 目录、
-  // rename 跨库移动，比对齐检查更危险，必须等它结束。
-  if (isMigrateBusy()) {
-    const prefix = tag(nameOf(null))
-    if (action === 'switch') return `${prefix}视频迁移执行中，请先等待完成或停止后再切换照片库`
-    if (action === 'delete-asset') return `${prefix}视频迁移执行中，请先等待完成或停止后再删除照片`
-    return `${prefix}视频迁移执行中，请先等待完成或停止后再删除照片库`
-  }
-  // 在途扫描未完成时拒绝切换/删除（审查 P1）：旧扫描会在切库后继续经 getDb() 代理写入新库，
-  // 其删除对账会把新库资产判为孤儿批量删除 → 数据记录被清空/污染
-  if (scanProgress.status === 'scanning') {
-    const prefix = tag(nameOf(null))
-    if (action === 'switch') return `${prefix}照片库扫描进行中，请稍候再切换`
-    if (action === 'delete-asset') return `${prefix}照片库扫描进行中，请稍候再删除照片`
-    return `${prefix}照片库扫描进行中，请稍候再删除`
-  }
-  return null
-}
+// 忙碌守卫（15 个分支的矩阵）已迁到 core/jobs.ts 的 assertIdle()（阶段 3-2）：
+// 它和顶栏的 activeJob() 是同一组判定，分成两处写迟早会说岔。
 
 /**
  * 切库 / 删激活库前的统一收尾（审查 C-15）。
@@ -345,7 +278,7 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     // 与切库/删库同等需要过守卫，保持「写操作都过 guard」的一致契约。
     const willActivate = listLibraries().length === 0
     if (willActivate) {
-      const busy = libraryBusyGuard('switch', { libraryName: busyLibraryName })
+      const busy = assertIdle('switch', { nameOf: busyLibraryName })
       if (busy) return reply.code(409).send({ error: busy })
     }
 
@@ -368,7 +301,7 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     if (!target) return reply.code(404).send({ error: '库不存在' })
     if (target.active === 1) return reply.send({ ok: true, activeId: id, unchanged: true })
 
-    const busy = libraryBusyGuard('switch', { libraryName: busyLibraryName })
+    const busy = assertIdle('switch', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     switchToLibrary(id)
     return reply.send({ ok: true, activeId: id })
@@ -421,7 +354,7 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     const lib = getLibraryById(id)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
 
-    const busy = libraryBusyGuard('delete', { libraryName: busyLibraryName })
+    const busy = assertIdle('delete', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     // 走到这里必然无运行中任务；删除后清全局同步状态残留
     resetSyncState()

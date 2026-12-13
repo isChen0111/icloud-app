@@ -9,7 +9,7 @@
  *   GET    /api/clouddiff/ids            某组全部 id（「全选本组」用，避免前端逐页收集）
  *   POST   /api/clouddiff/apply          执行清理（服务端白名单 + size/mtime 复核，直接删本地副本）
  *
- * 所有写操作都先过 libraryBusyGuard：导入/同步/扫描在跑时一律 409。
+ * 所有写操作都先过 assertIdle：导入/同步/扫描在跑时一律 409。
  */
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
@@ -21,7 +21,8 @@ import { applyCleanup, cancelCloudDiff, startCloudDiff } from '../clouddiff/inde
 import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
 import { getActiveReport } from '../clouddiff/store.js'
 import type { DiffGroup } from '../clouddiff/types.js'
-import { busyLibraryName, libraryBusyGuard } from './libraries.js'
+import { busyLibraryName } from './libraries.js'
+import { assertIdle } from '../core/jobs.js'
 
 const GROUPS: DiffGroup[] = ['cloudOnly', 'localOnly', 'review']
 
@@ -150,7 +151,7 @@ export async function registerCloudDiffRoutes(app: FastifyInstance): Promise<voi
   })
 
   app.post('/api/clouddiff/apply', async (req, reply) => {
-    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
+    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
     if (isCloudDiffBusy()) return reply.code(409).send({ error: '对比任务执行中，请等待完成后再清理' })
 

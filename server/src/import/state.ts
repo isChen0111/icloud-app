@@ -113,7 +113,7 @@ export function requestImportCancel(): boolean {
 }
 
 /**
- * 是否有一个导入任务「占据着」库（用于路由守卫与 libraryBusyGuard）。
+ * 是否有一个导入任务「占据着」库（用于路由守卫与 core/jobs.ts 的 assertIdle）。
  *
  * 含过渡期：已请求取消但流水线还没收尾（`cancelled` 且 `finishedAt == null`）。
  * 这段期间文件仍在往库里拷、watcher 仍处于关闭状态，开新导入会双写、切库会写错库。

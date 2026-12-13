@@ -11,7 +11,7 @@
  *
  * 为什么清理要和「删除照片」同一套互斥：
  *   清理会删掉 `thumbs/detail/<id>.webp`，而正在显示的详情页可能刚好在等这张图；
- *   扫描/导入/迁移在跑时也都在动同一批缓存与库。共用 libraryBusyGuard 比另发明一套
+ *   扫描/导入/迁移在跑时也都在动同一批缓存与库。共用 assertIdle 比另发明一套
  *   免冲突口径更可靠 —— 它已经是「会写盘、会写库的功能互斥」的唯一出口。
  *
  * 保留期从哪来：`libraries.detail_cache_days`（按库，前端在库卡片里改）。
@@ -20,7 +20,8 @@
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
 import { cleanupDetailCache, detailCacheStats } from '../pipeline/detailCache.js'
-import { busyLibraryName, libraryBusyGuard } from './libraries.js'
+import { busyLibraryName } from './libraries.js'
+import { assertIdle } from '../core/jobs.js'
 
 export async function registerThumbCacheRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/thumb-cache/detail', async (_req, reply) => {
@@ -31,7 +32,7 @@ export async function registerThumbCacheRoutes(app: FastifyInstance): Promise<vo
   })
 
   app.post('/api/thumb-cache/detail/cleanup', async (req, reply) => {
-    const busy = libraryBusyGuard('delete-asset', { libraryName: busyLibraryName })
+    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
 
     const body = (req.body ?? {}) as { all?: boolean }
