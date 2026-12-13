@@ -34,6 +34,7 @@ import { isCacheUsable, thumbCachePath } from '../pipeline/thumbnails.js'
 import { toDateCompact, toLocalIso } from '../utils/date.js'
 import { sourceOfRelPath } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
+import { libraryPaths, type LibraryPaths } from '../core/libraryRuntime.js'
 import { mediaKindOf } from '../core/mediaTypes.js'
 import { yieldEvery, yieldToEventLoop } from '../core/async.js'
 
@@ -204,6 +205,14 @@ async function doRunScan(
   scanProgress.source = source
   scanProgress.runId++
   const db = getDb()
+  /**
+   * 本轮扫描所属的库（阶段 3-4）。
+   *
+   * 整轮扫描是分钟级的长任务，期间用户可能切库。所有路径都从这一份快照读，
+   * 而不是每处各自去问「当前库是谁」——否则同一轮里前半段走旧库、后半段走新库，
+   * 台账与缩略图缓存会串到另一个库上去。
+   */
+  const lib = libraryPaths()
   scanProgress.status = 'scanning'
   scanProgress.message = '正在遍历目录…'
   scanProgress.totalFiles = 0
@@ -214,7 +223,7 @@ async function doRunScan(
 
   try {
   // ① 收集所有媒体文件
-  const traversal = await walkDir(config.libraryRoot)
+  const traversal = await walkDir(lib.root)
   const absPaths = traversal.files
   const traversalComplete = traversal.errors.length === 0
   if (!traversalComplete) {
@@ -238,7 +247,7 @@ async function doRunScan(
     await yieldEvery(++statIndex, 200)
     // 扩展名口径见 core/mediaTypes.ts（与导入链路共用同一份白名单）
     if (mediaKindOf(abs) === null) continue
-    const relPath = path.relative(config.libraryRoot, abs)
+    const relPath = path.relative(lib.root, abs)
     // F-03 修复：收集源文件签名（size + mtimeMs）。stat 是轻量元信息查询（不读内容），
     // 全库 2 万文件总计约 1~2 秒；stat 失败（文件瞬时不可读）跳过本文件，watcher 会再触发。
     let size = 0
@@ -777,7 +786,7 @@ async function doRunScan(
       for (const size of ['grid', 'detail'] as const) {
         // P2-2：单个缓存文件被占用（EPERM）不应中断整轮扫描——失败跳过，下次扫描/对账再清理
         try {
-          fs.rmSync(thumbCachePath(size, id), { force: true })
+          fs.rmSync(thumbCachePath(size, id, lib.cacheDir), { force: true })
         } catch (err) {
           log.warn(`[scan] 删除签名变化的缩略图缓存失败（跳过）: ${id}/${size}`, (err as Error).message)
         }
@@ -826,7 +835,7 @@ async function doRunScan(
   // 副作用：删目录会触发 watcher 的 unlinkDir → 排一轮新的增量扫描。
   // 那轮发现没有空目录就结束，幂等无害；不为它引入「忽略自己造成的变更」这类状态标志。
   if (config.scanLimit <= 0 && traversalComplete && traversal.emptyDirs.length > 0) {
-    const pruned = pruneEmptyDateDirs(config.libraryRoot, traversal.emptyDirs)
+    const pruned = pruneEmptyDateDirs(lib.root, traversal.emptyDirs)
     if (pruned.length > 0) {
       const head = pruned.slice(0, 5).join('、')
       const more = pruned.length > 5 ? ` 等 ${pruned.length} 个` : ''
@@ -837,7 +846,7 @@ async function doRunScan(
   // ⑥ 清理孤儿缩略图：缓存目录里 id 已不属于任何资产的 .webp（含 in-flight 竞态遗留）
   const validIds = new Set<number>()
   for (const r of dbRows) if (!orphanSet.has(r.id)) validIds.add(r.id)
-  cleanOrphanThumbs(validIds)
+  cleanOrphanThumbs(validIds, lib.cacheDir)
 
   // ⑦ 扫描完成且删除对账结束后，统计真实待处理/失败预览图并启动后台队列。
   // —— 缓存对账（F-07 系列修复）——
@@ -853,7 +862,7 @@ async function doRunScan(
   )
   let reconciled = 0
   for (const r of pendingThumbs) {
-    if (isCacheUsable(thumbCachePath('grid', r.id))) {
+    if (isCacheUsable(thumbCachePath('grid', r.id, lib.cacheDir))) {
       reconcileDone.run(r.id)
       reconciled++
     }
@@ -909,8 +918,8 @@ export function deleteAssetById(id: number): void {
  * 清理废弃的 blur 缓存和孤儿缩略图：cache/thumbs/<size>/ 下 id 已不存在于资产表的 .webp 文件。
  * 目录不存在（从未生成过该档）时静默跳过。
  */
-function cleanOrphanThumbs(validIds: Set<number>): void {
-  const legacyBlurDir = path.join(config.cacheDir, 'thumbs', 'blur')
+function cleanOrphanThumbs(validIds: Set<number>, cacheDir: string): void {
+  const legacyBlurDir = path.join(cacheDir, 'thumbs', 'blur')
   try {
     fs.rmSync(legacyBlurDir, { recursive: true, force: true })
   } catch (err) {
@@ -918,7 +927,7 @@ function cleanOrphanThumbs(validIds: Set<number>): void {
   }
 
   for (const size of ['grid', 'detail'] as const) {
-    const dir = path.join(config.cacheDir, 'thumbs', size)
+    const dir = path.join(cacheDir, 'thumbs', size)
     let names: string[] = []
     try {
       names = fs.readdirSync(dir)

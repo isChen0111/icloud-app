@@ -56,8 +56,8 @@ export function clearPrecheck(): void {
 }
 
 /** 本次运行的临时目录（清单文件 + 空探针目录），结束即删 */
-function runTmpDir(runId: string): string {
-  return path.join(config.cacheDir, 'migrate-tmp', runId)
+function runTmpDir(cacheDir: string, runId: string): string {
+  return path.join(cacheDir, 'migrate-tmp', runId)
 }
 
 function ensureReady(lib: ReturnType<typeof getCurrentLibrary>): string | null {
@@ -183,7 +183,7 @@ export async function runPrecheck(ids: number[]): Promise<PrecheckOutcome> {
   }
 
   // —— ② 云端只核对「没结论」的那些 ——
-  const tmp = runTmpDir(runId)
+  const tmp = runTmpDir(lib.cache_dir, runId)
   fs.mkdirSync(tmp, { recursive: true })
   const listPath = path.join(tmp, 'delete-list.txt')
   const emptyDir = path.join(tmp, 'empty')
@@ -588,7 +588,7 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
 
   // —— ② 删云端（一次进程，清单只含复核通过的项） ——
   if (deletable.length > 0 && !isMigrateCancelled()) {
-    const tmp = runTmpDir(batch.batchId)
+    const tmp = runTmpDir(lib.cache_dir, batch.batchId)
     fs.mkdirSync(tmp, { recursive: true })
     const emptyDir = path.join(tmp, 'empty')
     fs.mkdirSync(emptyDir, { recursive: true })

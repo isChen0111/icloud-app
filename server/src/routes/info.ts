@@ -14,7 +14,7 @@ import type { FastifyInstance } from 'fastify'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../db/index.js'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { readImageFullMeta, readVideoFullMeta } from '../metadata/index.js'
 import { resolveProvenance } from './assets.js'
@@ -45,7 +45,7 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
       | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
 
-    const absPath = resolveInsideRoot(config.libraryRoot, row.file_path)
+    const absPath = resolveInsideRoot(libraryPaths().root, row.file_path)
     if (!absPath) return reply.code(404).send({ error: 'asset not found' })
     // 原文件被移动/删除时优雅降级（不 500）
     let sizeBytes = 0

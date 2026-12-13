@@ -34,8 +34,8 @@ export function closeDb(): void {
 /**
  * 打开（或复用）与「当前库 dbPath」对应的真实连接，并完成建表/迁移初始化。
  *
- * 路径取自 `core/libraryRuntime.ts`（阶段 3-3）：改造前读 config.dbPath，
- * 而 config 现在只是投影，这里直接问运行时，逻辑上少绕一层。
+ * 路径一律取自 `core/libraryRuntime.ts`（阶段 3-3 起）：全项目只有这一份「当前库路径」，
+ * 3-5 之后连 config 上的投影都已移除。
  */
 function ensureOpen(): Database.Database {
   const dbPath = libraryPaths().dbPath

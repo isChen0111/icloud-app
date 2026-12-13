@@ -17,6 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from './config.js'
+import { libraryPaths } from './core/libraryRuntime.js'
 import { registerErrorHandler } from './core/errors.js'
 import { registerValidation } from './core/validation.js'
 import { createLogger } from './core/logger.js'
@@ -64,7 +65,7 @@ async function main(): Promise<void> {
     getDb()
     cleanStaleTempFiles()
     // 清理上次异常退出留下的上传临时目录（不阻塞启动）
-    void cleanStaleImportTemp(config.cacheDir)
+    void cleanStaleImportTemp(libraryPaths().cacheDir)
   } else {
     log.info('[libraries] 无照片库，等待首次引导创建（主页将显示引导流程）')
   }
@@ -160,9 +161,11 @@ async function main(): Promise<void> {
   //    放在 listen 之前会把「端口打开」一起拖住几秒，前端表现为「后端没起来」。
   //    监听地址可配置：默认 0.0.0.0 局域网可访问；设 HOST=127.0.0.1 仅本机。
   await app.listen({ port: config.port, host: config.host })
+  // 启动横幅统一用同一份库快照，避免三行日志各打各的
+  const paths = libraryPaths()
   log.info(`📸 本地 iCloud 照片浏览器后端已启动`)
-  log.info(`   照片库: ${config.libraryRoot}`)
-  log.info(`   数据库: ${config.dbPath}`)
+  log.info(`   照片库: ${paths.root}`)
+  log.info(`   数据库: ${paths.dbPath}`)
   log.info(`   API:    http://127.0.0.1:${config.port}/api/stats`)
 
   // ③.2 二进制自检（不阻塞）：跑一次 `ffmpeg -version`，把版本写进日志。
@@ -209,7 +212,7 @@ async function main(): Promise<void> {
   if (lib) startWatcher()
 
   // ⑥ 详情大图缓存治理：启动 30 秒后淘汰一次，之后每 24 小时一次。
-  //    30 秒是为避开启动扫描的 IO 高峰；定时器内部每次触发才读 config.cacheDir，
+  //    30 秒是为避开启动扫描的 IO 高峰；定时器内部每次触发才读当前库的 cacheDir，
   //    切库后自然作用于新库，不需要重排。DETAIL_CACHE_DAYS=0 时函数内部直接返回。
   startDetailCacheScheduler()
 }

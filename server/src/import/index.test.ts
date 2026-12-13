@@ -16,6 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import { closeDb, getDb } from '../db/index.js'
 import { startLocalImport } from './index.js'
 import { importState, isImportBusy, resetImportState } from './state.js'
@@ -24,11 +25,11 @@ import { scanProgress } from '../scanner/index.js'
 import { clearThumbnailQueue } from '../pipeline/queue.js'
 import type { LibraryRow } from '../db/libraries.js'
 
-/** 用例期间改写路径配置，结束后恢复成进程启动时的值 */
+/** 用例期间改写运行时路径，结束后恢复成进程启动时的值 */
 const original = {
-  libraryRoot: config.libraryRoot,
-  cacheDir: config.cacheDir,
-  dbPath: config.dbPath,
+  root: libraryPaths().root,
+  cacheDir: libraryPaths().cacheDir,
+  dbPath: libraryPaths().dbPath,
   importScanEveryFiles: config.importScanEveryFiles,
   importScanMinIntervalMs: config.importScanMinIntervalMs,
 }
@@ -49,9 +50,9 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
         .jpeg()
         .toFile(path.join(src, `P_${i}.jpg`))
     }
-    config.libraryRoot = libRoot
-    config.cacheDir = path.join(dir, 'cache')
-    config.dbPath = path.join(dir, 'library.db')
+    overridePathsForTest({ root: libRoot })
+    overridePathsForTest({ cacheDir: path.join(dir, 'cache') })
+    overridePathsForTest({ dbPath: path.join(dir, 'library.db') })
     // 本用例不需要周期扫描（只有 3 个文件），关掉以免引入无关的时序
     config.importScanEveryFiles = 0
 
@@ -90,9 +91,9 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
     clearThumbnailQueue()
     resetImportState()
     closeDb()
-    config.libraryRoot = original.libraryRoot
-    config.cacheDir = original.cacheDir
-    config.dbPath = original.dbPath
+    overridePathsForTest({ root: original.root })
+    overridePathsForTest({ cacheDir: original.cacheDir })
+    overridePathsForTest({ dbPath: original.dbPath })
     config.importScanEveryFiles = original.importScanEveryFiles
     config.importScanMinIntervalMs = original.importScanMinIntervalMs
     fs.rmSync(dir, { recursive: true, force: true })
@@ -119,9 +120,9 @@ test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片
       .toFile(path.join(src, `P_${String(i).padStart(3, '0')}.jpg`))
   }
   try {
-    config.libraryRoot = libRoot
-    config.cacheDir = path.join(dir, 'cache')
-    config.dbPath = path.join(dir, 'library.db')
+    overridePathsForTest({ root: libRoot })
+    overridePathsForTest({ cacheDir: path.join(dir, 'cache') })
+    overridePathsForTest({ dbPath: path.join(dir, 'library.db') })
     config.importScanEveryFiles = 20
     config.importScanMinIntervalMs = 0
 
@@ -154,9 +155,9 @@ test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片
     clearThumbnailQueue()
     resetImportState()
     closeDb()
-    config.libraryRoot = original.libraryRoot
-    config.cacheDir = original.cacheDir
-    config.dbPath = original.dbPath
+    overridePathsForTest({ root: original.root })
+    overridePathsForTest({ cacheDir: original.cacheDir })
+    overridePathsForTest({ dbPath: original.dbPath })
     config.importScanEveryFiles = original.importScanEveryFiles
     config.importScanMinIntervalMs = original.importScanMinIntervalMs
     fs.rmSync(dir, { recursive: true, force: true })

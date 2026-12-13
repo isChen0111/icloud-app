@@ -29,7 +29,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { getCurrentLibrary } from '../context.js'
 import { cookieExists } from '../icloudpd/auth.js'
 import { verifyLocalFile, type LocalVerdict } from '../media/localVerify.js'
@@ -42,7 +42,7 @@ export interface RemovalAsset {
   filename: string
   /** 相对库根的路径（反斜杠），含 `icloud/` 前缀 */
   filePath: string
-  /** 绝对路径（路由按 `config.libraryRoot` 拼好）。删云端前必须 stat 它，见文件头 P0-1 */
+  /** 绝对路径（路由按当前库根拼好）。删云端前必须 stat 它，见文件头 P0-1 */
   absPath: string
   /** 实况配对视频的相对路径；非实况为 null（**不进云端清单**，理由见文件头） */
   liveVideo: string | null
@@ -154,7 +154,7 @@ export async function removeCloudCopies(
     ready?: typeof cloudReady
     /** 云端命令要用的库信息；默认从当前激活库读 */
     cloudEnv?: CloudEnv
-    /** 临时目录根；默认 config.cacheDir（单测注入临时目录，不写真实缓存） */
+    /** 临时目录根；默认当前库 cacheDir（单测注入临时目录，不写真实缓存） */
     tmpRoot?: string
     /**
      * 本机副本校验（单测注入口）。默认真实 stat。
@@ -255,7 +255,7 @@ export async function removeCloudCopies(
   }
 
   const runId = `delete-${Date.now()}`
-  const tmp = path.join(opts.tmpRoot ?? config.cacheDir, 'delete-tmp', runId)
+  const tmp = path.join(opts.tmpRoot ?? libraryPaths().cacheDir, 'delete-tmp', runId)
   const emptyDir = path.join(tmp, 'empty')
   const listPath = path.join(tmp, 'delete-list.txt')
 

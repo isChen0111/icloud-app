@@ -9,7 +9,7 @@
  *   以后所有针对存量数据的迁移（如 R-08 时间基准统一）都复用同一套骨架。
  *
  * 安全边界：
- *   全程只操作 `os.tmpdir()` 下新建的临时库，不改 `config.dbPath` 的默认值（用例结束恢复），
+ *   全程只操作 `os.tmpdir()` 下新建的临时库，不改 `libraryPaths().dbPath` 的默认值（用例结束恢复），
  *   不读写任何真实照片库或 `server/cache`。
  *
  * 覆盖两类迁移：
@@ -22,13 +22,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import { config } from '../config.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import { closeDb, getDb } from './index.js'
 import { DATE_BASIS_VERSION, FTS_SCHEMA_VERSION, SCHEMA_SQL } from './schema.js'
 import { hasTimezoneOffset, toDateCompact } from '../utils/date.js'
 
-/** 用例期间会临时改写 config.dbPath，结束后恢复成进程启动时的值 */
-const originalDbPath = config.dbPath
+/** 用例期间会临时改写 libraryPaths().dbPath，结束后恢复成进程启动时的值 */
+const originalDbPath = libraryPaths().dbPath
 
 interface SeedAsset {
   id: number
@@ -88,7 +88,7 @@ function seedLegacyDb(opts: SeedOptions): void {
 /** 收尾：关连接（否则 Windows 上 WAL 文件占用删不掉）→ 恢复路径 → 删临时目录 */
 function cleanup(dbPath: string): void {
   closeDb()
-  config.dbPath = originalDbPath
+  overridePathsForTest({ dbPath: originalDbPath })
   try {
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true })
   } catch {
@@ -125,7 +125,7 @@ test('R-26 回归：v2 库启动即重建 FTS，两种历史 date_compact 表示
       '前置条件：旧库应同时存在「保留 T」与「删掉 T」两种表示',
     )
 
-    config.dbPath = dbPath
+    overridePathsForTest({ dbPath })
     const db = getDb()
 
     assert.equal(
@@ -162,7 +162,7 @@ test('R-26 回归：结构版本已是最新但索引行数落后时，只补齐
       ftsVersion: FTS_SCHEMA_VERSION,
       ftsRowCount: 1, // 索引只覆盖了 1 个资产（新增资产后未回填的典型状态）
     })
-    config.dbPath = dbPath
+    overridePathsForTest({ dbPath })
     const db = getDb()
 
     assert.equal(
@@ -191,7 +191,7 @@ test('R-26 回归：结构版本已是最新但索引行数落后时，只补齐
 test('全新空库：首次打开即建表、版本置为当前值，且不误报迁移', () => {
   const dbPath = makeTmpDbPath()
   try {
-    config.dbPath = dbPath
+    overridePathsForTest({ dbPath })
     const db = getDb()
 
     assert.equal(Number(db.pragma('user_version', { simple: true })), FTS_SCHEMA_VERSION)
@@ -225,7 +225,7 @@ test('R-08 回归：date_taken 统一为本地偏移表示，跨月边界归到�
     ]
     seedLegacyDb({ dbPath, assets, ftsVersion: FTS_SCHEMA_VERSION })
 
-    config.dbPath = dbPath
+    overridePathsForTest({ dbPath })
     const db = getDb()
     const rows = db.prepare(`SELECT id, date_taken FROM assets ORDER BY id`).all() as {
       id: number
@@ -281,7 +281,7 @@ test('R-08：迁移幂等——再次打开库不再改写已迁移的值', () =
     ]
     seedLegacyDb({ dbPath, assets, ftsVersion: FTS_SCHEMA_VERSION })
 
-    config.dbPath = dbPath
+    overridePathsForTest({ dbPath })
     const firstRead = getDb().prepare(`SELECT id, date_taken FROM assets`).all() as {
       id: number
       date_taken: string
@@ -321,7 +321,7 @@ test('2026-12-05：启动时为存量行回填 assets.source（icloud / import�
     seeded.close()
     assert.deepEqual(before.map((r) => r.source), [null, null, null], '前置：迁移前 source 应为 NULL')
 
-    config.dbPath = dbPath
+    overridePathsForTest({ dbPath })
     const migrated = getDb().prepare(`SELECT source FROM assets ORDER BY id`).all() as {
       source: string | null
     }[]
@@ -407,7 +407,7 @@ test('2026-12-05 回归：缺 source 列的旧库能正常打开，补列后建�
     legacy.pragma(`user_version = ${FTS_SCHEMA_VERSION}`)
     legacy.close()
 
-    config.dbPath = dbPath
+    overridePathsForTest({ dbPath })
     // 关键断言：这一步在修复前会抛 `no such column: source`
     const columns = (getDb().prepare(`PRAGMA table_info(assets)`).all() as { name: string }[]).map(
       (column) => column.name,

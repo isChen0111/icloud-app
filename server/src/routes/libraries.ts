@@ -375,7 +375,7 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       clearPrecheck()
       resetMigrateState()
 
-      // R-02 修复（2026-10-28 竞态）：closeDb() 之后 config.dbPath 仍指向被删库，
+      // R-02 修复（2026-10-28 竞态）：closeDb() 之后「当前库路径」仍指向被删库，
       // 而下面的 fsp.rm 是异步的（缓存目录可能有几万个缩略图，耗时数十秒），
       // 这期间事件循环会让出 —— 前端每 5 秒的 /api/stats 轮询就会经 getDb() 的
       // ensureOpen() 在这个「正在被删」的目录里重新 mkdir + 建 library.db，

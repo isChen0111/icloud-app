@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import {
   consumeSelfUnlink,
   currentWatcherGeneration,
@@ -31,16 +31,16 @@ function waitHandleRelease(): Promise<void> {
 
 test('startWatcher 开启新会话，stopWatcher 递增代数作废旧会话（R-11）', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-watch-'))
-  const prevRoot = config.libraryRoot
+  const prevRoot = libraryPaths().root
 
   t.after(async () => {
     stopWatcher()
-    config.libraryRoot = prevRoot
+    overridePathsForTest({ root: prevRoot })
     await waitHandleRelease()
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  config.libraryRoot = dir
+  overridePathsForTest({ root: dir })
 
   const g0 = currentWatcherGeneration()
   startWatcher()
@@ -63,16 +63,16 @@ test('startWatcher 开启新会话，stopWatcher 递增代数作废旧会话（R
 
 test('重复 startWatcher 不新开会话（幂等，避免多个 watcher 抢同一目录）', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-watch-'))
-  const prevRoot = config.libraryRoot
+  const prevRoot = libraryPaths().root
 
   t.after(async () => {
     stopWatcher()
-    config.libraryRoot = prevRoot
+    overridePathsForTest({ root: prevRoot })
     await waitHandleRelease()
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  config.libraryRoot = dir
+  overridePathsForTest({ root: dir })
 
   startWatcher()
   const g1 = currentWatcherGeneration()

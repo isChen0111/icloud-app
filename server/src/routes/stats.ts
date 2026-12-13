@@ -26,6 +26,7 @@ import path from 'node:path'
 import { getDb } from '../db/index.js'
 import { yieldToEventLoop } from '../core/async.js'
 import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { runScan, scanProgress } from '../scanner/index.js'
 import { getThumbnailProgress, getQueueMetrics, queueSize } from '../pipeline/queue.js'
 import { getCurrentLibrary } from '../context.js'
@@ -39,9 +40,9 @@ import { activeJob, type JobInfo } from '../core/jobs.js'
 
 const log = createLogger('stats')
 
-/** 体积缓存文件（落盘，避免每次启动重算）。函数取当前激活库 cacheDir（切库后自动跟随） */
+/** 体积缓存文件（落盘，避免每次启动重算）。取当前激活库 cacheDir（切库后自动跟随） */
 function statsCachePath(): string {
-  return path.join(config.cacheDir, 'stats.json')
+  return path.join(libraryPaths().cacheDir, 'stats.json')
 }
 
 /**
@@ -144,8 +145,12 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
    * 否则新库首次扫描后要等缩略图全生成完（可能数小时）体积才更新。
    */
   const sizeCache = createSizeCache({
-    contextKey: () => `${config.dbPath}|${config.libraryRoot}`,
-    libraryRoot: () => config.libraryRoot,
+    // 读两次会跨库拼串（中间切库时 dbPath 与 root 可能来自不同库），一次取完
+    contextKey: () => {
+      const lib = libraryPaths()
+      return `${lib.dbPath}|${lib.root}`
+    },
+    libraryRoot: () => libraryPaths().root,
     cachePath: statsCachePath,
     countAssets: () => (db.prepare(`SELECT COUNT(*) AS c FROM assets`).get() as { c: number }).c,
     scanRunId: () => scanProgress.runId,

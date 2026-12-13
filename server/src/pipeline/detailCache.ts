@@ -18,7 +18,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { activeDetailCacheDays } from '../db/libraries.js'
 import { createLogger } from '../core/logger.js'
 
@@ -38,7 +38,7 @@ function resolveRetainDays(explicit?: number): number {
   return activeDetailCacheDays()
 }
 
-export function detailCacheDir(cacheDir: string = config.cacheDir): string {
+export function detailCacheDir(cacheDir: string = libraryPaths().cacheDir): string {
   return path.join(cacheDir, 'thumbs', 'detail')
 }
 
@@ -52,7 +52,7 @@ export interface DetailCacheStats {
 }
 
 /** 统计当前库的 detail 缓存（只 stat，不读内容；一万张约几十毫秒） */
-export function detailCacheStats(cacheDir: string = config.cacheDir): DetailCacheStats {
+export function detailCacheStats(cacheDir: string = libraryPaths().cacheDir): DetailCacheStats {
   const retainDays = resolveRetainDays()
   const dir = detailCacheDir(cacheDir)
   let names: string[]
@@ -101,7 +101,7 @@ export function cleanupDetailCache(
 ): DetailCacheCleanupResult {
   const retainDays = resolveRetainDays(opts.retainDays)
   const now = opts.now ?? Date.now()
-  const cacheDir = opts.cacheDir ?? config.cacheDir
+  const cacheDir = opts.cacheDir ?? libraryPaths().cacheDir
   if (!Number.isFinite(retainDays) || retainDays <= 0) {
     return { removed: 0, freedBytes: 0, failed: 0, retainDays }
   }
@@ -172,7 +172,7 @@ let firstTimer: NodeJS.Timeout | null = null
 /**
  * 启动周期清理：启动 30 秒后跑一次，之后每 24 小时一次。
  *
- * 为什么不做「跟着切库重排」：定时器每次触发时才读 `config.cacheDir`，
+ * 为什么不做「跟着切库重排」：定时器每次触发时才读当前库的 cacheDir，
  * 切库后自然作用于新库，不需要重排；旧库的缓存会在它下次被激活时再清。
  * 进程退出前用 `stopDetailCacheScheduler()` 收掉，避免 tsx watch 重启时留下空转定时器。
  */

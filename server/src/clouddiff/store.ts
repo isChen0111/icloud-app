@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import type { DiffReport } from './types.js'
 import { createLogger } from '../core/logger.js'
 
@@ -22,9 +22,9 @@ const KEEP_REPORTS = 10
 /** 当前进程内「最近一次对比」的结果（重开窗口直接读它，避免反复读盘） */
 let activeReport: DiffReport | null = null
 
-/** 报告目录（随激活库切换，路径由 config.cacheDir 决定） */
-export function reportDir(): string {
-  return path.join(config.cacheDir, 'cloud-diff')
+/** 报告目录（随库走；不传则取当前激活库的缓存目录） */
+export function reportDir(cacheDir: string = libraryPaths().cacheDir): string {
+  return path.join(cacheDir, 'cloud-diff')
 }
 
 /** 生成的 runId：可排序 + 短随机，兼作目录名 */
@@ -46,21 +46,21 @@ function writeJsonAtomic(file: string, data: unknown): void {
 }
 
 /** 保存报告 + 只保留最近 KEEP_REPORTS 份 */
-export function saveReport(report: DiffReport): void {
-  writeJsonAtomic(path.join(reportDir(), `${report.runId}.json`), report)
+export function saveReport(report: DiffReport, cacheDir: string = libraryPaths().cacheDir): void {
+  writeJsonAtomic(path.join(reportDir(cacheDir), `${report.runId}.json`), report)
   activeReport = report
-  pruneReports()
+  pruneReports(cacheDir)
 }
 
 /** 删掉超额的历史报告（失败只记日志，不影响本次结果） */
-function pruneReports(): void {
+function pruneReports(cacheDir: string): void {
   try {
     const names = fs
-      .readdirSync(reportDir())
+      .readdirSync(reportDir(cacheDir))
       .filter((n) => n.endsWith('.json'))
       .sort()
     for (const name of names.slice(0, Math.max(0, names.length - KEEP_REPORTS))) {
-      fs.rmSync(path.join(reportDir(), name), { force: true })
+      fs.rmSync(path.join(reportDir(cacheDir), name), { force: true })
     }
   } catch (err) {
     log.warn('[clouddiff] 清理旧报告失败（忽略）', (err as Error).message)

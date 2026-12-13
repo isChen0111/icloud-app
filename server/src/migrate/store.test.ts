@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import type { MigrateBatch, MigrateLedgerEntry } from './types.js'
 import {
   collectMoveFixups,
@@ -26,10 +26,10 @@ import {
   writeBatch,
 } from './store.js'
 
-/** 每个用例一个干净缓存目录（store 的路径全部从 config.cacheDir 派生） */
+/** 每个用例一个干净缓存目录（store 的路径全部从 libraryPaths().cacheDir 派生） */
 function useTempCache(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-store-'))
-  config.cacheDir = dir
+  overridePathsForTest({ cacheDir: dir })
   return dir
 }
 
@@ -115,7 +115,7 @@ test('坏台账文件不影响其他批次（半截 JSON 直接跳过）', () =>
 
 test('目录不存在时返回空而不是抛错（首次使用）', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-empty-'))
-  config.cacheDir = path.join(dir, 'not-created-yet')
+  overridePathsForTest({ cacheDir: path.join(dir, 'not-created-yet') })
   assert.deepEqual(listBatches(), [])
   assert.equal(summarizeLedger().movedCount, 0)
 })
@@ -135,11 +135,11 @@ test('getMovedIds：缓存按目录隔离，写台账后立刻失效', () => {
 
   // 换库（cacheDir 变）→ 缓存不能串到新库
   const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-other-'))
-  config.cacheDir = dirB
+  overridePathsForTest({ cacheDir: dirB })
   assert.deepEqual([...getMovedIds()], [])
 
   // 切回 A：重新读盘，仍是 A 的台账
-  config.cacheDir = dirA
+  overridePathsForTest({ cacheDir: dirA })
   assert.deepEqual([...getMovedIds()].sort((a, b) => a - b), [21, 22])
 })
 
@@ -160,7 +160,7 @@ test('getFixups：与 getMovedIds 同源的缓存，写台账与切库都会失�
   writeBatch(batch([entry({ id: 32, status: 'pending-move', cloudDeleted: true })]))
   assert.deepEqual([...getFixups().keys()], [32])
   const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-fixups-'))
-  config.cacheDir = dirB
+  overridePathsForTest({ cacheDir: dirB })
   assert.equal(getFixups().size, 0)
 })
 

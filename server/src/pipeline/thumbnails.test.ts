@@ -18,15 +18,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
-import { config } from '../config.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import { closeDb, getDb } from '../db/index.js'
 import { ensureThumbnail } from './thumbnails.js'
 
-/** 用例期间会临时改写三个路径配置，结束后恢复成进程启动时的值 */
+/** 用例期间改写运行时路径（core/libraryRuntime），结束后恢复成进程启动时的值 */
 const originalConfig = {
-  libraryRoot: config.libraryRoot,
-  cacheDir: config.cacheDir,
-  dbPath: config.dbPath,
+  root: libraryPaths().root,
+  cacheDir: libraryPaths().cacheDir,
+  dbPath: libraryPaths().dbPath,
 }
 
 interface Lib {
@@ -47,9 +47,9 @@ function makeLib(dir: string): Lib {
 }
 
 function useLib(lib: Lib): void {
-  config.libraryRoot = lib.root
-  config.cacheDir = lib.cache
-  config.dbPath = lib.dbPath
+  overridePathsForTest({ root: lib.root })
+  overridePathsForTest({ cacheDir: lib.cache })
+  overridePathsForTest({ dbPath: lib.dbPath })
 }
 
 /** 插一行最小可用的资产（thumb_status 默认 pending） */
@@ -106,9 +106,9 @@ test('C-02：生成期间切库 → 不写新库的同 id 资产，也不在新�
     assert.equal(thumbStatus(1), 'pending', '放弃的任务不应把旧库资产标成 done')
   } finally {
     closeDb()
-    config.libraryRoot = originalConfig.libraryRoot
-    config.cacheDir = originalConfig.cacheDir
-    config.dbPath = originalConfig.dbPath
+    overridePathsForTest({ root: originalConfig.root })
+    overridePathsForTest({ cacheDir: originalConfig.cacheDir })
+    overridePathsForTest({ dbPath: originalConfig.dbPath })
     fs.rmSync(dirA, { recursive: true, force: true })
     fs.rmSync(dirB, { recursive: true, force: true })
   }
@@ -130,9 +130,9 @@ test('C-02 对照：不切库时同一条链路正常生成并置 done', async (
     assert.equal(thumbStatus(1), 'done')
   } finally {
     closeDb()
-    config.libraryRoot = originalConfig.libraryRoot
-    config.cacheDir = originalConfig.cacheDir
-    config.dbPath = originalConfig.dbPath
+    overridePathsForTest({ root: originalConfig.root })
+    overridePathsForTest({ cacheDir: originalConfig.cacheDir })
+    overridePathsForTest({ dbPath: originalConfig.dbPath })
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

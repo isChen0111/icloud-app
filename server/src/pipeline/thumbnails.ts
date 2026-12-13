@@ -12,13 +12,15 @@
  * 库归属（审查 C-02）：`getDb()` 返回的是「永不失效」的 Proxy，每次 `.prepare()` 都解析到
  * **当前**激活库。生成一张缩略图要几百毫秒到几十秒（视频抽帧更久），期间用户切库的话，
  * 结尾那几条 UPDATE 就会写到新库的同 id 资产上。所以 generate/ensureSize 都在开始时
- * 快照 `config.dbPath`，写库前重新比对，不一致就整段放弃（一条 UPDATE 都不执行）。
+ * 入口处快照当前库（`libraryPaths()`），写库前重新比对，不一致就整段放弃（一条 UPDATE 都不执行）。
+ * 阶段 3-4：库身份改为**显式参数**往下传，不再各层各自去读全局。
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import sharp from 'sharp'
 import type { Sharp } from 'sharp'
 import { config } from '../config.js'
+import { libraryPaths, type LibraryPaths } from '../core/libraryRuntime.js'
 import { getDb } from '../db/index.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { ffprobeJson, runFfmpeg, runFfmpegToBuffer } from '../ffmpeg.js'
@@ -33,8 +35,11 @@ sharp.concurrency(2)
 export type ThumbSize = keyof typeof config.thumbSizes
 
 /** 删除进程异常退出后遗留的临时帧；只处理本流水线命名且已超过 24 小时的文件。 */
-export function cleanStaleTempFiles(maxAgeMs = 24 * 60 * 60 * 1000): void {
-  const tempDir = path.join(config.cacheDir, 'tmp')
+export function cleanStaleTempFiles(
+  maxAgeMs = 24 * 60 * 60 * 1000,
+  cacheDir: string = libraryPaths().cacheDir,
+): void {
+  const tempDir = path.join(cacheDir, 'tmp')
   let entries: fs.Dirent[]
   try {
     entries = fs.readdirSync(tempDir, { withFileTypes: true })
@@ -64,9 +69,18 @@ export function cleanStaleTempFiles(maxAgeMs = 24 * 60 * 60 * 1000): void {
   if (removed > 0) log.info(`[thumb] 已清理 ${removed} 个过期临时帧`)
 }
 
-/** 缓存文件绝对路径，如 cache/thumbs/grid/123.webp */
-export function thumbCachePath(size: ThumbSize, assetId: number): string {
-  return path.join(config.cacheDir, 'thumbs', size, `${assetId}.webp`)
+/**
+ * 缓存文件绝对路径，如 cache/thumbs/grid/123.webp
+ *
+ * `cacheDir` 默认取当前库。异步生成路径（generate / ensureSize）一律显式传快照值，
+ * 否则生成中途切库会写到新库目录里；同步调用（删一行顺手删缓存）用默认值即可。
+ */
+export function thumbCachePath(
+  size: ThumbSize,
+  assetId: number,
+  cacheDir: string = libraryPaths().cacheDir,
+): string {
+  return path.join(cacheDir, 'thumbs', size, `${assetId}.webp`)
 }
 
 /**
@@ -123,7 +137,7 @@ async function writeAtomicWebp(pipeline: Sharp, outPath: string): Promise<void> 
  * lib1 的 id=42 和 lib6 的 id=42 是两张毫不相干的照片；切库后若沿用同一个 key，
  * 新库会复用旧库在途的 Promise → 回来的路径指向旧库缓存文件（照片墙上串图），
  * 旧任务 finally 里的 delete 还可能误删新库刚建立的那条。
- * 用 config.dbPath 做前缀最省事：切库时它必然变化，天然隔离。
+ * 用库的 dbPath 做前缀最省事：切库时它必然变化，天然隔离。
  */
 const inFlight = new Map<string, Promise<string | null>>()
 
@@ -133,7 +147,7 @@ const inFlight = new Map<string, Promise<string | null>>()
  * 抽出为独立函数是为了让单测能直接验证「不同库的同 id 不共键」（R-07），
  * 生产代码统一经 ensureThumbnail 使用，不直接调用。
  */
-export function inFlightKey(assetId: number, size: ThumbSize, dbPath: string = config.dbPath): string {
+export function inFlightKey(assetId: number, size: ThumbSize, dbPath: string = libraryPaths().dbPath): string {
   return `${dbPath}|${assetId}:${size}`
 }
 
@@ -150,17 +164,19 @@ export function ensureThumbnail(
   size: ThumbSize,
   priority: 'interactive' | 'background' = 'interactive',
 ): Promise<string | null> {
-  const outPath = thumbCachePath(size, assetId)
+  /** 本次请求所属的库：下面所有路径与归属判断都以这一份为准 */
+  const lib = libraryPaths()
+  const outPath = thumbCachePath(size, assetId, lib.cacheDir)
   // R-17：size > 0 才算命中，0 字节/截断的坏缓存视为未生成（否则永久破图且重试无效）
   if (isCacheUsable(outPath)) return Promise.resolve(outPath)
   if (size === 'grid' && isThumbIgnored(assetId)) return Promise.resolve(null)
 
   // 库标识 + 资产 id + 档位（见上方 inFlight 注释：跨库绝不能共用同一个 key）
-  const key = inFlightKey(assetId, size)
+  const key = inFlightKey(assetId, size, lib.dbPath)
   const pending = inFlight.get(key)
   if (pending) return pending // 已在生成 → 复用同一个 Promise
 
-  const task = generate(assetId, size, priority).finally(() => inFlight.delete(key))
+  const task = generate(assetId, size, priority, lib).finally(() => inFlight.delete(key))
   inFlight.set(key, task)
   return task
 }
@@ -188,7 +204,7 @@ function persistOriginalSize(
   ownerDbPath: string,
   meta: { width?: number; height?: number; orientation?: number },
 ): void {
-  if (config.dbPath !== ownerDbPath) return // 切库放弃（与 generate 的归属保护一致）
+  if (libraryPaths().dbPath !== ownerDbPath) return // 切库放弃（与 generate 的归属保护一致）
   if (!meta.width || !meta.height) return
   const swap = (meta.orientation ?? 1) >= 5
   try {
@@ -204,11 +220,12 @@ async function generate(
   assetId: number,
   size: ThumbSize,
   priority: 'interactive' | 'background',
+  lib: LibraryPaths,
 ): Promise<string | null> {
-  const outPath = thumbCachePath(size, assetId)
+  const outPath = thumbCachePath(size, assetId, lib.cacheDir)
   const db = getDb()
   /** 本次任务开始时所属的库（写库前必须仍等于当前库，见文件头「库归属」） */
-  const ownerDbPath = config.dbPath
+  const ownerDbPath = lib.dbPath
   const row = db
     .prepare(`SELECT file_path, type, width, height, duration FROM assets WHERE id = ?`)
     .get(assetId) as
@@ -222,7 +239,7 @@ async function generate(
     | undefined
   if (!row) return null
 
-  const abs = resolveInsideRoot(config.libraryRoot, row.file_path)
+  const abs = resolveInsideRoot(lib.root, row.file_path)
   if (!abs) return null
 
   const target = config.thumbSizes[size]
@@ -234,7 +251,7 @@ async function generate(
 
     if (row.type === 'video') {
       // —— 视频：ffmpeg 抽帧 → sharp 缩放（帧走 PAM 无损管道，不落临时文件）——
-      const frame = await videoFrameSource(abs, target, row.duration, priority)
+      const frame = await videoFrameSource(abs, target, row.duration, priority, lib.cacheDir)
       try {
         await writeAtomicWebp(
           frame.image
@@ -249,10 +266,10 @@ async function generate(
       }
     } else if (isHeic(row.file_path)) {
       // —— HEIC：sharp 官方预编译无 HEVC 解码器 → 用 ffmpeg(libheif) 解码，PAM 无损管道直送 sharp ——
-      const frame = await heicFrameSource(abs, priority)
+      const frame = await heicFrameSource(abs, priority, lib.cacheDir)
       try {
         // #7-A：HEIC 全尺寸解码帧顺手写回显示方向尺寸
-        if ((row.width == null || row.height == null) && config.dbPath === ownerDbPath) {
+        if ((row.width == null || row.height == null) && libraryPaths().dbPath === ownerDbPath) {
           try {
             persistOriginalSize(db, assetId, ownerDbPath, await frame.image.metadata())
           } catch {
@@ -271,7 +288,7 @@ async function generate(
     } else {
       // —— 其他图片（JPG/PNG/…）：sharp 直接解码 ——
       // #7-A：写回原图显示方向尺寸（仅当原值为空；orientation>=5 时 W/H 互换）
-      if ((row.width == null || row.height == null) && config.dbPath === ownerDbPath) {
+      if ((row.width == null || row.height == null) && libraryPaths().dbPath === ownerDbPath) {
         try {
           persistOriginalSize(db, assetId, ownerDbPath, await sharp(abs, { failOn: 'none' }).metadata())
         } catch {
@@ -290,7 +307,7 @@ async function generate(
 
     // 写库前重新校验库归属：切库了就直接放弃，一条 UPDATE 都不执行。
     // 缩略图文件写的是旧库 cacheDir，对新库那张同 id 的照片没有任何意义。
-    if (config.dbPath !== ownerDbPath) {
+    if (libraryPaths().dbPath !== ownerDbPath) {
       log.warn(`[thumb] 生成期间切换了照片库，放弃写库 asset=${assetId} size=${size}`)
       return null
     }
@@ -315,7 +332,7 @@ async function generate(
     // 写入已改原子（先 .tmp 再 rename），正常失败不会留下半成品；但这里仍要删——
     // 目标路径可能躺着上次遗留的坏文件（截断但长度非 0），留着会被 isCacheUsable 判为可用
     fs.rmSync(outPath, { force: true })
-    if (size === 'grid' && config.dbPath === ownerDbPath) {
+    if (size === 'grid' && libraryPaths().dbPath === ownerDbPath) {
       // grid 失败持久化 thumb_status='error' → 进失败清单（浮层可忽略/重试）。
       // 修复（F-07 系列）：不再覆盖 thumb_ignored——忽略状态由用户显式管理，失败不清除
       db.prepare(`UPDATE assets SET thumb_status='error', thumb_error=? WHERE id=?`)
@@ -405,8 +422,12 @@ function isHeic(relPath: string): boolean {
 }
 
 /** 用 ffmpeg(libheif) 把 HEIC 解码为全尺寸 PNG 临时文件（sharp 再二次处理） */
-async function heicToPng(absPath: string, priority: 'interactive' | 'background'): Promise<string> {
-  const tmp = path.join(config.cacheDir, 'tmp', `heic_${Date.now()}_${Math.random().toString(36).slice(2)}.png`)
+async function heicToPng(
+  absPath: string,
+  priority: 'interactive' | 'background',
+  cacheDir: string,
+): Promise<string> {
+  const tmp = path.join(cacheDir, 'tmp', `heic_${Date.now()}_${Math.random().toString(36).slice(2)}.png`)
   fs.mkdirSync(path.dirname(tmp), { recursive: true })
   try {
     await runFfmpeg([
@@ -483,10 +504,14 @@ async function heicToPamBuffer(
 }
 
 /** HEIC 帧来源：优先 PAM 无损管道，失败回落 PNG 临时文件 */
-async function heicFrameSource(absPath: string, priority: 'interactive' | 'background'): Promise<FrameSource> {
+async function heicFrameSource(
+  absPath: string,
+  priority: 'interactive' | 'background',
+  cacheDir: string,
+): Promise<FrameSource> {
   const frame = await heicToPamBuffer(absPath, priority)
   if (frame) return { image: pamToSharp(frame), release: () => {} }
-  const pngPath = await heicToPng(absPath, priority)
+  const pngPath = await heicToPng(absPath, priority, cacheDir)
   return { image: sharp(pngPath, { failOn: 'none' }), release: () => fs.rmSync(pngPath, { force: true }) }
 }
 
@@ -496,8 +521,9 @@ async function extractVideoFrame(
   maxSize: number,
   duration: number | null,
   priority: 'interactive' | 'background',
+  cacheDir: string,
 ): Promise<string> {
-  const tmp = path.join(config.cacheDir, 'tmp', `frame_${Date.now()}_${Math.random().toString(36).slice(2)}.png`)
+  const tmp = path.join(cacheDir, 'tmp', `frame_${Date.now()}_${Math.random().toString(36).slice(2)}.png`)
   fs.mkdirSync(path.dirname(tmp), { recursive: true })
   const colorChain = await posterColorChain(absPath)
   const vf = `scale='min(${maxSize},iw)':'min(${maxSize},ih)':force_original_aspect_ratio=decrease,${colorChain}`
@@ -643,10 +669,11 @@ async function videoFrameSource(
   maxSize: number,
   duration: number | null,
   priority: 'interactive' | 'background',
+  cacheDir: string,
 ): Promise<FrameSource> {
   const frame = await extractVideoFramePam(absPath, maxSize, duration, priority)
   if (frame) return { image: pamToSharp(frame), release: () => {} }
-  const pngPath = await extractVideoFrame(absPath, maxSize, duration, priority)
+  const pngPath = await extractVideoFrame(absPath, maxSize, duration, priority, cacheDir)
   return { image: sharp(pngPath, { failOn: 'none' }), release: () => fs.rmSync(pngPath, { force: true }) }
 }
 
@@ -663,15 +690,16 @@ async function videoFrameSource(
 export async function ensureSize(assetId: number): Promise<{ width: number; height: number } | null> {
   const db = getDb()
   /** 任务开始时所属的库；await 之后写库前必须仍一致（审查 C-02，同 generate） */
-  const ownerDbPath = config.dbPath
-  const ownsLibrary = (): boolean => config.dbPath === ownerDbPath
+  const lib = libraryPaths()
+  const ownerDbPath = lib.dbPath
+  const ownsLibrary = (): boolean => libraryPaths().dbPath === ownerDbPath
   const row = db.prepare(`SELECT file_path, width, height FROM assets WHERE id = ?`).get(assetId) as
     | { file_path: string; width: number | null; height: number | null }
     | undefined
   if (!row) return null
   if (row.width && row.height) return { width: row.width, height: row.height }
 
-  const abs = resolveInsideRoot(config.libraryRoot, row.file_path)
+  const abs = resolveInsideRoot(lib.root, row.file_path)
   if (!abs || !fs.existsSync(abs)) return null
 
   // ① sharp 直接读（支持 JPG/PNG/GIF/WebP 等）

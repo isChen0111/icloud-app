@@ -2,7 +2,7 @@
  * 扫描主流程端到端测试（审查 R-04 / R-19 配套）
  *
  * 做法：在系统临时目录造一个真实照片库（真实图片用 sharp 现生成、真实视频用 vendor
- * 里的 ffmpeg 现生成），把 `config.libraryRoot / cacheDir / dbPath` 指过去，
+ * 里的 ffmpeg 现生成），把 `libraryPaths().root / cacheDir / dbPath` 指过去，
  * 然后调真正的 `runScan()` —— 走的是线上同一条遍历 → 配对 → 提取 → 入库 → 对账链路，
  * 不 mock 任何内部函数。全程不碰真实照片库与 `server/cache`。
  *
@@ -19,15 +19,16 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan, scanProgress } from './index.js'
 import { toLocalIso } from '../utils/date.js'
 
-/** 用例期间会临时改写三个路径配置，结束后恢复成进程启动时的值 */
+/** 用例期间改写运行时路径（core/libraryRuntime），结束后恢复成进程启动时的值 */
 const originalConfig = {
-  libraryRoot: config.libraryRoot,
-  cacheDir: config.cacheDir,
-  dbPath: config.dbPath,
+  root: libraryPaths().root,
+  cacheDir: libraryPaths().cacheDir,
+  dbPath: libraryPaths().dbPath,
   scanLimit: config.scanLimit,
 }
 
@@ -42,9 +43,9 @@ function setup(): Env {
   const root = path.join(dir, 'photos')
   fs.mkdirSync(root, { recursive: true })
   fs.mkdirSync(path.join(dir, 'cache'), { recursive: true })
-  config.libraryRoot = root
-  config.cacheDir = path.join(dir, 'cache')
-  config.dbPath = path.join(dir, 'library.db')
+  overridePathsForTest({ root })
+  overridePathsForTest({ cacheDir: path.join(dir, 'cache') })
+  overridePathsForTest({ dbPath: path.join(dir, 'library.db') })
   config.scanLimit = 0
   return { root, dir }
 }
@@ -52,9 +53,9 @@ function setup(): Env {
 function teardown(env: Env): void {
   // 先关连接：Windows 上 WAL 文件被占用会导致删目录失败
   closeDb()
-  config.libraryRoot = originalConfig.libraryRoot
-  config.cacheDir = originalConfig.cacheDir
-  config.dbPath = originalConfig.dbPath
+  overridePathsForTest({ root: originalConfig.root })
+  overridePathsForTest({ cacheDir: originalConfig.cacheDir })
+  overridePathsForTest({ dbPath: originalConfig.dbPath })
   config.scanLimit = originalConfig.scanLimit
   fs.rmSync(env.dir, { recursive: true, force: true })
 }

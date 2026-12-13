@@ -13,7 +13,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { getDb } from '../db/index.js'
 import { getCurrentLibrary } from '../context.js'
 import type { LibraryRow } from '../db/libraries.js'
@@ -92,13 +92,13 @@ export function cancelCloudDiff(): void {
 }
 
 /** 探针目录：每次对比一个全新的空目录（必须为空，否则已有文件会被 icloudpd 跳过） */
-function probeDirOf(runId: string): string {
-  return path.join(config.cacheDir, 'cloud-probe', runId)
+function probeDirOf(cacheDir: string, runId: string): string {
+  return path.join(cacheDir, 'cloud-probe', runId)
 }
 
 /** 任务主体 */
 async function runJob(lib: LibraryRow, runId: string): Promise<void> {
-  const probeDir = probeDirOf(runId)
+  const probeDir = probeDirOf(lib.cache_dir, runId)
   try {
     // ① 先对账：DB 与磁盘不一致时，任何对比结论都不可信
     await runScan('manual')
@@ -123,7 +123,7 @@ async function runJob(lib: LibraryRow, runId: string): Promise<void> {
     // ③ 对比
     cloudDiffState.phase = 'comparing'
     cloudDiffState.message = '正在对比本地与云端…'
-    const local = loadLocalAssets()
+    const local = loadLocalAssets(lib.library_root)
     cloudDiffState.localFiles = local.fileCount
     const result = matchCloudDiff(local.assets, inventory.files.map((f) => ({ relPath: f.relPath })))
 
@@ -141,7 +141,7 @@ async function runJob(lib: LibraryRow, runId: string): Promise<void> {
       counts: result.counts,
       groups: result.groups,
     }
-    saveReport(report)
+    saveReport(report, lib.cache_dir)
     cloudDiffState.status = 'done'
     cloudDiffState.phase = 'idle'
     const sizeNote =
@@ -169,7 +169,7 @@ interface LocalLoad {
 }
 
 /** 读取本地 icloud 资产（实况算 2 个文件） */
-function loadLocalAssets(): LocalLoad {
+function loadLocalAssets(root: string): LocalLoad {
   const rows = getDb()
     .prepare(
       `SELECT id, file_path, filename, type, date_taken, file_size, file_mtime, live_video
@@ -199,7 +199,7 @@ function loadLocalAssets(): LocalLoad {
   const statSize = (rel: string | null): number | null => {
     if (!rel) return null
     try {
-      return fs.statSync(path.join(config.libraryRoot, rel)).size
+      return fs.statSync(path.join(root, rel)).size
     } catch {
       return null
     }
@@ -323,6 +323,8 @@ export function removeAssetFiles(
  *   - id 不在报告的可清理清单里：防前端伪造 / 报告被替换
  */
 export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
+  /** 本次清理所属的库（报告与文件都在这个库里；中途切库会让复核失配，宁可整体失败） */
+  const lib = libraryPaths()
   const report = getActiveReport()
   if (!report || report.runId !== runId) {
     return { ok: false, status: 409, error: '对比结果已过期，请重新执行一次对比' }
@@ -359,7 +361,7 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
     }
 
     const verdict = removeAssetFiles(
-      config.libraryRoot,
+      lib.root,
       item,
       { main: row.file_path, live: row.live_video },
     )
@@ -392,7 +394,7 @@ export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
   const gone = new Set(deletedIds)
   report.groups.localOnly = report.groups.localOnly.filter((item) => !gone.has(item.id))
   report.counts.localOnly = report.groups.localOnly.length
-  saveReport(report)
+  saveReport(report, lib.cacheDir)
 
   return {
     ok: true,

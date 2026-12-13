@@ -12,7 +12,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import type { MigrateBatch, MigrateLedgerEntry } from './types.js'
 
 /** 批次 id：与 clouddiff 的 runId 同构（可排序 + 短随机，兼作文件名） */
@@ -29,8 +29,8 @@ export function isValidBatchId(batchId: string): boolean {
   return /^[0-9]{8}-[0-9]{6}-[a-z0-9]{4}$/.test(batchId)
 }
 
-export function batchDir(): string {
-  return path.join(config.cacheDir, 'migrate-batches')
+export function batchDir(cacheDir: string = libraryPaths().cacheDir): string {
+  return path.join(cacheDir, 'migrate-batches')
 }
 
 /** 原子写（.tmp + rename）：并发读不会读到半截 JSON */
@@ -189,8 +189,9 @@ export function collectMovedIds(): Set<number> {
  */
 export function getMovedIds(): Set<number> {
   const stamp = ledgerStamp()
-  if (!movedCache || movedCache.dir !== config.cacheDir || movedCache.stamp !== stamp) {
-    movedCache = { dir: config.cacheDir, stamp, ids: collectMovedIds() }
+  const cacheDir = libraryPaths().cacheDir
+  if (!movedCache || movedCache.dir !== cacheDir || movedCache.stamp !== stamp) {
+    movedCache = { dir: cacheDir, stamp, ids: collectMovedIds() }
   }
   return movedCache.ids
 }
@@ -203,8 +204,9 @@ export function getMovedIds(): Set<number> {
  */
 export function getFixups(): Map<number, MigrateLedgerEntry> {
   const stamp = ledgerStamp()
-  if (!fixupCache || fixupCache.dir !== config.cacheDir || fixupCache.stamp !== stamp) {
-    fixupCache = { dir: config.cacheDir, stamp, map: collectMoveFixups() }
+  const cacheDir = libraryPaths().cacheDir
+  if (!fixupCache || fixupCache.dir !== cacheDir || fixupCache.stamp !== stamp) {
+    fixupCache = { dir: cacheDir, stamp, map: collectMoveFixups() }
   }
   return fixupCache.map
 }

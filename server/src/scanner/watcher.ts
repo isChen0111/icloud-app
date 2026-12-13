@@ -12,6 +12,7 @@ import chokidar from 'chokidar'
 import { config } from '../config.js'
 import { runScan, scanProgress } from './index.js'
 import { createLogger } from '../core/logger.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 
 const log = createLogger('watcher')
 
@@ -37,7 +38,7 @@ let dirty = false
  * 会把文件事件压后 2s 才发出。换库时可能出现的时序：
  *
  *   stopWatcher() → 旧 watcher 的回调仍进了事件循环 → scheduleScan()
- *   → 1.5s 后 runScan()  ← 而它读的是全局 config.libraryRoot（已被换成新库）
+ *   → 1.5s 后 runScan()  ← 而它读到的是**新库**的路径（已被 applyLibrary 换掉）
  *
  * 结果是对着刚切过去的新库白跑一次全量扫描。每次 start/stop 都递增代数，
  * 回调注册时捕获当时的代数，执行时对不上即丢弃。
@@ -214,7 +215,9 @@ export function isIgnored(p: string): boolean {
 export function startWatcher(): void {
   if (watcher) return
   const gen = ++watcherGeneration
-  watcher = chokidar.watch(config.libraryRoot, {
+  /** 监听目标：启动这一刻的激活库（切库必须 stop + start，路径不能中途变） */
+  const root = libraryPaths().root
+  watcher = chokidar.watch(root, {
     // 启动时不触发已有文件（启动同步已处理），只监听此后变化
     ignoreInitial: true,
     // 文件写入稳定（2s 无变化）才视为"完成"，避免读到拷贝一半的文件。
@@ -247,7 +250,7 @@ export function startWatcher(): void {
     log.error('[watcher] 监听错误:', err instanceof Error ? err.message : String(err))
   })
 
-  log.info(`[watcher] 已开始监听照片库: ${config.libraryRoot}`)
+  log.info(`[watcher] 已开始监听照片库: ${root}`)
 }
 
 /** 停止热监听（切库前调用：停旧库 watcher，防新事件打向旧库扫描） */

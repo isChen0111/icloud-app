@@ -17,7 +17,7 @@ import type { FastifyInstance } from 'fastify'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../db/index.js'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 
@@ -88,7 +88,7 @@ export async function registerVideoRoutes(app: FastifyInstance): Promise<void> {
     if (!rel) return reply.code(404).send({ error: 'not a video asset' })
 
     // 相对路径 → 库根下的绝对路径（越界返回 null，按文件缺失处理）
-    const abs = resolveInsideRoot(config.libraryRoot, rel)
+    const abs = resolveInsideRoot(libraryPaths().root, rel)
     if (!abs || !fs.existsSync(abs)) return reply.code(404).send({ error: 'file missing' })
 
     const stat = fs.statSync(abs)

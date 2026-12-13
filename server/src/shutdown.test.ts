@@ -14,23 +14,23 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { shutdown, __resetShutdownForTest } from './shutdown.js'
-import { config } from './config.js'
+import { libraryPaths, overridePathsForTest } from './core/libraryRuntime.js'
 import { getDb } from './db/index.js'
 import { currentWatcherGeneration, startWatcher } from './scanner/watcher.js'
 
 function tempEnv(): { dir: string; restore: () => void } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shutdown-'))
-  const orig = { libraryRoot: config.libraryRoot, cacheDir: config.cacheDir, dbPath: config.dbPath }
-  config.libraryRoot = dir
-  config.cacheDir = path.join(dir, 'cache')
-  config.dbPath = path.join(dir, 'library.db')
-  fs.mkdirSync(config.cacheDir, { recursive: true })
+  const orig = { ...libraryPaths() }
+  overridePathsForTest({ root: dir })
+  overridePathsForTest({ cacheDir: path.join(dir, 'cache') })
+  overridePathsForTest({ dbPath: path.join(dir, 'library.db') })
+  fs.mkdirSync(libraryPaths().cacheDir, { recursive: true })
   return {
     dir,
     restore: () => {
-      config.libraryRoot = orig.libraryRoot
-      config.cacheDir = orig.cacheDir
-      config.dbPath = orig.dbPath
+      overridePathsForTest({ root: orig.root })
+      overridePathsForTest({ cacheDir: orig.cacheDir })
+      overridePathsForTest({ dbPath: orig.dbPath })
       fs.rmSync(dir, { recursive: true, force: true })
     },
   }
@@ -78,7 +78,7 @@ test('C-16：某一步失败不阻断后续收尾（每步独立 try）', async 
 
     // 数据库连接确实被关掉了：Windows 上未关闭的库文件会让删除抛 EBUSY/EPERM。
     // （这条断言在 Linux 上没有区分力 —— unlink 已打开的文件本就允许，注释留个记号）
-    assert.doesNotThrow(() => fs.rmSync(config.dbPath, { force: false }), '数据库连接未关闭')
+    assert.doesNotThrow(() => fs.rmSync(libraryPaths().dbPath, { force: false }), '数据库连接未关闭')
   } finally {
     env.restore()
   }

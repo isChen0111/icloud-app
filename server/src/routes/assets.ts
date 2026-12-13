@@ -17,6 +17,7 @@
 import type { FastifyInstance } from 'fastify'
 import { getDb } from '../db/index.js'
 import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { parseOffset } from '../utils/paging.js'
 import { type AssetSource, type AssetType, parseSourceParam, parseTypeParam } from '../utils/path.js'
 import fs from 'node:fs'
@@ -417,6 +418,14 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       : []
     if (ids.length === 0) return reply.code(400).send({ error: 'ids required' })
     const wantCloud = body?.deleteCloud === true
+    /**
+     * 本次删除所属的库（阶段 3-4）。
+     *
+     * 一个删除请求要跑 icloudpd（秒级到分钟级），期间切库的话，后半段若各层再去问
+     * 「当前库是谁」，就会拿新库的根目录去 unlink 旧库的相对路径 —— 越界保护会全部拦下，
+     * 表现为「删了一半、另一半报 404」。所以整段只认这一份快照。
+     */
+    const lib = libraryPaths()
 
     // 参数校验通过后才上锁（400 不该占住锁），响应结束即释放
     assetDeleteInFlight = true
@@ -449,7 +458,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       id: r.id,
       filename: r.filename,
       filePath: r.file_path,
-      absPath: path.join(config.libraryRoot, r.file_path),
+      absPath: path.join(lib.root, r.file_path),
       liveVideo: r.live_video,
       size: r.file_size,
       mtime: r.file_mtime,
@@ -497,14 +506,14 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       rows
         .filter((r) => allowed.has(r.id))
         .flatMap((r) =>
-          [r.file_path, r.live_video].map((rel) => (rel ? path.join(config.libraryRoot, rel) : null)),
+          [r.file_path, r.live_video].map((rel) => (rel ? path.join(lib.root, rel) : null)),
         ),
     )
     const unlinkFailedIds = new Set<number>()
     const failed: { id: number; path: string; code: string }[] = []
     for (const r of rows) {
       if (!allowed.has(r.id)) continue
-      const fails = unlinkAssetFiles(config.libraryRoot, r.id, [r.file_path, r.live_video])
+      const fails = unlinkAssetFiles(lib.root, r.id, [r.file_path, r.live_video])
       if (fails.length > 0) {
         unlinkFailedIds.add(r.id)
         failed.push(...fails)

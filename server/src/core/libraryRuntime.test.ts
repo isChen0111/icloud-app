@@ -35,18 +35,13 @@ test('runtime: 切库后四个路径都由库行派生，dbPath 跟着 cache 目
   resetLibrary()
 })
 
-test('runtime: config 的三个路径是投影（读到的就是运行时）', () => {
-  resetLibrary()
-  applyLibrary({ id: 3, library_root: '/lib3', cache_dir: '/cache3', cookie_dir: '/cache3/cookies' })
-  assert.equal(config.libraryRoot, '/lib3')
-  assert.equal(config.cacheDir, '/cache3')
-  assert.equal(config.dbPath, path.join('/cache3', 'library.db'))
-
-  // 反向：老代码写 config.* 也必须落到运行时（阶段 3-5 前大量测试依赖这个）
-  config.libraryRoot = '/OTHER'
-  assert.equal(libraryPaths().root, '/OTHER', 'config 赋值应写穿到运行时')
-  assert.equal(config.libraryRoot, '/OTHER')
-  resetLibrary()
+test('runtime: config 上不再有库路径字段（阶段 3-5 已拆掉投影）', () => {
+  // 投影是为了让 3-5 之前的老代码平稳过渡；现在老代码全迁完了，字段必须消失。
+  // 留着它，下一个人写 `config.libraryRoot` 就会又造出一个「看起来能用」的旁路。
+  const c = config as unknown as Record<string, unknown>
+  assert.equal('libraryRoot' in c, false, 'config 不应再有 libraryRoot')
+  assert.equal('cacheDir' in c, false, 'config 不应再有 cacheDir')
+  assert.equal('dbPath' in c, false, 'config 不应再有 dbPath')
 })
 
 test('runtime: overridePathsForTest 只改给定字段，其余保持', () => {

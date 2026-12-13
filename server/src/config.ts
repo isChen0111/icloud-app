@@ -15,7 +15,6 @@
 import os from 'node:os'
 import path from 'node:path'
 import { projectRoot } from './core/projectRoot.js'
-import { libraryPaths } from './core/libraryRuntime.js'
 
 /** 导出项目根（建库/路径派生等场景直接引用，避免按 metaDb 层级推导出错） */
 export { projectRoot }
@@ -44,39 +43,9 @@ export const config = {
    */
   host: process.env.HOST ?? '0.0.0.0',
 
-  /**
-   * 照片库根目录 —— **投影**，不是配置常量（阶段 3-3）。
-   *
-   * 这三个字段的真实存储已搬到 `core/libraryRuntime.ts`：项目里唯一的「当前库路径」
-   * 就是那一个对象。这里保留 getter/setter，是为了让 3-5 之前的老代码
-   * （以及几十处测试里 `config.libraryRoot = tmp` 的写法）继续可用——
-   * 赋值改的已经是 runtime，不再是 config 上的一个散落变量。
-   *
-   * 新代码请直接 `import { libraryPaths } from './core/libraryRuntime.js'`，别再用这里。
-   * 尤其**不要**用它派生新库路径：它只代表「此刻激活的那个库」。
-   */
-  get libraryRoot(): string {
-    return libraryPaths().root
-  },
-  set libraryRoot(value: string) {
-    libraryPaths().root = value
-  },
-
-  /** 缓存目录（投影，见上） */
-  get cacheDir(): string {
-    return libraryPaths().cacheDir
-  },
-  set cacheDir(value: string) {
-    libraryPaths().cacheDir = value
-  },
-
-  /** 激活库 SQLite 文件（投影，见上） */
-  get dbPath(): string {
-    return libraryPaths().dbPath
-  },
-  set dbPath(value: string) {
-    libraryPaths().dbPath = value
-  },
+  // 阶段 3-5：「当前库的路径」不再有 config 上的投影。
+  // 唯一入口是 `core/libraryRuntime.ts`（libraryPaths / applyLibrary / resetLibrary），
+  // 谁要库路径谁去那取，config 只保留真正的进程级配置。
 
   /**
    * 库注册表 DB（应用级，多库共享一份；固定放 server/cache 根，不随激活库切换）。

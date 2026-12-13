@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { config } from '../config.js'
+import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan } from './index.js'
 
@@ -27,9 +28,9 @@ import { runScan } from './index.js'
 const SAMPLE_ROOT = 'F:/Agent Program/icloud-app-agent/TestPhotoLib/live-samples'
 
 const originalConfig = {
-  libraryRoot: config.libraryRoot,
-  cacheDir: config.cacheDir,
-  dbPath: config.dbPath,
+  root: libraryPaths().root,
+  cacheDir: libraryPaths().cacheDir,
+  dbPath: libraryPaths().dbPath,
   scanLimit: config.scanLimit,
 }
 
@@ -50,18 +51,18 @@ function setup(): { root: string; dir: string } {
   }
   fs.mkdirSync(path.join(dir, 'cache'), { recursive: true })
   closeDb()
-  config.libraryRoot = root
-  config.cacheDir = path.join(dir, 'cache')
-  config.dbPath = path.join(dir, 'library.db')
+  overridePathsForTest({ root })
+  overridePathsForTest({ cacheDir: path.join(dir, 'cache') })
+  overridePathsForTest({ dbPath: path.join(dir, 'library.db') })
   config.scanLimit = 0
   return { root, dir }
 }
 
 function teardown(env: { dir: string }): void {
   closeDb()
-  config.libraryRoot = originalConfig.libraryRoot
-  config.cacheDir = originalConfig.cacheDir
-  config.dbPath = originalConfig.dbPath
+  overridePathsForTest({ root: originalConfig.root })
+  overridePathsForTest({ cacheDir: originalConfig.cacheDir })
+  overridePathsForTest({ dbPath: originalConfig.dbPath })
   config.scanLimit = originalConfig.scanLimit
   fs.rmSync(env.dir, { recursive: true, force: true })
 }
