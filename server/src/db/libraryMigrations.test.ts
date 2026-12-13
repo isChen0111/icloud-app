@@ -71,7 +71,7 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
   const db = memoryDb()
   try {
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5] })
+    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5, 6] })
 
     const columns = columnsOf(db, 'assets')
     for (const name of [
@@ -274,5 +274,37 @@ test('升级路径与全新库产出同一套 schema（守住「已落账的迁�
   } finally {
     upgraded.close()
     fresh.close()
+  }
+})
+
+test('v6 自愈：dup_of 指向已删除的行 → 升级时置空（那份照片恢复可见）', () => {
+  const db = memoryDb()
+  try {
+    initializeLibraryDb(db)
+    const insert = db.prepare(
+      `INSERT INTO assets (file_path, type, filename, date_taken, source) VALUES (?, 'photo', 'X.HEIC', ?, ?)`,
+    )
+    const keep = Number(insert.run('icloud\\2026\\12\\06\\X.HEIC', '2026-12-06T18:50:32', 'icloud').lastInsertRowid)
+    const dup = Number(insert.run('import\\2026\\12\\6\\X.HEIC', '2026-12-06T18:50:32', 'import').lastInsertRowid)
+    db.prepare(`UPDATE assets SET dup_of = ? WHERE id = ?`).run(keep, dup)
+
+    // 制造幽灵：保留项被删（旧版删除路径没清标记），账本退回 v5 让 v6 有待执行
+    db.prepare(`DELETE FROM assets WHERE id = ?`).run(keep)
+    db.prepare(`DELETE FROM schema_migrations WHERE version = 6`).run()
+
+    const visible = () => db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE id = ? AND dup_of IS NULL`).get(dup) as { c: number }
+    assert.equal(visible().c, 0, '前置：这一行确实被 dup_of 藏起来了')
+
+    const report = initializeLibraryDb(db)
+    assert.deepEqual(report.applied, [6], '只该补跑 v6')
+    assert.equal(visible().c, 1, 'v6 之后 dup_of 置空 → 照片墙重新可以看到')
+
+    // 幂等：再跑一次没有待执行迁移，也不会把正常的标记清掉
+    db.prepare(`UPDATE assets SET dup_of = ? WHERE id = ?`).run(dup, dup)
+    assert.deepEqual(initializeLibraryDb(db).applied, [], '第二次不该再跑任何迁移')
+    const stillMarked = db.prepare(`SELECT dup_of FROM assets WHERE id = ?`).get(dup) as { dup_of: number | null }
+    assert.equal(stillMarked.dup_of, dup, 'v6 只清指向不存在行的标记，不碰自指的合法标记（此处仅验证不误伤）')
+  } finally {
+    db.close()
   }
 })

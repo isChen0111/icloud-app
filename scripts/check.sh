@@ -5,7 +5,7 @@
 #   bash scripts/check.sh
 #
 # 它做四件事，顺序按「越便宜越先」排：
-#   1. 两条 grep 守卫——这两种退化用测试抓不到，但代码里一眼能看出来
+#   1. 三条 grep 守卫——这三种退化用测试抓不到，但代码里一眼能看出来
 #   2. 后端 typecheck + 全量测试
 #   3. 前端 typecheck（vue-tsc）+ vitest
 #   4. 前端 build（打包能过，才算依赖图与样式都完整）
@@ -57,6 +57,21 @@ if [ -n "$hits" ]; then
   printf '%s\n' "$hits" | sed 's/^/      /'
 else
   ok "组件只经 api/client 取接口"
+fi
+
+# R3 删资产行只能经 deleteAssetById。它除了删行还要删 FTS、删缩略图缓存，并清掉
+#    指向这一行的重复标记（dup_of）—— 少做最后一步，被标记的那份照片会变成
+#    「照片墙看不到、已处理列表也查不到」的隐形行，且没有任何按钮能撤销。
+#    这条不变量只能靠「唯一入口」保证，所以裸写 DELETE FROM assets 一律拦下。
+hits=$(grep -rn 'DELETE FROM assets' --include='*.ts' server/src \
+        | grep -v '^server/src/scanner/reconcile.ts:' \
+        | grep -v 'DELETE FROM assets_fts' \
+        | grep -v '\.test\.ts:' || true)
+if [ -n "$hits" ]; then
+  bad "有代码绕过 deleteAssetById 直接删资产行（会漏清 dup_of，留下隐形照片）："
+  printf '%s\n' "$hits" | sed 's/^/      /'
+else
+  ok "删资产行只经 deleteAssetById"
 fi
 
 # ---------------------------------------------------------------- 2. 后端

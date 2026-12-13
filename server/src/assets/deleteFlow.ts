@@ -18,7 +18,6 @@ import { deleteAssetById } from '../scanner/index.js'
 import { markSelfUnlinks } from '../scanner/watcher.js'
 import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from './cloudRemoval.js'
 import { selectDeletable, unlinkAssetFiles } from './fileOps.js'
-import { clearMarksPointingTo } from './duplicates.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('delete')
@@ -169,9 +168,8 @@ for (const r of rows) {
 // 这正是 2026-12-09 实测里「云端失败、本地却被删」的成因，别再只改上半截。
 const deletable = selectDeletable(rows, allowed, unlinkFailedIds)
 const delTx = db.transaction((existIds: number[]) => {
-  // 先清掉指向这些行的重复标记（3.5-15）：留着会让 dup_of 指向不存在的行，
-  // 「已确认的重复」列表里就会出现一条 keepId 查不到的幽灵记录。
-  clearMarksPointingTo(db, existIds)
+  // 指向这些行的重复标记由 deleteAssetById 自己清（见 scanner/reconcile.ts 的注释）：
+  // 那是不变量不是调用点的责任，这里再写一遍只会让人以为别处可能漏。
   for (const id of existIds) deleteAssetById(id)
 })
 delTx(deletable.map((r) => r.id))

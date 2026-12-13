@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import type Database from 'better-sqlite3'
 import { getDb } from '../db/index.js'
 import { thumbCachePath } from '../pipeline/thumbnails.js'
+import { clearMarksPointingTo } from '../assets/duplicates.js'
 import { createLogger } from '../core/logger.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import type { WalkResult } from '../core/fsWalk.js'
@@ -48,15 +49,24 @@ export function collectOrphanIds(
 }
 
 /**
- * 删除一个资产：DB 行 + FTS 索引 + 缩略图缓存。
- * 供删除对账与客户端删除 API 复用。
+ * 删除一个资产：DB 行 + FTS 索引 + 缩略图缓存 + **指向它的重复标记**。
+ * 供删除对账、客户端删除 API、云端对齐清理三处复用。
  * 注意：缩略图队列 in-flight 恰好写出的文件会留一个孤儿 webp，
  * 由下次对账的 cleanOrphanThumbs 兜底清理。
+ *
+ * 【为什么清标记写在这里，而不是各个调用点】`dup_of` 指向的行一旦消失，
+ * 被标记的那条就既不在照片墙（`dup_of IS NULL` 过滤掉了）、也不在「已处理」
+ * 列表（那条 SQL 是 `JOIN assets k ON k.id = d.dup_of`，内连接，保留项没了就查不出来）
+ * ——照片变成**任何界面都到不了的隐形行**，且没有任何按钮能撤销。
+ * 这个不变量只有放在唯一的删除入口上才守得住：调用点会越加越多
+ * （删除对账 / 客户端删除 / 云端对齐清理），每加一处就多一次漏的机会。
  *
  * @param cacheDir 不传取当前库（同步调用场景）；扫描里必须传本轮快照
  */
 export function deleteAssetById(id: number, cacheDir?: string): void {
   const db = getDb()
+  // 先清标记再删行：顺序反过来就查不到「刚才还指着它的是谁」了
+  clearMarksPointingTo(db, [id])
   for (const size of ['grid', 'detail'] as const) {
     fs.rmSync(thumbCachePath(size, id, cacheDir), { force: true })
   }

@@ -10,6 +10,7 @@
  *   v3 date-basis-unify   date_taken 统一成「本地时间 + 偏移」（纯数据，需重算 FTS）
  *   v4 duplicate-mark     补 assets.dup_of + 重复检测索引（纯结构）
  *   v5 duplicate-ignore   补 assets.dup_ignored（纯结构）
+ *   v6 dup-orphan-heal    清掉指向已删除行的 dup_of（纯数据，自愈）
  *
  * 顺序不能换：v3 改了 date_taken，必须由调用方在其后跑 reconcileFts() 重建索引
  * （见 db/fts.ts 的文件头）。
@@ -190,6 +191,32 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
     name: 'duplicate-ignore',
     up: (db) => {
       addColumnIfMissing(db, 'assets', 'dup_ignored', 'dup_ignored INTEGER NOT NULL DEFAULT 0')
+    },
+  },
+  /**
+   * v6：清掉指向已不存在行的 `dup_of`（纯数据，自愈）。
+   *
+   * 背景：v4/v5 刚上线时，删除路径还没有「删行顺手清标记」这条不变量。
+   * 当时只要保留项被删（用户手动在资源管理器删文件后扫描对账、或云端对齐清理
+   * 掉本地 icloud 副本），被标记的那条就会 `dup_of` 指向一个不存在的 id ——
+   * 它既不在照片墙（`dup_of IS NULL` 过滤）、也不在「已处理」列表
+   * （`JOIN assets k ON k.id = d.dup_of` 是内连接），变成任何界面都到不了的隐形行。
+   *
+   * 根治办法在 `deleteAssetById`（删除入口唯一，清标记写在里面）；
+   * 这条迁移只负责把**已经**变成幽灵的存量行救回来：把 `dup_of` 置空 = 恢复展示。
+   * 幂等：没幽灵行时 changes = 0，什么都不做。
+   */
+  {
+    version: 6,
+    name: 'dup-orphan-heal',
+    up: (db) => {
+      const changed = db
+        .prepare(
+          `UPDATE assets SET dup_of = NULL
+            WHERE dup_of IS NOT NULL AND dup_of NOT IN (SELECT id FROM assets)`,
+        )
+        .run().changes
+      if (changed > 0) log.info(`[db] 恢复 ${changed} 条指向已删除行的重复标记（dup_of 置空）`)
     },
   },
 ]
