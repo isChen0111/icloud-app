@@ -25,7 +25,15 @@ import { createUser } from '../core/registry/users.js'
 import { addMember } from '../core/registry/members.js'
 import { enterLibraryScope, libraryPaths } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
-import { canWrite, registerLibraryScope, resolveLibraryScope, type LibraryScope } from './library-scope.js'
+import { registerAuditLog } from './audit.js'
+import { listAudit } from '../core/audit.js'
+import {
+  canWrite,
+  checkWrite,
+  registerLibraryScope,
+  resolveLibraryScope,
+  type LibraryScope,
+} from './library-scope.js'
 
 interface Harness {
   app: Awaited<ReturnType<typeof buildApp>>
@@ -72,6 +80,7 @@ async function buildApp() {
   const app = Fastify({ logger: false })
   await registerSession(app)
   await registerLibraryScope(app)
+  await registerAuditLog(app)
 
   // 探针：故意 await 一次，给并发用例制造交错窗口
   app.get('/probe', async (req) => {
@@ -293,6 +302,112 @@ test('解析纯函数：路径里的库 id 优先于 ?lib=（操作某库的路�
     } as never)
     assert.equal(anon, null)
   } finally {
+    h.done()
+  }
+})
+
+/**
+ * 写操作规则表（checkWrite）。
+ *
+ * 这一组守的是「默认拒绝」：二十来条写路由不可能每条都在 handler 里记得判，
+ * 所以规则表按路径前缀兜底。这里把三类最容易放宽的边界固定下来——
+ * 切库与删未激活库必须放行（它们本来就作用在没挂载的库上），
+ * 其余写操作在未挂载时一律 409，未知路径也按最严格处理。
+ */
+test('写操作规则：切库与改库放行，其余未挂载一律拒，未知路径默认拒', () => {
+  const h = setup()
+  try {
+    const libRow = (id: number): never =>
+      ({
+        id,
+        name: `库${id}`,
+        library_root: `/tmp/photos${id}`,
+        cache_dir: `/tmp/lib${id}`,
+        cookie_dir: `/tmp/lib${id}/cookies`,
+        account: null,
+        auth_status: 'none',
+        last_sync_at: null,
+        created_at: '2026-12-13T00:00:00.000Z',
+        active: id === 1 ? 1 : 0,
+        until_found: 20,
+        recent_limit: 0,
+        detail_cache_days: 90,
+        owner_user_id: 1,
+      }) as never
+    const ownerScope = { library: libRow(2), paths: {} as never, role: 'owner' } as LibraryScope
+    const memberScope = { library: libRow(2), paths: {} as never, role: 'member' } as LibraryScope
+    const req = (method: string, url: string) => ({ method, url }) as never
+
+    // 读操作永不拦
+    assert.equal(checkWrite(req('GET', '/api/assets'), ownerScope), null)
+    assert.equal(checkWrite(req('HEAD', '/api/stats'), null), null)
+
+    // 例外：iCloud 登录与建库在「无库」状态也必须能过（首次引导就靠它们）
+    assert.equal(checkWrite(req('POST', '/api/auth'), null), null)
+    assert.equal(checkWrite(req('POST', '/api/libraries'), null), null)
+
+    // 只读成员：任何写都 403，且文案点明是只读
+    const readonly = checkWrite(req('DELETE', '/api/assets'), memberScope)
+    assert.equal(readonly?.status, 403)
+    assert.equal(readonly?.code, 'LIBRARY_READONLY')
+
+    // owner 但库未挂载（挂载的是库 1）：删照片 409
+    const notMounted = checkWrite(req('DELETE', '/api/assets'), ownerScope)
+    assert.equal(notMounted?.status, 409)
+    assert.equal(notMounted?.code, 'LIBRARY_NOT_MOUNTED')
+
+    // 切库 / 改配置 / 删库不要求挂载——否则「切到库 2」会要求「已经在库 2」
+    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/active'), ownerScope), null)
+    assert.equal(checkWrite(req('PATCH', '/api/libraries/2'), ownerScope), null)
+    assert.equal(checkWrite(req('DELETE', '/api/libraries/2'), ownerScope), null)
+
+    // 但切库仍要 owner：别人不能把你正看的库切成他的
+    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/active'), memberScope)?.status, 403)
+
+    // 未知写路径按最严格处理（要求挂载），不给「新路由忘了登记」留后门
+    const unknown = checkWrite(req('POST', '/api/something-new'), ownerScope)
+    assert.equal(unknown?.status, 409)
+    assert.equal(unknown?.code, 'LIBRARY_NOT_MOUNTED')
+
+    // 无库时的写：明确说「没有可操作的库」，而不是笼统 403
+    const noScope = checkWrite(req('POST', '/api/scan'), null)
+    assert.equal(noScope?.status, 409)
+    assert.equal(noScope?.code, 'NO_LIBRARY_SCOPE')
+  } finally {
+    h.done()
+  }
+})
+
+/**
+ * 被拦下的写操作也要留痕。
+ *
+ * 审计若是「成功后记一笔」，越权尝试就永远查不到——而那正是最该看的一类。
+ * 这里断言 403 的请求在 audit_log 里有一行 status=403、带用户名与库名快照。
+ */
+test('审计：被 403 拦下的写操作同样落库，且带用户名/库名快照', async () => {
+  const h = await setupWithApp()
+  try {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/write?lib=2',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.equal(res.statusCode, 403)
+
+    const rows = listAudit({ limit: 10 })
+    assert.equal(rows.length, 1, '拒绝也要记一条')
+    assert.equal(rows[0]!.status, 403)
+    assert.equal(rows[0]!.username, 'guest')
+    assert.equal(rows[0]!.library_name, '库2')
+    assert.equal(rows[0]!.method, 'POST')
+    assert.equal(rows[0]!.path, '/write')
+
+    // 读操作不记（一天几万次，会把有用的几十行淹掉）
+    await h.app.inject({ method: 'GET', url: '/probe?lib=2', cookies: { plib_sid: h.guestToken } })
+    assert.equal(listAudit({ limit: 10 }).length, 1, 'GET 不应产生审计行')
+  } finally {
+    await h.app.close()
     h.done()
   }
 })

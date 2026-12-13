@@ -145,9 +145,43 @@ function usersAndMembers(db: Database.Database): void {
   `)
 }
 
+/**
+ * v3（阶段 3.5-B）：审计日志。
+ *
+ * 只落 meta.db，不落各库的 library.db：审计要回答的是「谁、在什么时候、动了哪个库」，
+ * 这个问题的范围**跨库**；写进各库自己那份的话，删掉一个库就把「谁删的」一起删了。
+ *
+ * 刻意不建外键：`user_id` / `library_id` 都可能是「曾经存在、后来被删」的对象。
+ * 审计的意义恰恰在于记录已经消失的东西，外键 CASCADE 会把最该留下的几行带走。
+ * 因此这两列是裸整数，展示时按「当时的用户名/库名」从快照列读（下面两列）。
+ *
+ * 用户名与库名都存**快照**（`username` / `library_name`），不只是 id：
+ * 用户改名或库被删之后，光有 id 就还原不出「当时是谁动了什么」。
+ */
+function auditLog(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      at           TEXT NOT NULL,
+      user_id      INTEGER,
+      username     TEXT,
+      library_id   INTEGER,
+      library_name TEXT,
+      action       TEXT NOT NULL,
+      method       TEXT NOT NULL,
+      path         TEXT NOT NULL,
+      status       INTEGER NOT NULL,
+      ip           TEXT
+    );
+    CREATE INDEX idx_audit_at ON audit_log(at);
+    CREATE INDEX idx_audit_library ON audit_log(library_id, at);
+  `)
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
+  { version: 3, name: 'audit-log', up: auditLog },
 ]
 
 /** 打开 meta.db 时初始化 schema */

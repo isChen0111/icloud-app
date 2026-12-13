@@ -77,6 +77,14 @@ function resolvePlaybackPath(type: string, filePath: string, liveVideo: string |
 export async function registerVideoRoutes(app: FastifyInstance): Promise<void> {
   const db = getDb()
 
+  // 阶段 3.5-B：本路由**不需要**额外过 scope，因为下面两处取值天然就是作用域的：
+  //   · `db` 是代理，每次 prepare 都解析到 libraryPaths() → 请求作用域库的连接；
+  //   · `libraryPaths().root` 同样是作用域库的照片根。
+  // 于是「资产 id 属于哪个库」与「文件从哪个根解析」来自同一个库，不会串。
+  // （缩略图路由不一样：它要**生成**，而生成器绑在挂载库上，所以那边必须显式判跨库。）
+  //
+  // URL 上刻意不带 `lib`：流式播放不进 http 缓存，切库中断播放是预期行为；
+  // 前端只靠 cookie plib_lib 跟随当前库（web/src/api/client.ts 的注释）。
   app.get('/api/video/:id/stream', async (req, reply) => {
     const idNum = Number((req.params as { id: string }).id)
     if (!Number.isInteger(idNum) || idNum <= 0) return reply.code(400).send({ error: 'invalid id' })

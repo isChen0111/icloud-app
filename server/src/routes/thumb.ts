@@ -7,9 +7,10 @@
  *     留刷新协商通道（见下方修复注释）
  *   - ETag：基于文件 mtime+size 的弱校验，省重复传输
  */
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fs from 'node:fs'
 import { getCurrentLibrary } from '../context.js'
+import { mountedLibraryPaths, type LibraryPaths } from '../core/libraryRuntime.js'
 import { getDb } from '../db/index.js'
 import { registerThumbnailCancelled, runInteractiveThumbnail } from '../pipeline/queue.js'
 import { ensureThumbnail, ensureSize, isCacheUsable, thumbCachePath, type ThumbSize } from '../pipeline/thumbnails.js'
@@ -54,6 +55,38 @@ export function libMismatch(lib: string | undefined, currentLibraryId: number | 
 export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
   const db = getDb()
 
+  /**
+   * 直接发一份已有缓存（ETag 协商 + 长缓存，策略与主路径一致）。
+   *
+   * 跨库只读分支用它：另一个库的缩略图只能从缓存发，不能现场生成——
+   * 生成链路（pipeline 队列、缩略图账本、sharp/ffmpeg 工作目录）全都绑在
+   * **后台挂载库**上，跨库调用会把它写到挂载库的缓存目录里，那正是要防的串台。
+   */
+  function sendCached(req: FastifyRequest, reply: FastifyReply, filePath: string) {
+    const etag = etagFor(filePath)
+    if (req.headers['if-none-match'] === etag) return reply.code(304).send()
+    return reply
+      .header('Cache-Control', 'public, max-age=31536000')
+      .header('ETag', etag)
+      .type('image/webp')
+      .header('Content-Length', fs.statSync(filePath).size)
+      .send(fs.createReadStream(filePath))
+  }
+
+  /**
+   * 这次请求的库是不是「后台挂载的那个」。
+   *
+   * 阶段 3.5-B 起 `getCurrentLibrary()` 返回的是**请求作用域**的库，
+   * 所以「跨库」不再能用 libMismatch 判断（两边都等于 query.lib，永远相等）。
+   * 必须显式比 作用域库 vs 挂载库 —— 混用这两个概念会让跨库请求走到生成路径上，
+   * 拿到挂载库同 id 的缩略图（看着像正常出图，其实是别人的照片）。
+   */
+  function crossLibrary(req: FastifyRequest): { paths: LibraryPaths } | null {
+    const scope = req.libraryScope
+    if (!scope) return null
+    return scope.library.id === mountedLibraryPaths().libraryId ? null : { paths: scope.paths }
+  }
+
   app.get('/api/thumb/:id', async (req, reply) => {
     const { id } = req.params as { id: string }
     const query = req.query as { size?: string; lib?: string }
@@ -67,10 +100,23 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
 
     const assetId = Number(id)
     if (!Number.isInteger(assetId) || assetId <= 0) return reply.code(400).send({ error: 'invalid id' })
+    // 查的是**作用域库**的 DB（getDb 已按库池化）：同一句 SQL 在 A 的请求里查库 1、在 B 的里查库 2
     const row = db.prepare(`SELECT type, width, height FROM assets WHERE id = ?`).get(assetId) as
       | { type: string; width: number | null; height: number | null }
       | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
+
+    // 跨库：只发已有缓存，不生成（理由见 sendCached / crossLibrary 注释）
+    const other = crossLibrary(req)
+    if (other) {
+      const cached = thumbCachePath(size, assetId, other.paths.cacheDir)
+      if (!isCacheUsable(cached)) {
+        return reply
+          .code(404)
+          .send({ error: '该库当前未激活，缩略图尚未生成；切换过去即可浏览' })
+      }
+      return sendCached(req, reply, cached)
+    }
 
     // 命中已有 detail 缓存时刷新 mtime，表示「这张最近被打开过」。
     // 只影响详情大图的淘汰判断（见 pipeline/detailCache.ts）：要是不刷新，mtime 就只是
@@ -151,6 +197,15 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     }
     const assetId = Number(id)
     if (!Number.isInteger(assetId) || assetId <= 0) return reply.code(400).send({ error: 'invalid id' })
+    // 跨库封面同样只发已有缓存（抽帧是 ffmpeg 绑挂载库的工作目录）
+    const other = crossLibrary(req)
+    if (other) {
+      const cached = thumbCachePath(size, assetId, other.paths.cacheDir)
+      if (!isCacheUsable(cached)) {
+        return reply.code(404).send({ error: '该库当前未激活，封面尚未生成；切换过去即可播放' })
+      }
+      return sendCached(req, reply, cached)
+    }
     const outPath = await runInteractiveThumbnail<string | null>(() => {
       // F-02 轻量版：任务开始执行时客户端已断开 → 跳过抽帧，仅计数
       if (clientDisconnected(req)) {

@@ -22,6 +22,8 @@ import { bootstrapOwner } from './core/registry/bootstrap.js'
 import { purgeExpiredSessions } from './core/registry/sessions.js'
 import { registerSession } from './http/session.js'
 import { registerLibraryScope } from './http/library-scope.js'
+import { registerAuditLog } from './http/audit.js'
+import { purgeOldAudit } from './core/audit.js'
 import { libraryPaths } from './core/libraryRuntime.js'
 import { registerErrorHandler } from './core/errors.js'
 import { registerValidation } from './core/validation.js'
@@ -103,6 +105,11 @@ async function main(): Promise<void> {
   //     必须在 registerSession 之后（要用 currentUser）、所有业务路由之前（钩子只作用于其后注册的路由）。
   //     解析通过后 enterLibraryScope()，之后 handler 里的 libraryPaths() / getDb() 都指向该库。
   await registerLibraryScope(app)
+  // ①.9 审计（阶段 3.5-B）：写操作落 meta.db 的 audit_log。
+  //     必须也在路由之前注册（钩子只对其后注册的路由生效）；与写权限拦截共用同一张规则表，
+  //     所以「被 403 拦下的越权尝试」同样会留下记录。
+  await registerAuditLog(app)
+  purgeOldAudit()
 
   // 上传（导入本地目录的远程上传）：@fastify/multipart 流式写盘，避免大文件整块进内存。
   // limits.fileSize 用 config.maxUploadBytes（0 = 不设上限）。⚠️ 不能传 undefined：@fastify/multipart

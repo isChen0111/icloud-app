@@ -141,10 +141,13 @@ export function resolveLibraryScope(request: FastifyRequest): ScopeResult | null
  *
  * @param action 用于文案与审计的人话动词（「删除照片」「切换库」），让 403 能直接说清
  *               是「这不是你的库」还是「请先切到该库」，而不是笼统的「无权限」。
+ * @param opts.requireMount 是否要求「该库就是后台挂载库」，默认需要。
+ *        切库、改库配置、删未激活的老库这几条要传 false —— 它们本来就作用在「还没挂载的库」上。
  */
 export function canWrite(
   scope: LibraryScope,
   action: string,
+  opts: { requireMount?: boolean } = {},
 ): { ok: true } | { ok: false; status: 403 | 409; code: string; message: string } {
   if (scope.role !== 'owner') {
     return {
@@ -156,8 +159,9 @@ export function canWrite(
   }
   // 注意用 mountedLibraryPaths() 而不是 libraryPaths()：请求期内后者就是作用域自己，
   // 比较必然相等，这条护栏会退化成空判断（见 core/libraryRuntime.ts 的注释）
+  const requireMount = opts.requireMount ?? true
   const mounted = mountedLibraryPaths().libraryId
-  if (mounted !== scope.library.id) {
+  if (requireMount && mounted !== scope.library.id) {
     return {
       ok: false,
       status: 409,
@@ -171,6 +175,95 @@ export function canWrite(
 /** 路由里取作用域的简写：没解析到就按「无库」处理（调用方自己决定是 400 还是空结果） */
 export function scopeOf(request: FastifyRequest): LibraryScope | null {
   return request.libraryScope ?? null
+}
+
+/**
+ * 写操作的权限规则。
+ *
+ * 为什么做成「路径规则表」而不是在每个 handler 开头写一行 `canWrite(...)`：
+ * 写路由有二十来条（assets / sync / import / clouddiff / migrate / scan / libraries / thumbnails…），
+ * 逐个加等于赌「以后新增的路由记得加」。漏一条的后果是越权写入，而且不会报错。
+ * 钩子里按规则默认拒绝，新增路由自动受保护；真需要放宽时必须来这张表里写一句。
+ */
+interface WriteRule {
+  /** 403 文案里的动词（「不能**删除照片**」），让拒绝说清是哪件事 */
+  action: string
+  /** 是否要求「该库就是后台挂载库」。默认要求，见 canWrite 的注释 */
+  requireMount: boolean
+}
+
+/**
+ * 完全豁免的写路由（不碰任何库，或自己会校验归属）。
+ *
+ * - `/api/auth*`：iCloud 登录。它的库来自 **body.libraryId**，不是 URL；
+ *   由 `routes/auth.ts` 自己核对归属。放进钩子会拿 cookie 里的库去判，
+ *   在「刚建完库还没切过去就点绑定 iCloud」时误伤。
+ * - `POST /api/libraries`（精确匹配）：建库。新库此刻还不属于任何人，
+ *   没有「对哪个库做写操作」可言；建出来的库的归属由 handler 按请求身份写。
+ */
+function isExemptWrite(method: string, url: string): boolean {
+  const pathOnly = url.split('?')[0]!
+  if (pathOnly === '/api/auth' || pathOnly.startsWith('/api/auth/')) return true
+  if (method === 'POST' && pathOnly === '/api/libraries') return true
+  return false
+}
+
+/** 路径 → 规则。顺序敏感：更具体的放前面 */
+const WRITE_RULES: Array<{ test: RegExp; rule: WriteRule }> = [
+  { test: /^\/api\/assets(?:\/|$)/, rule: { action: '删除照片', requireMount: true } },
+  { test: /^\/api\/librar(?:y|ies)\/\d+\/import(?:\/|$)/, rule: { action: '导入照片', requireMount: true } },
+  { test: /^\/api\/librar(?:y|ies)\/\d+\/sync(?:\/|$)/, rule: { action: '同步 iCloud', requireMount: true } },
+  // 切库：它就是「把挂载库改成它」的动作本身，要求「已经是挂载库」是循环条件。
+  // 但仍必须是该库 owner —— 别人不能把你正看着的库切成他的库。
+  { test: /^\/api\/libraries\/\d+\/active$/, rule: { action: '切换照片库', requireMount: false } },
+  // 改配置 / 删库：不要求挂载。删一个没激活的老库是正常操作，要求先切过去只会多一步
+  { test: /^\/api\/libraries\/\d+$/, rule: { action: '修改或删除照片库', requireMount: false } },
+  { test: /^\/api\/clouddiff(?:\/|$)/, rule: { action: '执行云端对齐', requireMount: true } },
+  { test: /^\/api\/migrate(?:\/|$)/, rule: { action: '迁移视频', requireMount: true } },
+  { test: /^\/api\/scan(?:\/|$)/, rule: { action: '扫描照片库', requireMount: true } },
+  { test: /^\/api\/thumb-cache(?:\/|$)/, rule: { action: '维护缩略图缓存', requireMount: true } },
+  { test: /^\/api\/thumbnails(?:\/|$)/, rule: { action: '维护缩略图', requireMount: true } },
+  // cancel-all 是全局任务总线，不针对某个库；仍要 owner（别让只读成员去停别人的同步）
+  { test: /^\/api\/tasks(?:\/|$)/, rule: { action: '叫停后台任务', requireMount: false } },
+]
+
+/** 解析一次写请求对应的规则；返回 null = 读操作或豁免路径（审计与拦截共用这一份判断） */
+export function resolveWriteRule(
+  method: string,
+  url: string,
+): { action: string; requireMount: boolean; exempt: boolean } | null {
+  const m = method.toUpperCase()
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return null
+  if (isExemptWrite(m, url)) return { action: 'iCloud 登录或建库', requireMount: false, exempt: true }
+  const pathOnly = url.split('?')[0]!
+  const matched = WRITE_RULES.find((r) => r.test.test(pathOnly))
+  const rule = matched?.rule ?? { action: '修改照片库', requireMount: true }
+  return { ...rule, exempt: false }
+}
+
+/**
+ * 判定这次写请求是否放行。返回 null = 放行。
+ *
+ * 默认拒绝：没匹配到规则也按「修改照片库 + 要求挂载」处理。
+ * 宁可将来某条新写路由被误拦（用户看到一句明确的 409，开发者来表里加一行），
+ * 也不要它默默可写。
+ */
+export function checkWrite(
+  request: FastifyRequest,
+  scope: LibraryScope | null,
+): { status: 403 | 409; code: string; message: string } | null {
+  const rule = resolveWriteRule(request.method, request.url)
+  if (!rule || rule.exempt) return null
+
+  if (!scope) {
+    return {
+      status: 409,
+      code: 'NO_LIBRARY_SCOPE',
+      message: `当前没有可操作的照片库，无法${rule.action}`,
+    }
+  }
+  const verdict = canWrite(scope, rule.action, { requireMount: rule.requireMount })
+  return verdict.ok ? null : verdict
 }
 
 /**
@@ -211,6 +304,10 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
     const result = resolveLibraryScope(request)
     if (result === null) {
       request.libraryScope = null
+      // 无库时读操作照常放行（前端要读 stats 才能显示首次引导），写操作一律拒：
+      // 没有库就没有「写到哪」的答案。例外见 isExemptWrite（登录、建库）。
+      const noScope = checkWrite(request, null)
+      if (noScope) return reply.code(noScope.status).send({ error: noScope.message, code: noScope.code })
       return
     }
     if (!result.ok) {
@@ -223,6 +320,14 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
     // 不依赖「模块当前库」这个全局状态（后台任务才用它）。
     enterLibraryScope(result.paths)
     rememberLibrary(request, reply, result.library.id)
+
+    // 写操作默认拒绝（规则见 WRITE_RULES）：在这里拦而不是进 handler 再判，
+    // 是因为 handler 里有几十条分支，漏判一次就是一次越权写入，而且不会报错。
+    const denied = checkWrite(request, request.libraryScope)
+    if (denied) {
+      log.warn(`[scope] 拒绝写 ${request.method} ${request.url} → ${denied.status} ${denied.code}：${denied.message}`)
+      return reply.code(denied.status).send({ error: denied.message, code: denied.code })
+    }
   })
 }
 

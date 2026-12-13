@@ -40,11 +40,22 @@ test('新建 meta.db：建出完整 libraries 表并记账', () => {
   const db = new Database(':memory:')
   try {
     const report = initializeMetaDb(db)
-    assert.deepEqual(report, { from: 0, to: 2, applied: [1, 2] })
+    // 不写死版本号：迁移是会一直加下去的，写死等于每加一版改一次测试
+    assert.deepEqual(report, {
+      from: 0,
+      to: META_MIGRATIONS.length,
+      applied: META_MIGRATIONS.map((m) => m.version),
+    })
     const columns = columnsOf(db, 'libraries')
     for (const name of ['until_found', 'recent_limit', 'detail_cache_days', 'owner_user_id']) {
       assert.ok(columns.includes(name), `libraries 应有列 ${name}`)
     }
+    // v3 起有审计表（阶段 3.5-B）
+    const tables = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table'`)
+      .all()
+      .map((r) => (r as { name: string }).name)
+    assert.ok(tables.includes('audit_log'), 'v3 应建出 audit_log')
     assert.equal(currentSchemaVersion(db), META_MIGRATIONS.length)
   } finally {
     db.close()
