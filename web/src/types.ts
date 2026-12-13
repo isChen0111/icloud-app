@@ -170,12 +170,20 @@ export interface Stats {
    * 多库环境下用户不知道该等哪一边。
    */
   task: {
-    kind: 'import' | 'sync' | 'clouddiff' | 'migrate' | 'scan'
+    kind: JobKind
     libraryId: number | null
     libraryName: string | null
     message: string
   } | null
 }
+
+/**
+ * 长任务种类（与后端 `core/jobs.ts` 的 `JobKind` 同集合）。
+ *
+ * 前端不用它做判断逻辑（除了「全部停止」那颗按钮的文案），只在类型上保证
+ * `stats.task.kind` 与 `cancel-all` 返回的 `cancelled` 是同一套词。
+ */
+export type JobKind = 'import' | 'sync' | 'clouddiff' | 'migrate' | 'scan'
 
 export interface ThumbnailFailure {
   id: number

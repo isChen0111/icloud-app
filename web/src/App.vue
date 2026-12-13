@@ -12,7 +12,9 @@ import {
   fetchLibraries,
   switchLibrary,
   setThumbLibrary,
+  cancelAllTasks,
 } from './api/client'
+import { toast } from './stores/toast'
 import { useAssetStore } from './stores/assets'
 import { useSearchStore } from './stores/search'
 import { useSelectionStore } from './stores/selection'
@@ -81,6 +83,48 @@ function holdSyncError(): void {
 /** 鼠标移出浮层：重新计满 8 秒 */
 function resumeSyncError(): void {
   if (syncError.value) armSyncErrorTimer()
+}
+
+/* ---------------- 一键叫停（阶段 3-9 的前端入口） ---------------- */
+
+/**
+ * 当前有没有长任务在跑（`stats.task` 是后端 `activeJob()` 的结果，空闲时为 null）。
+ *
+ * 用它而不是 `syncBusy || importBusy` 决定按钮显不显示：对齐检查与视频迁移的
+ * 运行态**不在** stats 的 sync/import 里（那两个窗口各自轮询自己的状态），
+ * 用前者会让「正在迁移 30 个视频」时顶栏没有停止入口——恰恰是最需要停的时候。
+ * 代价是只能看到一个（后端按优先级报最高的那个），但这颗按钮点下去停的是全部。
+ */
+const runningTask = computed(() => stats.value?.task ?? null)
+
+/** 叫停请求在飞（防连点） */
+const stoppingAll = ref(false)
+
+/**
+ * 一键叫停。
+ *
+ * 文案直接用后端 `message`：它已经把「叫停了哪几个 / 哪个停不下来 / 为什么」
+ * 拼好（比如「已请求取消：同步；照片库扫描不支持中途停止」）。前端再拼一遍
+ * 只会出现两份早晚不一致的说法。
+ *
+ * 三类结果对应三种提示强度：真叫停了 → success；只在跑停不下来的 → warn；
+ * 本来就空闲 → info（不算失败，用户可能只是拿它当「现在到底忙不忙」的探针）。
+ */
+async function stopAllTasks(): Promise<void> {
+  if (stoppingAll.value) return
+  stoppingAll.value = true
+  try {
+    const res = await cancelAllTasks()
+    if (res.cancelled.length > 0) toast.success(res.message)
+    else if (res.notCancellable.length > 0) toast.warn(res.message)
+    else toast.info(res.message)
+    // 取消是同步生效的（后端写完状态才返回），补拉一次让顶栏立刻回空闲
+    void tasks.refresh({ force: true })
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : String(err))
+  } finally {
+    stoppingAll.value = false
+  }
 }
 
 /** P0：右上角库切换下拉 + 设置中心 */
@@ -1052,6 +1096,22 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
+          <!-- 一键叫停：只在有长任务在跑时出现。
+               空闲时摆一颗「全部停止」等于在问用户「你要停什么」，是噪音；
+               而在跑的时候，用户想说的往往是「都停下来，我要合盖走人」，
+               不该还要先分辨自己是同步、导入还是迁移。 -->
+          <div v-if="runningTask" class="stop-all-row">
+            <span class="stop-all-hint">一次停掉同步、导入、对齐检查与视频迁移（扫描需等本轮结束）</span>
+            <button
+              class="row-action danger"
+              type="button"
+              :disabled="stoppingAll"
+              @click="stopAllTasks"
+            >
+              {{ stoppingAll ? '正在停止…' : '全部停止' }}
+            </button>
+          </div>
+
           <!-- 设计稿调整：库信息 / 新建照片库入口移至右上角下拉 + 设置中心，同步下拉不再展示 -->
         </section>
       </div>
@@ -1482,6 +1542,24 @@ onBeforeUnmount(() => {
 .row-action.danger { color: #d05245; }
 .row-action.muted { color: var(--text-3); cursor: default; }
 .row-action.muted:hover { text-decoration: none; }
+/* 一键叫停：贴在浮层最底部，用虚线分隔——它不属于上面任何一行任务，
+   管的是「所有行」。说明文字在前、按钮在后，视线读完说明正好落在按钮上 */
+.stop-all-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.stop-all-hint {
+  flex: 1;
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.stop-all-row .row-action { flex: 0 0 auto; font-size: 10.5px; font-weight: 600; }
+.stop-all-row .row-action:disabled { color: var(--text-3); cursor: default; text-decoration: none; }
 .progress-track {
   height: 5px;
   margin: 11px 0 8px 37px;
