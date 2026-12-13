@@ -38,6 +38,12 @@ export interface LibraryRow {
   recent_limit: number
   /** 详情大图缓存保留期（天）：超过 N 天没打开过就淘汰；0 = 永不自动清理 */
   detail_cache_days: number
+  /**
+   * 归属用户（阶段 3.5-A）。NULL = 尚未认领的历史库，由启动引导
+   * （`core/registry/bootstrap.ts` 的 adoptOrphanLibraries）划给 owner。
+   * 可见范围另有一份 `library_members`，两者是成对写的。
+   */
+  owner_user_id: number | null
 }
 
 /**
@@ -105,6 +111,7 @@ function toRow(row: Record<string, unknown>): LibraryRow {
     until_found: (row.until_found as number) ?? 20,
     recent_limit: (row.recent_limit as number) ?? 0,
     detail_cache_days: (row.detail_cache_days as number) ?? DETAIL_CACHE_DAYS_DEFAULT,
+    owner_user_id: (row.owner_user_id as number | null) ?? null,
   }
 }
 
@@ -150,6 +157,26 @@ export function libraryImportDir(libraryRoot: string): string {
 }
 
 /**
+ * 该库名在该用户名下是否已被占用（阶段 3.5-A：库名从「全局唯一」改为「每用户唯一」）。
+ *
+ * 为什么不再依赖数据库报错：`UNIQUE(owner_user_id, name)` 在 owner 为 NULL 时不生效
+ * （SQLite 认为 NULL 互不相等），所以路由层的显式检查才是真正的第一道。
+ * 这里不用 `listLibraries()` 过滤，而是直接查库：调用点在建库前，不必把整张表读出来。
+ */
+export function findLibraryByName(name: string, ownerUserId: number | null): { id: number; name: string } | undefined {
+  const trimmed = name.trim()
+  const row =
+    ownerUserId === null
+      ? (getMetaDb()
+          .prepare(`SELECT id, name FROM libraries WHERE owner_user_id IS NULL AND name = ? LIMIT 1`)
+          .get(trimmed) as { id: number; name: string } | undefined)
+      : (getMetaDb()
+          .prepare(`SELECT id, name FROM libraries WHERE owner_user_id = ? AND name = ? LIMIT 1`)
+          .get(ownerUserId, trimmed) as { id: number; name: string } | undefined)
+  return row
+}
+
+/**
  * 建库（首次引导流程用）。目录自动派生，不开放手填。
  *
  * 目录规则（多库分离设计）：
@@ -157,8 +184,11 @@ export function libraryImportDir(libraryRoot: string): string {
  *   缓存    = server/cache/lib<id>             —— library.db / stats.json / thumbs / cookies 都在这；
  *   注册表  = server/cache/meta.db             —— 所有库共享（放 cache 根，不随库切换）。
  * 先 INSERT 拿到自增 id，再回填目录路径。
+ *
+ * @param ownerUserId 归属用户（阶段 3.5-A）。传 null 表示暂时无主，下次启动会被
+ *                   adoptOrphanLibraries 认领——只在「用户表为空」的极端状态下发生。
  */
-export function createLibrary(name: string): LibraryRow {
+export function createLibrary(name: string, ownerUserId: number | null = null): LibraryRow {
   const meta = getMetaDb()
   const trimmed = name.trim()
   const now = new Date().toISOString()
@@ -169,13 +199,15 @@ export function createLibrary(name: string): LibraryRow {
 
   // P2-1：INSERT（占位路径）+ 回填路径 + 清其他 active 用同一事务包裹。
   // 否则进程在两步之间崩溃会留下 library_root='' 的半成品库（服务能起但一张图没有）。
+  // 阶段 3.5-A：`library_members` 的 owner 行也放进同一个事务——库建出来了却没人能看见它，
+  // 比建库失败更难解释（用户在管理台找不到刚建的库）。
   const writeReg = meta.transaction((): { id: number; photosRoot: string; cacheDir: string; cookieDir: string } => {
     const info = meta
       .prepare(
-        `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active)
-         VALUES (?, '', '', '', ?, ?)`,
+        `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
+         VALUES (?, '', '', '', ?, ?, ?)`,
       )
-      .run(trimmed, now, active)
+      .run(trimmed, now, active, ownerUserId)
     const id = info.lastInsertRowid as number
     // 照片根：<项目根>/PhotoLib/lib<id>
     const photosRoot = path.join(projectRoot, 'PhotoLib', `lib${id}`)
@@ -187,6 +219,18 @@ export function createLibrary(name: string): LibraryRow {
     // 激活新库时（首次建库）清掉其他库的 active 标记
     if (active === 1) {
       meta.prepare(`UPDATE libraries SET active = 0 WHERE id <> ?`).run(id)
+    }
+    // 归属可见性：owner_user_id 是「谁的」，library_members 是「谁能看」，成对写。
+    // 这里直接写 SQL 而不调 core/registry/members.ts：那个模块已经 import 本文件取
+    // getMetaDb，反过来 import 会形成环（库里层不该依赖 registry 层）。
+    if (ownerUserId !== null) {
+      meta
+        .prepare(
+          `INSERT INTO library_members (library_id, user_id, role, created_at)
+           VALUES (?, ?, 'owner', ?)
+           ON CONFLICT(library_id, user_id) DO UPDATE SET role = 'owner'`,
+        )
+        .run(id, ownerUserId, now)
     }
     return { id, photosRoot, cacheDir, cookieDir }
   })

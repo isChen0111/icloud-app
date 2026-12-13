@@ -19,6 +19,7 @@ import {
   listLibraries,
   getLibraryById,
   createLibrary,
+  findLibraryByName,
   setActiveLibrary,
   updateLibraryConfig,
   type LibraryRow,
@@ -87,7 +88,11 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
 
   typed.post('/api/libraries', { schema: { body: createLibraryBody } }, async (request, reply) => {
     const name = request.body.name ?? ''
-    const existing = listLibraries().find((l) => l.name === name.trim())
+    // 阶段 3.5-A：库名从「全局唯一」改为「每用户唯一」，所以重名判断也收窄到本用户名下。
+    // 归属用户取本次请求的身份（本机回环已被自动签成 owner）；拿不到身份时按无主处理，
+    // 下次启动会被 adoptOrphanLibraries 认领——不在这里抛错，否则首启竞态下建不了库。
+    const ownerUserId = request.currentUser?.id ?? null
+    const existing = findLibraryByName(name, ownerUserId)
     if (existing) return sendError(reply, 409, '库名已存在', 'LIB_NAME_TAKEN')
 
     // P2-7：首次建库（当前无库）会触发激活切换（停 watcher/清队列/关 DB），
@@ -98,7 +103,7 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       if (busy) return reply.code(409).send({ error: busy })
     }
 
-    const lib = createLibrary(name)
+    const lib = createLibrary(name, ownerUserId)
     // 仅首次建库（无任何库、createLibrary 内部会激活）需要切换上下文启动扫描；
     // 已有激活库时新建库不激活、不切换——主页面/下拉/设置中心的当前库保持不变
     if (lib.active === 1) {

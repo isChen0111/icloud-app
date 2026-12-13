@@ -40,9 +40,9 @@ test('新建 meta.db：建出完整 libraries 表并记账', () => {
   const db = new Database(':memory:')
   try {
     const report = initializeMetaDb(db)
-    assert.deepEqual(report, { from: 0, to: 1, applied: [1] })
+    assert.deepEqual(report, { from: 0, to: 2, applied: [1, 2] })
     const columns = columnsOf(db, 'libraries')
-    for (const name of ['until_found', 'recent_limit', 'detail_cache_days']) {
+    for (const name of ['until_found', 'recent_limit', 'detail_cache_days', 'owner_user_id']) {
       assert.ok(columns.includes(name), `libraries 应有列 ${name}`)
     }
     assert.equal(currentSchemaVersion(db), META_MIGRATIONS.length)
@@ -74,6 +74,73 @@ test('老 meta.db：补三列，存量行取默认值（20 / 0 / DETAIL_CACHE_DA
 
     // 幂等：再跑一次什么都不发生
     assert.deepEqual(initializeMetaDb(db).applied, [])
+  } finally {
+    db.close()
+  }
+})
+
+test('v2：老库升级数据不丢，库名唯一性从「全局」改成「每用户」', () => {
+  const db = new Database(':memory:')
+  try {
+    db.exec(LEGACY_SQL)
+    db.prepare(
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, created_at, active)
+       VALUES (1, '库A', '/a/p', '/a/c', '/a/c/cookies', '2026-01-01T00:00:00.000Z', 1)`,
+    ).run()
+    db.prepare(
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, created_at, active)
+       VALUES (2, '库B', '/b/p', '/b/c', '/b/c/cookies', '2026-01-02T00:00:00.000Z', 0)`,
+    ).run()
+
+    initializeMetaDb(db)
+
+    // 数据不丢：行、id、显式列都还在（重建表最容易在这漏一列）
+    const rows = db.prepare(`SELECT * FROM libraries ORDER BY id`).all() as Record<string, unknown>[]
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0]!.id, 1)
+    assert.equal(rows[0]!.name, '库A')
+    assert.equal(rows[0]!.library_root, '/a/p')
+    assert.equal(rows[0]!.active, 1)
+    assert.equal(rows[0]!.detail_cache_days, 90, '重建后默认值仍在')
+    assert.equal(rows[0]!.owner_user_id, null, '老库先留无主，由启动引导认领')
+
+    // 三张新表都在
+    const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]).map(
+      (t) => t.name,
+    )
+    for (const name of ['users', 'sessions', 'library_members']) {
+      assert.ok(tables.includes(name), `应建出 ${name} 表`)
+    }
+
+    // 每用户唯一：不同用户名下可以同名，同一用户名下不行
+    db.prepare(`INSERT INTO users (id, username, role, created_at) VALUES (1, 'u1', 'owner', 'x')`).run()
+    db.prepare(`INSERT INTO users (id, username, role, created_at) VALUES (2, 'u2', 'member', 'x')`).run()
+    db.prepare(`UPDATE libraries SET owner_user_id = 1 WHERE id = 1`).run()
+    db.prepare(
+      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+       VALUES ('库A', '/p', '/c', '/c/k', 'x', 2)`,
+    ).run()
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+             VALUES ('库A', '/p', '/c', '/c/k', 'x', 1)`,
+          )
+          .run(),
+      /UNIQUE/,
+      '同一用户名下同名库应被唯一索引挡住',
+    )
+
+    // 无主（NULL owner）不受唯一索引约束：升级期存在多个同名孤儿也不会炸
+    db.prepare(
+      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+       VALUES ('孤儿', '/p', '/c', '/c/k', 'x', NULL)`,
+    ).run()
+    db.prepare(
+      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+       VALUES ('孤儿', '/p', '/c', '/c/k', 'x', NULL)`,
+    ).run()
   } finally {
     db.close()
   }

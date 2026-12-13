@@ -17,6 +17,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from './config.js'
+import { backupMetaDbOncePerDay } from './db/metaBackup.js'
+import { bootstrapOwner } from './core/registry/bootstrap.js'
+import { purgeExpiredSessions } from './core/registry/sessions.js'
+import { registerSession } from './http/session.js'
 import { libraryPaths } from './core/libraryRuntime.js'
 import { registerErrorHandler } from './core/errors.js'
 import { registerValidation } from './core/validation.js'
@@ -56,7 +60,18 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 async function main(): Promise<void> {
   // ① 库注册表初始化（meta.db）；有激活库则覆写全局 config 为该库路径
   //    （现有模块零改动复用）；无库 → 前端进入首次引导，不隐式建库。
+  //
+  // 阶段 3.5-A：备份必须排在 getMetaDb() **之前** —— 迁移是唯一会改 meta.db 结构的动作，
+  // 出事之后再备份等于备份了一份坏的。每天只备一份，已备过就跳过。
+  backupMetaDbOncePerDay()
   getMetaDb()
+  // 首启建 owner + 认领无主库（幂等；必须在任何权限判断生效之前跑完）
+  const bootstrap = bootstrapOwner()
+  log.info(
+    `[users] 当前主人：${bootstrap.owner.username}${bootstrap.createdOwner ? '（本次新建）' : ''}` +
+      (bootstrap.adopted > 0 ? `，已认领 ${bootstrap.adopted} 个库` : ''),
+  )
+
   const lib = ensureDefaultLibrary()
   if (lib) {
     applyLibraryPaths(lib)
@@ -79,6 +94,10 @@ async function main(): Promise<void> {
   // ①.6 输入校验（阶段 2-3）：声明了 schema 的路由由 zod 在 handler 之前拦。
   //     没声明 schema 的路由行为不变，逐路由迁移。
   registerValidation(app)
+  // ①.7 请求身份（阶段 3.5-A）：cookie → 会话 → 用户；本机回环自动签发 owner 会话。
+  //     必须在所有业务路由之前注册，onRequest 钩子才会作用到它们。
+  await registerSession(app)
+  purgeExpiredSessions()
 
   // 上传（导入本地目录的远程上传）：@fastify/multipart 流式写盘，避免大文件整块进内存。
   // limits.fileSize 用 config.maxUploadBytes（0 = 不设上限）。⚠️ 不能传 undefined：@fastify/multipart

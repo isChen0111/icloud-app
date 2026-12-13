@@ -59,7 +59,96 @@ function baseline(db: Database.Database): void {
   )
 }
 
-export const META_MIGRATIONS: Migration[] = [{ version: 1, name: 'baseline', up: baseline }]
+/**
+ * v2（阶段 3.5-A）：用户 / 会话 / 库成员三张表 + `libraries.owner_user_id` + 每用户库名唯一。
+ *
+ * 为什么要**重建** libraries 表：SQLite 删不掉列级约束。v1 的 `name TEXT UNIQUE` 是
+ * 全局唯一，而多用户下每个人都会有一个「我的相册」——全局唯一会直接挡住第二个用户建库。
+ * 换成 `UNIQUE(owner_user_id, name)` 只能走 12 步 ALTER 的标准重建（建新表 → 拷数据 →
+ * 删旧表 → 改名）。这张表最多几十行，重建代价可以忽略，风险在于「拷漏一列」会静默丢配置，
+ * 所以下面列名逐个写全、不用 `SELECT *`。
+ *
+ * 顺序刻意如此：先重建 libraries（此刻还没有任何表引用它），再建 library_members。
+ * 反过来会在 DROP TABLE libraries 之后留下一张外键指向不存在表的子表。
+ *
+ * 归属回填**不在这条迁移里**：执行迁移时 users 还是空表，没有「谁」可以回填。
+ * 由 `core/registry/bootstrap.ts` 建出首个 owner 后统一认领（adoptOrphanLibraries），
+ * 那里还能把「认领了哪几个库」写进日志——迁移里做不到这件事。
+ */
+function usersAndMembers(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE libraries_v2 (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      name          TEXT NOT NULL,
+      library_root  TEXT NOT NULL,
+      cache_dir     TEXT NOT NULL,
+      cookie_dir    TEXT NOT NULL,
+      account       TEXT,
+      auth_status   TEXT NOT NULL DEFAULT 'none',
+      last_sync_at  TEXT,
+      created_at    TEXT NOT NULL,
+      active        INTEGER NOT NULL DEFAULT 0,
+      until_found   INTEGER NOT NULL DEFAULT 20,
+      recent_limit  INTEGER NOT NULL DEFAULT 0,
+      detail_cache_days INTEGER NOT NULL DEFAULT 90,
+      owner_user_id INTEGER
+    );
+
+    INSERT INTO libraries_v2
+      (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at,
+       created_at, active, until_found, recent_limit, detail_cache_days)
+    SELECT
+       id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at,
+       created_at, active, until_found, recent_limit, detail_cache_days
+    FROM libraries;
+
+    DROP TABLE libraries;
+    ALTER TABLE libraries_v2 RENAME TO libraries;
+
+    -- 每用户之内库名唯一。owner 为 NULL（尚未认领的历史行）时 SQLite 视 NULL 互不相等，
+    -- 于是「多个孤儿同名」不会被拦——认领之后才有意义，认领时会一并处理重名。
+    CREATE UNIQUE INDEX idx_libraries_owner_name ON libraries(owner_user_id, name);
+
+    -- 用户：登录名大小写不敏感唯一（Apple ID 那套教训：邮箱大小写不同是同一个账号）
+    CREATE TABLE users (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      username      TEXT NOT NULL,
+      display_name  TEXT,
+      password_hash TEXT,
+      role          TEXT NOT NULL DEFAULT 'member',
+      created_at    TEXT NOT NULL,
+      last_login_at TEXT
+    );
+    CREATE UNIQUE INDEX idx_users_username ON users(lower(username));
+
+    -- 会话：只存 token 的 sha256，明文只活在前端 cookie 里。
+    -- 数据库文件就在本机磁盘上，泄漏时明文 token 等于把所有人的已登录状态一起送出去。
+    CREATE TABLE sessions (
+      token_hash   TEXT PRIMARY KEY,
+      user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at   TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      expires_at   TEXT NOT NULL,
+      user_agent   TEXT
+    );
+    CREATE INDEX idx_sessions_user ON sessions(user_id);
+
+    -- 库成员：谁能看谁的库。role='owner' 是建库人（可写可删），'member' 只能读
+    CREATE TABLE library_members (
+      library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role       TEXT NOT NULL DEFAULT 'member',
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (library_id, user_id)
+    );
+    CREATE INDEX idx_library_members_user ON library_members(user_id);
+  `)
+}
+
+export const META_MIGRATIONS: Migration[] = [
+  { version: 1, name: 'baseline', up: baseline },
+  { version: 2, name: 'users-sessions-members', up: usersAndMembers },
+]
 
 /** 打开 meta.db 时初始化 schema */
 export function initializeMetaDb(db: Database.Database): MigrationReport {
