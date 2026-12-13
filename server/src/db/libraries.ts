@@ -14,16 +14,9 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
 import { config, projectRoot } from '../config.js'
+import { DETAIL_CACHE_DAYS_DEFAULT, initializeMetaDb } from './metaMigrations.js'
 
-/**
- * 新库的 `detail_cache_days` 初始值：取环境变量 `DETAIL_CACHE_DAYS`（默认 90）。
- *
- * 抽成常量是为了让「建表默认值」和「补列默认值」用同一个数：ALTER TABLE ADD COLUMN
- * 的 DEFAULT 只能是字面量，没法在 SQL 里读 JS 变量。0 是合法值（永不自动清理）。
- */
-const DETAIL_CACHE_DAYS_DEFAULT = Number.isFinite(config.detailCacheDays)
-  ? Math.max(0, Math.floor(config.detailCacheDays))
-  : 90
+export { DETAIL_CACHE_DAYS_DEFAULT }
 
 export interface LibraryRow {
   id: number
@@ -64,41 +57,31 @@ export function validateLibraryName(name: string): string | null {
 
 let _meta: Database.Database | null = null
 
-/** 获取库注册表 DB（首次调用自动建库 + 建表） */
+/**
+ * 关闭注册表连接。生产路径上不需要（进程活着就一直用），
+ * 存在的理由是测试：getMetaDb 是「按 config.metaDbPath 懒加载 + 模块级缓存」的单例，
+ * 要在一个测试文件里换路径重开、或想让 Windows 能删掉临时目录，就得有显式关闭入口。
+ */
+export function closeMetaDb(): void {
+  if (_meta) {
+    try {
+      _meta.close()
+    } catch {
+      // 已关闭等场景忽略
+    }
+    _meta = null
+  }
+}
+
+/** 获取库注册表 DB（首次调用自动建库 + 建表 + 跑迁移） */
 export function getMetaDb(): Database.Database {
   if (_meta) return _meta
   fs.mkdirSync(path.dirname(config.metaDbPath), { recursive: true })
   const db = new Database(config.metaDbPath)
   db.pragma('journal_mode = WAL')
   db.pragma('synchronous = NORMAL')
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS libraries (
-      id            INTEGER PRIMARY KEY AUTOINCREMENT,
-      name          TEXT UNIQUE NOT NULL,
-      library_root  TEXT NOT NULL,
-      cache_dir     TEXT NOT NULL,
-      cookie_dir    TEXT NOT NULL,
-      account       TEXT,
-      auth_status   TEXT NOT NULL DEFAULT 'none',
-      last_sync_at  TEXT,
-      created_at    TEXT NOT NULL,
-      active        INTEGER NOT NULL DEFAULT 0,
-      until_found   INTEGER NOT NULL DEFAULT 20,
-      recent_limit  INTEGER NOT NULL DEFAULT 0,
-      detail_cache_days INTEGER NOT NULL DEFAULT 90
-    );
-  `)
-  // 老库迁移：已存在的表补列（CREATE TABLE IF NOT EXISTS 不会加新列）
-  const cols = db.prepare(`PRAGMA table_info(libraries)`).all() as { name: string }[]
-  const colNames = new Set(cols.map((c) => c.name))
-  if (!colNames.has('until_found')) db.exec(`ALTER TABLE libraries ADD COLUMN until_found INTEGER NOT NULL DEFAULT 20`)
-  if (!colNames.has('recent_limit')) db.exec(`ALTER TABLE libraries ADD COLUMN recent_limit INTEGER NOT NULL DEFAULT 0`)
-  // 详情大图缓存的保留期（天，0 = 永不自动清理）。
-  // 默认值取建表那一刻的 config.detailCacheDays（可由 DETAIL_CACHE_DAYS 覆盖），
-  // 之后以列值为准：环境变量只管「新库的初始值」，不再决定运行期行为。
-  if (!colNames.has('detail_cache_days')) {
-    db.exec(`ALTER TABLE libraries ADD COLUMN detail_cache_days INTEGER NOT NULL DEFAULT ${DETAIL_CACHE_DAYS_DEFAULT}`)
-  }
+  // 建表与补列全部在一条版本化迁移里（db/metaMigrations.ts），这里不再内联 DDL
+  initializeMetaDb(db)
   _meta = db
   return db
 }

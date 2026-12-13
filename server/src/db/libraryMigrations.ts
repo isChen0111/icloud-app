@@ -1,0 +1,155 @@
+/**
+ * 照片库（library.db）的版本化迁移（阶段 2-1）
+ *
+ * 改造前：`SCHEMA_SQL`（一堆 CREATE ... IF NOT EXISTS）+ `ensureOpen()` 里 8 处
+ * `if (!columns.has('x')) ALTER TABLE` + 两段内联数据订正（source 回填、date_taken 基准统一）。
+ * 现在收敛成三条有编号、有账本的迁移：
+ *
+ *   v1 baseline          建表/建索引 + 老库补 8 列（纯结构）
+ *   v2 source-backfill   给存量行回填 assets.source（纯数据）
+ *   v3 date-basis-unify  date_taken 统一成「本地时间 + 偏移」（纯数据，需重算 FTS）
+ *
+ * 顺序不能换：v3 改了 date_taken，必须由调用方在其后跑 reconcileFts() 重建索引
+ * （见 db/fts.ts 的文件头）。
+ *
+ * 历史背景保留在这里，因为它们是这几条迁移存在的原因：
+ *
+ * 【为什么来源索引不能写在 SCHEMA_SQL 里】SCHEMA_SQL 是「建表 + 建索引」一整段 exec，
+ * 旧库的 CREATE TABLE IF NOT EXISTS 会被跳过，表里没有 source 列，
+ * 紧跟着的 CREATE INDEX ... ON assets(source, ...) 直接抛 `no such column: source`，
+ * 整段 exec 失败 → 库打不开 → 所有接口 500。所以它必须排在补列之后（见 baseline）。
+ *
+ * 【实况 UUID 两列为何只加列不回填】升级前入库的行这两列为 NULL，会走
+ * 「至少一侧缺 UUID → 文件名兜底」的老路径，与改造前行为一致，没有回归。
+ * 将来真要补齐，按 backfill-exif 的做法写独立脚本，不要往扫描流程里塞「跳过 skipWrite」的时间窗。
+ */
+import type Database from 'better-sqlite3'
+import { DATE_BASIS_VERSION, SCHEMA_SQL } from './schema.js'
+import { hasTimezoneOffset, toLocalIso } from '../utils/date.js'
+import { addColumnIfMissing } from './migrations/columns.js'
+import { runMigrations, type Migration, type MigrationReport } from './migrations/runner.js'
+import { reconcileFts } from './fts.js'
+
+/** 老库补齐 assets 新增列。顺序无所谓，都是独立列 */
+function addLegacyAssetColumns(db: Database.Database): void {
+  addColumnIfMissing(db, 'assets', 'thumb_error', 'thumb_error TEXT')
+  addColumnIfMissing(db, 'assets', 'thumb_ignored', 'thumb_ignored INTEGER NOT NULL DEFAULT 0')
+  // F-03 修复：源文件签名列（size + mtimeMs）——旧库补齐，新库建表已含
+  addColumnIfMissing(db, 'assets', 'file_size', 'file_size INTEGER')
+  addColumnIfMissing(db, 'assets', 'file_mtime', 'file_mtime INTEGER')
+  addColumnIfMissing(db, 'assets', 'content_identifier', 'content_identifier TEXT')
+  addColumnIfMissing(db, 'assets', 'live_video_cid', 'live_video_cid TEXT')
+  // 视频元数据来源标记（#5）：'ffprobe' | 'container'，NULL = 非视频或尚未探测
+  addColumnIfMissing(db, 'assets', 'meta_source', 'meta_source TEXT')
+  addColumnIfMissing(db, 'assets', 'source', 'source TEXT')
+}
+
+/**
+ * 依赖新增列的索引，必须在补列之后建，且**无条件**执行（IF NOT EXISTS）：
+ * 不能只在「有行要回填」时建——已经回填过的库再启动就永远补不上索引。
+ */
+function createDependentIndexes(db: Database.Database): void {
+  // 列顺序与核心查询的 ORDER BY 一致（source 等值 + date_taken DESC, id DESC），命中后不再回表排序。
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_source_date ON assets(source, date_taken DESC, id DESC)`)
+  /**
+   * 类型索引：照片墙的「实况 / 视频 / 图片」筛选。
+   *
+   * 为什么需要它：库里原有一条 `idx_assets_type(type)`，只做等值过滤，排序仍要
+   * `USE TEMP B-TREE FOR ORDER BY`——筛「视频」时等于把 3000 行全排一遍才取前 200。
+   * 这条把 `date_taken DESC, id DESC` 接在 type 后面，顺序与 ORDER BY 完全一致，
+   * 边扫边停。与来源筛选组合时（`source=? AND type=?`），SQLite 会二选一：
+   * 走 source 索引按顺序过滤 type，或走 type 索引按顺序过滤 source，两者都不排序。
+   */
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, date_taken DESC, id DESC)`)
+}
+
+/**
+ * v2：给存量行回填 `assets.source`（icloud / import）。
+ *
+ * 口径与 `sourceOfRelPath()` 一致：首段是 import 才算导入，其余都算 icloud
+ * （旧版本曾把文件直接放在库根，那些本质也是 iCloud 下载）。
+ * 只回填 NULL 行：迁移账本已经保证只跑一次，这里的 WHERE 是给「手工改过库」的兜底。
+ */
+function backfillSource(db: Database.Database): void {
+  const missing = (db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE source IS NULL`).get() as { c: number }).c
+  if (missing === 0) return
+  db.prepare(
+    `UPDATE assets
+     SET source = CASE
+       WHEN substr(lower(file_path), 1, 7) IN ('import\\', 'import/') THEN 'import'
+       ELSE 'icloud'
+     END
+     WHERE source IS NULL`,
+  ).run()
+  console.log(`[db] assets.source 已回填：${missing} 行`)
+}
+
+/**
+ * v3：把 `assets.date_taken` 统一成「本地时间 + 时区偏移」表示（审查 R-08）。
+ *
+ * 迁移前同一列混着两种基准：EXIF 路径写 UTC（`2026-10-25T08:47:15.000Z`）、
+ * 目录兜底路径写本地零点（`2026-10-24T00:00:00+08:00`）。后果见 utils/date.ts 的 toLocalIso 注释
+ * （字符串排序错位 + 按月分组切到 UTC 月份）。
+ *
+ * 单独一行解析失败（脏数据）时保留原值、不阻断其他行。
+ * 改完之后清空 FTS：主表 date_taken 变了，索引里的 date_taken / date_compact 就成了旧基准，
+ * 由 reconcileFts() 按「行数不符」分支重建（只维护一条回填路径，避免两份实现走偏）。
+ */
+function unifyDateBasis(db: Database.Database): void {
+  // 账本已保证只跑一次；这个 app_meta 标记是给「改造前就跑过 R-08」的库兜底，
+  // 那种库的 date_basis 已是 1，不能重跑（重跑会把已经正确的时间二次换算）。
+  const row = db.prepare(`SELECT value FROM app_meta WHERE key = 'date_basis'`).get() as
+    | { value: string }
+    | undefined
+  if (row && Number(row.value) >= DATE_BASIS_VERSION) return
+
+  const assets = db.prepare(`SELECT id, date_taken FROM assets`).all() as { id: number; date_taken: string }[]
+  const update = db.prepare(`UPDATE assets SET date_taken = ? WHERE id = ?`)
+  const markDone = db.prepare(
+    `INSERT INTO app_meta(key, value) VALUES ('date_basis', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  )
+
+  let changed = 0
+  for (const asset of assets) {
+    if (hasTimezoneOffset(asset.date_taken)) continue
+    const parsed = new Date(asset.date_taken)
+    const next = Number.isNaN(parsed.getTime()) ? null : toLocalIso(parsed)
+    if (!next) continue
+    update.run(next, asset.id)
+    changed++
+  }
+  markDone.run(String(DATE_BASIS_VERSION))
+
+  if (changed > 0) {
+    db.exec(`DELETE FROM assets_fts`)
+    console.log(`[db] date_taken 已统一为本地偏移表示：${changed} 行`)
+  }
+}
+
+export const LIBRARY_MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'baseline',
+    up: (db) => {
+      db.exec(SCHEMA_SQL)
+      addLegacyAssetColumns(db)
+      createDependentIndexes(db)
+    },
+  },
+  { version: 2, name: 'source-backfill', up: backfillSource },
+  { version: 3, name: 'date-basis-unify', up: unifyDateBasis },
+]
+
+/**
+ * 打开库时初始化 schema：先补齐迁移，再核对 FTS 索引。
+ *
+ * 两个动作分开是有意的：迁移记账、每条只跑一次；FTS 核对每次启动都做，
+ * 因为它维护的是「派生数据是否与主表一致」，而不是「结构是否升级过」。
+ * 顺序也不能换：v3 改了 date_taken，索引必须在它之后重建。
+ */
+export function initializeLibraryDb(db: Database.Database): MigrationReport {
+  const report = runMigrations(db, LIBRARY_MIGRATIONS, 'library.db')
+  reconcileFts(db)
+  return report
+}

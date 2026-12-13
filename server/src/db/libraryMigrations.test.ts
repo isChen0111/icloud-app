@@ -1,0 +1,200 @@
+/**
+ * 照片库（library.db）迁移测试（阶段 2-1）
+ *
+ * 覆盖两条真实路径：
+ *  - **新建库**：全新文件从零建到最新版；
+ *  - **老库升级**：手写一份「改造前」的建表 SQL（没有 source 列、没有 app_meta 表），
+ *    插几条数据，再走真实初始化，断言补列/回填/时间基准统一都做对了。
+ *
+ * 为什么老库必须手写结构与当前 SCHEMA_SQL 不同的库：改造前就有过教训——
+ * 用当前 SCHEMA_SQL 造「旧库」，造出来的库天生带新列，恰好绕过「补列顺序」这类坑，
+ * 测试全绿而真实升级路径 500。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import Database from 'better-sqlite3'
+import { initializeLibraryDb } from './libraryMigrations.js'
+import { LIBRARY_MIGRATIONS } from './libraryMigrations.js'
+import { currentSchemaVersion } from './migrations/runner.js'
+import { hasTimezoneOffset, toDateCompact } from '../utils/date.js'
+
+function memoryDb(): Database.Database {
+  return new Database(':memory:')
+}
+
+function columnsOf(db: Database.Database, table: string): string[] {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((row) => row.name)
+}
+
+function indexesOf(db: Database.Database): string[] {
+  return (
+    db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`)
+      .all() as { name: string }[]
+  ).map((row) => row.name)
+}
+
+/** 改造前的 assets 结构：没有 source，也没有 app_meta / schema_migrations 两张表 */
+const LEGACY_SQL = `
+  CREATE TABLE assets (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path      TEXT NOT NULL UNIQUE,
+    type           TEXT NOT NULL,
+    filename       TEXT NOT NULL,
+    date_taken     TEXT NOT NULL,
+    width          INTEGER,
+    height         INTEGER,
+    duration       REAL,
+    orientation    INTEGER,
+    gps_lat        REAL,
+    gps_lon        REAL,
+    live_video     TEXT,
+    content_identifier TEXT,
+    live_video_cid TEXT,
+    meta_source    TEXT,
+    thumb_status   TEXT DEFAULT 'pending',
+    thumb_error    TEXT,
+    thumb_ignored  INTEGER NOT NULL DEFAULT 0,
+    detail_status  TEXT DEFAULT 'pending',
+    file_size      INTEGER,
+    file_mtime     INTEGER,
+    checksum       TEXT
+  );
+  CREATE INDEX idx_assets_date ON assets(date_taken DESC, id DESC);
+  CREATE INDEX idx_assets_type ON assets(type);
+  CREATE VIRTUAL TABLE assets_fts USING fts5(
+    search_text, date_taken, date_compact, tokenize = 'trigram'
+  );
+`
+
+test('新建库：一次建到最新版，列/索引/账本齐全', () => {
+  const db = memoryDb()
+  try {
+    const report = initializeLibraryDb(db)
+    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3] })
+
+    const columns = columnsOf(db, 'assets')
+    for (const name of [
+      'source',
+      'thumb_error',
+      'thumb_ignored',
+      'file_size',
+      'file_mtime',
+      'content_identifier',
+      'live_video_cid',
+      'meta_source',
+    ]) {
+      assert.ok(columns.includes(name), `assets 应有列 ${name}`)
+    }
+
+    const indexes = indexesOf(db)
+    assert.ok(indexes.includes('idx_assets_source_date'), '来源索引')
+    assert.ok(indexes.includes('idx_assets_type_date'), '类型+时间索引')
+
+    // 空库也应能立即写入并搜到：证明 assets_fts 是有效虚拟表而不是空壳
+    // （索引由扫描流程在入库时同写，这里手工补一条）
+    const taken = '2026-08-14T10:00:00+08:00'
+    db.prepare(
+      `INSERT INTO assets (id, file_path, type, filename, date_taken, source)
+       VALUES (1, 'icloud\\2026\\08\\14\\A.HEIC', 'photo', 'A.HEIC', ?, 'icloud')`,
+    ).run(taken)
+    db.prepare(
+      `INSERT INTO assets_fts (rowid, search_text, date_taken, date_compact) VALUES (1, ?, ?, ?)`,
+    ).run('a.heic', taken, toDateCompact(taken))
+    const hit = db.prepare(`SELECT count(*) AS c FROM assets_fts WHERE assets_fts MATCH ?`).get('20260814')
+    assert.equal((hit as { c: number }).c, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('老库升级：补 source 列、回填来源、建索引、统一时间基准', () => {
+  const db = memoryDb()
+  try {
+    db.exec(LEGACY_SQL)
+    const insert = db.prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (?, ?, 'photo', ?, ?)`)
+    // 三条：icloud 下载 / import 导入 / 旧版本直接放在库根（本质也是 iCloud）
+    insert.run(1, 'icloud\\2026\\08\\14\\A.HEIC', 'A.HEIC', '2026-08-14T10:00:00.000Z')
+    insert.run(2, 'import\\2026\\08\\14\\B.HEIC', 'B.HEIC', '2026-08-14T11:00:00.000Z')
+    insert.run(3, '2024\\09\\13\\C.HEIC', 'C.HEIC', '2024-09-13T09:00:00.000Z')
+
+    assert.ok(!columnsOf(db, 'assets').includes('source'), '前置：老库确实没有 source 列')
+
+    initializeLibraryDb(db)
+
+    assert.ok(columnsOf(db, 'assets').includes('source'), '升级后应补上 source 列')
+    assert.ok(indexesOf(db).includes('idx_assets_source_date'), '补列后必须建上来源索引')
+    assert.equal(currentSchemaVersion(db), LIBRARY_MIGRATIONS.length)
+
+    const rows = db.prepare(`SELECT id, source, date_taken FROM assets ORDER BY id`).all() as {
+      id: number
+      source: string
+      date_taken: string
+    }[]
+    assert.deepEqual(
+      rows.map((r) => r.source),
+      ['icloud', 'import', 'icloud'],
+      '按路径首段回填：import 前缀才是导入，其余算 iCloud',
+    )
+    for (const row of rows) {
+      assert.ok(hasTimezoneOffset(row.date_taken), `id=${row.id} 应统一成带偏移的表示：${row.date_taken}`)
+    }
+
+    // FTS 必须跟着 date_taken 一起重建，否则搜索与主表是两套数据
+    const fts = db.prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`).all() as {
+      rowid: number
+      date_taken: string
+      date_compact: string
+    }[]
+    assert.equal(fts.length, rows.length, '索引行数应等于资产数')
+    for (const row of fts) {
+      const main = rows.find((r) => r.id === row.rowid)!
+      assert.equal(row.date_taken, main.date_taken, `rowid=${row.rowid} 的 FTS 日期应与主表一致`)
+      assert.equal(row.date_compact, toDateCompact(main.date_taken))
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('老库已有 date_basis=1（改造前跑过 R-08）：不能再二次换算时间', () => {
+  const db = memoryDb()
+  try {
+    db.exec(LEGACY_SQL)
+    db.exec(`CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+    db.prepare(`INSERT INTO app_meta (key, value) VALUES ('date_basis', '1')`).run()
+    const done = '2026-08-14T10:00:00+08:00'
+    db.prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`).run(
+      'icloud\\2026\\08\\14\\A.HEIC',
+      'A.HEIC',
+      done,
+    )
+
+    initializeLibraryDb(db)
+
+    const row = db.prepare(`SELECT date_taken FROM assets WHERE id = 1`).get() as { date_taken: string }
+    assert.equal(row.date_taken, done, '已迁移过的库必须原样保留')
+  } finally {
+    db.close()
+  }
+})
+
+test('幂等：第二次初始化不执行任何迁移、不改动数据', () => {
+  const db = memoryDb()
+  try {
+    db.exec(LEGACY_SQL)
+    db.prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`).run(
+      'icloud\\2026\\08\\14\\A.HEIC',
+      'A.HEIC',
+      '2026-08-14T10:00:00.000Z',
+    )
+    initializeLibraryDb(db)
+    const snapshot = db.prepare(`SELECT id, source, date_taken FROM assets ORDER BY id`).all()
+
+    const again = initializeLibraryDb(db)
+    assert.deepEqual(again.applied, [], '第二次启动不应再跑迁移')
+    assert.deepEqual(db.prepare(`SELECT id, source, date_taken FROM assets ORDER BY id`).all(), snapshot)
+  } finally {
+    db.close()
+  }
+})

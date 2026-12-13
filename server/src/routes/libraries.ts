@@ -70,7 +70,7 @@ function emptyCounts(): LibraryCounts {
  * 这里一次 GROUP BY (src, type) 出全部数字，同一快照内天然自洽。
  *
  * 来源表达式：优先用 source 列；旧库（本版本之前建、且从未被激活过所以没走过启动补列）
- * 退回按 file_path 首段派生，口径与 db/index.ts 的回填完全一致，切过去之后数字不会跳变。
+ * 退回按 file_path 首段派生，口径与 db/libraryMigrations.ts 的 v2 回填完全一致，切过去之后数字不会跳变。
  * 两者都没有只会出现在测试的极简表里，此时全部计入 iCloud。
  */
 function countAssets(dbPath: string): LibraryCounts {

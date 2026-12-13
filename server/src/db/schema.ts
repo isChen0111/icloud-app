@@ -11,7 +11,14 @@
  *    thumb_error 与 thumb_ignored 支持解释和管理网格预览图失败项。
  */
 
-/** 建表 SQL（幂等：IF NOT EXISTS） */
+/**
+ * 建表 SQL（幂等：IF NOT EXISTS）
+ *
+ * 阶段 2-1 起，这份 SQL 是 `LIBRARY_MIGRATIONS` 里 **v1 baseline** 的建表部分
+ * （db/libraryMigrations.ts），不再由 db/index.ts 直接 exec。理由：
+ * 新库与老库要走的步骤不一样（老库还得补列、回填），这些差异只有放进迁移里
+ * 才有地方写清楚「先补列、再建索引用到新列的索引」这个顺序。
+ */
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS assets (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,7 +94,7 @@ CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(type);
 -- 注意：来源索引 idx_assets_source_date 不写在这里。
 -- SCHEMA_SQL 是「建表 + 建索引」一整段 exec，旧库的 CREATE TABLE IF NOT EXISTS 会被跳过，
 -- 表里还没有 source 列，这条索引会让整段 SQL 抛 no such column，库直接打不开（所有接口 500）。
--- 所以它统一在 db/index.ts 的「补列之后」创建，新旧库走同一条路径。
+-- 所以它统一在「补列之后」创建（db/libraryMigrations.ts 的 createDependentIndexes）。
 
 -- 缩略图失败计数索引：/api/stats 要按 thumb_status='error' 分组统计
 -- 「未忽略 / 已忽略」两个数。旧实现是两条各自的 COUNT(*)，assets 表没有
@@ -106,7 +113,7 @@ CREATE INDEX IF NOT EXISTS idx_assets_thumb_status ON assets(thumb_status, thumb
 -- rowid 与 assets.id 对齐（显式指定），便于 join 与按 id 同步。
 -- 注意：FTS5 虚拟表不支持 ALTER 加列，schema 变更只能重建；
 -- 用 CREATE VIRTUAL TABLE IF NOT EXISTS（首次建库创建，之后幂等），
--- 结构版本由 db/index.ts 的 PRAGMA user_version 控制：版本不符才 DROP+CREATE 全量重建，
+-- 结构版本由 PRAGMA user_version 控制：版本不符才 DROP+CREATE 全量重建（db/fts.ts 的 reconcileFts），
 -- 正常启动零重建（修复审查 F-06：不再每次启动 DROP+CREATE → 必触发全量回填）。
 CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
   search_text,
