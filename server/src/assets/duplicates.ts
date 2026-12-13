@@ -34,6 +34,13 @@ export interface DuplicatePair {
   keepPath: string
   dupSize: number | null
   keepSize: number | null
+  /**
+   * 两侧各自的来源。前端据此决定「删除副本」能不能点：
+   * 删 import 侧只动本地文件；删 icloud 侧要连云端原片一起删（走照片墙那条有
+   * 三键复核与二次勾选的路径），不能在这里给一个按钮顺便做到。
+   */
+  dupSource: 'icloud' | 'import'
+  keepSource: 'icloud' | 'import'
 }
 
 export interface DuplicateReview {
@@ -64,7 +71,8 @@ export class DuplicateMarkError extends Error {
 const CID_SQL = `
   SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.date_taken AS dateTaken,
          i.file_path AS dupPath, c.file_path AS keepPath,
-         i.file_size AS dupSize, c.file_size AS keepSize
+         i.file_size AS dupSize, c.file_size AS keepSize,
+         i.source AS dupSource, c.source AS keepSource
   FROM assets i
   JOIN assets c ON c.content_identifier = i.content_identifier
   WHERE i.source = 'import' AND c.source = 'icloud'
@@ -84,7 +92,8 @@ const CID_SQL = `
 const NAME_DATE_SQL = `
   SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.date_taken AS dateTaken,
          i.file_path AS dupPath, c.file_path AS keepPath,
-         i.file_size AS dupSize, c.file_size AS keepSize
+         i.file_size AS dupSize, c.file_size AS keepSize,
+         i.source AS dupSource, c.source AS keepSource
   FROM assets i
   JOIN assets c ON c.filename = i.filename AND c.date_taken = i.date_taken
   WHERE i.source = 'import' AND c.source = 'icloud'
@@ -97,6 +106,7 @@ const IGNORED_SQL = `
   SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.date_taken AS dateTaken,
          i.file_path AS dupPath, c.file_path AS keepPath,
          i.file_size AS dupSize, c.file_size AS keepSize,
+         i.source AS dupSource, c.source AS keepSource,
          CASE
            WHEN i.content_identifier IS NOT NULL AND i.content_identifier = c.content_identifier THEN 'cid'
            ELSE 'filename-date'
@@ -113,6 +123,7 @@ const RESOLVED_SQL = `
   SELECT d.id AS dupId, k.id AS keepId, d.filename AS filename, d.date_taken AS dateTaken,
          d.file_path AS dupPath, k.file_path AS keepPath,
          d.file_size AS dupSize, k.file_size AS keepSize,
+         d.source AS dupSource, k.source AS keepSource,
          CASE
            WHEN d.content_identifier IS NOT NULL AND d.content_identifier = k.content_identifier THEN 'cid'
            WHEN d.filename = k.filename AND d.date_taken = k.date_taken THEN 'filename-date'

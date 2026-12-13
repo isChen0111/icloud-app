@@ -687,6 +687,9 @@ export interface DuplicatePair {
   keepPath: string
   dupSize: number | null
   keepSize: number | null
+  /** 两侧来源：决定「删除副本」能不能点（删 import 侧只动本地，删 icloud 侧要连云端） */
+  dupSource: 'icloud' | 'import'
+  keepSource: 'icloud' | 'import'
 }
 
 /** `GET /api/duplicates`：待确认 / 已确认 / 已忽略三段 */

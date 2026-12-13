@@ -17,6 +17,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import {
+  deleteAssets,
   fetchDuplicates,
   ignoreDuplicate,
   markDuplicate,
@@ -48,6 +49,14 @@ const loaded = ref(false)
 const error = ref('')
 /** 正在处理的那条（按钮各自转圈，而不是整窗禁用） */
 const busyId = ref<number | null>(null)
+/**
+ * 正在等二次确认「删除副本」的那一对。
+ * 用内联确认条而不是再叠一层弹窗：删除目标（路径、缩略图）就在那一行上，
+ * 弹窗把上下文挪走反而更容易点错。
+ */
+const confirmingId = ref<number | null>(null)
+/** 删除成功后的临时说明；下一次动作即清 */
+const notice = ref('')
 
 const pending = computed(() => data.value?.items ?? [])
 const resolved = computed(() => data.value?.resolved ?? [])
@@ -83,6 +92,8 @@ async function run(dupId: number, action: () => Promise<DuplicateCounts>): Promi
   if (busyId.value !== null) return
   busyId.value = dupId
   error.value = ''
+  notice.value = ''
+  confirmingId.value = null
   try {
     const counts = await action()
     emit('changed', counts)
@@ -107,6 +118,55 @@ function pathHint(p: string): string {
   return p.startsWith('import/') || p.startsWith('import\\') ? '导入目录 import/' : '云端目录 icloud/'
 }
 
+/**
+ * 把最新计数推给设置页卡片。
+ *
+ * 删除副本的返回值是 `DeleteAssetsResult`（删除域），不是 `DuplicateCounts`，
+ * 所以不能复用 run() 里的 emit —— 删完之后重新拉的这份 data 才是唯一权威来源。
+ */
+function pushCounts(): void {
+  if (!data.value) return
+  emit('changed', {
+    ok: true,
+    suspectedCount: data.value.suspectedCount,
+    resolvedCount: data.value.resolvedCount,
+    ignoredCount: data.value.ignoredCount,
+  })
+}
+
+/**
+ * 删掉多余的那一份（只允许 import 侧，见模板上的判断）。
+ *
+ * 为什么删完不需要「顺带清标记」：标记（dup_of）就写在被删那一行自己身上，
+ * 行没了标记自然消失；而指向**保留项**的标记由 deleteAssetById 负责清。
+ * 两条路都不会留下悬空的 dup_of —— 这也正是刚修的那个隐形行 bug。
+ */
+async function removeDup(pair: DuplicatePair): Promise<void> {
+  if (busyId.value !== null) return
+  busyId.value = pair.dupId
+  error.value = ''
+  notice.value = ''
+  try {
+    const res = await deleteAssets([pair.dupId], false)
+    if (res.deleted === 0) {
+      // R-15：unlink 失败（被占用/无权限）时后端会保留 DB 行，这里必须说清为什么没删成
+      const outcome = res.outcomes?.find((o) => o.id === pair.dupId)
+      error.value = outcome?.note ?? `没能删除 ${pair.dupPath}：文件可能正被其他程序占用`
+      return
+    }
+    confirmingId.value = null
+    notice.value = `已删除 ${pair.dupPath}`
+    await load()
+    pushCounts()
+    void assetStore.refresh().catch(() => {})
+    void tasks.refresh({ force: true })
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '删除失败'
+  } finally {
+    busyId.value = null
+  }
+}
+
 function matchHint(match: DuplicatePair['match']): string {
   if (match === 'cid') return '实况 UUID 相同'
   if (match === 'filename-date') return '文件名与拍摄时间相同'
@@ -122,7 +182,10 @@ onMounted(load)
       <header class="dup-head">
         <div>
           <h2 id="dup-title">疑似重复</h2>
-          <p>补绑 iCloud 后，导入过的照片会与云端那份各存一份。这里逐项确认，<b>不会删除任何文件</b>。</p>
+          <p>
+            补绑 iCloud 后，导入过的照片会与云端那份各存一份。这里逐项确认：<b>确认重复只隐藏、不删文件</b>；
+            想真正腾出空间，到「已处理」里删掉多余的那份。
+          </p>
         </div>
         <button class="dup-close" type="button" aria-label="关闭" @click="emit('close')">×</button>
       </header>
@@ -149,6 +212,7 @@ onMounted(load)
       </div>
 
       <ErrorBox :text="error" boxed @dismiss="error = ''" />
+      <p v-if="notice" class="dup-notice">{{ notice }}</p>
 
       <div class="dup-body">
         <p v-if="loading" class="dup-hint">正在比对…</p>
@@ -224,6 +288,35 @@ onMounted(load)
               <button class="btn-ghost" type="button" :disabled="busyId !== null" @click="undo(pair)">
                 撤销（重新显示两份）
               </button>
+              <!-- 只有被隐藏的那份在 import/ 时才给删除：那样只动本地文件；
+                   云端那份要连 iCloud 原片一起删，必须走照片墙（三键复核 + 二次勾选） -->
+              <button
+                v-if="pair.dupSource === 'import'"
+                class="btn-ghost danger"
+                type="button"
+                :disabled="busyId !== null"
+                @click="confirmingId = pair.dupId"
+              >
+                删除副本…
+              </button>
+              <button
+                v-else
+                class="btn-ghost"
+                type="button"
+                disabled
+                title="云端那份要连 iCloud 原片一起删，请到照片墙里删（那条路径有云端复核与二次勾选）"
+              >
+                删除副本…
+              </button>
+            </div>
+            <div v-if="confirmingId === pair.dupId" class="dup-confirm">
+              <p>将从磁盘删除 <code>{{ pair.dupPath }}</code>。不进系统回收站，删除后不可恢复。</p>
+              <div class="dup-confirm-actions">
+                <button class="btn-ghost" type="button" @click="confirmingId = null">取消</button>
+                <button class="btn-danger" type="button" :disabled="busyId !== null" @click="removeDup(pair)">
+                  确认删除
+                </button>
+              </div>
             </div>
           </article>
 
@@ -247,7 +340,7 @@ onMounted(load)
       </div>
 
       <footer class="dup-foot">
-        <span>隐藏只影响照片墙与计数，文件仍在库里，随时可撤销。</span>
+        <span>隐藏只影响照片墙与计数，文件仍在库里；「删除副本」才动磁盘，且不可撤销。</span>
         <button class="btn-ghost" type="button" @click="emit('close')">关闭</button>
       </footer>
     </section>
@@ -431,6 +524,53 @@ onMounted(load)
 .btn-ghost.quiet {
   color: var(--text-2);
   background: none;
+}
+/* 删除类动作：红字在常规按钮里，点开才有红底确认键 —— 两级才能防住误点 */
+.btn-ghost.danger {
+  color: #d05245;
+}
+.btn-ghost.danger:hover:not(:disabled) {
+  background: rgba(208, 82, 69, 0.12);
+}
+.btn-danger {
+  padding: 5px 10px;
+  color: #fff;
+  font-size: 11.5px;
+  background: #dc2626;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+}
+.dup-confirm {
+  margin-top: 8px;
+  padding: 9px 11px;
+  background: rgba(220, 38, 38, 0.08);
+  border-radius: 8px;
+}
+.dup-confirm p {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+.dup-confirm code {
+  color: var(--text-1);
+}
+.dup-confirm-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.dup-notice {
+  margin: 0;
+  padding: 7px 20px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  background: var(--bg-meta);
 }
 button:disabled {
   opacity: 0.5;
