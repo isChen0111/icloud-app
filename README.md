@@ -59,16 +59,18 @@ iCloud 的免费额度装不下手机拍的视频，扩容是一笔长期的月�
 - **三个字符起就能搜**。文件名和日期都进了 FTS5 索引，输中间一段片段也能命中；搜索结果同样是一整面可滚动的照片墙，不是只给一百条。
 - **在网页里登录 iCloud**。密码、双重验证码走图形界面，登录凭据存在本地，全量与增量同步一键完成。
 - **一人一库**。每个库有独立的目录、数据库和 iCloud 登录状态，家里几口人各存各的；iCloud 拉取和本地导入在同一个库里混排。
+- **应用账号**。本机打开即用（回环自动登录），别的设备要访问时用账号登录；管理台能看设备列表、踢下线、按库看占用。一个库只有一个所有者，「谁能看」按归属判，不做共享库。
+- **同一批照片重复了能发现**。照片既跟着同步进了云端目录、又被导入进导入目录时，会在顶栏和库卡片上提示「疑似重复 N 项」，逐项确认保留哪一份，需要时把多余的那份文件删掉。
 - **旧硬盘里的照片可以导入**。任意目录结构导入后按拍摄日期重新归置，缺失的拍摄时间补进 EXIF，实况自动配对，重名自动处理。
 - **手机平板直接看**。Web 应用，局域网内打开浏览器即用，不用装 App。
 
 ## 定位与边界
 
-单进程 Node 服务加一个 SQLite 文件，不需要 Docker，也不需要独立的数据库和缓存服务。目标场景是一台个人电脑或家庭局域网。
+单进程 Node 服务加两个 SQLite 文件（库注册表 + 每库一份资产库），不需要 Docker，也不需要独立的数据库和缓存服务。目标场景是一台个人电脑或家庭局域网。
 
-它没有用户鉴权、没有 HTTPS、没有限流，媒体处理也是单进程排队 —— **不要把它映射到公网**。要从外网访问，用 WireGuard、Tailscale 这类 VPN 回家里网络。
+有账号与会话，但**没有 HTTPS、没有限流**。应用账号解决的是「同一台机器上谁能看哪个库」，不是公网级的防护 —— **不要把它映射到公网**。要从外网访问，用 WireGuard、Tailscale 这类 VPN 回家里网络。
 
-范围就到这里：单机、单库、不接插件、不做通用相册，只解决「从 iCloud 搬出来」和「把搬出来的东西管好」这两件事。没做的功能列在「已知限制」里。
+范围就到这里：单机、不接插件、不做通用相册，只解决「从 iCloud 搬出来」和「把搬出来的东西管好」这两件事。没做的功能列在「已知限制」里。
 
 适合的情况：iCloud 被视频占满、不想长期付扩容费，有一台能常开的电脑和一块放得下的硬盘，愿意花点时间配环境。
 
@@ -174,7 +176,14 @@ npm start
 bash scripts/check.sh
 ```
 
-它依次做四件事：两条 grep 守卫（所有 HTTP 必须经 `web/src/api/http.ts`；组件只能从 `api/client` 取接口）、后端 `typecheck` + 全量测试、前端 `vue-tsc` + `vitest`、前端 `npm run build`。任一项红了都会打 ✗ 并给出失败摘要，退出码非 0。
+它依次做五件事：格式检查（`prettier --check`，只读不改文件）、三条 grep 守卫（所有 HTTP 必须经 `web/src/api/http.ts`；组件只能从 `api/client` 取接口；删资产行只能经 `deleteAssetById`）、后端 `typecheck` + 全量测试、前端 `vue-tsc` + `vitest`、前端 `npm run build`。任一项红了都会打 ✗ 并给出失败摘要，退出码非 0。
+
+格式由仓库根的 Prettier 统一（**在仓库根**跑，不是 `server/` 或 `web/`）：
+
+```bash
+npm run format        # 全仓代码格式化（docs/ 与 *.md 不在范围内）
+npm run format:check  # 只检查
+```
 
 只想跑单个部分时：`cd server && npm test`、`cd web && npm test`、`cd web && npm run build`。
 
@@ -349,30 +358,38 @@ iCloud 空间不够时，可以把占地方的视频搬到本机 `import/`，再
 
 ```
 icloud-app/
-├── docs/                    # 文档（架构设计、上下文快照、历史审查报告）
+├── docs/                    # 文档（架构设计、上下文快照、产品定位；archive/ 是历史过程文档）
+├── scripts/check.sh         # 一键闸门（格式 / 守卫 / 后端 / 前端 / 构建）
 ├── PhotoLib/                # 照片库根（不入库）
 │   └── lib<id>/
 │       ├── icloud/          # 云端目录：icloudpd 下载目标，结构跟云端一致
 │       └── import/          # 导入目录：迁移、导入、上传的落点，统一按 YYYY/MM/DD 归置
 ├── server/                  # Fastify 后端
 │   ├── src/
+│   │   ├── core/            # 运行时（库路径 + 请求作用域）、用户与会话、任务总线、错误码、叫停
+│   │   ├── http/            # 认人（session）、放行（库作用域 + 权限矩阵）、审计
+│   │   ├── db/              # schema、两库迁移账本（meta.db / library.db）、FTS、库注册表
 │   │   ├── routes/          # API 路由
-│   │   ├── scanner/         # 扫描、对账、热监听
+│   │   ├── assets/          # 资产模型、删除流水线、重复检测、删云端前的本机校验
+│   │   ├── scanner/         # 扫描、对账、热监听（collect → probe → pair → ingest → finalize）
 │   │   ├── import/          # 导入流水线（日期链、判重、配对、上传）
 │   │   ├── icloudpd/        # 认证桥接与同步
-│   │   ├── clouddiff/       # 云端对齐检查（清单采集、差异对比、清理本机残留）
-│   │   ├── pipeline/        # 缩略图调度器与队列
-│   │   ├── metadata/        # EXIF / ffprobe 读取与补写
-│   │   └── db/              # schema、迁移、库注册表
+│   │   ├── clouddiff/       # 云端对齐检查
+│   │   ├── migrate/         # 视频迁移
+│   │   ├── pipeline/        # 缩略图调度器与队列、详情缓存
+│   │   ├── metadata/        # EXIF / 纯 JS MP4 解析 / ffprobe 兜底
+│   │   └── libraries/       # 建库、切库、删库、计数
 │   ├── scripts/             # 第三方二进制安装脚本
-│   ├── vendor/              # ffmpeg-full 与 icloudpd（不入库）
+│   ├── vendor/              # ffmpeg 与 icloudpd（不入库）
 │   └── cache/               # meta.db + lib<id>/ 缓存（不入库，可重建）
 └── web/                     # Vue 前端
     └── src/
-        ├── components/      # GridScroller 虚拟滚动、GridItem、详情子组件
-        ├── views/           # GridView、DetailView
-        ├── stores/          # assets / search / selection / tasks / theme
-        └── composables/     # 懒加载、缩略图调度
+        ├── views/           # 照片墙、详情、登录、管理台
+        ├── components/      # 顶栏、设置中心、弹窗基座、详情子组件
+        ├── composables/     # 轮询、ESC 层栈、懒加载、缩略图调度
+        ├── stores/          # assets / search / selection / tasks / theme / toast / filter
+        ├── api/             # http（唯一出站口）+ client（门面）+ 按域拆
+        └── utils/           # 格式化、库身份四态、层级
 ```
 
 `PhotoLib/` 与 `server/cache/` 都不进 Git：前者是照片原件，后者是可重建的缓存。
@@ -384,7 +401,7 @@ icloud-app/
 ### 数据安全
 
 - **删除是永久的**。应用内的删除直接删掉磁盘上的源文件，不进回收站，无法从应用恢复。删之前请确认重要照片另有备份。
-- **这个应用没有登录鉴权**。它假设你在自己家里、自己信任的网络上使用。**不要暴露到公网**，也不要在公共 Wi-Fi 环境下监听 `0.0.0.0`。局域网内任何设备只要能打开这个地址，就能看到全部照片、执行删除。
+- **账号只到「家人之间」这一层**。本机打开即自动登录；别的设备要访问时用账号登录，能看到的库按归属判（写操作还要求先切到该库）。但它**没有 HTTPS、没有限流**：局域网内拿到账号的人能看到对应库的全部照片并执行删除。**不要暴露到公网**。
 - **`PhotoLib/` 是你的唯一原件**。删了就得重新从 iCloud 下。`server/cache/` 是可重建的缓存 —— 删掉只会重新生成缩略图、重新扫描，两个目录的重要性完全不同。
 - **iCloud cookie 明文保存在 `server/cache/lib<id>/`**，等同于一份登录凭据。备份或分享目录时注意别把它一起带出去。
 
@@ -442,14 +459,17 @@ icloud-app/
 
 | 命令              | 位置        | 作用                     |
 | ----------------- | ----------- | ------------------------ |
-| `npm run dev`   | `server/` | 启动后端（热重启）       |
-| `npm start`     | `server/` | 启动后端                 |
+| `npm run dev`   | `server/` | 启动后端（`tsx watch`，改代码自动重启） |
+| `npm start`     | `server/` | 启动后端（裸 `tsx`，改代码不重启） |
 | `npm run scan`  | `server/` | 命令行触发一次扫描       |
-| `npm test`      | `server/` | 单元测试与端到端扫描测试 |
+| `npm test`      | `server/` | 后端测试（glob：`src/**/*.test.ts`） |
 | `npm run dev`   | `web/`    | 启动前端开发服务         |
+| `npm test`      | `web/`    | 前端 vitest              |
 | `npm run build` | `web/`    | 类型检查 + 构建生产版本  |
+| `npm run format` / `format:check` | **仓库根** | Prettier 格式化 / 检查 |
+| `bash scripts/check.sh` | **仓库根** | 一键闸门（提交前跑这条） |
 
-> 测试脚本在 `package.json` 里是**显式文件列表**，不是 glob。新增测试文件必须手动加进那串路径，否则不会被执行。
+> 后端测试是 glob，新增 `*.test.ts` 不用改 `package.json`；前端同理（vitest 自动收 `*.test.ts`）。
 
 ## API
 
@@ -459,30 +479,36 @@ icloud-app/
 <summary>展开接口清单</summary>
 
 - **浏览**：`GET /api/assets`（游标或 offset 分页）、`GET /api/assets/:id`、`GET /api/assets/:id/info`、`GET /api/dates`
-- **删除**：`DELETE /api/assets`，body `{ ids: number[], deleteCloud?: boolean }`（`deleteCloud` 缺省 `false`，只删本地）
+- **删除**：`DELETE /api/assets`，body `{ ids: number[], deleteCloud?: boolean }`（`deleteCloud` 缺省 `false`，只删本地；勾了它也会先校验本机副本存在 + size + mtime 都对得上）
+- **疑似重复**：`GET /api/duplicates`（待确认 / 已处理 / 已忽略三段 + 计数）、`POST|DELETE /api/duplicates/:id`（标记为重复 / 解除）、`POST|DELETE /api/duplicates/:id/ignore`
 - **媒体**：`GET /api/thumb/:id?size=grid|detail`、`GET /api/video/:id/stream`（Range）、`GET /api/video/:id/poster`、`GET /api/thumb-cache/detail`、`POST /api/thumb-cache/detail/cleanup`
 - **搜索**：`GET /api/search?q=&limit=&offset=`
 - **扫描**：`POST /api/scan`（重扫当前库）
 - **库管理**：`GET|POST /api/libraries`、`PATCH /api/libraries/:id/active`、`PATCH /api/libraries/:id/config`、`DELETE /api/libraries/:id`
 - **导入**：`POST /api/libraries/:id/import/scan`、`POST /api/libraries/:id/import/upload`、`GET|DELETE /api/libraries/:id/import`
+- **账号与权限**：`POST /api/session/login`、`POST /api/session/logout`、`GET /api/session`、`GET /api/session/devices`、`POST /api/session/devices/revoke`；超管：`GET|POST /api/users`、`PATCH|DELETE /api/users/:id`、`GET /api/users/:id/devices`、`POST /api/users/:id/devices/revoke`、`GET /api/users/:id/libraries`
 - **iCloud**：`POST /api/auth`、`POST /api/auth/input`、`POST /api/auth/cancel`、`GET /api/auth`、`POST|GET|DELETE /api/library/:id/sync`
 - **云端对齐检查**：`POST|DELETE /api/clouddiff/scan`、`GET /api/clouddiff/state`、`GET /api/clouddiff/items|ids`、`POST /api/clouddiff/apply`
 - **视频迁移**：`GET /api/migrate/candidates`、`POST /api/migrate/precheck|apply`、`DELETE /api/migrate/apply`、`POST /api/migrate/fixups/move`、`GET /api/migrate/state`、`GET /api/migrate/verdicts`
 - **运行环境**：`GET /api/env`（`{ localAccess }`，按来源地址判定是否本机，前端据此收起「本机迁移」）
-- **状态**：`GET /api/stats`（任务进度、队列指标、库统计）、`GET /api/thumbnails/failed`、`POST /api/thumbnails/retry|ignore`
+- **状态**：`GET /api/stats`（任务进度、队列指标、库统计）、`POST /api/tasks/cancel-all`（只叫停同步 / 导入 / 对齐 / 迁移四项）、`GET /api/thumbnails/failed`、`POST /api/thumbnails/retry|ignore`
+
+失败响应统一是 `{ error: 人话, code: 机器码 }`，`code` 用于前端按原因分支（不要拿中文文案做判断）。500 只对外给一句「服务器内部错误」，细节进日志。
 
 </details>
 
 ## 开发与测试
 
-- 后端 422 个用例（另有 2 例 skip，实际通过 420），覆盖扫描对账、数据库版本化迁移、视频 Range 解析、导入流水线、文件监听、接口契约、统一错误码与入参校验、纯 JS 视频元数据校验、云端清单可信度与差异匹配、delete-list 构造与日志解析、迁移台账等；前端目前依赖手工验收。`npm test` 直接跑 `src/**/*.test.ts`，`npm run typecheck` 跑类型检查。
+- 后端 **513 例**（511 通过 / 2 skip，0 失败），覆盖扫描对账、两库版本化迁移（升级路径与全新库 schema 同构）、视频 Range 解析、导入流水线、文件监听、接口契约、统一错误码与入参校验、纯 JS 视频元数据校验、云端清单可信度与差异匹配、delete-list 构造、迁移台账、用户会话与权限矩阵、重复检测等。`npm test` 跑 `src/**/*.test.ts`，`npm run typecheck` 跑类型检查。
+- 前端 **95 例**（vitest）：顶栏状态派生、库身份四态、格式化输出、任务轮询与取消语义、缩略图调度器、疑似重复提示。只测踩过的坑与会被逐字对比的输出，不追覆盖率。
 - 扫描有端到端测试脚手架：在临时目录里用 sharp 生成真 JPEG、用 ffmpeg 生成真 MP4，直接跑完整扫描断言数据库结果。
-- 更细的架构说明见 [`docs/架构设计文档.html`](docs/架构设计文档.html)，现状与决策记录见 [`docs/CONTEXT-项目上下文快照.md`](docs/CONTEXT-项目上下文快照.md)。
+- 提交前跑 `bash scripts/check.sh`（格式 → 守卫 → 后端 → 前端 → 构建，五步）。
+- 更细的架构说明见 [`docs/架构设计文档.html`](docs/架构设计文档.html)（§0 是重构后的全貌），现状与决策记录见 [`docs/CONTEXT-项目上下文快照.md`](docs/CONTEXT-项目上下文快照.md)。
 
 ## 已知限制
 
 - 仅 Windows。
-- 单机单人：没有用户系统、账号隔离、分享链接，也没有移动端 App。
+- 单机：没有移动端 App、没有公网访问、没有库级共享（一个库只有一个所有者，管理员也只到聚合视图，不代进别人的库）。
 - 没有 AI 能力：不做人脸识别、场景分类、语义搜索。
 - 不做 HEVC 按需转码缓存，能否直接播放 HEVC 取决于浏览器和系统的解码能力。
 - 不做逆地理编码：只显示 GPS 坐标，不显示地名。

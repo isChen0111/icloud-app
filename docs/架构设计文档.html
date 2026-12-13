@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>iCloud本地照片应用· 架构设计文档</title>
+<title>iCloud 本地库 · 架构设计文档</title>
 <style>
   :root{
     --bg:#F6F7F9; --card:#FFFFFF; --ink:#1A1B1C; --ink2:#5A6270;
@@ -56,8 +56,9 @@
 <body>
 <div class="wrap">
 
-<h1>iCloud本地照片应用· 架构设计文档</h1>
-<p class="sub">实测数据规模（数量从略，属个人隐私）：全库媒体文件数万级、容量百 GB 级、照片/实况/视频合计万级资产（2026-10-06 scan runId 1 实测）｜ 目标：把 iCloud 装不下的照片和视频搬回本机，并可以通过照片墙浏览它们（产品定位见 <code>docs/产品定位.md</code>）</p>
+<h1>iCloud 本地库 · 架构设计文档</h1>
+<p class="sub">最后更新 2026-12-14（阶段 0~5 重构收口后重写）｜ 实测数据规模（数量从略，属个人隐私）：全库媒体文件数万级、容量百 GB 级、照片/实况/视频合计万级资产 ｜ 目标：把 iCloud 装不下的照片和视频搬回本机，并可以通过照片墙浏览它们（产品定位见 <code>docs/产品定位.md</code>）</p>
+<p class="sub">读法：<b>§0</b> 是重构后的全貌（分层、运行时、用户与权限、迁移账本、任务总线、错误契约、前端结构、闸门），先读它；§1~§4 是按功能分块的实现细节；§5~§6 是结构与阶段状态；§7~§9 是性能预算、风险与踩坑。历史版本的过程记录已移到 <code>docs/archive/</code>。</p>
 
 <div class="grid">
   <div class="g stat"><div class="n">万级</div><div class="l">媒体资产总数（已全量入库，实况照片合并计数；具体从略）</div></div>
@@ -66,7 +67,111 @@
   <div class="g stat"><div class="n">1.2s/25ms</div><div class="l">缩略图冷生成 / 热缓存耗时（本地实测，480px q90 含 HEIC 解码）</div></div>
 </div>
 
-<div class="callout"><b>落地状态（2026-10-06 审查修复后全部验收）</b>：P0+P1+P2 全部实现并通过浏览器端到端实测——照片墙虚拟滚动（全量骨架 + 区间懒加载）、缩放滑块（4~12 列）、吸顶日期跨度、照片墙底色占位后加载 grid 缩略图、详情页（hash 深链 + 键盘切换 + 邻居预取 + 信息面板）、实况照片按住播放、视频 206 流式播放、FTS5 搜索全部工作。2026-10-06 全项目代码审查（F-01~F-07）全部修复合并：单调度器并发 ≤8、F-02 轻量版断开检测、F-03 源文件签名驱动缓存失效 + 前端 rev 联动、F-04 副作用请求 Origin 校验（dev 白名单；2026-10-18 修订为「dev 白名单 ∪ 同源判定」，生产同源写请求放行、跨站仍 403）、F-05 搜索错误态、F-06 FTS 版本化、F-07 ffmpeg 超时 + 失败清单系列。本文档已同步实际落地时的关键调整与踩坑（见 §9）。</div>
+<div class="callout"><b>文档状态（2026-12-14）</b>：阶段 0~5 的整体重构已完成并落地——多用户与权限、请求作用域、迁移账本、统一错误契约、任务总线、前端结构拆分、vitest 与一键闸门。§1~§4 的功能描述仍然有效；<b>§0 是重构后的全貌</b>，凡与下文旧文冲突，以 §0 与代码为准。重构过程与逐条依据见 <code>docs/archive/整体审查与重构评估-2026-12-10.md</code>。</div>
+
+<h2>0. 现状总览（重构后的骨架）</h2>
+
+<div class="flow">
+  <div class="step"><b>入口</b>index.ts：建 app → 跑两库迁移 → 引导 owner → 挂 HTTP 钩子 → 挂路由 → 监听</div>
+  <div class="arrow">→</div>
+  <div class="step"><b>HTTP 契约层</b>http/session.ts 认人 · http/library-scope.ts 放行 · http/audit.ts 留痕 · core/errors.ts 补 code</div>
+  <div class="arrow">→</div>
+  <div class="step"><b>领域模块</b>scanner / import / icloudpd / clouddiff / migrate / assets / libraries：各自 state.ts 报进度</div>
+  <div class="arrow">→</div>
+  <div class="step"><b>数据层</b>db/：meta.db（注册表·用户·会话·成员·账本）与每库 library.db（资产·FTS·账本）</div>
+</div>
+
+<div class="card">
+<h3>0.1 运行时：库路径的唯一事实来源</h3>
+<p>「当前激活库的四个路径」（<code>root</code> / <code>cacheDir</code> / <code>dbPath</code> / <code>cookieDir</code>）收在 <code>core/libraryRuntime.ts</code> 的一个对象里。规则只有两条：<b>读路径一律 <code>libraryPaths()</code></b>，<b>切换一律 <code>applyLibrary()</code> / <code>resetLibrary()</code></b>，别处不许直接赋值。</p>
+<table>
+<tr><th>函数</th><th>回答什么</th><th>谁在用</th></tr>
+<tr><td><code>libraryPaths()</code></td><td>「这次请求看哪个库」——作用域内取 ALS 里那份，作用域外取全局当前库</td><td>所有 handler、领域模块</td></tr>
+<tr><td><code>mountedLibraryPaths()</code></td><td>「后台任务挂在哪个库」——与请求作用域无关</td><td>权限矩阵判写操作；<b>不能</b>用前者替代（在请求里比较恒真，护栏退化成空判断）</td></tr>
+<tr><td><code>withLibraryScope()</code></td><td>把一个库的作用域绑到一次请求上（AsyncLocalStorage）</td><td>library-scope 钩子</td></tr>
+</table>
+<p class="sub">为什么用 ALS 而不是逐层传参：路由里还有几十处 <code>libraryPaths()</code> / <code>getDb()</code>，显式传参要动十几个文件，且将来新增一处忘了传就静默退回「全局当前库」——那正是要消灭的串台。代价是隐式上下文，所以必须有并发隔离用例守着（两个请求各 await 后各读自己那份）。</p>
+<p class="sub">多用户在本项目里是<b>隔离</b>不是并发：同一时刻只服务一个库的读写，SQLite 单连接 + 切库按 <code>dbPath</code> 重开即可。</p>
+</div>
+
+<div class="card">
+<h3>0.2 用户 · 会话 · 权限 · 审计</h3>
+<p>单进程、单机、家庭局域网。<b>不做库级共享</b>（一个库只有一个 owner），超管是「看聚合视图」而不是「代进别人的库」。</p>
+<table>
+<tr><th>环节</th><th>实现</th><th>刻意的取舍</th></tr>
+<tr><td>首启引导</td><td><code>core/registry/bootstrap.ts</code>：users 为空则建 <code>owner</code>（无口令），并把 <code>owner_user_id</code> 为 NULL 的老库认领给它</td><td>不硬塞随机口令：本机回环自动登录，口令是「别的设备要访问」时才需要</td></tr>
+<tr><td>口令</td><td>scrypt，<code>scrypt$N$r$p$salt$hash</code>，<code>timingSafeEqual</code>；列允许 NULL = 尚未设置（verify 一律 false）</td><td>零原生依赖优先于 argon2；参数入串，将来调参不废老口令</td></tr>
+<tr><td>会话</td><td><code>core/registry/sessions.ts</code>：cookie 存明文 token、库里存哈希；设备列表与撤销；每账号只留最近 10 条</td><td>本机回环无 cookie 时自动签发 owner 会话，否则 curl 会把会话表灌满</td></tr>
+<tr><td>认人</td><td><code>http/session.ts</code>：cookie → 会话 → 用户，失败一律 401</td><td>自动签发只解决「你是谁」，<b>不豁免权限判断</b>——「本机 = 免检」是最危险的退化</td></tr>
+<tr><td>放行</td><td><code>http/library-scope.ts</code>：一次解析同时给出「哪个库」与「能不能读写」</td><td>读 = 是成员即可；写 = 必须是该库 owner <b>且</b>该库就是当前挂载库（否则 409，让先切过去）</td></tr>
+<tr><td>删云端</td><td>额外一层 <code>media/localVerify.ts</code>：本机副本存在 + size + mtime 三项都对得上才动云端</td><td>「盘没挂载」是真实场景，删了云端就两头都没了</td></tr>
+<tr><td>留痕</td><td><code>http/audit.ts</code> 挂 <code>onResponse</code>，用户名/库名存快照、不建外键</td><td>只有响应真发出去才算发生过；被 403 拦下的尝试同样落库</td></tr>
+</table>
+<p class="sub">写操作守卫放在 <code>onRequest</code> 的<b>路径规则表</b>里默认拒绝，而不是各 handler 开头写一句：二十来条写路由逐个加等于赌「以后新增的记得加」，漏一条就是一次静默越权且不会报错。</p>
+</div>
+
+<div class="card">
+<h3>0.3 迁移账本（两库各一本）</h3>
+<p><code>schema_migrations(version, name, applied_at)</code>，执行器在 <code>db/migrations/runner.ts</code>：只跑未落账的版本，每条在<b>一个事务</b>里完成「改结构 + 记账」，中途抛错整条回滚。账本里的版本号比代码里的 <code>currentSchemaVersion</code> 新时抛 <code>SchemaTooNewError</code> 拒绝启动（不降级）。</p>
+<table>
+<tr><th>库</th><th>当前版本</th><th>要点</th></tr>
+<tr><td><code>meta.db</code></td><td>v3（baseline → users-sessions-members → audit-log）</td><td>每日备份用 <code>VACUUM INTO</code>（WAL 下直接拷 <code>.db</code> 会漏掉未 checkpoint 的事务），且必须在 <code>getMetaDb()</code> 之前</td></tr>
+<tr><td><code>library.db</code></td><td>v6（baseline → source-backfill → date-basis-unify → duplicate-mark → duplicate-ignore → dup-orphan-heal）</td><td>v2/v3/v6 是<b>纯数据迁移</b>，必须幂等；v4/v5 只加列与索引</td></tr>
+<tr><td>FTS 结构</td><td>不进账本</td><td>FTS 是可重建的派生数据，用 <code>PRAGMA user_version</code> + 每次启动核对（<code>db/fts.ts</code>）</td></tr>
+</table>
+<div class="note"><b>铁律：版本号写完就不再改。</b>已落账的迁移不会重跑，事后往迁移体里再加一列，只会让「新库有这一列、升级上来的库没有」——2026-12-14 真实踩过一次（v4 已落账后又加 <code>dup_ignored</code>，接口 500），修法是把它拆成新的 v5。为此加了一条守卫用例：<b>升级路径与全新库必须产出同一套 schema</b>（列/类型/非空/索引/版本号逐项比，默认值差异只放行已知历史漂移 <code>assets.orientation</code>）。</div>
+</div>
+
+<div class="card">
+<h3>0.4 任务总线与叫停</h3>
+<p><code>core/jobs.ts</code> 是<b>薄适配层</b>：不拥有状态、不启动、不取消，只回答「现在谁在跑、跑的是哪个库」。五种长任务按固定优先级 <code>import &gt; sync &gt; clouddiff &gt; migrate &gt; scan</code> 取一个「主导任务」（导入收尾时自己那轮扫描还在跑，顶栏必须显示用户更关心的那个）。</p>
+<p class="sub">它只 import 各领域的 <code>state.ts</code>（叶子模块）。若 import <code>scanner/index.ts</code> 这类重模块，core 就会被动依赖 db / metadata / pipeline，还会埋下 scanner → jobs → scanner 的环；<code>scanner/state.ts</code> 就是为此拆出来的。</p>
+<p><b>一键叫停</b>（<code>core/cancelAll.ts</code>）只叫同步 / 导入 / 云端对齐 / 视频迁移四项。认证不叫（那会把正在登录的人踢出去，用户只会当成故障），扫描也不叫（中断扫描要么放弃删除对账、要么留下写了一半的批次，两者都会让下一轮对账的依据不可信），接口如实回 <code>notCancellable</code> + 原因。</p>
+</div>
+
+<div class="card">
+<h3>0.5 统一错误契约</h3>
+<p>失败响应永远是 <code>{ error: 人话, code: 机器码 }</code>。<code>code</code> 由 <code>onSend</code> 钩子兜底补上（<code>core/errors.ts</code>），不去改一百多处 <code>reply.code(4xx).send({error})</code>：这一版的目标只是「先加 code」，把纯增量改动压到一处，避免上百个调用点逐条复审。已显式给出精确码的响应不被覆盖。</p>
+<p class="sub">500 一律对外只说「服务器内部错误」，原始异常（含栈与 SQL 片段）只进日志——改造前会把内部消息直接吐给浏览器。<code>code</code> 目前按状态码给（<code>INVALID_ARGUMENT</code> / <code>NOT_FOUND</code> / <code>CONFLICT</code> …），业务码（如库忙）用到时逐个加、加一个测一个。</p>
+</div>
+
+<div class="card">
+<h3>0.6 重复检测（icloud ↔ import 的补绑去重）</h3>
+<p>库与 Apple ID 解耦之后，同一批照片可能既跟着同步进了 <code>icloud/</code>，又被导入进 <code>import/</code>。检测<b>只比这两个目录之间</b>，判据两档：实况按 <code>content_identifier</code> 精确配对，其余按 <code>filename + date_taken</code>。</p>
+<table>
+<tr><th>列</th><th>语义</th><th>展示口径</th></tr>
+<tr><td><code>dup_of</code></td><td>指向「保留的那一份」= 本条被隐藏</td><td>照片墙列表/邻居、<code>/api/stats</code> 计数、<code>/api/dates</code>、<code>/api/search</code>、库卡片计数一律 <code>dup_of IS NULL</code>（体积缓存仍按全表算，文件还占磁盘）</td></tr>
+<tr><td><code>dup_ignored</code></td><td>用户判为「不是同一张」，不再提示</td><td>只影响待确认列表</td></tr>
+</table>
+<div class="note"><b>两条不变量。</b>① 标记类功能必须回答「文件本身怎么办」——只隐藏记录不会让磁盘上少一份，所以「已处理」页给了「删除副本…」出口，且只允许删 import 侧（icloud 侧要连云端原片一起删，必须走照片墙）。② <b>删行只能经 <code>deleteAssetById</code></b>：它除了删行还要删 FTS、删缩略图缓存、并清掉指向该行的 <code>dup_of</code>；少最后一步，被标记的那份就会变成「照片墙看不到、已处理也查不到、无法撤销」的隐形行。这条由 v6 迁移救存量 + <code>scripts/check.sh</code> 第三条守卫（裸写 <code>DELETE FROM assets</code> 一律拦）守着。</div>
+</div>
+
+<div class="card">
+<h3>0.7 前端结构</h3>
+<table>
+<tr><th>层</th><th>目录</th><th>规矩</th></tr>
+<tr><td>出站口</td><td><code>api/http.ts</code></td><td>所有 HTTP 必须经它（20s 超时 + 401 回登录页）。守卫会拦其他地方的 <code>fetch(</code></td></tr>
+<tr><td>门面</td><td><code>api/client.ts</code> + 按域拆的 <code>api/&lt;域&gt;.ts</code></td><td>组件只能从 <code>client</code> 取接口，不直接引域文件；将来换 OpenAPI 生成的客户端，替换面只有门面和域文件</td></tr>
+<tr><td>状态</td><td><code>stores/</code>（assets / search / selection / tasks / theme / toast / filter）</td><td><code>tasks</code> 是唯一的轮询源（活跃 1.5s、空闲 15s、页面不可见即停表）</td></tr>
+<tr><td>行为</td><td><code>composables/</code></td><td><code>usePolling</code>（递归 setTimeout，避免慢请求堆积）、<code>useEscapeStack</code>（ESC 只让栈顶响应）、<code>useLazyImage</code>、<code>gridThumbnailScheduler</code>、<code>useTopbarStatus</code></td></tr>
+<tr><td>壳与页</td><td><code>App.vue</code> + <code>views/</code> + <code>components/settings/</code></td><td>设置中心按<b>导航页</b>拆（libs / clouddiff / storage / about），库列表留在外壳用 <code>v-model:libraries</code> 共用一份 ref</td></tr>
+</table>
+<p class="sub">弹窗只统一<b>行为</b>不统一卡片：遮罩点击（含 <code>@pointerdown.stop</code>，否则虚拟滚动会把点击当拖拽起点）、ESC 走层栈、滚动锁带引用计数、层级。卡片形态差别太大（固定窗口 / 自适应 / 纯确认 / 贴右抽屉），强抽一套只会让每个调用点用 <code>:deep()</code> 去覆盖。</p>
+</div>
+
+<div class="card">
+<h3>0.8 开发闸门</h3>
+<p><code>bash scripts/check.sh</code> 一条命令，五步按「越便宜越先」排：</p>
+<table>
+<tr><th>步</th><th>内容</th><th>为什么</th></tr>
+<tr><td>0</td><td><code>prettier --check</code>（全仓代码，只读）</td><td>几毫秒失败；格式单独一次提交后就不再动文件</td></tr>
+<tr><td>1</td><td>三条 grep 守卫：HTTP 只经 <code>api/http.ts</code>、组件只经 <code>api/client</code>、删资产行只经 <code>deleteAssetById</code></td><td>这三种退化测试抓不到，代码里一眼能看出来</td></tr>
+<tr><td>2</td><td>后端 <code>tsc --noEmit</code> + <code>node --import tsx --test "src/**/*.test.ts"</code></td><td>约 500 例，是当前唯一的行为护栏</td></tr>
+<tr><td>3</td><td>前端 <code>vue-tsc -b</code> + <code>vitest run</code></td><td>约百例，只测踩过的坑与逐字对比的输出，不追覆盖率</td></tr>
+<tr><td>4</td><td>前端 <code>vite build</code></td><td>最慢，但只有它抓得到「依赖图断了 / 模板表达式坏了」</td></tr>
+</table>
+<div class="note"><b>构建步骤不是形式主义。</b><code>vue-tsc</code> <b>不解析模板表达式</b>：2026-12-14 跑 Prettier 时，四处内联多语句处理器（<code>@x="a(); b()"</code>）被拆行丢分号，typecheck 全绿而 build 直接报 <code>Unexpected token</code>。同类问题只有 <code>vite build</code> 会亮红灯。</div>
+</div>
 
 <h2>1. iCloud 网页端机制 · 实测逆向结论</h2>
 <p class="sub">以下结论来自 2026-09-08 对 icloud.com.cn/photos 的实际操作（滚动 / 缩放 / 详情 / 实况 / 视频）、网络请求抓包与前端 JS bundle 源码分析（photos3 应用，2632Build19）。</p>
@@ -107,18 +212,18 @@
 </div>
 
 <h2>2. 总体架构</h2>
-<p>前后端分离的单机应用：<b>Node.js 后端</b>负责目录扫描、元数据入库、缩略图/视频流水线、静态资源服务；<b>Vue 3 前端</b>负责虚拟滚动网格、详情轮播、实况照片与视频播放。后端只读本地磁盘，不依赖任何外部服务，浏览器访问 <code>http://localhost:8899</code> 即可。</p>
+<p>前后端分离的单机应用：<b>Node.js 后端</b>负责目录扫描、元数据入库、缩略图/视频流水线、静态资源服务；<b>Vue 3 前端</b>负责虚拟滚动网格、详情轮播、实况照片与视频播放。后端直连本地磁盘，不依赖任何外部服务（唯一的外部依赖是 iCloud 本身，经 icloudpd 黑盒调用），浏览器访问 <code>http://localhost:8899</code> 即可。</p>
 <div class="flow">
-  <div class="step"><b>前端（Vue 3 + Vite）</b>网格虚拟滚动 · 图片加载器 · OneUp 轮播 · 实况照片 · 视频播放 · Pinia 状态</div>
-  <div class="arrow">⇄ HTTP / JSON</div>
-  <div class="step"><b>API 层（Fastify）</b>资产查询 · 缩略图 · 视频流 · 扫描任务</div>
+  <div class="step"><b>前端（Vue 3 + Vite）</b>网格虚拟滚动 · 图片加载器 · OneUp 轮播 · 实况照片 · 视频播放 · Pinia 状态 · 登录页 / 管理台</div>
+  <div class="arrow">⇄ HTTP / JSON<br>cookie 会话</div>
+  <div class="step"><b>契约层（Fastify）</b>认人（session）→ 放行（库作用域 + 权限矩阵）→ 留痕（审计）→ 错误码兜底 → 路由</div>
   <div class="arrow">⇄</div>
-  <div class="step"><b>服务层</b>目录扫描与配对 · 元数据提取 · 缩略图流水线 · 视频转码 · 任务队列</div>
+  <div class="step"><b>领域层</b>扫描与配对 · 导入流水线 · 同步 · 云端对齐 · 视频迁移 · 缩略图调度 · 任务总线（进度只读各领域 state）</div>
   <div class="arrow">⇄</div>
-  <div class="step"><b>数据层</b>SQLite（better-sqlite3）· 缩略图磁盘缓存 · 原文件只读</div>
+  <div class="step"><b>数据层</b>meta.db（用户/会话/成员/库注册表）+ 每库 library.db · 缩略图磁盘缓存 · 照片原件（受控删改，删前先校验）</div>
 </div>
 
-<div class="callout"><b>核心设计原则</b>：把「计算」提前到入库阶段（一次扫描生成元数据 + 按需生成缩略图），把「渲染」放到前端虚拟化（永远只渲染视口附近的几十个节点），把「带宽」降到零（本地磁盘读取，Range 流式）。</div>
+<div class="callout"><b>核心设计原则</b>：把「计算」提前到入库阶段（一次扫描生成元数据 + 按需生成缩略图），把「渲染」放到前端虚拟化（永远只渲染视口附近的几十个节点），把「带宽」降到零（本地磁盘读取，Range 流式）。<b>安全与删除</b>另算一层：所有写操作先过权限矩阵（写 = 库 owner 且该库正挂载），凡动云端原件之前必须先在本机校验到「存在 + size + mtime」三项都对得上。</div>
 
 <h2>3. 后端设计（Node.js）</h2>
 
@@ -203,6 +308,7 @@
 <p><b>实况照片视频</b>同样走此通道（HEVC 兼容问题一致）；由于实况视频通常仅 2~5 秒，按需转码极快，体验无损。</p>
 
 <h3>3.6 API 设计</h3>
+<div class="note">下面这份清单记的是 <b>2026-12 之前</b>的接口与字段；重构后新增的<b>会话与用户</b>（<code>/api/session[/login|logout|devices]</code>、<code>/api/users[/:id/devices|libraries]</code>）、<b>重复检测</b>（<code>/api/duplicates[/:id|/:id/ignore]</code>）、<code>/api/tasks/cancel-all</code> 不在其中。完整清单以根目录 README 的「API」一节为准，错误契约见 §0.5。</div>
 <pre>
 GET /api/assets?cursor=&lt;id&gt;&amp;limit=200&amp;source=&amp;type= <span class="c"># 资产流（时间倒序）：cursor 模式返回 {items, nextCursor}；source=all|icloud|import，type=all|photo|video|live，两者 AND</span>
 GET /api/assets?offset=&amp;limit=120           <span class="c"># 任意全局区间（offset+limit，照片墙全量骨架的懒加载取数）</span>
@@ -722,77 +828,77 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 <li><b>缓存与失效（F-03 签名 + rev 联动）</b>：缩略图响应 <code>Cache-Control: max-age=1y</code> + ETag（mtime+size）；前端 URL 带 <code>rev</code> 版本参数 = 资产源文件 <code>file_mtime</code>（mtimeMs，经 <code>/api/assets</code> 的 AssetDto.rev 与 <code>/api/dates</code> 的 thumbRev 下发）。完整失效链路：源文件被覆盖 → watcher 触发扫描 → 签名（size + mtimeMs）比对发现变化 → 重新提取元数据 + 状态置 pending + 删除旧 grid/detail 缓存 → 重新生成 → rev 随 mtime 变化 → 前端 URL 变 → 浏览器绕过 1 年强缓存强制重新拉取。代价：服务端文件缺失时浏览器用旧缓存不自愈（强刷 / rev 变更可恢复）。</li>
 </ul>
 
-<h2>5. 项目结构（已落地）</h2>
+<h2>5. 项目结构（重构后）</h2>
 <pre>
-<工作区根>\icloud-app\        <span class="c"># 2026-11-04 起路径相对描述，不绑定盘符（旧 F:\iPhone\ 已废弃）</span>
-├─ PhotoLib/                 <span class="c"># 照片库根（程序独占数据目录，应用内只读；每库 lib&lt;id&gt;/ 下分云端目录 icloud/ 与导入目录 import/ 两子树，见 §3.9）</span>
-├─ iCloudTool/               <span class="c"># iCloudPD 用户工具（bat 脚本/官方文档/说明，应用不依赖；exe 已复制到 server\vendor）</span>
-├─ docs/                     <span class="c"># 活文档：架构设计文档 / CONTEXT 上下文快照 / 当前审查报告；archive/ 为历史快照（见 docs/README.md）</span>
+仓库根/                         <span class="c"># 路径相对描述，不绑定盘符；删掉重 clone 即可恢复代码</span>
+├─ PhotoLib/lib&lt;id&gt;/            <span class="c"># 程序独占数据目录（不入库）</span>
+│  ├─ icloud/                  <span class="c"># 云端目录：icloudpd --directory 指向这里，结构跟云端一致</span>
+│  └─ import/                  <span class="c"># 导入目录：迁移/导入/上传的落点，重排为 YYYY/MM/DD</span>
+├─ docs/                       <span class="c"># 架构设计文档 / CONTEXT 快照 / 产品定位 / archive（历史过程文档）</span>
+├─ scripts/check.sh            <span class="c"># 一键闸门：prettier --check → 3 条守卫 → 后端 → 前端 → build</span>
+├─ package.json                <span class="c"># 仓库根：只有 prettier 的 format / format:check</span>
 ├─ server/
 │  ├─ src/
-│  │  ├─ index.ts            <span class="c"># Fastify 入口（启动加载激活库；无库时前端进首次引导）</span>
-│  │  ├─ config.ts           <span class="c"># 端口/缩略图/并发/icloudpd 路径等全局配置（.env 覆盖，见 §3.6.1/3.8.3）</span>
-│  │  ├─ context.ts          <span class="c"># P0 激活库上下文：getCurrentLibrary 实时读 meta.db + applyLibraryPaths/resetLibraryPaths 覆写 config</span>
-│  │  ├─ ffmpeg.ts           <span class="c"># vendor ffmpeg/ffprobe spawn（HEIC→PNG、抽帧、ffprobe JSON）</span>
-│  │  ├─ cli-scan.ts         <span class="c"># 命令行扫描工具</span>
-│  │  ├─ db/schema.ts, index.ts  <span class="c"># SQLite 建表 + WAL 连接（better-sqlite3）；FTS 结构版本 user_version 化（F-06）</span>
-│  │  ├─ db/libraries.ts     <span class="c"># P0 库注册表（meta.db）：createLibrary（已有激活库时不激活）/list/getActive/setActive/updateAuth/touchSync/delete</span>
-│  │  ├─ metadata/index.ts   <span class="c"># exifr（EXIF/GPS/Orientation）+ ffprobe（视频时长）；isTrustedDateDir（目录日期白名单）</span>
-│  │  ├─ metadata/mp4Probe.ts  <span class="c"># 纯 JS 读 MP4/MOV 容器（UUID/时长/宽高/拍摄时间），批量首扫快路径；validateProbe 自洽校验（#5）</span>
-│  │  ├─ metadata/exifWrite.ts  <span class="c"># 导入后补写拍摄时间：exiftool-vendored 只写 DateTimeOriginal(0x9003)/CreateDate(0x9004)，-P 保 mtime，写后复读校验</span>
-│  │  ├─ scanner/index.ts, watcher.ts  <span class="c"># 目录扫描、实况配对（UUID 优先 + 目录/基名兜底）、UPSERT 幂等入库 + 视频快路径（#5 四层防御）；chokidar 热监听（按激活库启停）；日期三环链（EXIF/ffprobe→目录 YYYY/MM/DD→mtime）</span>
-│  │  ├─ pipeline/           <span class="c"># thumbnails + queue + thumbnailScheduler（F-01 单队列 priority + 事件让位，F-02 取消检测）+ in-flight 去重 + 扫描缓存对账 + 单元测试</span>
-│  │  ├─ icloudpd/auth.ts    <span class="c"># P0 认证：spawn webui auth-only + 轮询 8080/status + sendAuthInput（inputLock 防重）+ checkAuthValid + stopAuth</span>
-│  │  ├─ icloudpd/sync.ts, state.ts  <span class="c"># P0 同步：全量/增量（--until-found 20 / --recent N）+ waiting_retry（60s×5）+ done/error/cancelled + 全局单任务内存态</span>
-│  │  ├─ import/            <span class="c"># 导入本地目录：fsImport（落库流水线）/upload（流式上传）/resolveDate（无目录兜底的 EXIF|ffprobe→mtime 两环链）/conflict（判重）/pair（实况配对）/guard（源目录六种拒绝）/state</span>
-│  │  ├─ clouddiff/         <span class="c"># 云端对齐检查：args（只读参数白名单+禁止清单）/inventory（spawn --only-print-filenames→空探针目录）/match（同目录判定：类型进键 + 按字节数配对，不做跨目录兜底）/integrity（可信度）/store（报告落盘）/state/index（编排 + apply 安全链）</span>
-│  │  ├─ migrate/           <span class="c"># 视频迁移：args（icloudpd 参数白名单）/candidates（按容量列候选）/target（目标已存在只比大小）/verdicts（按 assetId 缓存结论，TTL 60min）/cloudDelete（先删云端）/store（台账 migrate-batches/）/state/index（预检→删→搬→定向校验 + 取消）</span>
-│  │  ├─ stats/sizeCache.ts <span class="c"># 体积缓存工厂（依赖注入）：任务期不遍历、contextKey=dbPath|libraryRoot 切库即失效、walkSize 带中止回调</span>
-│  │  └─ routes/             <span class="c"># assets/thumb/video/stats/search/info/thumbnail-errors + libraries（CRUD+active）/auth（start/input/status/cancel）/sync（post/get/delete）/import（scan/upload/get/delete）/clouddiff（scan/state/items/ids/apply）/migrate（candidates/precheck/apply/state/verdicts）</span>
-│  ├─ scripts/               <span class="c"># install-ffmpeg-full.ps1（HEIC 解码）+ install-icloudpd.ps1（同步 exe），postinstall 串联</span>
-│  ├─ vendor/                <span class="c"># ffmpeg-full/（lgpl-shared 构建）+ icloudpd-1.35.0-windows-amd64.exe（均不提交 git；npm install 时 postinstall 自动下载）</span>
-│  └─ cache/                 <span class="c"># meta.db（注册表）+ lib&lt;id&gt;/（library.db/thumbs/cookies/cloud-diff 报告）+ stats.json（可删重建）</span>
-├─ web/
-│  ├─ src/
-│  │  ├─ views/GridView.vue / DetailView.vue   <span class="c"># 照片墙（与搜索共用 GridScroller 虚拟滚动）+ 详情</span>
-│  │  ├─ components/GridScroller.vue / GridItem.vue / DateNavPanel.vue / DeleteConfirm.vue / SettingsView.vue / AuthDialog.vue  <span class="c"># 虚拟滚动主体 + 设置中心（库管理·当前库置顶高亮/照片库配置锁死只读）+ 认证分步状态机面板（步骤条/三态输入/结果动画/校验禁点/autoStart）</span>
-│  │  ├─ components/OnboardingView.vue / ImportDialog.vue / ConfirmDialog.vue / SyncButton.vue  <span class="c"># 首次引导（双卡片：iCloud 同步 / 导入本地目录）+ 导入弹窗（本机迁移·上传）+ 通用确认框 + 同步按钮（主界面与设置中心共用同一状态机）</span>
-│  │  ├─ components/CloudDiffDialog.vue  <span class="c"># 云端对齐检查窗口：三组 tab + 摘要 + 分页列表 + 预览 + 删除二次确认（1s 轮询任务态）</span>
-│  │  ├─ components/StorageView.vue / VideoMigrateDialog.vue  <span class="c"># 云端空间释放入口页 + 视频迁移窗口（选择/预检/确认/进度/结果 + 视频预览层，1s 轮询任务态）</span>
-│  │  ├─ components/detail/LivePhoto.vue / VideoStage.vue
-│  │  ├─ composables/useLazyImage.ts / gridThumbnailScheduler.ts   <span class="c"># 懒加载（300px 预热）+ 前端缩略图调度器（并发上限跟随后端 config.thumbConcurrency，可见优先 + rAF + 拖条按速度拆开）</span>
-│  │  ├─ stores/assets.ts / search.ts / tasks.ts / theme.ts / filter.ts  <span class="c"># Pinia：区间懒加载缓存 / 搜索 / 任务状态唯一轮询源（活跃 1.5s·空闲 15s + 可见性暂停）/ 深浅主题 / 来源筛选（localStorage 持久化）</span>
-│  │  ├─ router/index.ts     <span class="c"># hash 模式：#/photo/:id</span>
-│  │  └─ api/client.ts       <span class="c"># API 封装（thumb/video URL rev = file_mtime；P0：fetchLibraries/startAuth/sendAuthInput/startSync/cancelSync/deleteLibrary）</span>
-│  └─ vite.config.ts         <span class="c"># /api 代理 → 8899</span>
-└─ README.md                 <span class="c"># 启动指南 + API 表 + 踩坑记录</span>
+│  │  ├─ index.ts              <span class="c"># 入口：建 app → 两库迁移 → 引导 owner → 钩子 → 路由 → 监听</span>
+│  │  ├─ config.ts             <span class="c"># 环境变量与默认值；库路径退化为 LibraryRuntime 的投影</span>
+│  │  ├─ context.ts            <span class="c"># 兼容层（老代码的库上下文入口）</span>
+│  │  ├─ core/
+│  │  │  ├─ libraryRuntime.ts   <span class="c"># 激活库路径唯一事实来源 + ALS 请求作用域（§0.1）</span>
+│  │  │  ├─ registry/           <span class="c"># users / sessions / members / bootstrap（meta.db）</span>
+│  │  │  ├─ jobs.ts             <span class="c"># 任务总线：五种任务 + 固定优先级（§0.4）</span>
+│  │  │  ├─ errors.ts           <span class="c"># ErrorCodes + AppError + onSend 补 code（§0.5）</span>
+│  │  │  ├─ cancelAll.ts        <span class="c"># 一键叫停四项（扫描与认证不叫）</span>
+│  │  │  └─ audit.ts validation.ts logger.ts async.ts fsWalk.ts mediaTypes.ts projectRoot.ts runtime-pool.ts</span>
+│  │  ├─ http/
+│  │  │  ├─ session.ts          <span class="c"># 认人：cookie → 会话 → 用户（含本机回环自动签发）</span>
+│  │  │  ├─ library-scope.ts    <span class="c"># 放行：路径规则表 + 权限矩阵 + 库作用域入射</span>
+│  │  │  └─ audit.ts            <span class="c"># 留痕：onResponse 挂审计</span>
+│  │  ├─ db/
+│  │  │  ├─ migrations/runner.ts  <span class="c"># 执行器：只跑未落账的，事务内改结构 + 记账</span>
+│  │  │  ├─ migrations/columns.ts <span class="c"># addColumnIfMissing（SQLite 无 ADD COLUMN IF NOT EXISTS）</span>
+│  │  │  ├─ libraryMigrations.ts  <span class="c"># library.db v1..v6</span>
+│  │  │  ├─ metaMigrations.ts     <span class="c"># meta.db v1..v3</span>
+│  │  │  └─ schema.ts fts.ts libraries.ts metaBackup.ts index.ts</span>
+│  │  ├─ assets/               <span class="c"># dto / deleteFlow / duplicates / cloudRemoval / fileOps / cursor</span>
+│  │  ├─ scanner/              <span class="c"># collect → probe → pair → ingest → finalize；reconcile / prune / watcher / state</span>
+│  │  ├─ import/               <span class="c"># fsImport / upload / resolveDate / conflict / pair / guard / state</span>
+│  │  ├─ icloudpd/             <span class="c"># auth（webui 桥接）/ sync / state</span>
+│  │  ├─ clouddiff/            <span class="c"># args / inventory / match / integrity / store / state</span>
+│  │  ├─ migrate/              <span class="c"># candidates / target / verdicts / cloudDelete / deleteList / store / state</span>
+│  │  ├─ pipeline/             <span class="c"># queue / thumbnailScheduler / thumbnails / detailCache</span>
+│  │  ├─ metadata/             <span class="c"># exifr + mp4Probe（纯 JS 快路径）+ exifWrite</span>
+│  │  ├─ libraries/            <span class="c"># 建库 / 切库 / 删库 / 计数</span>
+│  │  ├─ stats/sizeCache.ts    <span class="c"># 体积缓存（任务期不遍历，切库即失效）</span>
+│  │  └─ routes/               <span class="c"># assets thumb video search dates stats libraries auth session users import clouddiff migrate duplicates thumbnails env tasks info</span>
+│  ├─ scripts/                 <span class="c"># 第三方二进制安装脚本（postinstall 串联）</span>
+│  ├─ vendor/                  <span class="c"># ffmpeg（lgpl-shared）+ icloudpd 1.35.0（不入库）</span>
+│  └─ cache/                   <span class="c"># meta.db + lib&lt;id&gt;/（library.db / thumbs / cookies / cloud-probe / migrate-batches）</span>
+└─ web/
+   ├─ src/
+   │  ├─ views/                <span class="c"># GridView / DetailView / LoginView / AdminView</span>
+   │  ├─ components/           <span class="c"># Topbar / SettingsView / base（ModalShell·ErrorBox）/ settings（LibsTab·CloudDiffTab·DuplicateReviewDialog·AboutTab）/ detail</span>
+   │  ├─ composables/          <span class="c"># usePolling / useEscapeStack / useLazyImage / gridThumbnailScheduler / useTopbarStatus / useSuspectedDuplicates</span>
+   │  ├─ stores/               <span class="c"># assets / search / selection / tasks / theme / toast / filter</span>
+   │  ├─ api/                  <span class="c"># http（出站口）/ client（门面）/ 按域拆 11 个</span>
+   │  └─ utils/                <span class="c"># format / libAuth / layers / asset-index</span>
+   └─ vite.config.ts
 </pre>
+<p class="sub"><code>PhotoLib/</code> 与 <code>server/cache/</code> 都不进 Git：前者是照片原件，后者是可重建缓存。统计口径见 CONTEXT 的「关键口径」一节（照片含实况、视频不含实况附件）。</p>
 
-<h2>6. 实施路线图</h2>
+<h2>6. 重构阶段与剩余</h2>
+<p class="sub">2026-12-13 ~ 12-14 走完一轮系统重构。逐项依据与验收标准在 <code>docs/archive/整体审查与重构评估-2026-12-10.md</code>，这里只记结果。</p>
 <table>
-<tr><th>阶段</th><th>内容</th><th>验收标准</th><th>状态</th></tr>
-<tr><td><span class="tag blue">P0 最小可用</span></td><td>扫描入库 + 网格虚拟滚动 + grid 缩略图懒生成 + 单击进详情（detail 图）+ 视频原生播放</td><td>全部资产可见；快速滚动无白屏闪烁；视频可拖动进度</td><td><span class="tag green">✅ 已验收</span></td></tr>
-<tr><td><span class="tag green">P1 还原体验</span></td><td>缩放滑块（4~12 列）+ 详情邻居预加载 + 实况照片（按住播放）+ 渐进图片加载 + hash 深链 + 键盘切换 + 日期分组定位（月份头行 + 吸顶月份指示器 + 右侧月份快速定位条）</td><td>对标 iCloud 交互：缩放不闪、详情秒开、实况按住即动、点月份直达该月首行</td><td><span class="tag green">✅ 已验收</span><br><span class="muted">内存 LRU 已决定不做（2026-10-07，本地场景收益低，浏览器缓存已足够）</span></td></tr>
-<tr><td><span class="tag green">照片墙全量骨架（C 方案，2026-09-08）</span></td><td>行序列全量精确生成（月份头 + 资产行）→ 滚动条 = 全库、双向滚动；store 改页区间懒加载（pages Map）；吸顶月份指示器升级为<b>日期跨度</b>（视口首末资产行，倒序直出）；月份头标签改区间（如「2021年4月-3月」）；列数范围 4~12 + 行高抽象 <code>getRowHeight</code>（原比例扩展点）</td><td>跳转 2021年5月滚动条全库可用；双向滚动加载自然衔接；吸顶跨度与可视范围一致</td><td><span class="tag green">✅ 已合并</span></td></tr>
-<tr><td><span class="tag orange">P2 增强</span></td><td>搜索（FTS5 trigram：文件名/日期子串）<span class="tag green" style="margin-left:6px">✅ 已验收</span><br><span class="muted">用户已决定不做：HEVC 按需转码缓存（本机 Chrome 已直出）/ 收藏 / 最近删除 / 下载原片 / 批量选择（本地原文件齐全，云管理类功能无必要）</span></td><td>全平台视频可播；功能完整自用</td><td><span class="tag green">✅ 已完成（范围收缩）</span></td></tr>
-<tr><td><span class="tag blue">稳定化（2026-09-08）</span></td><td>代码审查 P1×5 + P2×7 共 12 项问题全部修复：stats 异步体积统计+落盘缓存（首屏 229ms）、原图宽高全量修正（fix-size）、EXIF 方向缩略图重建（fix-thumbs，数量从略）、浏览器缩略图缓存失效链路（thumbUrl rev 版本号 + 响应头去 immutable）、实况按住播放带原声 + id 变化重置 + 静音兜底、详情/搜索竞态守卫、扫描断点续跑容错</td><td>全量回归通过（网格/详情/实况/视频/搜索/日期定位）；git 私有仓库 + GitHub 远程（isChen0111/icloud-app），每次修复提交推送</td><td><span class="tag green">✅ 已验收</span></td></tr>
-<tr><td><span class="tag blue">扫描配对修复（2026-09-08 二次）</span></td><td><b>跨目录同名文件坑</b>（详见 §3.2 callout）：iCloudPD 把同名文件（不同设备/编辑版本）归档进不同日期目录，早期按「文件名基名」配对导致实况配对错乱、大量视频被静默丢弃。修复：配对 key 改为「目录 + 基名」+ 增量扫描复用元数据仅修正 type/live_video。重扫后与磁盘文件精确一致；与 iCloud 统计基本对齐</td><td>全量重扫完成；实况配对跨目录 0、live 配对视频磁盘缺失 0、video 文件磁盘缺失 0；缩略图缓存孤儿 0</td><td><span class="tag green">✅ 已修复</span></td></tr>
-<tr><td><span class="tag blue">P2+-1 同步与热更新（2026-09-17 部分落地；一键拉取 2026-10-12 由 P0 承接）</span></td><td>目录热监听（chokidar 防抖合并 + 扫描互斥 + 忽略初始事件）✅<br>完整扫描后删除对账；遍历不完整则保留数据库记录 ✅<br>启动同步 + 扫描结束后刷新照片墙 ✅<br>客户端删除 + 磁盘删除失败反馈 ✅<br>一键拉取：前端按钮 → 后端 spawn <b>icloudpd 官方 exe</b>（<code>icloudpd-1.35.0-windows-amd64.exe</code>，约 15MB，<b>免 Python</b>；exe 放 <code>server\vendor\</code>，gitignore 排除；自 2026-12-04 起从官方 Release 直链下载，本仓库不再镜像）——<b>✅ 已由 P0 落地</b>（§3.8.2：webui 桥接认证 + 全量/增量同步模块，网页端全量拉取/增量同步按钮）</td><td>手动拷文件自动入库；手动删文件自动清资产+缓存；点按钮拉取 iCloud → 增量入库</td><td><span class="tag green">✅ 热监听/对账/启动同步/客户端删除已合并</span><br><span class="tag green">✅ 一键拉取已由 P0 同步模块落地（feat/icloudpd-sync）</span></td></tr>
-<tr><td><span class="tag blue">P2+-2 冷启动体验（部分完成）</span></td><td>按目录日期新到旧处理媒体；扫描期间只轮询状态、不自动刷新照片墙，结束或失败后最终刷新一次；顶栏以单行摘要 + 浮层详情显示扫描及预览图任务口径</td><td>较新照片尽早入库；避免扫描中刷新造成已加载缩略图反复重载；状态计数口径一致，扫描结束后照片墙自动更新</td><td><span class="tag green">✅ 扫描顺序/刷新策略/状态 API 与 UI 已实现并验收</span></td></tr>
-<tr><td><span class="tag gray">P2+-3 语义搜索（已评估，暂缓）</span></td><td>语义搜索（人物/地点/场景任意组合，如「邓州 2023 年 陈咏新」）：<b>不连大模型</b>——face-api.js + tfjs-node 本地人脸检测/embedding → 特征聚类成 person → 一次性命名；地点/场景由 EXIF GPS（逆地理作为语义搜索的组成部分）+ 标签表补充；查询解析器把「时间/地点/人物」分词组合检索。视频抽帧入人脸库。语义标签写入独立 asset_tags 表（<b>不写文件元数据</b>，避免污染原片）</td><td>搜索"陈咏新" / "1岁的陈咏新" / "邓州2023年陈咏新" 命中正确子集</td><td><span class="tag gray">⏸ 用户已确认暂缓</span></td></tr>
-<tr><td><span class="tag green">P2+-4 详情缓存治理（已实现 2026-12-09）</span></td><td>detail 档大图（~250KB/张，全浏览约 2.7GB）是永久缓存无自动清理。两个可选治理：<b>① 保留最近 N 个月浏览过的 detail 图</b>——按 detail 档的最近访问时间（新增字段或 mtime）定期清理更旧的缓存；<b>② 一键清空 detail 缓存</b>——前端按钮/脚本删 <code>server/cache/thumbs/detail/</code>，下次浏览按需重新生成。grid 档缓存体积较小</td><td>detail 缓存体积可控；清空后浏览正常（懒生成自动重建）</td><td><span class="tag green">已实现</span></td></tr>
-<tr><td><span class="tag blue">2026-09-17 / 2026-10-01 / 2026-10-06 代码审查与稳健性修复</span></td><td>既有 B1–B5 修复已合并 main；2026-10-01 补充：目录遍历不完整时跳过删除对账、扫描完成后刷新照片墙、删除失败明确反馈、分页 limit 校验、开发 CORS 来源白名单、视频封面缓存版本、启动时清理过期临时帧；2026-10-06 F-01~F-07 全部修复（单调度器/断开检测/签名失效+rev 联动/Origin 校验（2026-10-18 修订：dev 白名单 ∪ 同源判定）/搜索错误态/FTS 版本化/ffmpeg 超时+失败清单系列）</td><td>不完整扫描不误清数据库；新增/移除文件无需手动刷新；删除反馈反映源文件状态；并发与缓存失效链路闭环</td><td><span class="tag green">✅ 已合并验证</span></td></tr>
-<tr><td><span class="tag blue">P0 照片库同步与多库（2026-10-09~12，feat/icloudpd-sync）</span></td><td>① meta.db 库注册表 + 单活跃库上下文（目录分离 iCloudPhoto/lib&lt;id&gt; + cache/lib&lt;id&gt;，新建不自动激活）② icloudpd webui 桥接认证（自绘分步面板 + inputLock 防重）③ 全量拉取/增量同步（--until-found 20，waiting_retry 60s×5）④ 设置中心（库管理/链接/删除/每库同步四态/照片库配置锁死只读）⑤ 前端首次引导/右上角库切换/认证过期重新链接。详见 §3.8 与 <code>docs/archive/iCloudPD照片库同步-架构功能设计.html</code></td><td>网页端完成：多库创建/切换/删除 → 链接（邮箱/密码/验证码）→ 全量拉取 → 增量同步；cookie 过期可重新链接；多库同步全局单任务、等待执行排队</td><td><span class="tag green">✅ 已合并 main（6ba85ae，2026-10-13）</span></td></tr>
-<tr><td><span class="tag blue">局域网访问 + P0 复审（2026-10-18，feat/lan-access）</span></td><td>生产 build 模式 403 回归修复（F-04 Origin 白名单漏生产同源）——index.ts 改 dev 白名单 ∪ 同源判定（Origin host == 请求 Host）；config 新增 <code>HOST</code>（默认 0.0.0.0，局域网设备可访问）。随后 P0 复审修复 8 项：切库/删除时在途扫描 409 守卫、删库 rmSync→fsp.rm 异步化、sync/auth 状态机与进程清理（exit 不覆盖 error、重试耗尽杀进程、正则去 /g、killProcess 同步、超时文案死代码、taskkill /T）等。</td><td>本机与局域网浏览器写请求全通；跨站 403 保留</td><td><span class="tag orange">5db8137 已提交；8 项修复待验收提交</span></td></tr>
+<tr><th>阶段</th><th>内容</th><th>状态</th></tr>
+<tr><td><span class="tag blue">0</span></td><td>文档口径对齐（README / CONTEXT / 旧盘符注释 / 用例数）</td><td><span class="tag green">✅ 完成</span></td></tr>
+<tr><td><span class="tag blue">1</span></td><td>安全底线：删云端前校验本机副本（存在 + size + mtime）、Apple ID 全库唯一</td><td><span class="tag green">✅ 完成</span></td></tr>
+<tr><td><span class="tag blue">1.5</span></td><td>本地库身份四态（<code>libAuth</code>）+ 建库不强制登录 + 缩略图并发随核数</td><td><span class="tag green">✅ 完成</span></td></tr>
+<tr><td><span class="tag blue">2</span></td><td>契约与基建：版本化迁移账本、统一错误码、zod 校验、日志统一</td><td><span class="tag green">✅ 完成</span></td></tr>
+<tr><td><span class="tag blue">3</span></td><td>LibraryRuntime 到「零全局库状态」；扫描拆段（多出 UUID 探测段）；一键叫停</td><td><span class="tag green">✅ 完成</span></td></tr>
+<tr><td><span class="tag blue">3.5</span></td><td>用户 / 会话 / 权限 / 审计 / 管理台；3.5-15 补绑去重（library.db v4~v6）</td><td><span class="tag green">✅ 完成（15/15）</span></td></tr>
+<tr><td><span class="tag blue">4</span></td><td>前端结构：弹窗基座 + ESC 层栈 + 轮询统一、client 按域拆、<code>App.vue</code> 与 <code>SettingsView</code> 拆分、登录页 / 管理台 / 设备列表</td><td><span class="tag green">✅ 完成</span><br><span class="muted">4-5 OpenAPI 生成类型暂缓：response schema 为 0，强上会被 Fastify 按 schema 静默裁剪字段</span></td></tr>
+<tr><td><span class="tag blue">5</span></td><td>测试与 CI：vitest 首批、一键闸门、Prettier 全仓、文档回填</td><td><span class="tag green">✅ 完成</span></td></tr>
 </table>
-
-<div class="note"><b>待办 / 已知小坑</b>：
-<ul>
-<li><del>缩略图生成失败留 0 字节 WebP：generate() 的 catch 分支补 fs.rmSync(outPath, { force: true })</del> —— <b>✅ 已完成</b>（审查 #7 已落地：catch 分支删半成品 + 置 thumb_status=error，坏文件不再被 existsSync 当有效返回）。</li>
-<li><del>P1 遗留：内存 LRU 缩略图缓存淘汰（本地场景收益低，后置）</del> —— <b>✅ 已决定不做</b>（2026-10-07：本地场景收益低，浏览器一年强缓存已足够，内存再加一层意义不大）。</li>
-<li><code>server\vendor\ffmpeg-lgpl-shared.zip</code>（约 80MB 安装包）：<b>保留不删、不提交 git</b>（.gitignore 已排除整个 <code>/server/vendor/</code>），由用户自行处理。</li>
-<li>toolbar 调试信息（items/rows/virt）：<b>✅ 已决定保留</b>（2026-10-07：自用虚拟滚动健康指示——items=已加载项数、rows=总行数、virt=视口实际渲染行数，virt 远小于 rows 即虚拟化生效）。</li>
-</ul></div>
+<div class="note"><b>明确不做的四件事</b>（已定案，不必再提）：① 库级共享——多用户下「谁的设置生效、谁删的」无法收口，数据层虽有 <code>library_members</code> 但产品层无入口；② 跨库混合浏览——asset id 是库内自增，混合浏览等于造虚拟合并库；③「就地索引外部目录」——库根必须由应用独占，否则删库等于 <code>rm -rf</code> 用户原始目录；④ 合并「对齐检查」与「空间释放」——前者删本机（不可恢复）、后者删云端（30 天可救），补救窗口不同，只做文案上写明删哪一侧。</div>
 
 <h2>7. 性能预算（估算口径）</h2>
 <table>
