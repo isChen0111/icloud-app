@@ -5,9 +5,11 @@
  * `if (!columns.has('x')) ALTER TABLE` + 两段内联数据订正（source 回填、date_taken 基准统一）。
  * 现在收敛成三条有编号、有账本的迁移：
  *
- *   v1 baseline          建表/建索引 + 老库补 8 列（纯结构）
- *   v2 source-backfill   给存量行回填 assets.source（纯数据）
- *   v3 date-basis-unify  date_taken 统一成「本地时间 + 偏移」（纯数据，需重算 FTS）
+ *   v1 baseline           建表/建索引 + 老库补 8 列（纯结构）
+ *   v2 source-backfill    给存量行回填 assets.source（纯数据）
+ *   v3 date-basis-unify   date_taken 统一成「本地时间 + 偏移」（纯数据，需重算 FTS）
+ *   v4 duplicate-mark     补 assets.dup_of + 重复检测索引（纯结构）
+ *   v5 duplicate-ignore   补 assets.dup_ignored（纯结构）
  *
  * 顺序不能换：v3 改了 date_taken，必须由调用方在其后跑 reconcileFts() 重建索引
  * （见 db/fts.ts 的文件头）。
@@ -160,8 +162,7 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
   /**
    * v4：补 `assets.dup_of` + 重复检测索引（3.5-15）。
    *
-   * 纯结构，没有回填：升级前所有行 dup_of 都是 NULL（= 正常展示）、dup_ignored 为 0
-   *（= 未判断过），与改造前行为一致。
+   * 纯结构，没有回填：升级前所有行 dup_of 都是 NULL（= 正常展示），与改造前行为一致。
    * 就绪的库第一次打开只是多一次 ALTER + 三条 CREATE INDEX，几毫秒。
    */
   {
@@ -169,8 +170,26 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
     name: 'duplicate-mark',
     up: (db) => {
       addColumnIfMissing(db, 'assets', 'dup_of', 'dup_of INTEGER')
-      addColumnIfMissing(db, 'assets', 'dup_ignored', 'dup_ignored INTEGER NOT NULL DEFAULT 0')
       createDependentIndexes(db)
+    },
+  },
+  /**
+   * v5：补 `assets.dup_ignored`（3.5-15 的「不是重复」）。
+   *
+   * 【为什么不并回 v4】这条列本来打算和 dup_of 一起放在 v4 里，实际是分两次写的：
+   * v4 先落账（真实库 2026-12-13T17:50 已经执行并记账），之后才加上 dup_ignored。
+   * 上游 runner.ts 的第一条约定就是「版本号写完不再改」——改掉v4 的迁移体，
+   * 已升级的库不会重跑，结果就是**全新库有这一列、升级库没有**，同一份代码面对
+   * 两种 schema，查询里一句 `dup_ignored = 0` 就能让接口 500。
+   *
+   * 所以补版而不是改版。代价是愿意为「差一列」多记一条迁移；收益是账本与磁盘一致。
+   * 新增列一律走这个路径，别再回头动已落账的迁移。
+   */
+  {
+    version: 5,
+    name: 'duplicate-ignore',
+    up: (db) => {
+      addColumnIfMissing(db, 'assets', 'dup_ignored', 'dup_ignored INTEGER NOT NULL DEFAULT 0')
     },
   },
 ]

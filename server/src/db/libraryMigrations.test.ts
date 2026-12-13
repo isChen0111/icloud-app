@@ -71,7 +71,7 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
   const db = memoryDb()
   try {
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4] })
+    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5] })
 
     const columns = columnsOf(db, 'assets')
     for (const name of [
@@ -129,10 +129,10 @@ test('老库升级：补 source 列、回填来源、建索引、统一时间基
     initializeLibraryDb(db)
 
     assert.ok(columnsOf(db, 'assets').includes('source'), '升级后应补上 source 列')
-    assert.ok(columnsOf(db, 'assets').includes('dup_of'), '升级后应补上 dup_of 列')
+    assert.ok(columnsOf(db, 'assets').includes('dup_of'), '升级后应补上 dup_of 列（v4）')
     const dups = db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE dup_of IS NULL`).get() as { c: number }
     assert.equal(dups.c, 3, '存量行升级后 dup_of 应为 NULL（= 正常展示，不改变原行为）')
-    assert.ok(columnsOf(db, 'assets').includes('dup_ignored'), '升级后应补上 dup_ignored 列')
+    assert.ok(columnsOf(db, 'assets').includes('dup_ignored'), '升级后应补上 dup_ignored 列（v5）')
     const ignored = db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE dup_ignored = 0`).get() as { c: number }
     assert.equal(ignored.c, 3, '存量行 dup_ignored 应为 0（= 没判断过），不改变原行为')
     assert.ok(indexesOf(db).includes('idx_assets_source_date'), '补列后必须建上来源索引')
@@ -208,5 +208,71 @@ test('幂等：第二次初始化不执行任何迁移、不改动数据', () =>
     assert.deepEqual(db.prepare(`SELECT id, source, date_taken FROM assets ORDER BY id`).all(), snapshot)
   } finally {
     db.close()
+  }
+})
+
+/**
+ * 两条路径之间已知且无害的表皮差异：列默认值。
+ *
+ * `orientation`：新建库建表时写了 `DEFAULT 1`，老库升级走的是
+ * `addColumnIfMissing(..., 'orientation INTEGER')`（没有默认值）。但**这个默认值从来没生效过**——
+ * 扫描入库的 INSERT 显式列出 orientation（`scanner/ingest.ts`），EXIF 没有就是 NULL；
+ * 读路径统一 `orientation ?? 1`（`pipeline/thumbnails.ts`）。所以两边的**数据**是一样的。
+ *
+ * 不修它：SQLite 改列默认值要重建整张表（复制 1.2 万行 + 重放索引），风险远大于收益；
+ * 而且改 SCHEMA_SQL 等于改已落账的 v1，正是下面这条用例要防的事。
+ */
+const KNOWN_DEFAULT_ONLY_DRIFT = new Set(['orientation'])
+
+test('升级路径与全新库产出同一套 schema（守住「已落账的迁移不许改」）', () => {
+  const upgraded = memoryDb()
+  const fresh = memoryDb()
+  try {
+    // 升级路径：改造前的表 + 一条存量行，把数据迁移（source 回填 / 时间基准）也走一遍
+    upgraded.exec(LEGACY_SQL)
+    upgraded
+      .prepare(`INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`)
+      .run('icloud\\2026\\08\\14\\A.HEIC', 'A.HEIC', '2026-08-14T10:00:00.000Z')
+    initializeLibraryDb(upgraded)
+
+    // 全新路径：空库直接建到最新版
+    initializeLibraryDb(fresh)
+
+    /** 列按名字排序：两条路径的列**顺序**本来就不同（老库是追加，新库按建表语句），那不是不变量 */
+    const columns = (db: Database.Database) =>
+      (db.prepare(`PRAGMA table_info(assets)`).all() as {
+        name: string
+        type: string
+        notnull: number
+        dflt_value: string | null
+      }[])
+        .map((c) => ({ name: c.name, type: c.type, notnull: c.notnull, dflt: c.dflt_value }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+
+    const up = columns(upgraded)
+    const freshCols = columns(fresh)
+
+    // 1) 列集合、类型、非空约束必须一模一样 —— 差一列就是「新装能跑、升级报 no such column」
+    assert.deepEqual(
+      up.map((c) => `${c.name} ${c.type} notnull=${c.notnull}`),
+      freshCols.map((c) => `${c.name} ${c.type} notnull=${c.notnull}`),
+      '升级出来的库必须与全新库同列同型同约束',
+    )
+
+    // 2) 默认值只允许上面点名的那几处差异，其它任何一处都要让人看见
+    const freshByName = new Map(freshCols.map((c) => [c.name, c]))
+    const defaultDrift = up.filter((c) => freshByName.get(c.name)?.dflt !== c.dflt).map((c) => c.name)
+    assert.deepEqual(
+      defaultDrift.filter((name) => !KNOWN_DEFAULT_ONLY_DRIFT.has(name)),
+      [],
+      '出现了未登记的默认值差异：要么补迁移，要么在 KNOWN_DEFAULT_ONLY_DRIFT 里写清为什么不修',
+    )
+
+    // 3) 索引与版本号
+    assert.deepEqual(indexesOf(upgraded).sort(), indexesOf(fresh).sort(), '索引必须一致（缺索引=慢，不是错，但同样是漂移）')
+    assert.equal(currentSchemaVersion(upgraded), currentSchemaVersion(fresh), '两条路径都应停在最新版')
+  } finally {
+    upgraded.close()
+    fresh.close()
   }
 })
