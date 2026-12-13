@@ -8,18 +8,14 @@
  * CACHE_DIR / DB_PATH / META_DB_PATH）：
  * - 多照片库后，每库的照片目录、cache、cookie、library.db、注册表 meta.db 通过绝对路径紧密绑定；
  * - 单独用 env 把其中一项指到别处，会造成「注册表在一处、库文件在另一处」的半迁移状态，
- *   建库时也无法可靠派生新库路径（config.libraryRoot 运行时会指向当前激活库，见 context.ts）；
- * - 库路径统一由建库时按项目根派生并写入 meta.db，运行期再读回来（applyLibraryPaths）。
+ *   建库时也无法可靠派生新库路径（激活库路径由 core/libraryRuntime.ts 统一持有）；
+ * - 库路径统一由建库时按项目根派生并写入 meta.db，运行期再读回来（context.applyLibraryPaths）。
  * 端口、vendor 二进制、调试开关等与库无关的参数仍支持环境变量覆盖。
  */
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-/** 当前文件（config.ts）所在目录 → server/src */
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-/** 项目根：server/src/../.. = 仓库根。刻意不写死盘符——工作区迁移过，路径一律从本文件推导 */
-const projectRoot = path.resolve(__dirname, '../..')
+import { projectRoot } from './core/projectRoot.js'
+import { libraryPaths } from './core/libraryRuntime.js'
 
 /** 导出项目根（建库/路径派生等场景直接引用，避免按 metaDb 层级推导出错） */
 export { projectRoot }
@@ -49,16 +45,38 @@ export const config = {
   host: process.env.HOST ?? '0.0.0.0',
 
   /**
-   * 照片库根目录：无库时的占位值；有库后由 context.applyLibraryPaths()
-   * 覆写为激活库的 library_root（本字段是运行时上下文，不是配置常量，勿用于派生新库路径）。
+   * 照片库根目录 —— **投影**，不是配置常量（阶段 3-3）。
+   *
+   * 这三个字段的真实存储已搬到 `core/libraryRuntime.ts`：项目里唯一的「当前库路径」
+   * 就是那一个对象。这里保留 getter/setter，是为了让 3-5 之前的老代码
+   * （以及几十处测试里 `config.libraryRoot = tmp` 的写法）继续可用——
+   * 赋值改的已经是 runtime，不再是 config 上的一个散落变量。
+   *
+   * 新代码请直接 `import { libraryPaths } from './core/libraryRuntime.js'`，别再用这里。
+   * 尤其**不要**用它派生新库路径：它只代表「此刻激活的那个库」。
    */
-  libraryRoot: path.join(projectRoot, 'PhotoLib'),
+  get libraryRoot(): string {
+    return libraryPaths().root
+  },
+  set libraryRoot(value: string) {
+    libraryPaths().root = value
+  },
 
-  /** 缓存目录（同上，运行时被激活库的 cache_dir 覆写） */
-  cacheDir: path.join(projectRoot, 'server', 'cache'),
+  /** 缓存目录（投影，见上） */
+  get cacheDir(): string {
+    return libraryPaths().cacheDir
+  },
+  set cacheDir(value: string) {
+    libraryPaths().cacheDir = value
+  },
 
-  /** 激活库 SQLite 数据库文件（同上，运行时被覆写） */
-  dbPath: path.join(projectRoot, 'server', 'cache', 'library.db'),
+  /** 激活库 SQLite 文件（投影，见上） */
+  get dbPath(): string {
+    return libraryPaths().dbPath
+  },
+  set dbPath(value: string) {
+    libraryPaths().dbPath = value
+  },
 
   /**
    * 库注册表 DB（应用级，多库共享一份；固定放 server/cache 根，不随激活库切换）。

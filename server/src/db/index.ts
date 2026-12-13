@@ -12,7 +12,7 @@
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
-import { config } from '../config.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 import { initializeLibraryDb } from './libraryMigrations.js'
 
 let _real: Database.Database | null = null
@@ -31,9 +31,15 @@ export function closeDb(): void {
   }
 }
 
-/** 打开（或复用）与 config.dbPath 对应的真实连接，并完成建表/迁移初始化 */
+/**
+ * 打开（或复用）与「当前库 dbPath」对应的真实连接，并完成建表/迁移初始化。
+ *
+ * 路径取自 `core/libraryRuntime.ts`（阶段 3-3）：改造前读 config.dbPath，
+ * 而 config 现在只是投影，这里直接问运行时，逻辑上少绕一层。
+ */
 function ensureOpen(): Database.Database {
-  if (_real && _realPath === config.dbPath) return _real
+  const dbPath = libraryPaths().dbPath
+  if (_real && _realPath === dbPath) return _real
   if (_real) {
     try {
       _real.close()
@@ -45,9 +51,9 @@ function ensureOpen(): Database.Database {
   }
 
   // 确保 cache 目录存在（数据库与缩略图缓存同目录）
-  fs.mkdirSync(path.dirname(config.dbPath), { recursive: true })
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
 
-  const db = new Database(config.dbPath)
+  const db = new Database(dbPath)
   db.pragma('journal_mode = WAL') // WAL：读不阻塞写，滚动浏览时缩略图生成不影响查询
   db.pragma('synchronous = NORMAL') // 平衡持久性与性能
 
@@ -55,7 +61,7 @@ function ensureOpen(): Database.Database {
   initializeLibraryDb(db)
 
   _real = db
-  _realPath = config.dbPath
+  _realPath = dbPath
   return db
 }
 
