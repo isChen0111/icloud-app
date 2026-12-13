@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   AccountTakenError,
+  closeMetaDb,
   ensureDirs,
   findLibraryByAccount,
   getMetaDb,
@@ -127,7 +128,11 @@ test('ensureDirs：父级路径是文件时记入失败列表且不抛错', () =
  */
 test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大小写不同也算同一个）', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-acct-'))
-  // getMetaDb 是懒加载 + 模块级缓存，本文件此前没有碰过它，改路径后第一次打开就生效
+  // getMetaDb 是懒加载 + 模块级缓存：先关掉可能已有的连接，再改路径，最后才开会生效。
+  // 只改路径不关闭是错的——_meta 已被缓存时，getMetaDb() 会直接返回**旧的**那个库
+  // （2026-12-13 实测：正是这一步让全量测试跑到了真实 meta.db 上，见 libraries.ts 的守卫）
+  const original = config.metaDbPath
+  closeMetaDb()
   config.metaDbPath = path.join(dir, 'meta.db')
   const meta = getMetaDb()
   const ins = meta.prepare(
@@ -158,5 +163,12 @@ test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大�
   assert.equal(findLibraryByAccount('b@example.com', 2), undefined, 'excludeId 排除自身')
   assert.equal(findLibraryByAccount('nobody@example.com'), undefined)
 
-  // meta.db 没有关闭入口（模块级单例），删目录在 Windows 上会 EBUSY；临时目录交给系统清理
+  // 收尾：关连接 + 还原路径（否则同一进程里后面的用例会继承这个临时路径）
+  closeMetaDb()
+  config.metaDbPath = original
+  try {
+    fs.rmSync(dir, { recursive: true, force: true })
+  } catch {
+    // Windows 偶发占用，交给系统清理
+  }
 })

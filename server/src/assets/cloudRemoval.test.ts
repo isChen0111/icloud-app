@@ -14,6 +14,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { removeCloudCopies, cloudReady, type RemovalAsset } from './cloudRemoval.js'
+import { config } from '../config.js'
+import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import type { CloudDeleteResult } from '../migrate/cloudDelete.js'
 
 /** 构造一条资产；默认是云端目录的普通照片 */
@@ -313,9 +315,61 @@ test('登录态不满足 → 整体报错、一条都不动，并标记 needAuth
   }
 })
 
-test('cloudReady：返回结构正确（有库/无库由环境决定）', () => {
-  const r = cloudReady()
-  if (r.ok) return
-  assert.equal(typeof r.reason, 'string')
-  assert.equal(typeof r.needAuth, 'boolean')
+/**
+ * cloudReady 的三种拒绝原因（阶段 3.5-A 改成确定性用例）。
+ *
+ * 旧写法是「有库/无库由环境决定」：`cloudReady()` 读的是**真实的 meta.db**，
+ * 于是这条用例在全量测试期间真的打开了用户的库注册表（2026-12-13 实测：meta.db 的
+ * v2 迁移时间戳比服务启动早 7 分钟，就是它跑出来的）。测试不许依赖环境，
+ * 更不许写用户的库——现在改成临时注册表 + 逐条构造前置状态。
+ */
+test('cloudReady：无库 / 未链接 / 已过期 / 缺 cookie 四种拒绝原因', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloudready-'))
+  const original = config.metaDbPath
+  closeMetaDb()
+  config.metaDbPath = path.join(dir, 'meta.db')
+  try {
+    // ① 没有激活库
+    assert.deepEqual(cloudReady(), { ok: false, reason: '当前没有激活的照片库', needAuth: false })
+
+    const meta = getMetaDb()
+    const cacheDir = path.join(dir, 'cache')
+    const cookieDir = path.join(cacheDir, 'cookies')
+    fs.mkdirSync(cookieDir, { recursive: true })
+    meta
+      .prepare(
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active)
+         VALUES (1, '库A', ?, ?, ?, 'a@example.com', 'none', ?, 1)`,
+      )
+      .run(path.join(dir, 'photos'), cacheDir, cookieDir, new Date().toISOString())
+
+    // ② 已填账号但还没链接成功
+    const notLinked = cloudReady()
+    assert.equal(notLinked.ok, false)
+    assert.match((notLinked as { reason: string }).reason, /尚未完成 iCloud 链接/)
+
+    // ③ 链接已过期
+    meta.prepare(`UPDATE libraries SET auth_status = 'expired'`).run()
+    const expired = cloudReady()
+    assert.match((expired as { reason: string }).reason, /已过期/)
+
+    // ④ 标记已认证但 cookie 文件不在（换机重装、手动清理都会遇到）
+    meta.prepare(`UPDATE libraries SET auth_status = 'authed'`).run()
+    const noCookie = cloudReady()
+    assert.match((noCookie as { reason: string }).reason, /cookie 文件缺失/)
+    assert.equal((noCookie as { needAuth: boolean }).needAuth, true)
+
+    // ⑤ cookie 有了 → 放行
+    // 注意：cookieExists 明确排除 `*.session`（那是账号标记，不是主 cookie），所以这里写主文件
+    fs.writeFileSync(path.join(cookieDir, 'photos.cookie'), '{}')
+    assert.deepEqual(cloudReady(), { ok: true })
+  } finally {
+    closeMetaDb()
+    config.metaDbPath = original
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // Windows 偶发占用，交给系统清理
+    }
+  }
 })

@@ -67,6 +67,28 @@ export function validateLibraryName(name: string): string | null {
 let _meta: Database.Database | null = null
 
 /**
+ * 真实注册表路径。**测试禁止打开它**（见 assertNotRealRegistryInTest）。
+ *
+ * 为什么需要这条守卫（2026-12-13 实测踩到）：`db/libraries.test.ts` 里有一句注释
+ * 「本文件此前没有碰过 getMetaDb」，然后在用例里改了 `config.metaDbPath` 就直接开库。
+ * 这个假设一旦被前面某个用例破坏，`_meta` 里缓存的就是**真实的** meta.db——
+ * 于是测试会往用户的库注册表里插行、跑迁移（实测：v2 迁移在全量测试期间被真实库执行了，
+ * 时间戳比启动早 7 分钟）。这类污染极难发现：测试全绿，用户下次启动却看到陌生的库。
+ *
+ * 守卫只在测试进程（node --test 会设 NODE_TEST_CONTEXT）里生效，生产路径零开销。
+ */
+const REAL_META_PATH = path.join(projectRoot, 'server', 'cache', 'meta.db')
+
+function assertNotRealRegistryInTest(): void {
+  if (!process.env.NODE_TEST_CONTEXT) return
+  if (path.resolve(config.metaDbPath) !== path.resolve(REAL_META_PATH)) return
+  throw new Error(
+    '测试不得打开真实的 meta.db：请先把 config.metaDbPath 指向临时目录并调用 closeMetaDb()，' +
+      '否则会污染用户的库注册表（阶段 3.5-A 实测踩过）',
+  )
+}
+
+/**
  * 关闭注册表连接。生产路径上不需要（进程活着就一直用），
  * 存在的理由是测试：getMetaDb 是「按 config.metaDbPath 懒加载 + 模块级缓存」的单例，
  * 要在一个测试文件里换路径重开、或想让 Windows 能删掉临时目录，就得有显式关闭入口。
@@ -85,6 +107,7 @@ export function closeMetaDb(): void {
 /** 获取库注册表 DB（首次调用自动建库 + 建表 + 跑迁移） */
 export function getMetaDb(): Database.Database {
   if (_meta) return _meta
+  assertNotRealRegistryInTest()
   fs.mkdirSync(path.dirname(config.metaDbPath), { recursive: true })
   const db = new Database(config.metaDbPath)
   db.pragma('journal_mode = WAL')
