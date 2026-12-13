@@ -156,6 +156,8 @@
 | 2026-12-13 | 阶段 4：ESC 改成显式层栈（`useEscapeStack`），只有栈顶响应 | 原来每处自己 `window.addEventListener('keydown', ..., true)` 再互相压制，且每加一层要回去给所有下层补条件（`OnboardingView` 的 `!authOpen && !importOpen && !ask`、`DetailView` 的 `infoOpen`）。漏一处就是「按一次 ESC 关掉两层」，而 R-27 那次是「子弹窗被连带卸载、icloudpd 留在后台占着 8080」。栈把「谁该响应」变成显式声明，下层的判断全部变成死代码 |
 | 2026-12-13 | 阶段 4：**没有引 `@vueuse/core`**（决策台账 A-4' 原写「引」） | 装上后发现三个关键语义它都给不了：`useIntervalFn` 没有「任务返回 false 即停」、`useScrollLock` 缺引用计数（两层叠加时内层关闭会解锁外层）、`useEventListener` 表达不了「只让栈顶响应」。三件都自己写了（`usePolling` 用递归 setTimeout 而非 setInterval，避免慢请求堆积乱序覆盖状态），卸载依赖省 200KB 与一份版本漂移 |
 | 2026-12-13 | 阶段 4：`client.ts` 保留 `export *` 门面，不让组件直接引 `api/assets` | 组件 import 表达的是「我要用后端的某个能力」，域文件是实现细节；前端 30 多处调用点没必要跟着后端分域走。将来换 OpenAPI 生成的客户端时，替换范围只有门面与域文件 |
+| 2026-12-13 | 阶段 4：`SettingsView` 按**导航页**拆（不是按职责拆），库列表留在外壳 | 四个导航页之间几乎没有共享状态，唯一的交集是「库列表」与「当前库」——把它留在外壳、子页用 `v-model:libraries` 读写同一份 ref，就不会出现两份列表各说各话。反过来按「状态 / 视图 / 逻辑」切会切出一堆只被一个页面用、却要经过 props 的碎文件。切页用 `v-if`，各页轮询随卸载自然停掉，外壳不用再 `watch(tab)` |
+| 2026-12-13 | 阶段 4：`LibsTab` 的 `reload` 与 `getPanelEl` 用**函数 prop**，不用事件往返 | 切库成功后必须连续完成「重拉列表 → 等重排 → 面板滚到顶 → 打脉冲」，中间要 `await`。`emit('switch')` 交给父级做再回来，父子之间无法把这段串成一次流程。这是唯一一处父传函数，其余仍是事件；代价是子组件对父级能力有一点感知，换来流程写在它该在的地方 |
 
 **明确不做的功能**（已决策，不必再提）：HEVC 按需转码缓存、逆地理编码、收藏、最近删除、下载原片、内存 LRU、`--auto-delete` / `--keep-icloud-recent-days` 等自动云端删除（一律不开放；定点删除只有**两条**受控路径：视频迁移的 `--delete-list`，以及照片墙/详情页的「同时从云端删除」）。P2+-3 语义搜索（人脸/场景）暂缓。
 
@@ -231,7 +233,7 @@
 **文档类**
 - `docs/产品定位.md` 是 **V0.1 草案**，待用户确认：确认后它就是「这个功能要不要做」的判断依据，README / 架构文档 / CONTEXT 三份都按它对齐。
 - 最近一次整体审查（`docs/archive/整体审查报告-2026-11-02.md`，4 P0 / 16 P1 / 18 P2 + 10 项文档处置）已全部修完并归档。
-- **进行中**：`docs/整体审查与重构评估-2026-12-10.md`（分 8 个阶段的改造计划）。**阶段 0、1、1.5、2、3、3.5 已完成；阶段 4 完成 3/5**：4-1 弹窗基座（`ModalShell`/`ErrorBox`/层级表）、4-2 ESC 栈 + 轮询统一（`useEscapeStack`/`usePolling`）、4-3 `client.ts` 按域拆成 10 个文件（门面保留，调用点零改动）、4-4 `App.vue` 抽出失败清单（1979→1722）。**未做**：`SettingsView`（2587 行）拆分、OpenAPI 生成类型、C 组 4 项（`LoginView`/`AdminView`/设备列表/补绑去重）与 `cancel-all` 按钮。分支 `refactor/stages-0-1-1p5`，尚未合并 main。**3-5 判定线已过**：`core/noGlobalLibraryPaths.test.ts` 三条件进 `npm test`，非测试代码零命中 `config.libraryRoot/cacheDir/dbPath`。动 schema 前必须先停后端 + 备份 `server/cache`（`server/cache/_bak/2026-12-13-2115/` 有完整备份；meta.db 另有每日自动备份到 `server/cache/_bak/meta/`，保留 7 份；真实库已迁到 meta.db v3）。**每阶段结束跑 `npm test` 全绿再提交**（后端当前 486 例 / 484 通过 / 2 skip / 0 失败；前端 0 例，阶段 5 才上 vitest）。
+- **进行中**：`docs/整体审查与重构评估-2026-12-10.md`（分 8 个阶段的改造计划）。**阶段 0、1、1.5、2、3、3.5 已完成；阶段 4 完成 4/5**：4-1 弹窗基座（`ModalShell`/`ErrorBox`/层级表）、4-2 ESC 栈 + 轮询统一（`useEscapeStack`/`usePolling`）、4-3 `client.ts` 按域拆成 10 个文件（门面保留，调用点零改动）、4-4 `App.vue` 抽出失败清单（1979→1722）+ `SettingsView` 四页拆成独立组件（2558→358：`settings/LibsTab`/`CloudDiffTab`/`AboutTab` + 既有 `StorageView`）。**未做**：`App.vue` 顶栏抽取（需先把派生 computed 收进 composable）、OpenAPI 生成类型、C 组 4 项（`LoginView`/`AdminView`/设备列表/补绑去重）与 `cancel-all` 按钮。分支 `refactor/stages-0-1-1p5`，尚未合并 main。**3-5 判定线已过**：`core/noGlobalLibraryPaths.test.ts` 三条件进 `npm test`，非测试代码零命中 `config.libraryRoot/cacheDir/dbPath`。动 schema 前必须先停后端 + 备份 `server/cache`（`server/cache/_bak/2026-12-13-2115/` 有完整备份；meta.db 另有每日自动备份到 `server/cache/_bak/meta/`，保留 7 份；真实库已迁到 meta.db v3）。**每阶段结束跑 `npm test` 全绿再提交**（后端当前 486 例 / 484 通过 / 2 skip / 0 失败；前端 0 例，阶段 5 才上 vitest）。
 
 **功能类**
 - ~~删除语义统一进回收区~~ **2026-12-08 定案：不做回收区**。照片墙 / 详情页删除与对齐清理都是「确认后直接删本地文件」，语义一致，也不需要为软删除给所有查询/统计/扫描对账加过滤条件。代价是删除不可恢复，UI 已在两处写明（对齐清理确认弹窗、设置页说明）。
