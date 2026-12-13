@@ -664,3 +664,45 @@ export interface AdminLibrary {
   icloud: SourceCounts
   imported: SourceCounts
 }
+
+/* ============ 补绑去重（3.5-15） ============ */
+
+/**
+ * 一条重复候选：同一张照片，一条来自 icloud/（同步下来的），
+ * 一条来自 import/（之前本地导入的）。
+ *
+ * 路径不同就是两条记录（assets 的唯一键是 file_path），所以补绑 iCloud 之后
+ * 照片墙会把同一张照片显示两遍 —— 这是这个功能存在的原因。
+ */
+export interface DuplicatePair {
+  /** 被判为重复的那条（标记后从照片墙隐藏，文件不删） */
+  dupId: number
+  /** 保留展示的那条 */
+  keepId: number
+  filename: string
+  dateTaken: string
+  /** cid = 实况 UUID 精确命中；filename-date = 文件名 + 拍摄时间近似；manual = 已确认但对不上判据 */
+  match: 'cid' | 'filename-date' | 'manual'
+  dupPath: string
+  keepPath: string
+  dupSize: number | null
+  keepSize: number | null
+}
+
+/** `GET /api/duplicates`：待确认 / 已确认 / 已忽略三段 */
+export interface DuplicateReview {
+  items: DuplicatePair[]
+  resolved: DuplicatePair[]
+  ignored: DuplicatePair[]
+  suspectedCount: number
+  resolvedCount: number
+  ignoredCount: number
+}
+
+/** 写操作的返回：只有计数，列表由调用方重新拉 */
+export interface DuplicateCounts {
+  ok: boolean
+  suspectedCount: number
+  resolvedCount: number
+  ignoredCount: number
+}

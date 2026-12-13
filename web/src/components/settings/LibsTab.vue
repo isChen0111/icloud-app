@@ -18,7 +18,14 @@
  * 任务完成（不排队）；态（disabled），全局任务释放后自动恢复。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { deleteLibrary, updateLibraryConfig, switchLibrary, fetchDetailCacheStats, cleanupDetailCache } from '../../api/client'
+import {
+  deleteLibrary,
+  updateLibraryConfig,
+  switchLibrary,
+  fetchDetailCacheStats,
+  cleanupDetailCache,
+  fetchDuplicates,
+} from '../../api/client'
 import { formatBytes } from '../../utils/format'
 import {
   canSync,
@@ -32,6 +39,7 @@ import { useTaskStore } from '../../stores/tasks'
 import type { LibraryInfo, SourceCounts } from '../../types'
 import SyncButton from '../SyncButton.vue'
 import ImportDialog from '../ImportDialog.vue'
+import DuplicateReviewDialog from './DuplicateReviewDialog.vue'
 import ModalShell from '../base/ModalShell.vue'
 import ErrorBox from '../base/ErrorBox.vue'
 import { Z } from '../../utils/layers'
@@ -589,8 +597,51 @@ function closeMenu(): void {
   menuLibId.value = null
 }
 
+/* ---------------- 疑似重复（3.5-15） ---------------- */
+
+/**
+ * 只对**当前库**取一次计数：`/api/duplicates` 走库作用域，非激活库没有「它的重复项」
+ * 这个说法（后端写操作也要求先切过去）。没有候选时不渲染那一行 —— 空入口是噪音。
+ */
+const dupOpen = ref(false)
+const dupCount = ref(0)
+/** 已处理（隐藏 / 判为不重复）的数量：全处理完入口不能跟着消失，否则撤销无门 */
+const dupHandled = ref(0)
+const dupTotal = computed(() => dupCount.value + dupHandled.value)
+
+const activeLibraryId = computed(() => libraries.value.find((lib) => lib.active)?.id ?? null)
+
+async function loadDuplicateCount(): Promise<void> {
+  if (activeLibraryId.value === null) {
+    dupCount.value = 0
+    dupHandled.value = 0
+    return
+  }
+  try {
+    const res = await fetchDuplicates()
+    dupCount.value = res.suspectedCount
+    dupHandled.value = res.resolvedCount + res.ignoredCount
+  } catch {
+    // 读不到就当没有：这一行是提示，不该在设置页弹错误条（真出问题在弹窗里会说）
+    dupCount.value = 0
+    dupHandled.value = 0
+  }
+}
+
+watch(activeLibraryId, () => {
+  dupCount.value = 0
+  dupHandled.value = 0
+  void loadDuplicateCount()
+})
+
+function onDuplicatesChanged(counts: { suspectedCount: number; resolvedCount: number; ignoredCount: number }): void {
+  dupCount.value = counts.suspectedCount
+  dupHandled.value = counts.resolvedCount + counts.ignoredCount
+}
+
 onMounted(() => {
   window.addEventListener('click', closeMenu)
+  void loadDuplicateCount()
 })
 onBeforeUnmount(() => {
   window.clearTimeout(pulseTimer)
@@ -692,6 +743,18 @@ onBeforeUnmount(() => {
         <span>{{ countText(lib.icloud) }}</span>
         <span class="bd-key">导入目录 <code>import/</code></span>
         <span>{{ countText(lib.imported) }}</span>
+      </div>
+      <!-- 补绑 iCloud 之后同一张照片会在 icloud/ 与 import/ 各存一份，照片墙显示两遍。
+           只在当前库、且真有候选时出现；处理入口在弹窗里逐项确认 -->
+      <div v-if="lib.active && dupTotal > 0" class="lib-card-dup">
+        <span class="dup-key">疑似重复</span>
+        <span class="dup-desc">
+          <template v-if="dupCount > 0">{{ dupCount }} 项可能是同一张照片（云端与导入各一份，文件都还在）</template>
+          <template v-else>已处理 {{ dupHandled }} 项重复，可随时撤销</template>
+        </span>
+        <button class="settings-link" type="button" @click="dupOpen = true">
+          {{ dupCount > 0 ? '逐项确认' : '查看' }}
+        </button>
       </div>
       <div class="lib-card-meta">
         <div class="meta-row"><span class="meta-key">账号</span><code>{{ lib.account ?? '—' }}</code></div>
@@ -988,6 +1051,12 @@ onBeforeUnmount(() => {
     </section>
   </ModalShell>
 
+  <DuplicateReviewDialog
+    v-if="dupOpen"
+    @close="dupOpen = false"
+    @changed="onDuplicatesChanged"
+  />
+
   <!-- 导入本地照片目录弹窗（本机迁移 / 上传） -->
   <ImportDialog
     v-if="importTarget"
@@ -998,6 +1067,27 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 疑似重复：橙色系提示条，与「未链接」同族但更安静 —— 它不是错误，只是待办 */
+.lib-card-dup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 2px;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  background: rgba(255, 149, 0, 0.1);
+  border-radius: 8px;
+}
+.dup-key {
+  flex: none;
+  color: #b26a00;
+  font-weight: 600;
+}
+.dup-desc {
+  color: var(--text-2);
+}
+
 .settings-title { font-size: 15px; font-weight: 700; }
 .settings-sub { margin-top: 3px; margin-bottom: 14px; color: var(--text-2); font-size: 12px; }
 
