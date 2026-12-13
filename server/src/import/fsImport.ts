@@ -16,7 +16,9 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { walkDir } from '../scanner/index.js'
+import { walkDir } from '../core/fsWalk.js'
+import { mediaKindOf } from '../core/mediaTypes.js'
+import { yieldEvery, yieldToEventLoop } from '../core/async.js'
 import { resolveDate, type ResolvedDate } from './resolveDate.js'
 import { dateToDir, pickTargetName } from './conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
@@ -28,16 +30,10 @@ import { createLogger } from '../core/logger.js'
 
 const log = createLogger('fs-import')
 
-/** 与 scanner 一致的媒体扩展名（小写） */
-const IMAGE_EXTS = new Set(['.heic', '.heif', '.jpg', '.jpeg', '.png', '.gif', '.tiff'])
-const VIDEO_EXTS = new Set(['.mov', '.mp4', '.m4v', '.avi'])
 
 /** 失败清单环形缓冲上限 */
 const MAX_FAILURES = 200
 
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve))
-}
 
 /**
  * 跨盘安全移动：同盘走 rename（原子、快）；跨盘 rename 抛 EXDEV 时
@@ -99,7 +95,7 @@ export async function copyAtomically(src: string, dst: string): Promise<void> {
 
 /**
  * 递归收集源目录下的媒体文件，返回带签名（size + mtimeMs）的文件列表。
- * 复用 scanner 的 walkDir（处理隐藏目录/符号链接/目录读取失败），这里只做扩展名过滤与 stat。
+ * 复用 core/fsWalk 的 walkDir（处理隐藏目录/符号链接/目录读取失败），这里只做扩展名过滤与 stat。
  */
 export async function collectSourceFiles(sourceDir: string): Promise<RawImportFile[]> {
   const { files, errors } = await walkDir(sourceDir)
@@ -107,10 +103,9 @@ export async function collectSourceFiles(sourceDir: string): Promise<RawImportFi
   let statIndex = 0
   for (const abs of files) {
     // stat 是同步调用，每 200 个让出一次事件循环（对齐 scanner R-19 的做法）
-    if (++statIndex % 200 === 0) await yieldToEventLoop()
-    const lowerName = path.basename(abs).toLowerCase()
-    const ext = path.extname(abs).toLowerCase() || (IMAGE_EXTS.has(lowerName) || VIDEO_EXTS.has(lowerName) ? lowerName : '')
-    if (!IMAGE_EXTS.has(ext) && !VIDEO_EXTS.has(ext)) continue
+    await yieldEvery(++statIndex, 200)
+    const kind = mediaKindOf(abs)
+    if (kind === null) continue
     let size = 0
     let mtimeMs = 0
     try {
@@ -124,7 +119,7 @@ export async function collectSourceFiles(sourceDir: string): Promise<RawImportFi
       absPath: abs,
       relPath: path.relative(sourceDir, abs),
       fileName: path.basename(abs),
-      kind: IMAGE_EXTS.has(ext) ? 'image' : 'video',
+      kind,
       size,
       mtimeMs,
     })

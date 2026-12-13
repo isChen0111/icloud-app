@@ -34,12 +34,10 @@ import { isCacheUsable, thumbCachePath } from '../pipeline/thumbnails.js'
 import { toDateCompact, toLocalIso } from '../utils/date.js'
 import { sourceOfRelPath } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
+import { mediaKindOf } from '../core/mediaTypes.js'
+import { yieldEvery, yieldToEventLoop } from '../core/async.js'
 
 const log = createLogger('scanner')
-
-/** 支持的媒体扩展名（小写） */
-const IMAGE_EXTS = new Set(['.heic', '.heif', '.jpg', '.jpeg', '.png', '.gif', '.tiff'])
-const VIDEO_EXTS = new Set(['.mov', '.mp4', '.m4v', '.avi'])
 
 /** 扫描触发来源 */
 export type ScanSource = 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 'import' | 'migrate'
@@ -79,81 +77,11 @@ interface RawFile {
   mtimeMs: number
 }
 
-/**
- * 让出一次事件循环（R-19）：纯同步循环（stat 结果处理）分批插调用它，
- * 避免整库遍历期间把 HTTP 请求全部堵住。
- */
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve))
-}
+// 目录遍历与「让出事件循环」都抽到了 core（阶段 2-5）：
+// walkDir 的口径决定删除对账敢不敢删孤儿，导入链路也要用同一份，不能再各写一套。
+import { walkDir, type WalkResult } from '../core/fsWalk.js'
 
-/**
- * 递归遍历目录，保留已读文件并报告任何未能读取的目录。
- * 目录读取失败不会中断入库，但扫描结果不完整时不能用于删除对账。
- *
- * 「不完整」有三种来源，都必须计入 errors（R-03 修复）：
- *   ① readdir 失败（权限 / 文件被占用 / 目录刚被删）
- *   ② 符号链接或 Windows 目录联接：Dirent 的 isDirectory()/isFile() 都是 false，
- *      旧实现两个分支都不进 → 既不递归也不报错，其下资产会被删除对账判为孤儿
- *   ③ 链接目标不可读（stat 失败）
- * 本函数与 statSync 失败的白名单（见 runScan）共同保证：只有「明确确认已消失」
- * 的文件才会被删除对账清理。
- */
-export interface WalkResult {
-  files: string[]
-  errors: string[]
-  /**
-   * `readdir` 返回 0 项的目录（绝对路径）。
-   *
-   * 顺带记录而不是事后二次遍历：遍历时本来就知道子项个数，收集的成本是零；
-   * 事后再扫一遍目录树要多付一次全库 walk（万级目录）。
-   * 扫描收尾用它清理空的日期目录，见 `scanner/prune.ts`。
-   */
-  emptyDirs: string[]
-}
-
-export async function walkDir(dir: string): Promise<WalkResult> {
-  const result: WalkResult = { files: [], errors: [], emptyDirs: [] }
-  let entries: fs.Dirent[]
-  try {
-    // R-19：原实现用 readdirSync，整库遍历期间事件循环被完全占满，端口还没 listen 时
-    // 前端表现为「后端没起来」；改 fs.promises 后每次目录读取都会让出主线程。
-    entries = await fs.promises.readdir(dir, { withFileTypes: true })
-  } catch (err) {
-    result.errors.push(`${dir}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`)
-    return result
-  }
-  if (entries.length === 0) result.emptyDirs.push(dir)
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') && entry.isDirectory()) continue // 忽略隐藏目录；文件再由媒体扩展名筛选
-    const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) {
-      const child = await walkDir(full)
-      result.files.push(...child.files)
-      result.errors.push(...child.errors)
-      result.emptyDirs.push(...child.emptyDirs)
-    } else if (entry.isFile()) {
-      result.files.push(full)
-    } else if (entry.isSymbolicLink()) {
-      // 符号链接 / Windows 目录联接：Dirent 的 isDirectory()/isFile() 都为 false。
-      // 目录链接不跟随（避免环路与越界读到库外），但必须记入 errors → 本轮跳过删除对账；
-      // 指向普通文件的链接正常收录（后续 sharp/exifr 读取时由操作系统跟随）。
-      let linkStat: fs.Stats | null = null
-      try {
-        linkStat = await fs.promises.stat(full)
-      } catch {
-        linkStat = null
-      }
-      if (linkStat?.isFile()) {
-        result.files.push(full)
-      } else {
-        const kind = linkStat?.isDirectory() ? '→ directory' : '（目标不可读）'
-        result.errors.push(`${full}: symbolic link ${kind}`)
-      }
-    }
-  }
-  return result
-}
+export { walkDir, type WalkResult }
 
 /**
  * 计算删除对账要清理的孤儿资产 id（R-03 抽出的纯函数，便于单测守住不变量）。
@@ -325,12 +253,9 @@ async function doRunScan(
     // R-19：stat 是同步调用（比 promises 版快一个量级，20k 文件约 1~2 秒），
     // 单次耗时可忽略，但整轮连续执行仍会占住事件循环；每 200 个让出一次，
     // 前端轮询 /api/stats 与其它接口在扫描期间照常响应。
-    if (++statIndex % 200 === 0) await yieldToEventLoop()
-    const fileName = path.basename(abs).toLowerCase()
-    const ext =
-      path.extname(abs).toLowerCase() ||
-      (IMAGE_EXTS.has(fileName) || VIDEO_EXTS.has(fileName) ? fileName : '')
-    if (!IMAGE_EXTS.has(ext) && !VIDEO_EXTS.has(ext)) continue
+    await yieldEvery(++statIndex, 200)
+    // 扩展名口径见 core/mediaTypes.ts（与导入链路共用同一份白名单）
+    if (mediaKindOf(abs) === null) continue
     const relPath = path.relative(config.libraryRoot, abs)
     // F-03 修复：收集源文件签名（size + mtimeMs）。stat 是轻量元信息查询（不读内容），
     // 全库 2 万文件总计约 1~2 秒；stat 失败（文件瞬时不可读）跳过本文件，watcher 会再触发。
@@ -344,7 +269,8 @@ async function doRunScan(
       statFailed.add(relPath)
       continue
     }
-    allFiles.push({ relPath, absPath: abs, fileName: path.basename(abs), kind: IMAGE_EXTS.has(ext) ? 'image' : 'video', size, mtimeMs })
+    // mediaKindOf 刚判过非 null，这里不会再落空
+    allFiles.push({ relPath, absPath: abs, fileName: path.basename(abs), kind: mediaKindOf(abs)!, size, mtimeMs })
   }
   if (statFailed.size > 0) {
     // 只汇总一行，避免损坏目录下上千文件刷屏；具体路径交给删除对账白名单兜底

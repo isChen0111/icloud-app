@@ -24,6 +24,7 @@ import type { FastifyInstance } from 'fastify'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../db/index.js'
+import { yieldToEventLoop } from '../core/async.js'
 import { config } from '../config.js'
 import { runScan, scanProgress } from '../scanner/index.js'
 import { getThumbnailProgress, getQueueMetrics, queueSize } from '../pipeline/queue.js'
@@ -80,7 +81,7 @@ async function walkSize(
         if (++pending >= batchSize) {
           pending = 0
           // 让出事件循环：让正在排队的缩略图/API 请求有机会执行
-          await new Promise<void>((r) => setImmediate(r))
+          await yieldToEventLoop()
         }
       }
     }
