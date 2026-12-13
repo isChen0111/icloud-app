@@ -82,7 +82,18 @@ CREATE TABLE IF NOT EXISTS assets (
   file_mtime    INTEGER,
 
   -- 文件校验和（预留：检测文件变化）
-  checksum      TEXT
+  checksum      TEXT,
+
+  -- 重复标记（3.5-15 补绑去重）：指向「保留的那一条」的 assets.id。
+  -- NULL = 正常展示；非 NULL = 已人工确认是重复（补绑 iCloud 后 import/ 里那份
+  -- 与 icloud/ 里那份是同一张），照片墙、计数、日期分组、搜索默认排除它。
+  -- **只影响展示，不删文件**——解除标记即恢复，《4.6》的「全程不删用户文件」。
+  dup_of        INTEGER,
+
+  -- 重复误判标记：1 = 用户看过这一对，判断「不是重复」，以后不再列出来。
+  -- 与 dup_of 分开是必须的：前者是「确认重复（隐藏）」，后者是「确认不重复（继续显示）」，
+  -- 挤在一列里就没法表达「已看过、但保持原样」。
+  dup_ignored   INTEGER NOT NULL DEFAULT 0
 );
 
 -- 拍摄时间倒序索引：照片墙按时间倒序分页（核心查询）

@@ -63,8 +63,11 @@ function countAssets(dbPath: string): LibraryCounts {
         : columns.has('file_path')
           ? `CASE WHEN substr(lower(file_path), 1, 7) IN ('import\\', 'import/') THEN 'import' ELSE 'icloud' END`
           : `'icloud'`
+      // 已确认的重复项不计入（3.5-15）：库卡片上的数字要和照片墙里看到的对得上。
+      // 用「列存在才过滤」而不是硬写：这个函数会读**任意版本**的 library.db（含尚未迁移的）
+      const dupFilter = columns.has('dup_of') ? 'WHERE dup_of IS NULL ' : ''
       const rows = db
-        .prepare(`SELECT ${srcExpr} AS src, type, COUNT(*) AS c FROM assets GROUP BY src, type`)
+        .prepare(`SELECT ${srcExpr} AS src, type, COUNT(*) AS c FROM assets ${dupFilter}GROUP BY src, type`)
         .all() as { src: string; type: string; c: number }[]
 
       const out = emptyCounts()

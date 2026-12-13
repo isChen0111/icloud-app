@@ -176,17 +176,21 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
   sizeCache.ensure()
 
   app.get('/api/stats', async (_req, reply) => {
+    // 展示口径排除已确认的重复项（3.5-15）：否则照片墙上少一张、顶栏却仍按两道算
     const byType = db
-      .prepare(`SELECT type, COUNT(*) AS count FROM assets GROUP BY type`)
+      .prepare(`SELECT type, COUNT(*) AS count FROM assets WHERE dup_of IS NULL GROUP BY type`)
       .all() as { type: string; count: number }[]
 
     const counts: Record<string, number> = { photo: 0, video: 0, live: 0 }
     for (const r of byType) counts[r.type] = r.count
 
     const total = counts.photo + counts.video + counts.live
+    // 体积缓存的 key 用**全表行数**：重复项文件仍在磁盘上，占的还是这块盘，
+    // 从 key 里去掉会让「标记一条重复」触发一次无意义的重算，且口径与 totalBytes 不一致
+    const totalRows = (db.prepare(`SELECT COUNT(*) AS c FROM assets`).get() as { c: number }).c
 
     // 资产数 / 扫描轮次变化只标记过期；真正重算要等没有任务在跑
-    sizeCache.touch(total)
+    sizeCache.touch(totalRows)
     sizeCache.ensure()
     const bytes = sizeCache.bytes
 
@@ -277,6 +281,8 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       filterConds.push('type = ?')
       filterArgs.push(type)
     }
+    // 月份分组与偏移必须与 /api/assets 同口径，否则「点月份跳过去」会落在错误的位置
+    filterConds.push('dup_of IS NULL')
     const filterWhere = filterConds.length ? `WHERE ${filterConds.join(' AND ')}` : ''
     const groups = db
       .prepare(

@@ -60,6 +60,9 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       filterConds.push('type = ?')
       filterArgs.push(type)
     }
+    // 已确认的重复项（3.5-15）默认不展示：dup_of 非空 = 用户已确认它和另一条是同一张。
+    // 只影响查询，文件仍在盘上；撤销标记即恢复。
+    filterConds.push('dup_of IS NULL')
     const filterCond = filterConds.length ? `${filterConds.join(' AND ')} AND ` : ''
     const filterWhere = filterConds.length ? `WHERE ${filterConds.join(' AND ')}` : ''
 
@@ -128,6 +131,8 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       filterConds.push('type = ?')
       filterArgs.push(type)
     }
+    // 与照片墙同口径：已确认的重复项不参与邻居与「第 N / total 项」的计算
+    filterConds.push('dup_of IS NULL')
     const filterCond = filterConds.length ? `${filterConds.join(' AND ')} AND ` : ''
     const filterWhere = filterConds.length ? `WHERE ${filterConds.join(' AND ')}` : ''
 

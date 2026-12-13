@@ -130,6 +130,8 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
       filterConds.push('a.type = ?')
       filterArgs.push(type)
     }
+    // 与照片墙同口径：已确认的重复项不进搜索结果（否则同一张照片能搜出两条）
+    filterConds.push('a.dup_of IS NULL')
     const sourceCond = filterConds.map((c) => ` AND ${c}`).join('')
     const sourceArgs = filterArgs
 

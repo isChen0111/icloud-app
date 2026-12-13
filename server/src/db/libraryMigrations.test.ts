@@ -71,7 +71,7 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
   const db = memoryDb()
   try {
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3] })
+    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4] })
 
     const columns = columnsOf(db, 'assets')
     for (const name of [
@@ -83,6 +83,8 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
       'content_identifier',
       'live_video_cid',
       'meta_source',
+      'dup_of',
+      'dup_ignored',
     ]) {
       assert.ok(columns.includes(name), `assets 应有列 ${name}`)
     }
@@ -90,6 +92,9 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
     const indexes = indexesOf(db)
     assert.ok(indexes.includes('idx_assets_source_date'), '来源索引')
     assert.ok(indexes.includes('idx_assets_type_date'), '类型+时间索引')
+    assert.ok(indexes.includes('idx_assets_filename_date'), '重复检测：文件名+时间')
+    assert.ok(indexes.includes('idx_assets_cid'), '重复检测：实况 UUID')
+    assert.ok(indexes.includes('idx_assets_dup_of'), '照片墙排除已标记行')
 
     // 空库也应能立即写入并搜到：证明 assets_fts 是有效虚拟表而不是空壳
     // （索引由扫描流程在入库时同写，这里手工补一条）
@@ -119,10 +124,17 @@ test('老库升级：补 source 列、回填来源、建索引、统一时间基
     insert.run(3, '2024\\09\\13\\C.HEIC', 'C.HEIC', '2024-09-13T09:00:00.000Z')
 
     assert.ok(!columnsOf(db, 'assets').includes('source'), '前置：老库确实没有 source 列')
+    assert.ok(!columnsOf(db, 'assets').includes('dup_of'), '前置：老库确实没有 dup_of 列')
 
     initializeLibraryDb(db)
 
     assert.ok(columnsOf(db, 'assets').includes('source'), '升级后应补上 source 列')
+    assert.ok(columnsOf(db, 'assets').includes('dup_of'), '升级后应补上 dup_of 列')
+    const dups = db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE dup_of IS NULL`).get() as { c: number }
+    assert.equal(dups.c, 3, '存量行升级后 dup_of 应为 NULL（= 正常展示，不改变原行为）')
+    assert.ok(columnsOf(db, 'assets').includes('dup_ignored'), '升级后应补上 dup_ignored 列')
+    const ignored = db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE dup_ignored = 0`).get() as { c: number }
+    assert.equal(ignored.c, 3, '存量行 dup_ignored 应为 0（= 没判断过），不改变原行为')
     assert.ok(indexesOf(db).includes('idx_assets_source_date'), '补列后必须建上来源索引')
     assert.equal(currentSchemaVersion(db), LIBRARY_MIGRATIONS.length)
 

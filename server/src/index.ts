@@ -40,6 +40,7 @@ import { registerStatsRoutes } from './routes/stats.js'
 import { registerSearchRoutes } from './routes/search.js'
 import { registerInfoRoutes } from './routes/info.js'
 import { registerThumbnailErrorRoutes } from './routes/thumbnail-errors.js'
+import { registerDuplicateRoutes } from './routes/duplicates.js'
 import { registerLibraryRoutes } from './routes/libraries.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerSyncRoutes } from './routes/sync.js'
@@ -170,6 +171,7 @@ async function main(): Promise<void> {
   await registerSearchRoutes(app)
   await registerInfoRoutes(app)
   await registerThumbnailErrorRoutes(app)
+  await registerDuplicateRoutes(app)
   await registerLibraryRoutes(app)
   await registerAuthRoutes(app)
   await registerSyncRoutes(app)

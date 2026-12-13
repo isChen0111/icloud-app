@@ -45,6 +45,10 @@ function addLegacyAssetColumns(db: Database.Database): void {
   // 视频元数据来源标记（#5）：'ffprobe' | 'container'，NULL = 非视频或尚未探测
   addColumnIfMissing(db, 'assets', 'meta_source', 'meta_source TEXT')
   addColumnIfMissing(db, 'assets', 'source', 'source TEXT')
+  // 3.5-15 补绑去重：指向保留项的行（NULL = 正常展示，见 schema.ts 的列注释）
+  addColumnIfMissing(db, 'assets', 'dup_of', 'dup_of INTEGER')
+  // 重复误判标记（用户判断「不是重复」，不再列出）
+  addColumnIfMissing(db, 'assets', 'dup_ignored', 'dup_ignored INTEGER NOT NULL DEFAULT 0')
 }
 
 /**
@@ -64,6 +68,17 @@ function createDependentIndexes(db: Database.Database): void {
    * 走 source 索引按顺序过滤 type，或走 type 索引按顺序过滤 source，两者都不排序。
    */
   db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, date_taken DESC, id DESC)`)
+
+  /**
+   * 重复检测的两个索引（3.5-15）：
+   *   - (filename, date_taken)：近似判据的自连接，2 万行时没有索引就是 2 万 × 2 万；
+   *   - content_identifier：实况照片的精确判据（UUID 两侧相同即同一张）。
+   * 与上面几条同理，必须排在补列之后 —— 老库那一刻还没有 dup_of。
+   */
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_filename_date ON assets(filename, date_taken)`)
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_cid ON assets(content_identifier)`)
+  // 照片墙默认排除已标记行（`dup_of IS NULL`），这个索引让过滤变成覆盖扫描而不是全表回表
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_dup_of ON assets(dup_of)`)
 }
 
 /**
@@ -142,6 +157,22 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
   },
   { version: 2, name: 'source-backfill', up: backfillSource },
   { version: 3, name: 'date-basis-unify', up: unifyDateBasis },
+  /**
+   * v4：补 `assets.dup_of` + 重复检测索引（3.5-15）。
+   *
+   * 纯结构，没有回填：升级前所有行 dup_of 都是 NULL（= 正常展示）、dup_ignored 为 0
+   *（= 未判断过），与改造前行为一致。
+   * 就绪的库第一次打开只是多一次 ALTER + 三条 CREATE INDEX，几毫秒。
+   */
+  {
+    version: 4,
+    name: 'duplicate-mark',
+    up: (db) => {
+      addColumnIfMissing(db, 'assets', 'dup_of', 'dup_of INTEGER')
+      addColumnIfMissing(db, 'assets', 'dup_ignored', 'dup_ignored INTEGER NOT NULL DEFAULT 0')
+      createDependentIndexes(db)
+    },
+  },
 ]
 
 /**
