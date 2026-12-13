@@ -1,0 +1,98 @@
+/**
+ * HTTP 底座：超时、错误文案、DELETE/自定义超时。
+ *
+ * 从 client.ts 拆出来，是因为 6 个业务域文件都要用它。它自己不含任何接口定义，
+ * 也不认识任何一个域的返回类型——一条「往哪发、怎么发、失败怎么说」的通道。
+ */
+
+/** URL 前缀。所有路径都写相对路径，跨域由 vite 代理处理（见 vite.config.ts） */
+export const BASE = '/api'
+
+/**
+ * 请求超时（毫秒）。审查 C-18：fetch 默认没有超时，后端假死 / icloudpd spawn 挂住时
+ * 请求会一直 pending，前端把「关闭弹窗」等动作 await 在它上面 → 只能刷新页面。
+ * 这里给所有走 get/post 的请求加一个 AbortController 兜底超时。
+ */
+const REQUEST_TIMEOUT_MS = 20000
+
+/** 带超时的 fetch：到点 abort，调用方 catch 到 AbortError（文案统一成「请求超时」） */
+export async function fetchWithTimeout(
+  input: RequestInfo,
+  init: RequestInit = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    return await fetch(input, { ...init, signal: init.signal ?? ctrl.signal })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('请求超时，请稍后重试')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function get<T>(path: string): Promise<T> {
+  const res = await fetchWithTimeout(`${BASE}${path}`)
+  if (!res.ok) throw new Error(`API ${path} → ${res.status}`)
+  return res.json() as Promise<T>
+}
+
+export async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetchWithTimeout(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const error = (await res.json()) as { error?: unknown }
+    throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
+  }
+  return res.json() as Promise<T>
+}
+
+/**
+ * 带自定义超时的 POST。
+ *
+ * 为什么需要：全局 20s 超时是给普通接口的兜底，而「视频迁移预检」要跑一次 icloudpd
+ * 云端核对（百级条目实测分钟级）。沿用 20s 会让前端在云端正常工作时误报「请求超时」。
+ */
+export async function postWithTimeout<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
+  const res = await fetchWithTimeout(
+    `${BASE}${path}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    timeoutMs,
+  )
+  if (!res.ok) {
+    const error = (await res.json().catch(() => ({}))) as { error?: unknown }
+    throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
+  }
+  return res.json() as Promise<T>
+}
+
+/** DELETE + JSON body：Fastify 支持 DELETE 带 body，这里统一处理错误文案 */
+export async function del<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetchWithTimeout(`${BASE}${path}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  if (!res.ok) {
+    let message = `API ${path} DELETE → ${res.status}`
+    try {
+      const payload = (await res.json()) as { error?: unknown }
+      if (typeof payload.error === 'string') message = payload.error
+    } catch {
+      // 非 JSON 响应用状态码兜底
+    }
+    throw new Error(message)
+  }
+  return res.json() as Promise<T>
+}
