@@ -12,7 +12,7 @@
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "scan": "tsx --env-file-if-exists=.env src/cli-scan.ts",
     "admin:reset": "tsx --env-file-if-exists=.env src/scripts/resetAdminPassword.ts",
-    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "test": "node --import tsx --test --test-concurrency=3 \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "postinstall": "powershell -ExecutionPolicy Bypass -File scripts/install-ffmpeg-full.ps1 && powershell -ExecutionPolicy Bypass -File scripts/install-icloudpd.ps1"
   },

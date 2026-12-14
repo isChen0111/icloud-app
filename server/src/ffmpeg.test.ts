@@ -42,3 +42,21 @@ test('runProcess：子进程挂起 → 超时 kill + reject，消息带 timed ou
     /timed out after 300ms and was killed/,
   )
 })
+
+/**
+ * 超时消息必须带「在哪个文件上卡住」。
+ *
+ * 首扫时这条告警会连着刷十几条，只写 `ffprobe.exe 超过 5000ms` 的话，
+ * 拿到日志的人无法定位是哪几个文件（同目录里几百个同型 `*_HEVC.MOV`）。
+ * 这条用例把 label 钉在报错文本里，避免以后重构掉。
+ */
+test('runProcess：带 label 时超时消息里能看出是哪个文件', async () => {
+  await assert.rejects(
+    runProcess(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      collectStdout: false,
+      timeoutMs: 300,
+      label: 'icloud/2025/07/05/IMG_0647_HEVC-3316281.MOV',
+    }),
+    /timed out after 300ms and was killed \[icloud\/2025\/07\/05\/IMG_0647_HEVC-3316281\.MOV\]/,
+  )
+})

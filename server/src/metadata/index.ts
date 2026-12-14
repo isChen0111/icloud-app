@@ -322,6 +322,18 @@ export async function readImageFullMeta(absPath: string): Promise<ImageFullMeta>
 
 /** 全量视频元数据（信息面板用；在 VideoMeta 基础上增加编码/码率） */
 export interface VideoFullMeta extends VideoMeta {
+  /**
+   * 这次探测到底读到东西没有。
+   *
+   * `false` = ffprobe 起不来 / 超时被 kill / 不是媒体文件 / 输出里没有 format 段；
+   * 此时其余字段一律 null，**和「文件本身这几个字段就是空的」不是一回事**。
+   *
+   * 为什么要这个标志：本函数吞掉所有异常（信息面板不能因为一个坏文件就 500），
+   * 于是调用方拿到的永远是一个对象。扫描的 L3 复核曾据此把「ffprobe 读失败」
+   * 当成「ffprobe 读到了空值」，再跟纯 JS 的结果一比就判为不一致——
+   * 一次超时就能把整轮扫描的剩余视频全部退回那条正在超时的慢路径。
+   */
+  ok: boolean
   /** 视频编码，如 "h264" / "hevc" */
   codec: string | null
   /** 码率（bps），优先视频流，回退容器 */
@@ -337,12 +349,20 @@ function numOrNull(v: unknown): number | null {
   return null
 }
 
-/** 解析视频全量元数据（信息面板用）。 */
+/**
+ * 解析视频全量元数据（信息面板用）。
+ *
+ * **不抛错**：ffprobe 起不来、超时、文件损坏一律返回 `ok: false` 的全空对象。
+ * 这是信息面板的要求（一个坏文件不该让详情返回 500），代价是调用方必须看 `ok`
+ * 才能区分「读失败」与「读到了空值」——`readVideoMeta` 是它的无 `ok` 版本，
+ * 只给「有没有都行」的调用方用（入库填字段、导入解析拍摄日期）。
+ */
 export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta> {
   try {
     const data = await ffprobeJson(absPath)
     if (!data.format) {
       return {
+        ok: false,
         duration: null,
         width: null,
         height: null,
@@ -357,6 +377,7 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
     // 实况 MOV 的 UUID：ffprobe 把它放在容器级 tags 里（-show_format 已含全部 tags）
     const cid = data.format.tags?.['com.apple.quicktime.content.identifier']
     return {
+      ok: true,
       duration: numOrNull(data.format.duration),
       width: stream?.width ?? null,
       height: stream?.height ?? null,
@@ -367,6 +388,7 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
     }
   } catch {
     return {
+      ok: false,
       duration: null,
       width: null,
       height: null,

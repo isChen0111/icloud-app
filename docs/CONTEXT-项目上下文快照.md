@@ -49,7 +49,7 @@
 - 工作区根的 `TestPhotoLib\` 是可弃测试数据，可随便造 / 删。**仓库内的 `PhotoLib\` 与 `server\cache\` 现在装着正式数据，不再可弃**（2026-11-04 那句「都可弃」已过期，别再照着删）。
 - **整库迁入的做法（已完成过一次，留作再迁时参考）**：先停后端 → 复制进 `icloud/` → 再启动，让 `runScan('startup')` 一次对账。否则 chokidar 会为每个新文件排 2 秒 `awaitWriteFinish`，几万文件就是事件洪峰。
 - **后端是 `tsx watch` 起的**：改后端代码即热重启，启动迁移会**立刻对真实库生效**。凡「要先备份再迁移」的改动，先请用户停后端。
-- 测试与闸门：后端 `npm test` **558 例**（556 通过 / 2 skip / 0 失败，`node --import tsx --test "src/**/*.test.ts"`，glob 不再需要手改用例清单）；前端 **127 例**（vitest 9 个文件：`useTopbarStatus` 28 / `format` 20 / `stores/tasks` 15 / `libAuth` 13 / `gridThumbnailScheduler` 11 / `transferLibraryCopy` 11 / `deleteAccountCopy` 10 / `deleteDialogCopy` 10 / `useSuspectedDuplicates` 9）；提交前跑 **`bash scripts/check.sh`**，五步全绿（prettier --check → 3 条 grep 守卫 → 后端 typecheck+test → 前端 vue-tsc+vitest → 前端 build）。格式由仓库根的 Prettier 统一（`npm run format` / `format:check`），`docs/` 与 `*.md` 不在格式化范围内。仓库根 `.gitattributes` 固定 `eol=lf`，本机 `core.autocrlf` 已关（否则 Prettier 的 `endOfLine: lf` 会对全仓误报）。
+- 测试与闸门：后端 `npm test` **569 例**（566 通过 / 3 skip / 0 失败，`node --import tsx --test --test-concurrency=3 "src/**/*.test.ts"`：默认 6 路并发会把导入时序类用例挤到时好时坏，降到 3 路多花约 15 秒换稳定）；前端 **127 例**（vitest 9 个文件：`useTopbarStatus` 28 / `format` 20 / `stores/tasks` 15 / `libAuth` 13 / `gridThumbnailScheduler` 11 / `transferLibraryCopy` 11 / `deleteAccountCopy` 10 / `deleteDialogCopy` 10 / `useSuspectedDuplicates` 9）；提交前跑 **`bash scripts/check.sh`**，五步全绿（prettier --check → 3 条 grep 守卫 → 后端 typecheck+test → 前端 vue-tsc+vitest → 前端 build）。格式由仓库根的 Prettier 统一（`npm run format` / `format:check`），`docs/` 与 `*.md` 不在格式化范围内。仓库根 `.gitattributes` 固定 `eol=lf`，本机 `core.autocrlf` 已关（否则 Prettier 的 `endOfLine: lf` 会对全仓误报）。
 - **日志口径（阶段 2-4）**：后端不再用 `console.*`，统一走 `core/logger.ts`（`2026-…Z INFO  [scope] 消息`），级别由 `LOG_LEVEL` 控制（默认 info）。日志是给本机用户看的，不用 JSON 行；Fastify 自身的请求日志仍是 pino JSON。
 
 ### 1.4 关键口径
@@ -184,6 +184,9 @@
 | 2026-12-14 | **推翻 D-4：删掉「回环自动签发」与整层「引导期」**，所有设备一律账号密码登录；首启从配置写超管与初始口令，`password_is_default` 驱动顶栏提示（meta.db v7 `display_name`→`nickname`、v8 加标记），S2' | 这是个 Web 应用：只有服务端与浏览器，没有「主机」这个特殊身份。给回环自动签发会话，等于**口令在本机上永远不被验证**——超管忘了口令也无从发现，而那套机制唯一的作用只是「首启不用输密码」。代价是「引导期」派生出的五处分支（`isSetupRequired()` / `POST /api/session/setup` / `SetupView.vue` / 远程 `403 SETUP_REQUIRED` / `SessionInfo.local`）最后整层删除，净减约千行；收益是门禁回到两态（未登录 / 已登录），少一套只有自己需要的状态机。术语同时统一：界面「登录账号 / 用户名（昵称）/ 密码」= 列 `username` / `nickname` / `password_hash`。**唯一的「本机」只剩导入的「本机迁移」**——它要填服务器所在机器的磁盘路径，远程浏览器看不到 |
 | 2026-12-14 | 二期第一项：**单库转移归属** `POST /api/libraries/:id/transfer`（S6） | 一期跨账号搬库只有一条路——「删账号时一键把库转给我」，代价是账号必须消失；而真实需求常常只是「这个库从 A 挪到 B」。只改 `owner_user_id`，照片/缓存/`library.db`/iCloud 会话原地不动。四条约束：仅超管（把数据交给谁是管理决定）；目标必须存在；已经归目标 409（静默成功会让前端以为转过去了）；**激活库拒绝**（watcher / 缩略图队列 / 任务单例还挂着它，转走就是「半切换」，删库能自动切走是因为那个库马上不存在了）。同名冲突拒绝而**不自动改名**：悄悄改成「家庭照片 (2)」等于让用户下次看到一个自己没建过的库名。写闸为此开一条豁免：它是**登记性写**，不读也不写内容，S3 的死线是读内容；权限由 handler 的 `requireSuper()` 兜底，比作用域里的 owner 更严格 |
 
+| 2026-12-15 | 纯 JS 快路径的 L3 复核改用 **`ffprobeTruth()`** 判「真值可不可用」，并给 `VideoFullMeta` 加 `ok` 标志；扫描末尾汇总「ffprobe 读不出的文件」 | 起因是一条 console：`ffprobe.exe 超过 5000ms 未退出，已 kill` 连着六条 + `纯 JS 视频解析复核不一致率超过 1%（1/13）`两轮，然后剩余 1500+ 视频全退回 ffprobe。逐条核对后发现熔断是**假信号**：`readVideoFullMeta()` 吞掉异常返回全 null 对象，所以 `.catch(() => null)` 永不触发，「超时」被当成「读到了空值」去和纯 JS 比。离线复核 240 个视频：所有被判「不一致」的样本都是 ffprobe 一侧全 null、纯 JS 一侧尺寸/时长/拍摄时间全对，**没有一个真的解析错**。同一根因还让 `probeVideoViaFfprobe` 的 exiftool 兜底成了死代码（UUID 跟着一起丢，库里 3 个 `*_HEVC-*.MOV` 元数据全空）。口径：5s 超时不改——790MB 的 `.M4V` 冷缓存串行 0.7~1.1s、热缓存 8 并发 0.45~0.55s，超时是冷缓存 + 并发随机读的长尾，改大只会让真坏文件卡更久 |
+| 2026-12-15 | `PATCH /api/libraries/:id/config` 补进写闸的「不要求挂载」一档（`WRITE_RULES` 11 → 12 条） | `^/api/libraries/\d+$` 的 `$` 不覆盖子路径，`:id/config` 落进「未知路径 = 修改照片库 + 要求挂载」的默认分支；而 `LibsTab` 的「详情大图缓存」面板对每张库卡片都渲染，在非激活库上改保留期会被 409 挡成「请先切换到该库」。判据是「这条写会不会落到该库的磁盘或任务单例上」——改配置只写 `meta.db` 一行，不会。归属那一半不放宽：超管改别人库的配置仍 403（用例已钉） |
+
 **修正 2026-12-14 第 175 行那条**：本机现在**也给退出登录**，「本机登出是假按钮」只在引导期成立（那时下一个请求确实会被重新签成超管）。`AdminView` 的 `v-if="!isLocal"` 保留，但语义从「本机永远免登录」变成「引导期本机不给这个假按钮」。同理 `SessionInfo.local` 的用途已经从「这台是主机所以免检」缩成「这台是主机，引导期该渲染设置页」。**S2' 之后这两个字段与整个 AdminView 都不存在了**：管理台并入设置中心的 `settings/UsersTab.vue`，`SessionInfo` 只回 `{ user }`——读这段时按历史理解，别去代码里找。
 
 **明确不做的功能**（已决策，不必再提）：HEVC 按需转码缓存、逆地理编码、收藏、最近删除、下载原片、内存 LRU、`--auto-delete` / `--keep-icloud-recent-days` 等自动云端删除（一律不开放；定点删除只有**两条**受控路径：视频迁移的 `--delete-list`，以及照片墙/详情页的「同时从云端删除」）。P2+-3 语义搜索（人脸/场景）暂缓。
@@ -256,6 +259,12 @@
 - **`hidden` 属性对 `display:flex` 无效**（2026-12-07，前端真实 bug）：`[hidden]{display:none}` 来自 UA 样式表，特异性低于任何类选择器，所以 `.notice{display:flex}` 会把 `hidden` 覆盖掉——「有 0 个已迁移的视频…」的提醒在还没迁移时就显示出来了。修法：`.notice[hidden]{display:none}`。同类陷阱：`<details>` 写成 `<div>` 会一直展开，「需处理」明细把右栏挤满。
 - **headless 截图会拿到旧帧**（2026-12-07）：`Page.captureScreenshot` 在页面未合成新帧时返回上一帧，改完样式截图看不到变化。必须先 `Emulation.setDeviceMetricsOverride` + 读一次布局强制重绘再截。
 - **弹窗宽度写死像素、横向多列不给断点，手机上一定坏**（2026-12-14，两处实测）：`ModalShell` 遮罩左右各 24px，所以「卡片固定宽」的可用宽度是 `视口 - 48`。`DeleteConfirm` 的 `width: 340px` 在 320px 视口下出现横向滚动条、右侧「删除」按钮被裁掉（截图对照过），改成 `min(340px, 100%)`。`ThumbFailuresDialog` 更隐蔽：失败项是「文件名+路径 | 重试/忽略」横排，按钮带 `flex: 0 0 auto`，宽度不够时**被压缩的永远是左侧文字**——路径折成 4 行、文件名整行变省略号，而这正是用户唯一的定位线索；它还用 `90vh` 取高，手机浏览器地址栏收放时会把底部说明推出视口。两处都按仓库既有断点 `@media (max-width: 560px)` 改成「卡片 `min(Npx,100%)`、条目改堆叠、高度 `min(720px, calc(100dvh - 48px))`」。**结论：新弹窗一律写 `min(设计宽, 100%)`，横向多列必须给窄屏断点**。
+- **吞异常的函数会让 `.catch(() => null)` 变成装饰**（2026-12-15，两处连锁失效）：`readVideoFullMeta()` 为了「信息面板不能因为一个坏文件就 500」把所有异常折成**全 null 的对象**返回。于是 `await readVideoMeta(p).catch(() => null)` 里的 `.catch` **永远不触发**，`vm` 恒为真：
+  ① `probeVideoViaFfprobe` 里「ffprobe 失败 → 退回 exiftool 只读实况标识」的分支成了死代码，ffprobe 超时的视频连 UUID 一起丢（库里 3 个 `*_HEVC-*.MOV` 元数据全空就是这样来的），实况配对跟着失效；
+  ② L3 复核把「ffprobe 读失败」当成「ffprobe 读到了空值」去跟纯 JS 比，**一次超时 = 一次「解析不一致」**，1/13 就触发熔断（阈值为 1%），把整轮剩余 1500+ 视频退回那条正在超时的慢路径。
+  修法：给 `VideoFullMeta` 加 `ok` 标志（`false` = 没读到东西），新增 `ffprobeTruth()` 做「能不能当基准」的判定（`ok` 且至少有尺寸或时长），并在扫描末尾汇总「几个视频读不出、是哪几个」（扫描按签名增量，文件不变不会再重试）。
+  **判据：任何「不抛错、失败返回空对象」的函数，调用方的 `.catch` / `if (x)` 都要重新读一遍——它大概率什么都没做。**
+- **超时/失败日志必须能指到文件**（2026-12-15）：`runProcessBuffer` 的超时告警原来只写 `ffprobe.exe 超过 5000ms 未退出`，首扫连着刷十几条，同目录几百个同型 `*_HEVC.MOV`，拿着日志根本圈不出是哪几个。`RunProcessOptions` 加 `label`（ffprobe 传文件路径），告警与 `timed out ... [路径]` 都带上。顺带实测口径：790MB 的 `.M4V` **冷缓存串行 0.7~1.1s、热缓存 8 并发 0.45~0.55s**，所以 5s 超时不是「正常文件被误杀」，而是**冷缓存 + 8 路并发随机读**下的长尾（真坏文件仍会被正确挡下）。
 ---
 
 ## 五、待办 / 遗留
@@ -272,7 +281,7 @@
 - **后端热重载看启动方式**：`npm run dev` 是 `tsx watch`（改文件自动重启），`npm start` 是裸 `tsx`（必须手停再起）。迁移日志 `[db] library.db 迁移 vN ... 已执行` 只在**真的有待执行迁移**时打印，重启看到空的不等于没迁移——查 `schema_migrations` 表。
 
 **功能类**
-- **`PATCH /api/libraries/:id/config` 落进了「要求挂载」的默认规则**（2026-12-15 核对代码时发现，**未修，等确认**）：`WRITE_RULES` 只给 `/active` 与 `/api/libraries/:id` 两条写了 `requireMount: false`，`config` 没登记 → 落到默认 `{ action: '修改照片库', requireMount: true }`。而 `LibsTab.vue` 的「详情大图缓存」面板对**每张库卡片**都渲染（非激活库也能改保留期），保存就会撞 409 `LIBRARY_NOT_MOUNTED`「修改或删除照片库前请先切换到该库」。`canWrite` 的 JSDoc 里明写「切库、**改库配置**、删未激活的老库这几条要传 false」，代码与注释不一致。修法是一行规则（`/^\/api\/libraries\/\d+\/config$/` → `requireMount: false`）+ 一条「非激活库可改配置」的用例；因为动的是写闸，按流程等确认。
+- ~~`PATCH /api/libraries/:id/config` 落进「要求挂载」的默认规则~~ **2026-12-15 已修**：给规则表补了一行 `/^\/api\/libraries\/\d+\/config$/ → requireMount: false`（现在 12 条），并在 `library-scope.test.ts` 里加了两条断言——非激活库可改配置（改前实测会红，报的正是「修改照片库前请先切换到该库」）、超管改别人库的配置仍 403。教训是规则用**精确到段**的正则，`^/api/libraries/\d+$` 的 `$` 不覆盖子路径，新增子路由不会自动继承，必须自己登记。
 - ~~删除语义统一进回收区~~ **2026-12-08 定案：不做回收区**。照片墙 / 详情页删除与对齐清理都是「确认后直接删本地文件」，语义一致，也不需要为软删除给所有查询/统计/扫描对账加过滤条件。代价是删除不可恢复，UI 已在两处写明（对齐清理确认弹窗、设置页说明）。
 - ~~ffmpeg 换 lgpl-shared 构建~~ **已于 2026-12-07 完成**：`ffmpeg-master-latest-win64-lgpl-shared.zip`
   （79.3MB，构建 `N-129609-g8538c65284-20261206`）已上传到本仓库 Release `vendor-binaries` 的

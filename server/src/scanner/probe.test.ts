@@ -1,0 +1,92 @@
+/**
+ * 扫描探测段的两个纯判定（L3 复核 / ffprobe 真值闸）。
+ *
+ * 这两条守的是同一件事的两面：
+ *   ① `ffprobeTruth`：ffprobe「读失败」不能当「读到了空值」用；
+ *   ② `diffVideoMeta`：真不一致时必须说得出差在哪一项。
+ *
+ * 背景（2026-12-15 实测，240 个视频抽样）：日志里 `纯 JS 视频解析复核不一致率超过 1%（1/13）`
+ * 触发熔断，整轮剩余 1500+ 视频退回 ffprobe。逐个比对后发现那些「不一致」全部是
+ * ffprobe 一侧四个字段全 null、纯 JS 一侧尺寸/时长/拍摄时间都对 —— 也就是 ffprobe 超时，
+ * 不是解析器错。原因是 `readVideoFullMeta` 吞异常（失败返回全 null 对象），
+ * `await ... .catch(() => null)` 里的 catch 永不触发，失败样本被当成真值参与比对。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { diffVideoMeta, ffprobeTruth } from './probe.js'
+import type { VideoFullMeta } from '../metadata/index.js'
+import type { VideoMeta } from '../metadata/index.js'
+
+const meta = (patch: Partial<VideoMeta> = {}): VideoMeta => ({
+  duration: 4.1,
+  width: 3840,
+  height: 2160,
+  creationTime: '2024-03-07T04:16:39.000Z',
+  contentIdentifier: null,
+  ...patch,
+})
+
+const full = (patch: Partial<VideoFullMeta> = {}): VideoFullMeta => ({
+  ...meta(),
+  ok: true,
+  codec: 'hevc',
+  bitRate: 12_000_000,
+  ...patch,
+})
+
+test('ffprobeTruth：ok=false（超时/损坏）→ null，不参与不一致计数', () => {
+  assert.equal(
+    ffprobeTruth(
+      full({ ok: false, duration: null, width: null, height: null, creationTime: null, codec: null }),
+    ),
+    null,
+  )
+})
+
+test('ffprobeTruth：ok=true 但连尺寸时长都没有（只读到容器壳）→ null', () => {
+  // 这种「成功但空」最容易骗过人：它会让纯 JS 的正确尺寸被判成不一致
+  assert.equal(ffprobeTruth(full({ duration: null, width: null, height: null })), null)
+})
+
+test('ffprobeTruth：ok=true 且有尺寸 → 原样返回，可当基准', () => {
+  const m = full()
+  assert.equal(ffprobeTruth(m), m)
+})
+
+test('diffVideoMeta：四项一致（宽高互换、时长/时间在 ±1s/±1s 内）→ 空数组', () => {
+  const js = meta({ width: 2160, height: 3840, duration: 4.116, creationTime: '2024-03-07T04:16:39.000Z' })
+  const ff = meta({ width: 3840, height: 2160, duration: 5.0, creationTime: '2024-03-07T04:16:39.800Z' })
+  assert.deepEqual(diffVideoMeta(js, ff), [])
+})
+
+test('diffVideoMeta：尺寸不同 → 结果里指出尺寸（两侧实际值都在，按排序对呈现）', () => {
+  const diff = diffVideoMeta(meta({ width: 1920, height: 1080 }), meta())
+  assert.equal(diff.length, 1)
+  assert.match(diff[0]!, /尺寸/)
+  assert.match(diff[0]!, /1080x1920/)
+  assert.match(diff[0]!, /2160x3840/)
+})
+
+test('diffVideoMeta：时长差 ≥1s / 实况标识不同 / 拍摄时间超 1s 都要分别报出来', () => {
+  assert.match(diffVideoMeta(meta({ duration: 4.1 }), meta({ duration: 9.1 }))[0]!, /时长/)
+  assert.match(
+    diffVideoMeta(
+      meta({ contentIdentifier: null }),
+      meta({ contentIdentifier: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE' }),
+    )[0]!,
+    /实况标识/,
+  )
+  assert.match(
+    diffVideoMeta(
+      meta({ creationTime: '2024-03-07T04:16:39.000Z' }),
+      meta({ creationTime: '2024-03-07T04:20:39.000Z' }),
+    )[0]!,
+    /拍摄时间/,
+  )
+})
+
+test('diffVideoMeta：一侧有值另一侧为空（解析漏读）→ 报出来而不是当一致', () => {
+  const diff = diffVideoMeta(meta({ width: null, height: null }), meta())
+  assert.equal(diff.length, 1)
+  assert.match(diff[0]!, /尺寸 空 vs 2160x3840/)
+})

@@ -393,6 +393,19 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
     assert.equal(checkWrite(req('PATCH', '/api/libraries/2'), ownerScope), null)
     assert.equal(checkWrite(req('DELETE', '/api/libraries/2'), ownerScope), null)
 
+    /**
+     * `PATCH /api/libraries/:id/config`（同步参数 + 详情缓存天数）同样不要求挂载。
+     *
+     * 这条曾经漏了：规则表里只有 `^/api/libraries/\d+$`（精确到库本身），
+     * `:id/config` 落进「未知路径 = 修改照片库 + 要求挂载」的默认分支。
+     * 后果不是安全漏洞而是**正常操作被 409**：`LibsTab` 的「详情大图缓存」面板
+     * 对每张库卡片都渲染，在非激活库上改保留期就会撞上「请先切换到该库」，
+     * 而那句文案对「改一个配置项」来说是答非所问。
+     */
+    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/config'), ownerScope), null)
+    // 放宽的只有挂载这一条，归属照旧：超管改别人库的配置仍是 403
+    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/config'), managedScope)?.status, 403)
+
     // 但切库仍要 owner：超管不能把别人的库切成自己的激活库
     // （这是 §4「激活库只接受 owner」那条安全边界的直接体现）
     assert.equal(checkWrite(req('PATCH', '/api/libraries/2/active'), managedScope)?.status, 403)

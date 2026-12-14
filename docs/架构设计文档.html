@@ -112,7 +112,8 @@
 <tr><td>删云端</td><td>额外一层 <code>media/localVerify.ts</code>：本机副本存在 + size + mtime 三项都对得上才动云端</td><td>「盘没挂载」是真实场景，删了云端就两头都没了</td></tr>
 <tr><td>留痕</td><td><code>http/audit.ts</code> 挂 <code>onResponse</code>，与写权限<b>共用同一张 <code>WRITE_RULES</code></b>；用户名/库名存快照、不建外键、保留 365 天</td><td>只有响应真发出去才算发生过；被 403 拦下的写同样落库（越权尝试比成功的更值得看）。被拒的<b>读</b>目前只进 warn 日志，不落审计表</td></tr>
 </table>
-<p class="sub">写操作守卫放在 <code>onRequest</code> 的<b>路径规则表</b>（<code>WRITE_RULES</code> 11 条 + <code>exemptWriteAction</code> 豁免）里默认拒绝，读内容另用 <code>READ_RULES</code>（17 条：资产 / 缩略图 / 视频流 / 搜索 / 月份 / 统计 / 重复 / 对齐与迁移的清单和进度…）按路径拦：二十来条写路由逐个在 handler 开头加一句，等于赌「以后新增的记得加」，漏一条就是一次静默越权且不会报错。读表只增不减——少一条就是一条越权读的通道，尤其那几条读<b>全局单例</b>的进度接口（<code>migrate/state</code> 的 <code>current</code> 直接是正在搬的文件名）。</p>
+<p class="sub">写操作守卫放在 <code>onRequest</code> 的<b>路径规则表</b>（<code>WRITE_RULES</code> 12 条 + <code>exemptWriteAction</code> 豁免）里默认拒绝，读内容另用 <code>READ_RULES</code>（17 条：资产 / 缩略图 / 视频流 / 搜索 / 月份 / 统计 / 重复 / 对齐与迁移的清单和进度…）按路径拦：二十来条写路由逐个在 handler 开头加一句，等于赌「以后新增的记得加」，漏一条就是一次静默越权且不会报错。读表只增不减——少一条就是一条越权读的通道，尤其那几条读<b>全局单例</b>的进度接口（<code>migrate/state</code> 的 <code>current</code> 直接是正在搬的文件名）。</p>
+<p class="sub">「必须是挂载库」有四处刻意的<b>不要求</b>：切库（它就是改挂载点的动作本身）、改单库配置 <code>PATCH /api/libraries/:id/config</code>（只写 <code>meta.db</code> 一行，不碰该库磁盘与任务单例）、删未激活的老库、叫停后台任务。判据是「这条写会不会落到该库的磁盘或任务上」——会，就必须先切过去；不会，要求挂载只是多一步。归属那一半永远不放宽：超管对别人的库照样 403。规则表用<b>精确到段</b>的正则，所以 <code>:id/config</code> 必须单独登记一行——它曾经漏了，落进「未知路径 = 修改照片库 + 要求挂载」的默认分支，在非激活库上改详情缓存天数会撞 409 并被告知「请先切换到该库」（2026-12-15 修）。</p>
 <p class="sub"><b>前端门禁只有两态</b>：<code>GET /api/session</code> 未登录回 <code>{ user: null }</code>（200，不是 401）→ 渲染 <code>LoginView</code>；已登录 → 照片墙。<code>usesInitialPassword</code> 为真时顶栏出一条「建议修改口令」，改完自动消失。前端 <code>api/http.ts</code> 把 401 汇成一条「回登录页」分支，调用点不各写一遍。</p>
 </div>
 
@@ -172,7 +173,7 @@
 <tr><th>步</th><th>内容</th><th>为什么</th></tr>
 <tr><td>0</td><td><code>prettier --check</code>（全仓代码，只读）</td><td>几毫秒失败；格式单独一次提交后就不再动文件</td></tr>
 <tr><td>1</td><td>三条 grep 守卫：HTTP 只经 <code>api/http.ts</code>、组件只经 <code>api/client</code>、删资产行只经 <code>deleteAssetById</code></td><td>这三种退化测试抓不到，代码里一眼能看出来</td></tr>
-<tr><td>2</td><td>后端 <code>tsc --noEmit</code> + <code>node --import tsx --test "src/**/*.test.ts"</code></td><td>558 例（556 通过 / 2 skip），是当前唯一的行为护栏</td></tr>
+<tr><td>2</td><td>后端 <code>tsc --noEmit</code> + <code>node --import tsx --test --test-concurrency=3 "src/**/*.test.ts"</code></td><td>569 例（566 通过 / 3 skip），是当前唯一的行为护栏。并发压到 3 是因为导入时序类用例在 6 路并发下会偶发失败（机器只有 6 核，跑测试同时还要 spawn ffmpeg）</td></tr>
 <tr><td>3</td><td>前端 <code>vue-tsc -b</code> + <code>vitest run</code></td><td>127 例，只测踩过的坑与逐字对比的输出，不追覆盖率</td></tr>
 <tr><td>4</td><td>前端 <code>vite build</code></td><td>最慢，但只有它抓得到「依赖图断了 / 模板表达式坏了」</td></tr>
 </table>

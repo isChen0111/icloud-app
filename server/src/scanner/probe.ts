@@ -9,7 +9,7 @@
  *   - 新增 / 内容变化的图片 → exifr 顺带取（MakerNote 就在同一个 EXIF 段里）
  *   - 新增 / 内容变化的视频 → ffprobe（219ms/个）；批量首扫走纯 JS 快路径（#5）
  */
-import { readImageMeta, readVideoMeta, type VideoMeta } from '../metadata/index.js'
+import { readImageMeta, readVideoFullMeta, type VideoFullMeta, type VideoMeta } from '../metadata/index.js'
 import { readContentIdentifier } from '../metadata/exifWrite.js'
 import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
 import { createLogger } from '../core/logger.js'
@@ -21,6 +21,38 @@ const log = createLogger('scanner')
 
 /** 批量首扫启用纯 JS 快路径的待探测视频数阈值（#5）。低于此值（日常增量）一律走 ffprobe。 */
 const FAST_PATH_MIN_VIDEOS = 1000
+
+/**
+ * ffprobe 读失败时的占位（全空）。
+ *
+ * 仍然要写进 `probe.videoMeta`：入库段（`ingest.ts` 的 buildRow）对缓存未命中会
+ * 再调一次 `readVideoMeta`，那时候等的还是同一次超时；这里放个空对象让它直接复用，
+ * 一个坏文件只付一次 5s。
+ */
+const EMPTY_VIDEO_META: VideoMeta = {
+  duration: null,
+  width: null,
+  height: null,
+  creationTime: null,
+  contentIdentifier: null,
+}
+
+/**
+ * ffprobe 结果能不能当「真值」用。不能时返回 null（= 这次探测失败）。
+ *
+ * 为什么不能直接用 `await readVideoMeta(...)` 的值：`readVideoFullMeta` 吞掉所有异常
+ * （见它的注释），失败也返回一个对象，所以 `await ... .catch(() => null)` 里的
+ * `.catch` **永远不会触发**——L3 复核据此把「ffprobe 超时」当成「ffprobe 读到了空值」，
+ * 和纯 JS 的正确结果一比就判为不一致。实测（2026-12-15，240 个视频）那些被记成
+ * 不一致的样本，无一例外都是 ffprobe 一侧全 null、纯 JS 一侧尺寸/时长/拍摄时间都对。
+ *
+ * 第二个条件同样重要：`ok` 为真但连尺寸和时长都没有（ffprobe 只读到容器壳，例如
+ * 只剩 moov 的截断文件），拿它当基准会把纯 JS 的正确结果判成错。
+ */
+export function ffprobeTruth(full: VideoFullMeta): VideoMeta | null {
+  if (!full.ok) return null
+  return full.width != null || full.height != null || full.duration != null ? full : null
+}
 
 /** 实况基名：去扩展名 + 去 `_HEVC` + 去尾部 `-数字` 后缀（iCloud 重复文件），
  * 使 IMG_0644_HEVC-4070798.MOV / IMG_0644-2233927.HEIC / IMG_0644.HEIC 归一到 IMG_0644 */
@@ -46,29 +78,37 @@ function buildImageKeySet(files: RawFile[]): Set<string> {
 }
 
 /**
- * L3 抽样复核用：纯 JS 结果与 ffprobe 结果四项是否一致。
- * 宽高按排序对比较（90°/270° 旋转时 tkhd 显示尺寸与 ffprobe 编码尺寸 W/H 互换）。
+ * L3 抽样复核用：纯 JS 结果与 ffprobe 结果逐项对比，返回「不一致的字段」（空数组 = 全一致）。
  *
+ * 返回字段名而不是布尔：这条日志是「解析器坏了」与「个别文件 ffprobe 读不到」的唯一区分依据。
+ * 只写「不一致 1/13」时，拿到日志的人既不知道是哪个文件、也不知道差在哪一项，
+ * 只能整库重扫去复现。
+ *
+ * 宽高按排序对比较（90°/270° 旋转时 tkhd 显示尺寸与 ffprobe 编码尺寸 W/H 互换）。
  * 时长容忍 ±1s：mp4Probe 读 mvhd（= ffprobe 的 stream.duration，精确值），而 ffprobe 的
  * format.duration 对 DJI 等非 Apple 视频走 elst 编辑列表**向上取整到整数秒**（6.59→7），
  * 差值恒 <1s。这不是解析错误——mvhd 反而更精确。拍摄时间容忍 ±1s（6 位 vs 3 位小数舍入）。
  */
-function sameVideoMeta(a: VideoMeta, b: VideoMeta): boolean {
-  if (a.contentIdentifier !== b.contentIdentifier) return false
+export function diffVideoMeta(a: VideoMeta, b: VideoMeta): string[] {
+  const diff: string[] = []
+  if (a.contentIdentifier !== b.contentIdentifier) {
+    diff.push(`实况标识 ${a.contentIdentifier ?? '空'} vs ${b.contentIdentifier ?? '空'}`)
+  }
   const adim =
     a.width != null && a.height != null ? [a.width, a.height].sort((x, y) => x - y).join('x') : null
   const bdim =
     b.width != null && b.height != null ? [b.width, b.height].sort((x, y) => x - y).join('x') : null
-  if (adim !== bdim) return false
+  if (adim !== bdim) diff.push(`尺寸 ${adim ?? '空'} vs ${bdim ?? '空'}`)
   if (a.duration != null && b.duration != null) {
-    if (Math.abs(a.duration - b.duration) >= 1) return false
+    if (Math.abs(a.duration - b.duration) >= 1) diff.push(`时长 ${a.duration} vs ${b.duration}`)
   } else if ((a.duration == null) !== (b.duration == null)) {
-    return false
+    diff.push(`时长 ${a.duration ?? '空'} vs ${b.duration ?? '空'}`)
   }
   const at = a.creationTime ? Date.parse(a.creationTime) : null
   const bt = b.creationTime ? Date.parse(b.creationTime) : null
   const timeMatch = at != null && bt != null ? Math.abs(at - bt) <= 1000 : at == null && bt == null
-  return timeMatch
+  if (!timeMatch) diff.push(`拍摄时间 ${a.creationTime ?? '空'} vs ${b.creationTime ?? '空'}`)
+  return diff
 }
 
 /** 签名是否与库里一致（size 与 mtime 都非空且相等）。老库签名为 NULL 时一律判「变了」。 */
@@ -119,21 +159,37 @@ export async function probeAll(
   let fastPathMismatch = 0
   let fastPathCircuitBroken = false
 
+  /**
+   * ffprobe 读不出来的文件（超时被 kill / 损坏）。
+   *
+   * 为什么要收集：这些视频会以「无尺寸、无时长、无 UUID」入库，而扫描是**按签名增量**的——
+   * 文件不变就再也不会重试，用户看到的是「这个视频没有分辨率」且不知为何。
+   * 扫描结束时汇总一条日志，至少让「有几个、是哪几个」落得下话。
+   */
+  const ffprobeFailed: string[] = []
+
   /** 视频走 ffprobe（现状路径），并记录 meta_source */
   const probeVideoViaFfprobe = async (f: RawFile): Promise<void> => {
     // 视频侧用 ffprobe 而不是 exiftool 单独探：ffprobe 的 format.tags 里白拿
     // com.apple.quicktime.content.identifier，而入库段本来就要靠它读尺寸/时长。
     // 单看探测这一步 exiftool(约 70ms) 比 ffprobe(约 219ms) 省，但两步合起来是
     // 70+219；合并后 219 一次到位。新库首扫万级视频，这一步能省十几分钟。
-    const vm = await readVideoMeta(f.absPath).catch(() => null)
+    const vm = ffprobeTruth(await readVideoFullMeta(f.absPath))
     if (vm) {
       videoMeta.set(f.relPath, vm)
       cache.cidOf.set(f.relPath, vm.contentIdentifier)
       cache.metaSource.set(f.relPath, 'ffprobe')
       return
     }
-    // ffprobe 失败（文件损坏 / 二进制不可用）：退回 exiftool 单读标识，
+    // ffprobe 读不出来（超时被 kill / 文件损坏 / 二进制不可用）：退回 exiftool 单读标识，
     // 至少保住实况配对；其余元数据由入库段再试一次。
+    //
+    // 这条分支曾经是**死代码**：`await readVideoMeta(...)` 永不抛错（失败回全 null 对象），
+    // 于是 `vm` 恒为真，永远走上面的成功分支，UUID 也就跟着一起丢了——
+    // 库里有 3 个 `*_HEVC-*.MOV` 就是这样以「元数据全空」入库的（2026-12-15 核实）。
+    log.info(`[scan] ffprobe 读不出 ${f.relPath}（超时或损坏），退回 exiftool 读实况标识`)
+    ffprobeFailed.push(f.relPath)
+    videoMeta.set(f.relPath, EMPTY_VIDEO_META)
     cache.cidOf.set(f.relPath, await readContentIdentifier(f.absPath))
     cache.metaSource.set(f.relPath, 'ffprobe')
   }
@@ -171,16 +227,26 @@ export async function probeAll(
     // L3 抽样复核：每 200 个纯 JS 结果抽 1 个额外跑 ffprobe 四项对比
     if (fastPathParsed % 200 === 0) {
       fastPathSampled++
-      const truth = await readVideoMeta(f.absPath).catch(() => null)
-      // truth 为 null 表示 ffprobe 读不了（超时/损坏），不代表纯 JS 结果错，不参与不一致计数
-      if (truth && !sameVideoMeta(vm, truth)) {
-        fastPathMismatch++
-        // 不一致率 >1% → 熔断：本轮剩余全部退回 ffprobe
-        if (fastPathMismatch / fastPathSampled > 0.01) {
-          fastPathCircuitBroken = true
+      // `ffprobeTruth` 为 null = 这次 ffprobe 读不出东西（超时被 kill / 损坏），
+      // **不代表纯 JS 结果错**，不参与不一致计数（原来的写法把这种情况算成不一致，
+      // 一次超时就把整轮剩余视频全退回那条正在超时的慢路径）。
+      const truth = ffprobeTruth(await readVideoFullMeta(f.absPath))
+      if (!truth) {
+        log.warn(`[scan] 复核抽样：ffprobe 读不出 ${f.relPath}（超时或损坏），本次跳过比对`)
+      } else {
+        const diff = diffVideoMeta(vm, truth)
+        if (diff.length > 0) {
+          fastPathMismatch++
           log.warn(
-            `[scan] 纯 JS 视频解析复核不一致率超过 1%（${fastPathMismatch}/${fastPathSampled}），本轮剩余视频退回 ffprobe`,
+            `[scan] 纯 JS 与 ffprobe 不一致（${fastPathMismatch}/${fastPathSampled}）：${f.relPath} → ${diff.join('；')}`,
           )
+          // 不一致率 >1% → 熔断：本轮剩余全部退回 ffprobe
+          if (fastPathMismatch / fastPathSampled > 0.01) {
+            fastPathCircuitBroken = true
+            log.warn(
+              `[scan] 纯 JS 视频解析复核不一致率超过 1%（${fastPathMismatch}/${fastPathSampled}），本轮剩余视频退回 ffprobe`,
+            )
+          }
         }
       }
     }
@@ -232,6 +298,16 @@ export async function probeAll(
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()))
+
+  if (ffprobeFailed.length > 0) {
+    // 一次扫描结束只报一行：几万级首扫里逐个 warn 会刷屏，但完全不报又会让
+    // 「某些视频没有分辨率/时长」变成无解释的现象。名单截断到 5 个，够定位即可。
+    const sample = ffprobeFailed.slice(0, 5).join('，')
+    log.warn(
+      `[scan] ${ffprobeFailed.length} 个视频 ffprobe 读不出元数据（超时或损坏），已按「无尺寸时长」入库；` +
+        `扫描按签名增量，文件不变不会再重试：${sample}${ffprobeFailed.length > 5 ? ' …' : ''}`,
+    )
+  }
 
   return cache
 }

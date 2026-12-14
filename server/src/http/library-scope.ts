@@ -469,6 +469,16 @@ const WRITE_RULES: Array<{ test: RegExp; rule: WriteRule }> = [
   // 切库：它就是「把挂载库改成它」的动作本身，要求「已经是挂载库」是循环条件。
   // 但仍必须是该库 owner —— 别人不能把你正看着的库切成他的库。
   { test: /^\/api\/libraries\/\d+\/active$/, rule: { action: '切换照片库', requireMount: false } },
+  /**
+   * 改单库同步参数 / 详情缓存天数（`PATCH /api/libraries/:id/config`）。
+   *
+   * 必须单独登记：下面那条 `^\/api\/libraries\/\d+$` 的 `$` 只匹配库本身，
+   * `:id/config` 会落进「未知路径 = 修改照片库 + 要求挂载」的默认分支——
+   * 于是「在非激活库上把详情缓存改成 30 天」被 409 拦成「请先切换到该库」。
+   * 而 `LibsTab` 的缓存面板对**每张**库卡片都渲染，这是用户点得到的日常操作。
+   * 改配置只写 meta.db 一行，不碰该库的磁盘与任务单例，与挂载点无关。
+   */
+  { test: /^\/api\/libraries\/\d+\/config$/, rule: { action: '修改照片库配置', requireMount: false } },
   // 改配置 / 删库：不要求挂载。删一个没激活的老库是正常操作，要求先切过去只会多一步
   { test: /^\/api\/libraries\/\d+$/, rule: { action: '修改或删除照片库', requireMount: false } },
   { test: /^\/api\/clouddiff(?:\/|$)/, rule: { action: '执行云端对齐', requireMount: true } },

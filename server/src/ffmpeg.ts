@@ -163,6 +163,15 @@ export interface RunProcessOptions {
    */
   timeoutMs: number
   /**
+   * 超时/失败时附加的「在哪个文件上出的问题」。
+   *
+   * 为什么需要：`[ffmpeg] ffprobe.exe 超过 5000ms 未退出，已 kill` 这条告警在首扫时
+   * 会连着刷十几条，但**不带文件名**——同一批里有几百个 `*_HEVC.MOV`，看到日志的人
+   * 无法知道是哪几个卡住，只能整库重扫去猜。ffprobe 的调用点本来就知道路径，
+   * 顺手带进来，日志就能直接指到文件。
+   */
+  label?: string
+  /**
    * stdout 累积上限（字节）。超出即 kill 子进程并 reject，错误信息带「输出超过上限」。
    *
    * 用途：无损帧管道（PAM/rawvideo）的 buffer 大小只由图像像素数决定，无法在解码前预知。
@@ -222,7 +231,9 @@ export function runProcessBuffer(
       if (settled) return
       timedOut = true
       log.warn(
-        `[ffmpeg] ${path.basename(binaryPath)} 超过 ${options.timeoutMs}ms 未退出，已 kill（防止卡死占槽）`,
+        `[ffmpeg] ${path.basename(binaryPath)} 超过 ${options.timeoutMs}ms 未退出，已 kill（防止卡死占槽）${
+          options.label ? ` — ${options.label}` : ''
+        }`,
       )
       child.kill() // Windows 下即强制终止；close 事件随后触发，由 close 统一 settle
     }, options.timeoutMs)
@@ -241,7 +252,9 @@ export function runProcessBuffer(
       if (timedOut) {
         reject(
           new Error(
-            `${path.basename(binaryPath)} timed out after ${options.timeoutMs}ms and was killed${detail ? `: ${detail}` : ''}`,
+            `${path.basename(binaryPath)} timed out after ${options.timeoutMs}ms and was killed${
+              options.label ? ` [${options.label}]` : ''
+            }${detail ? `: ${detail}` : ''}`,
           ),
         )
         return
@@ -305,7 +318,7 @@ export async function ffprobeJson(filePath: string): Promise<FfprobeResult> {
   const output = await runProcess(
     getTools().ffprobePath,
     ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', filePath],
-    { collectStdout: true, timeoutMs: config.ffprobeTimeoutMs },
+    { collectStdout: true, timeoutMs: config.ffprobeTimeoutMs, label: filePath },
   )
   try {
     return JSON.parse(output) as FfprobeResult
