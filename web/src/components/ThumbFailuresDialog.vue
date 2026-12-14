@@ -325,4 +325,50 @@ onMounted(load)
   flex: 0 0 auto;
   margin: 10px 20px 0;
 }
+
+/*
+ * 窄屏（手机打开 http://<局域网IP>:8899，或把窗口拖窄）。
+ *
+ * 不加断点时的三处硬伤，都是「一行塞不下但谁也不许换行」造成的：
+ *   ① 工具栏：两个页签 + 「全部重试」全是 nowrap，宽度再紧一点（300px 级窄屏、
+ *      或系统字号放大）就直接溢出卡片右边缘；
+ *   ② 每条失败项：左边是「文件名 + 完整路径 + 失败原因」，右边是「重试 / 忽略提醒」两个
+ *      按钮（flex: 0 0 auto）。宽度不够时被压缩的永远是左边——路径只剩三四个字宽、
+ *      文件名整行变省略号，而这正是用户唯一能拿来定位文件的信息；
+ *   ③ 卡片高度按 90vh 算，手机浏览器地址栏一出现（或手势条占位），
+ *      底部说明和关闭按钮会被推到视口外。
+ * 所以窄屏下改列为堆叠：文字占满整行，按钮落到下一行右侧，仍然是「先读再点」的顺序。
+ */
+@media (max-width: 560px) {
+  .failure-dialog {
+    /* 遮罩上下各留 24px；dvh 让手机地址栏收放时高度跟着算，旧浏览器忽略这行退回 90vh */
+    max-height: min(720px, calc(100dvh - 48px));
+  }
+  .failure-dialog-header {
+    padding: 16px 14px 12px;
+  }
+  .failure-toolbar {
+    /* 页签与「全部重试」排不进一行时换行，按钮靠右，而不是把页签挤扁 */
+    flex-wrap: wrap;
+    padding: 0 14px 10px;
+  }
+  .failure-toolbar > .action-button {
+    margin-left: auto;
+  }
+  .failure-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 11px 14px;
+  }
+  .failure-item-actions {
+    justify-content: flex-end;
+  }
+  .failure-dialog-footer {
+    padding: 10px 14px;
+  }
+  :deep(.eb) {
+    margin: 10px 14px 0;
+  }
+}
 </style>

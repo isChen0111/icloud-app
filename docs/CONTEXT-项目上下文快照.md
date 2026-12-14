@@ -252,6 +252,7 @@
 - **迁移慢不是 bug：icloudpd 单文件 exe 启动就要 9 秒**（2026-12-07 实测）：`--version` 连跑三次 7.6 / 9.2 / 9.3 秒（21 MB PyInstaller onefile，每次解包 + import）。空 delete-list 也要 11.5 秒（启动 + 读 cookie + 校验 session），枚举两万级云端条目只占约 4 秒，删一条约 1 秒。**收尾还要有一次全库扫描：两万级文件实测 14 秒**（签名缓存只省元数据解析，遍历省不了）。所以「迁一条要半分钟」= 13 秒启动 + 1 秒删除 + 14 秒扫描，**全与条数无关**。结论：一次多勾（100 条约 2 分钟，摊到每条 1.2 秒），别为 1~2 条点两次。想去掉这段只能换 onedir 构建或给 `server/vendor/` 加杀软排除，不是代码问题。
 - **`hidden` 属性对 `display:flex` 无效**（2026-12-07，前端真实 bug）：`[hidden]{display:none}` 来自 UA 样式表，特异性低于任何类选择器，所以 `.notice{display:flex}` 会把 `hidden` 覆盖掉——「有 0 个已迁移的视频…」的提醒在还没迁移时就显示出来了。修法：`.notice[hidden]{display:none}`。同类陷阱：`<details>` 写成 `<div>` 会一直展开，「需处理」明细把右栏挤满。
 - **headless 截图会拿到旧帧**（2026-12-07）：`Page.captureScreenshot` 在页面未合成新帧时返回上一帧，改完样式截图看不到变化。必须先 `Emulation.setDeviceMetricsOverride` + 读一次布局强制重绘再截。
+- **弹窗宽度写死像素、横向多列不给断点，手机上一定坏**（2026-12-14，两处实测）：`ModalShell` 遮罩左右各 24px，所以「卡片固定宽」的可用宽度是 `视口 - 48`。`DeleteConfirm` 的 `width: 340px` 在 320px 视口下出现横向滚动条、右侧「删除」按钮被裁掉（截图对照过），改成 `min(340px, 100%)`。`ThumbFailuresDialog` 更隐蔽：失败项是「文件名+路径 | 重试/忽略」横排，按钮带 `flex: 0 0 auto`，宽度不够时**被压缩的永远是左侧文字**——路径折成 4 行、文件名整行变省略号，而这正是用户唯一的定位线索；它还用 `90vh` 取高，手机浏览器地址栏收放时会把底部说明推出视口。两处都按仓库既有断点 `@media (max-width: 560px)` 改成「卡片 `min(Npx,100%)`、条目改堆叠、高度 `min(720px, calc(100dvh - 48px))`」。**结论：新弹窗一律写 `min(设计宽, 100%)`，横向多列必须给窄屏断点**。
 ---
 
 ## 五、待办 / 遗留
@@ -260,7 +261,7 @@
 - `docs/产品定位.md` 是 **V0.1 草案**，待用户确认：确认后它就是「这个功能要不要做」的判断依据，README / 架构文档 / CONTEXT 三份都按它对齐。
 - 上一轮整体审查（`docs/archive/整体审查报告-2026-11-02.md`，4 P0 / 16 P1 / 18 P2 + 10 项文档处置）已全部修完并归档。
 - **本轮系统重构（8 个阶段）已完成，过程文档归档在 `docs/archive/整体审查与重构评估-2026-12-10.md`**：阶段 0（口径）、1（安全底线）、1.5（本地库身份）、2（迁移/错误码/zod/日志）、3（LibraryRuntime 到零全局库状态、扫描拆段、一键叫停）、3.5（用户·会话·权限·审计·管理台 + 3.5-15 补绑去重）、4（前端结构）、5（vitest / 一键闸门 / Prettier / 文档回填）。分支 `refactor/stages-0-1-1p5` 已合入 main 并推送。
-- **仍明确未做**：4-5 OpenAPI 生成类型（复核后暂缓：全库 0 个 response schema，补 schema 会让 Fastify 按 schema 序列化并静默裁剪未声明字段，风险大于收益）；`ThumbFailuresDialog` 的窄屏适配（没有 `@media`，App 里那几条是死样式已删）；库级共享（见决策记录 U-4）。
+- **仍明确未做**：4-5 OpenAPI 生成类型（复核后暂缓：全库 0 个 response schema，补 schema 会让 Fastify 按 schema 序列化并静默裁剪未声明字段，风险大于收益）；`VideoMigrateDialog` 的窄屏适配（`mv-body` 是 `minmax(0,1fr) 320px`，560px 以下右栏吃掉主区，`mv-row` 的表格列同样没断点；这是桌面为主的重型功能，等真要在手机上迁移再改）；库级共享（见决策记录 U-4）。
 - **3-5 判定线已过**：`core/noGlobalLibraryPaths.test.ts` 三条件进 `npm test`，非测试代码零命中 `config.libraryRoot/cacheDir/dbPath`。
 - 动 schema 前必须先停后端 + 备份 `server/cache`（`server/cache/_bak/2026-12-13-2115/` 有完整备份；meta.db 另有每日自动备份到 `server/cache/_bak/meta/`，保留 7 份；真实库已到 meta.db v3 / library.db v6）。
 - **删资产行只有 `deleteAssetById` 一个入口**（`server/src/scanner/reconcile.ts`）：它除了删行还要删 FTS / 缩略图缓存 / 清指向这一行的 `dup_of`；裸写 `DELETE FROM assets` 会被 `check.sh` 第三条守卫拦下。少清那一步，被标记的照片会变成「照片墙看不到、已处理页也查不到」的隐形行（2026-12-14 实测复现并修复）。

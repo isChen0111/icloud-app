@@ -118,7 +118,10 @@ function fmt(bytes?: number): string {
 
 <style scoped>
 .confirm-card {
-  width: 340px;
+  /* 固定 340px 在窄屏（手机上打开、或把窗口拖到半边屏）会顶出遮罩：
+     遮罩左右各留 24px，视口小于 388px 时卡片比可用宽度还宽，右侧「删除」按钮被裁掉。
+     下限用 100% 兜住，正常桌面宽度下仍是 340px。 */
+  width: min(340px, 100%);
   padding: 24px;
   border-radius: 14px;
   background: var(--bg-float);
