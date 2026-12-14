@@ -17,7 +17,7 @@
  * 为这个组件的行为定的口径）；这里只留**交互状态**：浮层开合、下拉开合、同步按钮的
  * 两段式选择、叫停是否在飞。
  */
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { cancelAllTasks } from '../api/client'
 import { toast } from '../stores/toast'
@@ -28,10 +28,10 @@ import { useSuspectedDuplicates } from '../composables/useSuspectedDuplicates'
 import type { LibraryInfo, SessionUser } from '../types'
 import SyncButton from './SyncButton.vue'
 
-defineProps<{
+const props = defineProps<{
   /** 库切换下拉的数据源（App 持有，切库/删库后由 App 更新） */
   libraries: LibraryInfo[]
-  /** 当前账号：只用来决定「账号」入口显不显示（真正的权限在后端） */
+  /** 当前账号：只用来决定用户菜单里显示什么、「管理账号」显不显示（真正的权限在后端） */
   currentUser: SessionUser | null
 }>()
 
@@ -43,6 +43,10 @@ const emit = defineEmits<{
   'open-auth': [lib: { id: number; name: string; account: string | null }]
   'open-import-progress': []
   'open-failures': []
+  /** 用户菜单里的「修改密码」（弹窗宿主在 App） */
+  'open-password': []
+  /** 用户菜单里的「退出登录」（App 清会话并回登录页） */
+  logout: []
   /** 顶栏发起的动作失败：App 写进 syncError 由浮层显示；空串 = 清除 */
   error: [message: string]
 }>()
@@ -100,10 +104,42 @@ const statusDetailsOpen = ref(false)
 const statusRoot = ref<HTMLElement | null>(null)
 /** 右上角库切换下拉 */
 const libMenuOpen = ref(false)
+/** 右上角用户菜单（头像 ▾） */
+const userMenuOpen = ref(false)
+const userMenuRoot = ref<HTMLElement | null>(null)
 /** 同步按钮的两段式：null=未选，full/inc=已选待执行（菜单开合在 SyncButton 内部） */
 const syncPick = ref<'full' | 'inc' | null>(null)
 /** 叫停请求在飞（防连点） */
 const stoppingAll = ref(false)
+
+/* ---------------- 用户菜单：只决定入口显不显示，权限在后端 ---------------- */
+
+/** 头像上的字：昵称首字。中文取第一个汉字，英文取首字母大写 */
+const userInitial = computed(() => {
+  const label = props.currentUser?.nickname || props.currentUser?.username || '?'
+  return label.slice(0, 1).toUpperCase()
+})
+
+/** 显示用的名字：昵称优先，没有就退回登录账号 */
+const userLabel = computed(() => props.currentUser?.nickname || props.currentUser?.username || '')
+
+function toggleUserMenu(): void {
+  userMenuOpen.value = !userMenuOpen.value
+}
+
+function openPassword(): void {
+  userMenuOpen.value = false
+  emit('open-password')
+}
+
+function doLogout(): void {
+  userMenuOpen.value = false
+  emit('logout')
+}
+
+function closeUserMenuOnOutsideClick(): void {
+  userMenuOpen.value = false
+}
 
 /* ---------------- 入口动作：本地关 UI，真正的活交给 App ---------------- */
 
@@ -231,11 +267,13 @@ function closeStatusDetailsOnEscape(event: KeyboardEvent): void {
 
 onMounted(() => {
   document.addEventListener('pointerdown', closeStatusDetailsOnOutsideClick)
+  document.addEventListener('pointerdown', closeUserMenuOnOutsideClick)
   document.addEventListener('keydown', closeStatusDetailsOnEscape)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', closeStatusDetailsOnOutsideClick)
+  document.removeEventListener('pointerdown', closeUserMenuOnOutsideClick)
   document.removeEventListener('keydown', closeStatusDetailsOnEscape)
 })
 </script>
@@ -597,17 +635,43 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 管理台入口：只有超管可见。前端可见性只决定「入口显不显示」，
-         真正的权限在后端（非超管调 /api/users 一律 403） -->
-    <button
-      v-if="currentUser?.isSuper"
-      class="theme-btn theme-btn-text"
-      title="账号与设备"
-      type="button"
-      @click="router.push('/admin')"
-    >
-      账号
-    </button>
+    <!-- 用户菜单：头像 + 昵称。管理台入口收进来（仅超管可见；前端只决定显不显示，
+         真正的权限在后端——非超管调 /api/users 一律 403） -->
+    <div ref="userMenuRoot" class="user-menu-wrap" @pointerdown.stop>
+      <button
+        class="user-trigger"
+        type="button"
+        :aria-expanded="userMenuOpen"
+        :title="userLabel"
+        @click="toggleUserMenu"
+      >
+        <span class="user-avatar" aria-hidden="true">{{ userInitial }}</span>
+        <svg class="chev" :class="{ open: userMenuOpen }" viewBox="0 0 12 12" aria-hidden="true">
+          <path d="m3 4.5 3 3 3-3" />
+        </svg>
+      </button>
+      <div v-if="userMenuOpen" class="user-menu" role="menu">
+        <div class="user-menu-head">
+          <span class="user-menu-name">{{ userLabel }}</span>
+          <span class="user-menu-account">{{ currentUser?.username }}</span>
+        </div>
+        <div class="user-menu-sep" aria-hidden="true" />
+        <button
+          v-if="currentUser?.isSuper"
+          class="user-menu-item"
+          type="button"
+          role="menuitem"
+          @click="router.push('/admin')"
+        >
+          管理账号
+        </button>
+        <button class="user-menu-item" type="button" role="menuitem" @click="openPassword">修改密码</button>
+        <div class="user-menu-sep" aria-hidden="true" />
+        <button class="user-menu-item danger" type="button" role="menuitem" @click="doLogout">
+          退出登录
+        </button>
+      </div>
+    </div>
 
     <!-- P0 设计稿 §3/§4：设置中心入口（齿轮） -->
     <button class="theme-btn" :title="'设置'" type="button" @click="emit('open-settings')">
@@ -1268,6 +1332,119 @@ onBeforeUnmount(() => {
 /* ===== P0 右上角库切换下拉 ===== */
 .lib-menu-wrap {
   position: relative;
+}
+
+/* ---------------- 用户菜单 ---------------- */
+
+.user-menu-wrap {
+  position: relative;
+}
+.user-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px 0 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.user-trigger:hover,
+.user-trigger[aria-expanded='true'] {
+  background: var(--bg-active);
+  border-color: var(--border);
+}
+.user-avatar {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  place-items: center;
+}
+.user-trigger .chev {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.15s;
+}
+.user-trigger .chev.open {
+  transform: rotate(180deg);
+}
+.user-menu {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  z-index: 40;
+  width: 200px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--bg-panel);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
+}
+.user-menu-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 7px;
+}
+.user-menu-name {
+  overflow: hidden;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-menu-account {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+.user-menu-item {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.user-menu-item:hover {
+  background: var(--bg-active);
+}
+.user-menu-item.danger {
+  color: #d05245;
+}
+.user-menu-item.danger:hover {
+  background: rgb(208 82 69 / 10%);
 }
 .lib-trigger {
   display: inline-flex;

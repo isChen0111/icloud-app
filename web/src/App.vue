@@ -31,42 +31,29 @@ import Topbar from './components/Topbar.vue'
 import ToastHost from './components/ToastHost.vue'
 import ThumbFailuresDialog from './components/ThumbFailuresDialog.vue'
 import LoginView from './views/LoginView.vue'
-import SetupView from './views/SetupView.vue'
+import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import ModalShell from './components/base/ModalShell.vue'
 import ErrorBox from './components/base/ErrorBox.vue'
 import { Z } from './utils/layers'
 
 /**
- * 应用账号会话（阶段 4-C，S2 加引导期）。
+ * 应用账号会话。
  *
- * 四种状态必须分清，它们的界面完全不同：
+ * 三种状态必须分清，它们的界面完全不同：
  *   ① `sessionChecked=false` → 还不知道，别渲染主界面（否则会先闪一下空照片墙）
- *   ② `needsSetup && local` → 引导期 + 本机 → 首次设置口令页
- *   ③ `user === null` → 未登录 → 登录页（含「引导期 + 别的设备」：登录页会说明原因）
- *   ④ 有 user → 正常主界面
+ *   ② `user === null` → 未登录 → 登录页
+ *   ③ 有 user → 正常主界面
  *
- * 为什么「引导期 + 本机」不能靠 `user` 判断：后端在引导期会把本机回环自动签成超管
- * （否则没人能调 setup），所以那时 `user` 不为 null，光看它永远进不了设置页。
+ * 没有「本机免登录」也没有「引导期」：账号密码由服务端配置在首启写入，
+ * 所有设备一律登录（见 docs/CONTEXT §1.5）。
  */
 const session = ref<SessionInfo | null>(null)
 const sessionChecked = ref(false)
 const currentUser = computed<SessionUser | null>(() => session.value?.user ?? null)
-/** 引导期 + 本机：该渲染首次设置页 */
-const needsSetupHere = computed(() => session.value?.needsSetup === true && session.value.local === true)
-
-/**
- * 最后一次成功读到的「已设口令的账号数」。
- *
- * 会话失效时 `session` 会被置空，但登录页仍然需要这个数：0 才提示「去主机设口令」。
- * 所以它单独存一份、只在新数据到手时更新，不跟着会话一起清掉。
- */
-const knownPasswordAccounts = ref<number | null>(null)
 
 async function loadSession(): Promise<void> {
   try {
-    const info = await fetchSession()
-    session.value = info
-    knownPasswordAccounts.value = info.passwordAccounts
+    session.value = await fetchSession()
   } catch {
     // 后端未就绪：先当「未登录」处理。tasks.online 变 true 后会再拉一次（见下方 watch）
     session.value = null
@@ -75,12 +62,24 @@ async function loadSession(): Promise<void> {
   }
 }
 
-/** 登录成功（含设完首启口令）：重拉会话，再启动主界面所需的一切 */
+/** 登录成功 / 改完密码：重拉会话，再启动主界面所需的一切 */
 async function onLoginDone(): Promise<void> {
   await loadSession()
-  if (!currentUser.value || needsSetupHere.value) return
+  if (!currentUser.value) return
   void checkLibraries()
   tasks.start()
+}
+
+/**
+ * 改完自己的密码。
+ *
+ * 必须重拉会话而不是只关弹窗：`usesInitialPassword` 从 true 变 false，
+ * 顶栏那条「你正在使用初始密码」的提示要跟着消失。
+ */
+async function onPasswordChanged(): Promise<void> {
+  passwordOpen.value = false
+  await loadSession()
+  toast.info('密码已修改')
 }
 
 /**
@@ -164,6 +163,22 @@ function holdSyncError(): void {
 function resumeSyncError(): void {
   if (syncError.value) armSyncErrorTimer()
 }
+
+/** 修改自己密码的弹窗（顶栏用户菜单 → 修改密码；管理台里是超管给别人改，两者不共用） */
+const passwordOpen = ref(false)
+
+/**
+ * 用户手动关掉了「初始密码」提示条。
+ *
+ * 只存在内存里、刷新就回来：这是个提醒，不是设置项。持久化它需要 localStorage
+ * 或再加一个后端字段，而「每次开页面提醒一次」本来就是想要的效果。
+ */
+const initialPasswordHintDismissed = ref(false)
+
+/** 只在「还在用初始密码」且没被关掉时显示 */
+const showInitialPasswordHint = computed(
+  () => currentUser.value?.usesInitialPassword === true && !initialPasswordHintDismissed.value,
+)
 
 /** P0：右上角库切换下拉 + 设置中心 */
 const settingsOpen = ref(false)
@@ -332,8 +347,7 @@ watch(
   (isOnline) => {
     if (!isOnline) return
     // 后端恢复：未登录的话先重新认人（可能是登录页停在那里时后端才启动）
-    // 引导期本机也算「还没进主界面」：交给 boot 去把 needsSetup 认出来
-    if (!currentUser.value || needsSetupHere.value) {
+    if (!currentUser.value) {
       void boot()
       return
     }
@@ -432,8 +446,7 @@ onMounted(() => {
  */
 async function boot(): Promise<void> {
   await loadSession()
-  // 引导期本机会被后端自动签成超管，但此刻该做的是设口令，不是拉照片墙
-  if (!currentUser.value || needsSetupHere.value) return
+  if (!currentUser.value) return
   void checkLibraries()
   // 唯一轮询源启动（内部立刻拉一次，并按状态自适应频率）
   tasks.start()
@@ -446,16 +459,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- 引导期 + 本机：先设口令，否则没人能远程登录（登录页也说明不了这件事） -->
-  <SetupView v-if="sessionChecked && needsSetupHere" @done="onLoginDone" />
-
-  <!-- 未登录：整页登录页。含「引导期 + 别的设备」，那里会直接说明「去电脑上设置」 -->
-  <LoginView
-    v-else-if="sessionChecked && !currentUser"
-    :password-accounts="knownPasswordAccounts"
-    :needs-setup="session?.needsSetup ?? false"
-    @done="onLoginDone"
-  />
+  <!-- 未登录：整页登录页。所有设备一视同仁，没有「本机免登录」 -->
+  <LoginView v-if="sessionChecked && !currentUser" @done="onLoginDone" />
 
   <!-- 认人过程中什么都不渲染：先画主界面会闪一下空照片墙，再被登录页替换，
        看起来像「后端出问题了」 -->
@@ -477,8 +482,29 @@ onBeforeUnmount(() => {
       @open-auth="openAuth"
       @open-import-progress="openImportProgress"
       @open-failures="failureDialogOpen = true"
+      @open-password="passwordOpen = true"
+      @logout="doLogout"
       @error="syncError = $event"
     />
+
+    <!-- 初始密码提示条：首启由配置写入的密码还算「初始密码」时显示。
+         做法与 .top-error 一样是 fixed 浮层、不参与布局流——做成流内横幅会把
+         .view-host 压矮，触发 GridScroller 的 ResizeObserver 重算行高，照片墙会抖。
+         可关闭：本机家用场景下主人可能就是不打算改，一直挂着只会变成噪音 -->
+    <Transition name="toast">
+      <div v-if="showInitialPasswordHint" class="initial-pwd-bar" role="status">
+        <span class="initial-pwd-text"> 你正在使用初始密码。改一下更安全，别人拿着默认密码就能登进来。 </span>
+        <button class="initial-pwd-action" type="button" @click="passwordOpen = true">去修改</button>
+        <button
+          class="initial-pwd-close"
+          type="button"
+          aria-label="关闭提示"
+          @click="initialPasswordHintDismissed = true"
+        >
+          ×
+        </button>
+      </div>
+    </Transition>
 
     <!-- 操作失败提示（R-30）：同步中切库 / 启动同步被拒等后端文案在这里显示。
          固定定位浮层，不参与布局流——若做成顶栏下方的流内元素会把 .view-host 压矮，
@@ -544,6 +570,9 @@ onBeforeUnmount(() => {
       @library-deleted="onLibraryDeleted"
       @library-switched="applyLibrarySwitch($event.id)"
     />
+
+    <!-- 修改自己的密码（顶栏用户菜单入口）。改完当前会话保留，其它设备失效 -->
+    <ChangePasswordDialog v-if="passwordOpen" @done="onPasswordChanged" @close="passwordOpen = false" />
   </div>
 </template>
 
@@ -645,6 +674,73 @@ onBeforeUnmount(() => {
   min-height: 0;
   position: relative;
 }
+
+/* 初始密码提示条：与 .top-error 同层同位置（两者不会同时出现——
+   错误提示是同步/切库失败，与「还没改密码」无关）。
+   用琥珀色而不是红色：这不是错误，是建议 */
+.initial-pwd-bar {
+  position: fixed;
+  top: 56px; /* 顶栏 44px + 12px 呼吸间距 */
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(620px, calc(100vw - 24px));
+  padding: 8px 10px 8px 14px;
+  border: 1px solid rgb(200 150 40 / 32%);
+  border-radius: 10px;
+  background: var(--bg-topbar);
+  background: color-mix(in srgb, var(--bg-topbar) 92%, #c89628 8%);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 22%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #b8862a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.initial-pwd-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.initial-pwd-action {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  opacity: 0.9;
+}
+
+.initial-pwd-action:hover {
+  opacity: 1;
+}
+
+.initial-pwd-close {
+  flex-shrink: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.initial-pwd-close:hover {
+  opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spinner {
     animation: none;

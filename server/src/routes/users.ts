@@ -1,5 +1,5 @@
 /**
- * 账号管理接口（阶段 4-C 第 2 项，超管专用）
+ * 账号管理接口（超管专用）
  *
  * 设计口径（来自 §4.8）：管理台是「别退化」而不是新权力——
  * 单用户时代库列表天然就是全局视图，加了账号体系后普通用户只看得到自己的库，
@@ -8,11 +8,12 @@
  * 三条克制：
  *   ① 只回库级聚合（照片数 / 占用 / 认证状态），**不回文件名**——
  *      超管能代管操作，没有「翻看别人相册内容」的正当需求；
- *   ② 权限只认 `is_super`，不认「本机回环」。引导期之外回环不再自动签发会话，
- *      多写一条「本机 = 免检」只会在将来某天变成后门（同 http/session.ts 的告诫）；
+ *   ② 权限只认 `is_super`。没有「本机 = 免检」这种东西（同 http/session.ts 的告诫）；
  *   ③ 不做「停用账号」：users 表没有 disabled_at 列，加列要动 schema 迁移。
- *      在迁移之前，管理台能做的是「改口令 / 改显示名」——改口令会顺手作废该账号的
- *      会话（单会话下就是那唯一一条），这就是当前语义下的「强制下线」。
+ *      当前语义下「改密码」就是「强制该账号下线」——改密码会作废其会话。
+ *
+ * 两个术语（2026-12-14 统一，见 core/registry/users.ts 文件头）：
+ *   登录账号 = `username`（登录用，不可改）；用户名 = `nickname`（只显示，可改）。
  *
  * 没有「改角色」接口：唯一超管是产品约束，由 `idx_users_single_super` 保证。
  * 换人只能走 `npm run admin:reset` 那条后路，不做成按钮。
@@ -40,23 +41,20 @@ import { listLibraries, type LibraryRow } from '../db/libraries.js'
 import { countAssetsCached, countCacheToken } from '../libraries/counts.js'
 
 const createBody = z.object({
-  username: z
-    .string({ message: '请输入用户名' })
-    .trim()
-    .min(1, '请输入用户名')
-    .max(32, '用户名不能超过 32 个字'),
-  displayName: z.string().trim().max(32, '显示名不能超过 32 个字').optional(),
-  /** 不传 = 不设口令（只能在本机使用）；传了就要求达到口令强度 */
-  password: z.string().min(1, '口令不能为空').optional(),
+  username: z.string({ message: '请输入登录账号' }).trim().min(1, '请输入登录账号').max(32, '登录账号过长'),
+  /** 用户名（昵称）：不填则用登录账号兜底，避免界面上出现「无名用户」 */
+  nickname: z.string().trim().max(32, '用户名过长').optional(),
+  /** 必填：所有账号都必须能独立登录，不存在「无密码账号」 */
+  password: z.string({ message: '请输入密码' }).min(1, '请输入密码'),
 })
 
 const patchBody = z
   .object({
-    displayName: z.string().trim().max(32, '显示名不能超过 32 个字').nullable().optional(),
-    /** 传 null = 清空口令（回到「仅本机可用」） */
-    password: z.string().min(1, '口令不能为空').nullable().optional(),
+    nickname: z.string().trim().max(32, '用户名过长').nullable().optional(),
+    /** 只接受新密码，不再接受 null——「清空密码」会造出一个谁也登不进的账号 */
+    password: z.string({ message: '请输入密码' }).min(1, '请输入密码').optional(),
   })
-  .refine((v) => v.displayName !== undefined || v.password !== undefined, {
+  .refine((v) => v.nickname !== undefined || v.password !== undefined, {
     message: '没有要修改的内容',
   })
 
@@ -150,7 +148,8 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
     try {
       const user = createUser({
         username: request.body.username,
-        displayName: request.body.displayName,
+        // 昵称留空就用登录账号兜底：界面上总要有个称呼
+        nickname: request.body.nickname || request.body.username,
         password: request.body.password,
       })
       return reply.code(201).send({ user: adminView(user) })
@@ -159,7 +158,7 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
       if (err instanceof SuperAdminExistsError) {
         return sendError(reply, 409, err.message, 'SUPER_ADMIN_EXISTS')
       }
-      // validateUsername / validatePassword 的中文文案可以原样给用户看
+      // validateUsername / validateNickname / validatePassword 的中文文案可以原样给用户看
       return sendError(reply, 400, (err as Error).message, 'INVALID_USER')
     }
   })
@@ -175,14 +174,14 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
     try {
       if (request.body.password !== undefined) {
         setPassword(target.id, request.body.password)
-        // 改口令必须让旧会话失效，否则「改口令」对已经登录的设备毫无作用。
+        // 改密码必须让旧会话失效，否则「改密码」对已经登录的设备毫无作用。
         // 改的是自己 → 保留当前这一条，别把自己也踢出去。
         revokeUserSessions(
           target.id,
           target.id === guard.user.id ? (request.currentSessionHash ?? undefined) : undefined,
         )
       }
-      const updated = updateUser(target.id, { displayName: request.body.displayName })
+      const updated = updateUser(target.id, { nickname: request.body.nickname })
       return { user: adminView(updated ?? target) }
     } catch (err) {
       return sendError(reply, 400, (err as Error).message, 'INVALID_USER')

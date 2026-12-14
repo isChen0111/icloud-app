@@ -38,6 +38,26 @@ export const config = {
   port: Number(process.env.PORT ?? 8899),
 
   /**
+   * 首启自动创建的管理员账号（只在 users 表为空时写一次，之后与配置无关）。
+   *
+   * 为什么从配置来而不是「引导页现场设」：本应用是 web 应用，**没有「主机」这个特殊身份**，
+   * 所有设备一律账号密码登录。首启若没有任何能登录的账号，就没有人能进——上一版为此
+   * 造了「本机回环免登录 + 远程 403 引导期」的双轨机制，纯属自己给自己出的难题。
+   * 直接在配置里给一个能登录的账号，是最短的一条路。
+   *
+   * 默认密码是公开的（写在 README 里），只适合局域网家用；登录后顶栏会一直提示「建议修改」，
+   * 改掉后提示条消失（`users.password_is_default`）。
+   */
+  initialAdmin: {
+    /** 登录账号：字母或数字，2–20 位。可用 INITIAL_ADMIN_USERNAME 覆盖 */
+    username: process.env.INITIAL_ADMIN_USERNAME ?? 'owner',
+    /** 初始密码：6–64 位。可用 INITIAL_ADMIN_PASSWORD 覆盖 */
+    password: process.env.INITIAL_ADMIN_PASSWORD ?? '123456',
+    /** 界面上的用户名（昵称）：中文/字母/数字，≤16 字。可用 INITIAL_ADMIN_NICKNAME 覆盖 */
+    nickname: process.env.INITIAL_ADMIN_NICKNAME ?? '管理员',
+  },
+
+  /**
    * 后端监听地址：默认 0.0.0.0（同一局域网设备可访问，配合同源 Origin 判定）。
    * 仅本机访问可设 127.0.0.1（外部设备连接被拒）。
    */

@@ -606,29 +606,22 @@ export interface DetailCacheStats {
 
 /* ============ 应用账号（阶段 4-C） ============ */
 
-/** 可以安全回给前端的用户信息（后端永远不含口令哈希） */
+/** 可以安全回给前端的用户信息（后端永远不含密码哈希） */
 export interface SessionUser {
   id: number
+  /** 登录账号（字母或数字，登录用，不可改） */
   username: string
-  displayName: string | null
+  /** 用户名 = 昵称（中文/英文/数字，只用于显示） */
+  nickname: string | null
   /** 是否为那个唯一的超级管理员（数据库部分唯一索引保证只有一条 true） */
   isSuper: boolean
-  /** 是否设了口令；false 的账号只能在本机自动登录时使用 */
-  hasPassword: boolean
+  /** 仍在使用首启写入的初始密码：界面据此显示「建议修改密码」的提示条 */
+  usesInitialPassword: boolean
 }
 
 export interface SessionInfo {
-  /** null = 未登录（远程设备且没有有效 cookie） */
+  /** null = 未登录。所有设备一视同仁，没有「本机免登录」 */
   user: SessionUser | null
-  /** 请求来自本机回环：前端据此显示「这台是主机」并隐藏登录表单 */
-  local: boolean
-  /**
-   * 还在引导期（超管没设口令）。本机 → 渲染首次设置页；别的设备 → 渲染
-   * 「去电脑上设置」，而不是一个注定失败的登录表单。
-   */
-  needsSetup: boolean
-  /** 已设口令的账号数。0 时登录页要提示「去电脑上设置口令」，而不是让人反复试 */
-  passwordAccounts: number
 }
 
 /** 管理台里的用户行：公开信息 + 聚合数 */

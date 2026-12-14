@@ -1,36 +1,26 @@
 /**
  * 首启引导：保证有且仅有一个超管。
  *
- * 只做一件事：users 表为空时建出超管（不设口令），或者「有用户但没有超管」时
- * 把最早那个升上来。**不再认领无主库**——`owner_user_id` 现在是 NOT NULL，
- * 「先建一个无主库、下次启动再认领」那条路已经在 meta.db v5 迁移里被堵死了。
+ * 只做一件事：users 表为空时按 `config.initialAdmin` 建出超管（**带密码**），
+ * 或者「有用户但没有超管」时把最早那个升上来。
  *
- * 为什么首启不设口令：口令由引导页（`POST /api/setup`）当场取，比随机生成一个
- * 「用户既不知道也改不了」的串更好。`password_hash` 为 NULL 的语义是「尚未设置」，
- * 不是「空口令可登录」——`verifyPassword` 对它一律返回 false。
+ * 为什么首启就写死密码而不是让人在引导页设：本应用是 web 应用，没有「主机」这个
+ * 特殊身份，所有设备一律账号密码登录。首启若没有任何能登录的账号，就没有人能进；
+ * 上一版为此造了「本机回环免登录 + 远程 403 引导期」的双轨机制，等于自己给自己
+ * 出了一个只有自己才需要解决的问题。配置里给一个能登录的账号是最短的路径，
+ * 代价是默认密码是公开的——用 `password_is_default` 标记 + 顶栏提示条来对冲。
  *
- * 为什么不做成「无库时自动建库」：建库是用户的决定（库名、要不要连 iCloud），
- * 属于前端引导流程，后端不替他命名。
+ * 不认领无主库：`owner_user_id` 是 NOT NULL（v5），那条路已经被堵死了。
+ * 不自动建库：建库是用户的决定（库名、要不要连 iCloud），属于前端引导流程。
  */
+import { config } from '../../config.js'
 import { createLogger } from '../logger.js'
-import {
-  countUsers,
-  createUser,
-  findSuper,
-  listUsers,
-  promoteToSuper,
-  toPublicUser,
-  type PublicUser,
-  type UserRow,
-} from './users.js'
+import { countUsers, createUser, findSuper, listUsers, promoteToSuper, type UserRow } from './users.js'
 
 const log = createLogger('users')
 
-/** 首启自动建的账号名。用户可以在引导页改掉，这里只是个能登录的标识 */
-export const DEFAULT_SUPER_USERNAME = 'admin'
-
 export interface BootstrapResult {
-  /** 唯一超管。启动日志与登录页的「设置口令」提示都用它 */
+  /** 唯一超管 */
   superUser: UserRow
   /** 本次是否新建了超管（首启为 true，之后每次启动都是 false） */
   created: boolean
@@ -47,13 +37,21 @@ export interface BootstrapResult {
  * `countSupers()`——判了反而要解释「为什么两个判断可能不一致」。
  */
 export function bootstrapSuper(): BootstrapResult {
+  const { username, password, nickname } = config.initialAdmin
   let created = false
   let superUser = findSuper()
 
   if (countUsers() === 0) {
-    superUser = createUser({ username: DEFAULT_SUPER_USERNAME, displayName: '本机主人', isSuper: true })
+    superUser = createUser({
+      username,
+      password,
+      nickname,
+      passwordIsDefault: true,
+      isSuper: true,
+    })
     created = true
-    log.info(`[users] 首次启动：已创建超管账号「${superUser.username}」（尚未设置口令，需在引导页设置）`)
+    log.info(`[users] 首次启动：已创建管理员账号「${superUser.username}」，初始密码取自配置`)
+    log.warn('[users] 初始密码是公开的默认值，局域网内谁都能猜开。登录后请立即修改（右上角头像 › 修改密码）')
   } else if (!superUser) {
     const first = listUsers()[0]!
     promoteToSuper(first.id)
@@ -62,28 +60,4 @@ export function bootstrapSuper(): BootstrapResult {
   }
 
   return { superUser, created }
-}
-
-/** 超管的公开信息（登录页/引导页用它决定要不要显示「设置口令」） */
-export function currentSuperPublic(): PublicUser | null {
-  const superUser = findSuper()
-  return superUser ? toPublicUser(superUser) : null
-}
-
-/**
- * 是否还在「引导期」：超管存在，但还没设口令。
- *
- * 这一个判断同时决定三件事，所以必须只有一处定义：
- *   ① 本机回环要不要自动签发会话（引导期要，否则没人能调 `POST /api/session/setup`；
- *      设完口令之后就不再自动签发，本机改走正常的 30 天 cookie）；
- *   ② 别的设备是不是一律回 `SETUP_REQUIRED`（引导期谁都进不来，直接说清原因，
- *      比让它们在登录页反复试一个不存在的口令好）；
- *   ③ 前端要不要渲染「首次设置」页。
- *
- * 判定用「超管没口令」而不是「口令账号数为 0」：后者在有多个普通账号时也可能为 0，
- * 但它回答的是另一个问题。
- */
-export function isSetupRequired(): boolean {
-  const superUser = findSuper()
-  return superUser !== null && superUser.password_hash === null
 }

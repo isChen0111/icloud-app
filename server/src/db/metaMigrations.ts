@@ -238,17 +238,21 @@ function dropMembersNonNullOwner(db: Database.Database): void {
   // 「有库、但一个用户都没有」是真实存在的升级路径：2026-10 之前的老库只有
   // `libraries`，用户表是 v2 才建的。这类库在 v4 里无事可做（没有 owner 可升），
   // 到这里就没有人能接住这些库——所以先落一个占位超管，`bootstrapSuper` 启动时
-  // 会发现已有超管而跳过创建，用户下次进引导页设口令即可。
+  // 会发现已有超管而跳过创建。它的 password_hash 为 NULL，登录不了；
+  // 这类机器要用 `npm run admin:reset` 设一个密码才能进门（README「忘记密码」）。
   //
   // 只在「确实有库要归属」时才建：全新安装（0 个库）留给 bootstrap 正常创建，
   // 否则首启日志会少一句「本次新建」，看起来像坏了。
+  //
+  // 表结构与列名按**当时**（v5）的样子写死：v7 之后这列叫 nickname，但一条已落账的
+  // 迁移不能跟着新结构走，否则老机器重跑 v5 会在改名前就找不到 display_name。
   const now = new Date().toISOString()
   db.prepare(
     `INSERT INTO users (username, display_name, password_hash, is_super, created_at)
      SELECT ?, ?, NULL, 1, ?
      WHERE NOT EXISTS (SELECT 1 FROM users)
        AND EXISTS (SELECT 1 FROM libraries)`,
-  ).run('admin', '本机主人', now)
+  ).run('admin', '管理员', now)
 
   db.exec(`
     UPDATE libraries SET owner_user_id = (
@@ -320,6 +324,36 @@ function superUniqueIndex(db: Database.Database): void {
   `)
 }
 
+/**
+ * v7：`display_name` 改名 `nickname`。
+ *
+ * 术语一直错位：界面上的「用户名」对应列 `display_name`，而真正登录用的列叫 `username`，
+ * 每读一处代码都要先换算一次；下一轮讨论又会被当成新问题提出来。改一次比解释一年便宜。
+ *
+ * 用 RENAME COLUMN 而不是重建表：SQLite 3.25+ 会连带更新引用它的索引/视图/触发器，
+ * v5 重建 libraries 的代价（显式搬 id、重建索引）已经在账上了，不需要再来一次。
+ * 幂等：列已经叫 nickname，或表里根本没这列（极端残缺库）时直接跳过。
+ */
+function renameDisplayNameToNickname(db: Database.Database): void {
+  const columns = (db.prepare(`SELECT name FROM pragma_table_info('users')`).all() as { name: string }[]).map(
+    (c) => c.name,
+  )
+  if (columns.includes('nickname') || !columns.includes('display_name')) return
+  db.exec(`ALTER TABLE users RENAME COLUMN display_name TO nickname`)
+}
+
+/**
+ * v8：加 `password_is_default`。
+ *
+ * 首启从配置写一个初始密码（默认 123456），局域网里谁都猜得到，所以界面要提示「建议修改」。
+ * 但库里只有哈希，比不出「现在用的是不是初始密码」，只能显式记一个标记，改密码时清零。
+ *
+ * 为什么存库而不是前端 localStorage：另一台设备改过密码后，这台机器的提示条要自己消失。
+ */
+function passwordIsDefaultFlag(db: Database.Database): void {
+  addColumnIfMissing(db, 'users', 'password_is_default', 'password_is_default INTEGER NOT NULL DEFAULT 0')
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
@@ -327,6 +361,8 @@ export const META_MIGRATIONS: Migration[] = [
   { version: 4, name: 'single-super-session', up: singleSuperSession },
   { version: 5, name: 'drop-members-nonnull-owner', up: dropMembersNonNullOwner },
   { version: 6, name: 'super-unique-index', up: superUniqueIndex },
+  { version: 7, name: 'rename-display-name-to-nickname', up: renameDisplayNameToNickname },
+  { version: 8, name: 'password-is-default-flag', up: passwordIsDefaultFlag },
 ]
 
 /** 打开 meta.db 时初始化 schema */

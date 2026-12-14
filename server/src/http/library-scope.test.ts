@@ -122,7 +122,7 @@ function setup(): Harness {
   config.metaDbPath = path.join(tmp, 'meta.db')
 
   const owner = bootstrapSuper().superUser
-  const guest = createUser({ username: 'guest' })
+  const guest = createUser({ username: 'guest', password: 'test-pass' })
   seedTwoLibraries(tmp, owner.id, guest.id)
 
   const ownerToken = issueSession(owner.id, 'test').token
@@ -285,7 +285,7 @@ test('解析纯函数：路径里的库 id 优先于 ?lib=（操作某库的路�
       url,
       query: lib === undefined ? {} : { lib },
       cookies: {},
-      currentUser: { id: 1, username: 'u', display_name: null, password_hash: null, is_super: 1 },
+      currentUser: { id: 1, username: 'u', nickname: null, password_hash: null, is_super: 1 },
     }) as never
 
   const h = setup()

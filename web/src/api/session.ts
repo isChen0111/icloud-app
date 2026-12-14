@@ -1,11 +1,12 @@
 /**
- * 应用账号域：登录 / 登出 / 我是谁 / 首启设置口令。
+ * 应用账号域：登录 / 登出 / 我是谁 / 改密码。
  *
  * 与 `auth.ts`（iCloud 账号）分开：后者是 icloudpd 的 Apple ID 认证，
  * 两件事共用一个名字，改错文件只是时间问题。
  *
  * 没有「设备列表 / 踢下线」：一个账号同一时刻只有一条会话（后端 `UNIQUE(user_id)`），
  * 所以「踢下线」= 自己在别处登录，由 `login(force)` 表达。
+ * 也没有「首启设置密码」：账号密码来自服务端配置，首启就存在（见 docs/CONTEXT §1.5）。
  */
 import type { SessionInfo, SessionUser } from '../types'
 import { ApiError, get, post } from './http.js'
@@ -21,7 +22,7 @@ export function fetchSession(): Promise<SessionInfo> {
 }
 
 /**
- * 登录：失败时抛后端的中文文案（「用户名或口令不正确」/「还没设置口令」）。
+ * 登录：失败时抛后端的中文文案（「登录账号或密码不正确」）。
  *
  * `force` 的语义是「我知道这个号在别处用着，仍然继续」：
  * 不传时若已有活跃会话，后端回 409 `SESSION_ACTIVE`，`details.device` 说明是哪台。
@@ -38,12 +39,13 @@ export function logout(): Promise<{ ok: boolean }> {
 }
 
 /**
- * 首次设置超管口令（引导期唯一出口，后端**只接受本机回环**）。
+ * 改自己的密码（所有人都能用，不需要超管）。
  *
- * 设完立刻签发会话，不用让用户马上再输一遍。
+ * 后端要求验旧密码：会话 cookie 不代表「坐在机器前的是本人」（没锁屏的电脑、借出去的手机）。
+ * 改完其它设备的会话作废、当前这台保留——用户不必改完再去输一遍。
  */
-export function setup(password: string): Promise<{ user: SessionUser }> {
-  return post('/session/setup', { password })
+export function changePassword(currentPassword: string, newPassword: string): Promise<{ user: SessionUser }> {
+  return post('/session/password', { currentPassword, newPassword })
 }
 
 /** 409 接管确认的 details 形状（后端 `describeDevice` 折出来的设备名） */

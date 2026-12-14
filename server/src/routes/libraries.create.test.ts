@@ -55,8 +55,8 @@ async function setup(): Promise<Harness> {
   config.metaDbPath = path.join(tmp, 'meta.db')
 
   const owner = bootstrapSuper().superUser
-  // 设了口令才算离开「引导期」；否则远程请求会被 SETUP_REQUIRED 先挡掉，
-  // 这里要测的建库链路永远走不到
+  // bootstrap 已经按 config.initialAdmin 写了密码；这里再设一次，只是为了
+  // 让本文件用一个写死的口令（不依赖 .env 里的初始密码是什么）
   setPassword(owner.id, 'owner-crt7-291')
 
   const cacheDir = path.join(tmp, 'lib1')

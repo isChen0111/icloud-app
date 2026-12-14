@@ -9,7 +9,7 @@
  * 三条克制（来自 §4.8）：
  *   ① 只显示库级聚合（照片数 / 占用 / 认证状态 / 最后同步），**不显示文件名**。
  *      超管能代为操作，没有翻看别人相册内容的正当需求；
- *   ② 不做「停用账号」：users 表没有 disabled_at 列。当前语义下「改口令」就是
+ *   ② 不做「停用账号」：users 表没有 disabled_at 列。当前语义下「改密码」就是
  *      「强制该账号下线」——一个账号同一时刻只有一条会话，作废它就是下线；
  *   ③ 不代进别人的库：库作用域只认归属人，管理台到此为止。
  *
@@ -22,14 +22,7 @@ import { useRouter } from 'vue-router'
 import ErrorBox from '../components/base/ErrorBox.vue'
 import ModalShell from '../components/base/ModalShell.vue'
 import { Z } from '../utils/layers'
-import {
-  createUser,
-  fetchUserLibraries,
-  fetchUsers,
-  updateUser,
-  fetchSession,
-  logout as logoutApi,
-} from '../api/client'
+import { createUser, fetchUserLibraries, fetchUsers, updateUser, fetchSession } from '../api/client'
 import type { AdminLibrary, AdminUser, SessionUser } from '../types'
 
 /**
@@ -40,18 +33,6 @@ import type { AdminLibrary, AdminUser, SessionUser } from '../types'
  * 顺带能在进入时判掉「不是超管」的情况——比在 App 里先判再渲染少一次往返。
  */
 const currentUser = ref<SessionUser | null>(null)
-
-/**
- * 本次请求是否来自本机回环。
- *
- * 注意口径变了（S2）：回环**只在引导期**自动签发会话，设过口令之后本机也要靠 cookie。
- * 所以这里不能再假设「本机永远免登录」——它只用来决定「退出登录」这个按钮给不给：
- * 引导期在本机登出等于立刻又被签成超管，那个按钮是假的。设过口令之后本机就是
- * 一台普通设备，登出是真登出。
- */
-const isLocal = ref(false)
-
-const emit = defineEmits<{ logout: [] }>()
 
 const router = useRouter()
 
@@ -67,11 +48,11 @@ const userLibraries = ref<AdminLibrary[]>([])
 
 /* ---------- 新建账号 ---------- */
 const createOpen = ref(false)
-const createForm = ref({ username: '', displayName: '', password: '' })
+const createForm = ref({ username: '', nickname: '', password: '' })
 const creating = ref(false)
 const createError = ref('')
 
-/* ---------- 改口令 ---------- */
+/* ---------- 改密码 ---------- */
 const passwordTarget = ref<AdminUser | null>(null)
 const passwordValue = ref('')
 const passwordBusy = ref(false)
@@ -81,6 +62,29 @@ const isSelf = (u: AdminUser): boolean => currentUser.value?.id === u.id
 
 /** 只用于展示。角色本身不接受修改——超管唯一，由数据库保证 */
 const roleLabel = (u: { isSuper: boolean }): string => (u.isSuper ? '超管' : '成员')
+
+/**
+ * 前端校验（只是即时提示，真正的规则在后端 `validateUsername` / `validateNickname`）。
+ *
+ * 两条规则刻意不同：
+ *   - 登录账号：字母或数字，2–20 位（要能在任何键盘上敲出来，不引入中文输入法歧义）
+ *   - 用户名（昵称）：中文/字母/数字，≤16（给人看的）
+ * 两端同一口径，这里先拦一道，用户不必等一次往返才知道「不能有下划线」。
+ */
+const USERNAME_RE = /^[A-Za-z0-9]{2,20}$/
+const NICKNAME_RE = /^[\u4e00-\u9fa5A-Za-z0-9]{1,16}$/
+
+function validateCreateForm(): string {
+  const username = createForm.value.username.trim()
+  if (!USERNAME_RE.test(username)) return '登录账号只能用字母或数字，2–20 位'
+  const nickname = createForm.value.nickname.trim()
+  if (nickname && !NICKNAME_RE.test(nickname)) return '用户名只能用中文、字母或数字，最多 16 个字'
+  const password = createForm.value.password
+  if (password.length < 6) return '密码至少 6 位'
+  if (password.length > 64) return '密码不能超过 64 位'
+  if (/\s/.test(password)) return '密码不能包含空格'
+  return ''
+}
 
 const authLabel = (s: AdminLibrary['authStatus']): string =>
   s === 'authed' ? '已链接 iCloud' : s === 'expired' ? '会话过期' : '未链接'
@@ -107,7 +111,6 @@ async function load(): Promise<void> {
   try {
     const info = await fetchSession()
     currentUser.value = info.user
-    isLocal.value = info.local
     if (!info.user || !info.user.isSuper) {
       // 不是超管：直接退回照片墙。留一个「无权限」的空页面没有意义——
       // 用户进不来这里是因为入口就没显示，能进来只可能是手敲了地址
@@ -152,15 +155,16 @@ async function loadLibraries(user: AdminUser): Promise<void> {
 
 /* ---------- 新建账号 ---------- */
 function openCreate(): void {
-  createForm.value = { username: '', displayName: '', password: '' }
+  createForm.value = { username: '', nickname: '', password: '' }
   createError.value = ''
   createOpen.value = true
 }
 
 async function submitCreate(): Promise<void> {
   if (creating.value) return
-  if (!createForm.value.username.trim()) {
-    createError.value = '请输入用户名'
+  const invalid = validateCreateForm()
+  if (invalid) {
+    createError.value = invalid
     return
   }
   creating.value = true
@@ -168,13 +172,13 @@ async function submitCreate(): Promise<void> {
   try {
     const { user } = await createUser({
       username: createForm.value.username.trim(),
-      displayName: createForm.value.displayName.trim() || undefined,
-      // 空口令 = 不设口令（只能在本机使用）；这是合法状态，不是「忘了填」
-      password: createForm.value.password || undefined,
+      // 留空 = 用登录账号兜底（后端同口径），界面上不出现无名用户
+      nickname: createForm.value.nickname.trim() || undefined,
+      password: createForm.value.password,
     })
     users.value = [...users.value, user]
     createOpen.value = false
-    notice.value = `已创建账号「${user.username}」${user.hasPassword ? '' : '（未设口令，只能在主机上使用）'}`
+    notice.value = `已创建账号「${user.username}」`
   } catch (err) {
     createError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -182,7 +186,7 @@ async function submitCreate(): Promise<void> {
   }
 }
 
-/* ---------- 改口令 ---------- */
+/* ---------- 改密码 ---------- */
 function openPassword(user: AdminUser): void {
   passwordTarget.value = user
   passwordValue.value = ''
@@ -193,7 +197,7 @@ async function submitPassword(): Promise<void> {
   const target = passwordTarget.value
   if (!target || passwordBusy.value) return
   if (!passwordValue.value) {
-    passwordError.value = '请输入新口令'
+    passwordError.value = '请输入新密码'
     return
   }
   passwordBusy.value = true
@@ -202,22 +206,12 @@ async function submitPassword(): Promise<void> {
     const { user } = await updateUser(target.id, { password: passwordValue.value })
     users.value = users.value.map((u) => (u.id === user.id ? user : u))
     passwordTarget.value = null
-    notice.value = isSelf(user) ? '口令已更新' : `「${user.username}」的口令已更新，那个账号需要重新登录`
+    notice.value = isSelf(user) ? '密码已更新' : `「${user.username}」的密码已更新，那个账号需要重新登录`
   } catch (err) {
     passwordError.value = err instanceof Error ? err.message : String(err)
   } finally {
     passwordBusy.value = false
   }
-}
-
-async function doLogout(): Promise<void> {
-  try {
-    await logoutApi()
-  } catch {
-    // 登出失败（后端已不可达）也要回到登录页：会话是否真的作废由后端决定，
-    // 前端留在主界面只会让用户看到一片 401
-  }
-  emit('logout')
 }
 
 onMounted(load)
@@ -227,14 +221,13 @@ onMounted(load)
   <div class="admin-page">
     <header class="admin-bar">
       <button class="admin-back" type="button" @click="router.push('/')">← 返回照片墙</button>
-      <h1>账号</h1>
+      <h1>账号与照片库</h1>
       <span class="admin-spacer" />
       <span v-if="currentUser" class="admin-me">
-        {{ currentUser.displayName || currentUser.username }}
+        {{ currentUser.nickname || currentUser.username }}
         <i>{{ roleLabel(currentUser) }}</i>
       </span>
-      <!-- 引导期本机登出是假按钮（下一次请求又会被签成超管），所以那时不给 -->
-      <button v-if="!isLocal" class="admin-ghost" type="button" @click="doLogout">退出登录</button>
+      <!-- 退出登录在顶栏用户菜单里（管理台不再自备一个，同一动作不该有两个入口） -->
       <button class="admin-primary" type="button" @click="openCreate">新建账号</button>
     </header>
 
@@ -250,8 +243,8 @@ onMounted(load)
           <button class="user-head" type="button" @click="toggleExpand(u)">
             <span class="user-caret" :class="{ open: expandedId === u.id }">›</span>
             <span class="user-name">
-              {{ u.displayName || u.username }}
-              <i v-if="u.displayName" class="user-login">@{{ u.username }}</i>
+              {{ u.nickname || u.username }}
+              <i v-if="u.nickname" class="user-login">@{{ u.username }}</i>
               <i v-if="isSelf(u)" class="user-self">你</i>
             </span>
             <span class="user-role" :class="u.isSuper ? 'owner' : 'member'">{{ roleLabel(u) }}</span>
@@ -260,7 +253,7 @@ onMounted(load)
               <i v-if="u.online" class="user-online">在线</i>
             </span>
             <span class="user-login-time">上次登录 {{ whenText(u.lastLoginAt) }}</span>
-            <span v-if="!u.hasPassword" class="user-warn">未设口令</span>
+            <span v-if="u.usesInitialPassword" class="user-warn">初始密码</span>
           </button>
 
           <!-- 展开区：库。用 v-if 而不是 CSS 折叠：库列表要按需加载 -->
@@ -285,15 +278,15 @@ onMounted(load)
             </section>
 
             <div class="detail-actions">
-              <button class="admin-ghost" type="button" @click="openPassword(u)">设置新口令</button>
+              <button class="admin-ghost" type="button" @click="openPassword(u)">设置新密码</button>
             </div>
           </div>
         </li>
       </ul>
 
       <p class="admin-note">
-        改口令会让那个账号立刻下线，需要用新口令重新登录。删除账号与「停用」暂未开放—— users
-        表还没有「停用」状态，用改口令强制下线是这一版的做法。
+        改密码会让那个账号立刻下线，需要用新密码重新登录。删除账号与「停用」暂未开放—— users
+        表还没有「停用」状态，用改密码强制下线是这一版的做法。
       </p>
     </main>
 
@@ -302,20 +295,26 @@ onMounted(load)
       <form class="admin-card" @submit.prevent="submitCreate">
         <h3>新建账号</h3>
         <label class="admin-field">
-          <span>用户名</span>
-          <input v-model="createForm.username" :disabled="creating" placeholder="登录时用，可中文" />
+          <span>登录账号</span>
+          <input
+            v-model="createForm.username"
+            :disabled="creating"
+            placeholder="字母或数字，2–20 位"
+            autocomplete="off"
+          />
         </label>
         <label class="admin-field">
-          <span>显示名（可选）</span>
-          <input v-model="createForm.displayName" :disabled="creating" placeholder="在照片库卡片上显示" />
+          <span>用户名（可选）</span>
+          <input v-model="createForm.nickname" :disabled="creating" placeholder="昵称，留空用登录账号" />
         </label>
         <label class="admin-field">
-          <span>口令（可选）</span>
+          <span>密码</span>
           <input
             v-model="createForm.password"
             type="password"
             :disabled="creating"
-            placeholder="留空则只能在主机上使用"
+            placeholder="至少 6 位，不含空格"
+            autocomplete="new-password"
           />
         </label>
         <ErrorBox :text="createError" />
@@ -330,15 +329,15 @@ onMounted(load)
       </form>
     </ModalShell>
 
-    <!-- 设置新口令 -->
+    <!-- 设置新密码 -->
     <ModalShell v-if="passwordTarget" :z="Z.modal" name="admin-password" @close="passwordTarget = null">
       <form class="admin-card" @submit.prevent="submitPassword">
-        <h3>给「{{ passwordTarget.displayName || passwordTarget.username }}」设置新口令</h3>
+        <h3>给「{{ passwordTarget.nickname || passwordTarget.username }}」设置新密码</h3>
         <p class="admin-card-hint">
-          保存后这个账号会立刻下线，需要用新口令重新登录。如果改的是你自己，当前这台会保留。
+          保存后这个账号会立刻下线，需要用新密码重新登录。如果改的是你自己，当前这台会保留。
         </p>
         <label class="admin-field">
-          <span>新口令</span>
+          <span>新密码</span>
           <input v-model="passwordValue" type="password" :disabled="passwordBusy" placeholder="至少 6 位" />
         </label>
         <ErrorBox :text="passwordError" />

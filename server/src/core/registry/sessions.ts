@@ -134,8 +134,8 @@ export function revokeSessionByHash(tokenHash: string): void {
 }
 
 /**
- * 踢掉某个用户的全部会话（改口令后必须调；也可以用来「退出所有设备」）。
- * @param exceptTokenHash 保留当前这一条（自己改口令时不该把自己踢下线）
+ * 踢掉某个用户的全部会话（改密码后必须调；也可以用来「退出所有设备」）。
+ * @param exceptTokenHash 保留当前这一条（自己改密码时不该把自己踢下线）
  */
 export function revokeUserSessions(userId: number, exceptTokenHash?: string): number {
   const info = exceptTokenHash

@@ -6,6 +6,7 @@
  *
  * v4/v5 之后多了两个更危险的动作：删 `users.role`、重建 `libraries` 补 NOT NULL。
  * 前者不可逆，后者一旦丢了 `id`，`lib<id>` 目录就全部对不上——两者都要有用例守着。
+ * v7 又是不可逆的一步（列改名），所以额外造一个「停在 v6、数据里有 display_name」的库。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -75,6 +76,9 @@ test('v4：users 没有 role 只剩 is_super，session 每人唯一', () => {
     const userCols = columnsOf(db, 'users')
     assert.ok(userCols.includes('is_super'), 'users 应有 is_super')
     assert.ok(!userCols.includes('role'), 'role 必须删掉：它与「库的主人」同名不同义')
+    assert.ok(userCols.includes('nickname'), 'v7 之后有 nickname（用户名/昵称）')
+    assert.ok(!userCols.includes('display_name'), 'v7 已把 display_name 改名成 nickname')
+    assert.ok(userCols.includes('password_is_default'), 'v8 应有「仍在使用初始密码」标记')
 
     const indexes = (
       db.prepare(`SELECT name FROM sqlite_master WHERE type='index'`).all() as { name: string }[]
@@ -107,6 +111,35 @@ test('v4：users 没有 role 只剩 is_super，session 每人唯一', () => {
           .run(),
       /UNIQUE/,
     )
+  } finally {
+    db.close()
+  }
+})
+
+test('v7：停在 v6 的老库把 display_name 改名 nickname，数据一行不丢', () => {
+  const db = new Database(':memory:')
+  try {
+    // 造出真实历史：v6 时代的表，列还叫 display_name
+    runMigrations(db, META_MIGRATIONS.slice(0, 6), 'meta.db')
+    assert.ok(columnsOf(db, 'users').includes('display_name'), '前置：v6 的列确实叫 display_name')
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, created_at) VALUES (1, 'old', '老名字', 'x')`,
+    ).run()
+
+    const report = initializeMetaDb(db)
+    assert.deepEqual(report.applied, [7, 8], '只补 v7/v8')
+
+    const cols = columnsOf(db, 'users')
+    assert.ok(cols.includes('nickname'), '列已改名')
+    assert.ok(!cols.includes('display_name'), '旧列名不该还在')
+    assert.equal(
+      (db.prepare(`SELECT nickname FROM users WHERE id = 1`).get() as { nickname: string }).nickname,
+      '老名字',
+      '改列名不能丢值',
+    )
+
+    // 幂等：再跑什么都不做
+    assert.deepEqual(initializeMetaDb(db).applied, [])
   } finally {
     db.close()
   }
@@ -222,7 +255,7 @@ test('v6：v4 落账后补建的唯一超管索引（幂等 + 收敛多条超管
     db.prepare(`UPDATE users SET is_super = 1 WHERE id IN (2, 3)`).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [6], '只应补这一版，前面几版不重跑')
+    assert.deepEqual(report.applied, [6, 7, 8], '只补尚未落账的版本，前面几版不重跑')
 
     const indexes = (
       db.prepare(`SELECT name FROM sqlite_master WHERE type='index'`).all() as { name: string }[]

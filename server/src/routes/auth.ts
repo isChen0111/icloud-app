@@ -31,7 +31,7 @@ const authBody = z.object({
     .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, '邮箱格式不正确'),
 })
 
-/** 密码/验证码：不 trim（口令里的空格是有效字符），只要求非空 */
+/** 密码/验证码：不 trim（密码里的空格是有效字符），只要求非空 */
 const authInputBody = z.object({
   value: z.string({ message: '输入不能为空' }).min(1, '输入不能为空'),
 })

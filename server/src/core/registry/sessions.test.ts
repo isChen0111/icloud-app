@@ -46,7 +46,7 @@ function useTempMeta(): () => void {
 test('签发与解析：明文只回给调用方，库里存哈希', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'alice' })
+    const user = createUser({ username: 'alice', password: 'test-pass' })
     const issued = issueSession(user.id, 'test-agent')
     assert.ok(issued.token.length >= 32)
     assert.ok(issued.expiresAt.getTime() > Date.now())
@@ -69,7 +69,7 @@ test('签发与解析：明文只回给调用方，库里存哈希', () => {
 test('登出：作废后解析为 null；重复登出不报错', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'bob' })
+    const user = createUser({ username: 'bob', password: 'test-pass' })
     const issued = issueSession(user.id)
     assert.ok(resolveSession(issued.token))
     revokeSession(issued.token)
@@ -83,7 +83,7 @@ test('登出：作废后解析为 null；重复登出不报错', () => {
 test('过期：解析为 null 并清掉该行（不留死会话在表里）', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'carol' })
+    const user = createUser({ username: 'carol', password: 'test-pass' })
     const issued = issueSession(user.id)
     // 直接把过期时间改到过去，模拟 30 天后
     getMetaDb()
@@ -101,7 +101,7 @@ test('过期：解析为 null 并清掉该行（不留死会话在表里）', ()
 test('清过期：purgeExpiredSessions 只删过期的，不碰有效会话', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'dave' })
+    const user = createUser({ username: 'dave', password: 'test-pass' })
     const issued = issueSession(user.id)
     getMetaDb()
       .prepare(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`)
@@ -120,7 +120,7 @@ test('清过期：purgeExpiredSessions 只删过期的，不碰有效会话', ()
 test('单会话：签发新会话即顶替旧的，旧 token 立刻失效', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'erin' })
+    const user = createUser({ username: 'erin', password: 'test-pass' })
     const phone = issueSession(user.id, 'phone')
     assert.equal(activeSessionOf(user.id)?.user_agent, 'phone')
 
@@ -129,7 +129,7 @@ test('单会话：签发新会话即顶替旧的，旧 token 立刻失效', () =
     assert.ok(resolveSession(desktop.token))
     assert.equal(listUserSessions(user.id).length, 1, '任何时刻只有一条会话')
 
-    // revokeUserSessions 仍然可用：改口令、超管强制下线都走它
+    // revokeUserSessions 仍然可用：改密码、超管强制下线都走它
     assert.equal(revokeUserSessions(user.id), 1)
     assert.deepEqual(listUserSessions(user.id), [])
     assert.equal(activeSessionOf(user.id), null)
@@ -141,7 +141,7 @@ test('单会话：签发新会话即顶替旧的，旧 token 立刻失效', () =
 test('用户被删：其会话立即失效（不依赖外键是否开启）', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'frank' })
+    const user = createUser({ username: 'frank', password: 'test-pass' })
     const issued = issueSession(user.id)
     deleteUser(user.id)
     assert.equal(resolveSession(issued.token), null)
@@ -153,7 +153,7 @@ test('用户被删：其会话立即失效（不依赖外键是否开启）', ()
 test('last_seen 节流：5 分钟内重复访问不写盘', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'gina' })
+    const user = createUser({ username: 'gina', password: 'test-pass' })
     const issued = issueSession(user.id)
     const hash = hashToken(issued.token)
     const before = (

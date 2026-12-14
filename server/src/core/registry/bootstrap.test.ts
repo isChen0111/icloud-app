@@ -3,9 +3,10 @@
  *
  * 这个函数每次启动都跑，出错的后果是「库都在，但一个也进不去」，所以重点验：
  *   ① 幂等：第二次启动不再建用户
- *   ② 唯一超管：部分唯一索引兜底，第二个超管建不出来
- *   ③ 异常态修复：users 有数据但没有超管 → 把最早的账号升上来
- *   ④ 库归属必填：v5 之后 owner_user_id 不能为空
+ *   ② 首启就带密码（配置写入），并标记为「初始密码」——顶栏提示条靠它
+ *   ③ 唯一超管：部分唯一索引兜底，第二个超管建不出来
+ *   ④ 异常态修复：users 有数据但没有超管 → 把最早的账号升上来
+ *   ⑤ 库归属必填：v5 之后 owner_user_id 不能为空
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { config } from '../../config.js'
 import { closeMetaDb, getMetaDb } from '../../db/libraries.js'
-import { DEFAULT_SUPER_USERNAME, bootstrapSuper } from './bootstrap.js'
+import { bootstrapSuper } from './bootstrap.js'
 import { SuperAdminExistsError, countUsers, createUser, findSuper, listUsers } from './users.js'
 
 function useTempMeta(): () => void {
@@ -44,14 +45,16 @@ function insertLibrary(name: string, ownerUserId: number): number {
   return info.lastInsertRowid as number
 }
 
-test('首启：无用户 → 建出超管（不设口令），第二次启动不再建', () => {
+test('首启：无用户 → 按配置建出带密码的超管，第二次启动不再建', () => {
   const done = useTempMeta()
   try {
     const first = bootstrapSuper()
     assert.equal(first.created, true)
-    assert.equal(first.superUser.username, DEFAULT_SUPER_USERNAME)
+    assert.equal(first.superUser.username, config.initialAdmin.username)
+    assert.equal(first.superUser.nickname, config.initialAdmin.nickname)
     assert.equal(first.superUser.is_super, 1)
-    assert.equal(first.superUser.password_hash, null, '首启不设口令：口令由引导页当场设置')
+    assert.ok(first.superUser.password_hash, '首启就写密码：没有「无密码可登录」的账号')
+    assert.equal(first.superUser.password_is_default, 1, '标记为初始密码，顶栏据此提示「建议修改」')
     assert.equal(countUsers(), 1)
 
     const second = bootstrapSuper()
@@ -68,7 +71,7 @@ test('唯一超管：已有超管时再建第二个会被索引拦下', () => {
   try {
     bootstrapSuper()
     assert.throws(
-      () => createUser({ username: 'another-admin', isSuper: true }),
+      () => createUser({ username: 'another', password: 'test-pass', isSuper: true }),
       SuperAdminExistsError,
       '第二个超管必须被拒，否则「谁是管理员」就不确定了',
     )
@@ -81,8 +84,8 @@ test('唯一超管：已有超管时再建第二个会被索引拦下', () => {
 test('异常态：users 有数据但没有超管 → 提升最早的账号', () => {
   const done = useTempMeta()
   try {
-    createUser({ username: 'early' })
-    createUser({ username: 'later' })
+    createUser({ username: 'early', password: 'test-pass' })
+    createUser({ username: 'later', password: 'test-pass' })
     assert.equal(findSuper(), null)
 
     const result = bootstrapSuper()

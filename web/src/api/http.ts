@@ -14,7 +14,7 @@ export const BASE = '/api'
  * 为什么需要它：错误契约早就统一成 `{error, code, details}`（见后端 core/errors.ts），
  * 但前端一直把它压成一句话，于是「按原因走分支」只能靠中文匹配——典型例子是
  * 接管确认（409 `SESSION_ACTIVE` 要弹「继续登录会让那台退出」而不是一个红条），
- * 以及引导期（403 `SETUP_REQUIRED` 要换整页，不是显示错误）。
+ * 以及改密码时旧密码错（400 `BAD_PASSWORD` 要指到「当前密码」那一栏）。
  *
  * 仍然 `extends Error`：所有现存 `catch (e) { e.message }` 的代码不用改一行。
  */
@@ -103,8 +103,8 @@ export async function get<T>(path: string): Promise<T> {
  * 为什么放在这一层而不是每个调用点 catch：调用点有几十处，每处都写「如果 401 就
  * 跳登录」等于赌「以后新增的记得写」，漏一处就是一片空白页 + 一堆红色报错。
  *
- * 排除 `/session/login`：那里的 401 是「口令不对」，不是会话失效——
- * 不发这个事件，用户还能继续在登录页改口令重试。
+ * 排除 `/session/login`：那里的 401 是「账号或密码不对」，不是会话失效——
+ * 不发这个事件，用户还能继续在登录页改密码重试。
  */
 function noteUnauthorized(path: string, res: Response): void {
   if (res.status !== 401) return

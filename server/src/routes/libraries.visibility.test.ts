@@ -78,10 +78,9 @@ async function setup(): Promise<Harness> {
   config.metaDbPath = path.join(tmp, 'meta.db')
 
   const owner = bootstrapSuper().superUser
-  // 超管设了口令才算离开「引导期」；否则远程请求会被 SETUP_REQUIRED 先挡掉，
-  // 这个文件要测的「未登录 → 401」就永远走不到
+  // 固定一个写死的口令，不依赖 .env 的初始密码（这个文件测的是可见性，不是登录）
   setPassword(owner.id, 'owner-pass-123')
-  const guest = createUser({ username: '家人' })
+  const guest = createUser({ username: 'jiaren', password: 'test-pass', nickname: '家人' })
   seed(tmp, owner.id, guest.id)
 
   const app = Fastify({ logger: false })
