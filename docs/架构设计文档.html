@@ -57,7 +57,7 @@
 <div class="wrap">
 
 <h1>iCloud 本地库 · 架构设计文档</h1>
-<p class="sub">最后更新 2026-12-14（阶段 0~5 重构收口后重写）｜ 实测数据规模（数量从略，属个人隐私）：全库媒体文件数万级、容量百 GB 级、照片/实况/视频合计万级资产 ｜ 目标：把 iCloud 装不下的照片和视频搬回本机，并可以通过照片墙浏览它们（产品定位见 <code>docs/产品定位.md</code>）</p>
+<p class="sub">最后更新 2026-12-15（阶段 0~5 重构收口后重写；2026-12-15 按用户系统 S1–S6 校订 §0.2 / §0.3 / §0.8）｜ 实测数据规模（数量从略，属个人隐私）：全库媒体文件数万级、容量百 GB 级、照片/实况/视频合计万级资产 ｜ 目标：把 iCloud 装不下的照片和视频搬回本机，并可以通过照片墙浏览它们（产品定位见 <code>docs/产品定位.md</code>）</p>
 <p class="sub">读法：<b>§0</b> 是重构后的全貌（分层、运行时、用户与权限、迁移账本、任务总线、错误契约、前端结构、闸门），先读它；§1~§4 是按功能分块的实现细节；§5~§6 是结构与阶段状态；§7~§9 是性能预算、风险与踩坑。历史版本的过程记录已移到 <code>docs/archive/</code>。</p>
 
 <div class="grid">
@@ -67,18 +67,18 @@
   <div class="g stat"><div class="n">1.2s/25ms</div><div class="l">缩略图冷生成 / 热缓存耗时（本地实测，480px q90 含 HEIC 解码）</div></div>
 </div>
 
-<div class="callout"><b>文档状态（2026-12-14）</b>：阶段 0~5 的整体重构已完成并落地——多用户与权限、请求作用域、迁移账本、统一错误契约、任务总线、前端结构拆分、vitest 与一键闸门。§1~§4 的功能描述仍然有效；<b>§0 是重构后的全貌</b>，凡与下文旧文冲突，以 §0 与代码为准。重构过程与逐条依据见 <code>docs/archive/整体审查与重构评估-2026-12-10.md</code>。</div>
+<div class="callout"><b>文档状态（2026-12-15 校订）</b>：阶段 0~5 的整体重构已完成并落地——多用户与权限、请求作用域、迁移账本、统一错误契约、任务总线、前端结构拆分、vitest 与一键闸门。此后用户系统又走了 S1–S6（账号模型收敛 → 接管确认 → <b>去本机化</b> → 读内容闸 → 删库/删号 → 单库转移归属），<b>§0.2 已按最终形态重写</b>，不再包含「本机免登录 / 引导期 / 设备列表」这些已被删除的机制。§1~§4 的功能描述仍然有效；<b>§0 是重构后的全貌</b>，凡与下文旧文冲突，以 §0 与代码为准。重构过程与逐条依据见 <code>docs/archive/整体审查与重构评估-2026-12-10.md</code>，用户系统两轮方案见 <code>docs/archive/用户与权限模型-方案-2026-12-14.md</code> 与 <code>docs/archive/用户系统-去本机化与术语-方案-2026-12-14.md</code>。</div>
 
 <h2>0. 现状总览（重构后的骨架）</h2>
 
 <div class="flow">
-  <div class="step"><b>入口</b>index.ts：建 app → 跑两库迁移 → 引导 owner → 挂 HTTP 钩子 → 挂路由 → 监听</div>
+  <div class="step"><b>入口</b>index.ts：建 app → 跑两库迁移 → 引导超管（写入初始口令）→ 挂 HTTP 钩子 → 挂路由 → 监听</div>
   <div class="arrow">→</div>
   <div class="step"><b>HTTP 契约层</b>http/session.ts 认人 · http/library-scope.ts 放行 · http/audit.ts 留痕 · core/errors.ts 补 code</div>
   <div class="arrow">→</div>
   <div class="step"><b>领域模块</b>scanner / import / icloudpd / clouddiff / migrate / assets / libraries：各自 state.ts 报进度</div>
   <div class="arrow">→</div>
-  <div class="step"><b>数据层</b>db/：meta.db（注册表·用户·会话·成员·账本）与每库 library.db（资产·FTS·账本）</div>
+  <div class="step"><b>数据层</b>db/：meta.db（库注册表·账号·会话·审计·账本）与每库 library.db（资产·FTS·账本）</div>
 </div>
 
 <div class="card">
@@ -96,18 +96,24 @@
 
 <div class="card">
 <h3>0.2 用户 · 会话 · 权限 · 审计</h3>
-<p>单进程、单机、家庭局域网。<b>不做库级共享</b>（一个库只有一个 owner），超管是「看聚合视图」而不是「代进别人的库」。</p>
+<p>单进程、单机、家庭局域网。<b>一个部署只有一个超管</b>，其余是普通账号；<b>一个库只有一个所有者</b>（不做库级共享）。超管的「代管」只到聚合视图与登记性操作，<b>不代进别人的库</b>。2026-12-14 起没有「本机免登录」——所有设备（含运行后端这台）一律账号密码登录，理由见「认人」一行。</p>
 <table>
 <tr><th>环节</th><th>实现</th><th>刻意的取舍</th></tr>
-<tr><td>首启引导</td><td><code>core/registry/bootstrap.ts</code>：users 为空则建 <code>owner</code>（无口令），并把 <code>owner_user_id</code> 为 NULL 的老库认领给它</td><td>不硬塞随机口令：本机回环自动登录，口令是「别的设备要访问」时才需要</td></tr>
-<tr><td>口令</td><td>scrypt，<code>scrypt$N$r$p$salt$hash</code>，<code>timingSafeEqual</code>；列允许 NULL = 尚未设置（verify 一律 false）</td><td>零原生依赖优先于 argon2；参数入串，将来调参不废老口令</td></tr>
-<tr><td>会话</td><td><code>core/registry/sessions.ts</code>：cookie 存明文 token、库里存哈希；设备列表与撤销；每账号只留最近 10 条</td><td>本机回环无 cookie 时自动签发 owner 会话，否则 curl 会把会话表灌满</td></tr>
-<tr><td>认人</td><td><code>http/session.ts</code>：cookie → 会话 → 用户，失败一律 401</td><td>自动签发只解决「你是谁」，<b>不豁免权限判断</b>——「本机 = 免检」是最危险的退化</td></tr>
-<tr><td>放行</td><td><code>http/library-scope.ts</code>：一次解析同时给出「哪个库」与「能不能读写」</td><td>读 = 是成员即可；写 = 必须是该库 owner <b>且</b>该库就是当前挂载库（否则 409，让先切过去）</td></tr>
+<tr><td>首启引导</td><td><code>core/registry/bootstrap.ts</code>：users 为空则按 <code>config.initialAdmin</code> 建超管（<code>INITIAL_ADMIN_USERNAME</code> / <code>..._PASSWORD</code> / <code>..._NICKNAME</code>，默认 <code>owner</code> / <code>123456</code> / <code>管理员</code>），并标 <code>password_is_default = 1</code>；「有用户但没有超管」时把 id 最小的升上来</td><td>宁可给一个公开的初始口令 + 顶栏提示条，也不造「引导期」那套双轨状态：首启若没有任何能登录的账号，就没有人能进门，而派生出的「本机自动签发 / 别人 403 SETUP_REQUIRED」最后整层都被删掉了</td></tr>
+<tr><td>口令</td><td>scrypt（<code>scrypt$N$r$p$salt$hash</code>，参数入串）+ <code>timingSafeEqual</code>；6–64 位、不含空格；<b>每个账号都必须有口令</b>（<code>password_hash</code> 为 NULL 只可能是历史遗留，verify 一律 false）</td><td>Node 内置、零原生依赖优于 argon2（换台机器装不上是真实故障）；不限字符种类，因为真正的风险是「一直用初始口令」而不是口令太简单</td></tr>
+<tr><td>会话</td><td><code>core/registry/sessions.ts</code>：cookie 存明文 token（HttpOnly / Lax / 30 天），库里只存 <code>sha256</code>；<code>UNIQUE(user_id)</code> = <b>单会话</b>；登录时发现已有活跃会话且不是本设备 → 409 <code>SESSION_ACTIVE</code>（带设备名与最近活动时间），<code>force: true</code> 才接管</td><td>「同一账号同一时刻只有一处在线」做成数据层事实，权限判断才有一个确定起点；静默踢会让常驻大屏莫名回登录页，所以接管必须显式确认，且确认放在<b>验口令之后</b>（否则等于送一个「该账号存在且在线」的探针）</td></tr>
+<tr><td>认人</td><td><code>http/session.ts</code>：cookie → 会话 → 用户；除 <code>GET /api/session</code> 与 <code>login</code> / <code>logout</code> 三个动作外，<b><code>/api/*</code> 一律要求已登录</b>（401 <code>UNAUTHENTICATED</code>）</td><td>不做「按路由挑」：那种写法要逐个文件记得加，漏一条就是一次匿名读。移除回环自动签发之后这个洞立刻暴露——实测未登录 <code>GET /api/assets</code> 照样 200 并吐出真实照片</td></tr>
+<tr><td>关系</td><td><code>roleOnLibrary()</code> 只有两档：<code>owner</code>（<code>owner_user_id</code> 是本人）/ <code>managed</code>（超管对别人的库，只给元信息）。<code>library_members</code> 已在 meta.db v5 删除，归属只有一个事实源</td><td><code>managed</code> 的意义是让拒绝说真话（「这是别人的库」而不是「没这个库」），并给管理台的代管视图留判定基础；<code>member</code>（只读共享）从来没有写入入口，是死分支</td></tr>
+<tr><td>放行</td><td><code>http/library-scope.ts</code> 一次解析同时给出「哪个库」与「能不能读写」：<b>读内容 = 必须 owner</b>；<b>写 = owner 且该库就是当前挂载库</b>（否则 409 让先切过去）。<code>managed</code> 不切上下文、不写 <code>plib_lib</code> cookie</td><td>库与权限必须从同一次解析里出来，分开做迟早出现「按 A 取库、按 B 判权」的越权读；<code>managed</code> 若切了上下文，<code>getDb()</code> 就直接指向别人的库</td></tr>
+<tr><td>零库</td><td><code>checkReadWithoutScope()</code>：没有任何可见库时，读内容一律 409 <code>NO_LIBRARY_SCOPE</code>（<code>/api/stats</code> 例外，它自己回零值快照）</td><td>「无库」不等于放行：handler 里的 <code>getDb()</code> / <code>libraryPaths()</code> 是 Proxy，会退回<b>全局挂载库</b>——那可能就是别人的库（实测复现过）</td></tr>
+<tr><td>归属变更</td><td><code>POST /api/libraries/:id/transfer</code>（单库转给指定账号，仅超管；激活库拒绝 409 <code>LIBRARY_IS_MOUNTED</code>；同名冲突 409）；删账号时 <code>POST /api/users/:id/transfer-libraries</code> 一次性全转给超管</td><td>只改 <code>owner_user_id</code> 一个字段：照片、缓存、<code>library.db</code>、iCloud 会话原地不动。激活库不许转，是因为 watcher / 缩略图队列 / 任务单例还挂着它，转了就是「半切换」；不做自动改名，撞名由人决定</td></tr>
+<tr><td>删账号</td><td><code>DELETE /api/users/:id</code>：超管不可删、不能删自己、名下有库必须先转走（否则 409 <code>USER_HAS_LIBRARIES</code> 带库明细）；先转库再删号，失败即返回；会话显式作废后才删行</td><td>外键在本项目的连接上不生效，删了用户会留下一批「指向空气」的库：谁都看不见、谁都删不掉，而磁盘上的照片还在</td></tr>
+<tr><td>删库</td><td><code>DELETE /api/libraries/:id</code>：<code>removePhotos</code> 且库里存在导入来源资产时，必须再给 <code>confirmImportLoss</code>，否则 409 <code>IMPORT_ASSETS_WILL_BE_LOST</code>（校验在 <code>rm</code> 之前）</td><td><code>import/</code> 的照片云端没有原件，删了是永久丢失，而 <code>icloud/</code> 的可以再同步回来——两者代价不对等，不能一个确认位了事</td></tr>
 <tr><td>删云端</td><td>额外一层 <code>media/localVerify.ts</code>：本机副本存在 + size + mtime 三项都对得上才动云端</td><td>「盘没挂载」是真实场景，删了云端就两头都没了</td></tr>
-<tr><td>留痕</td><td><code>http/audit.ts</code> 挂 <code>onResponse</code>，用户名/库名存快照、不建外键</td><td>只有响应真发出去才算发生过；被 403 拦下的尝试同样落库</td></tr>
+<tr><td>留痕</td><td><code>http/audit.ts</code> 挂 <code>onResponse</code>，与写权限<b>共用同一张 <code>WRITE_RULES</code></b>；用户名/库名存快照、不建外键、保留 365 天</td><td>只有响应真发出去才算发生过；被 403 拦下的写同样落库（越权尝试比成功的更值得看）。被拒的<b>读</b>目前只进 warn 日志，不落审计表</td></tr>
 </table>
-<p class="sub">写操作守卫放在 <code>onRequest</code> 的<b>路径规则表</b>里默认拒绝，而不是各 handler 开头写一句：二十来条写路由逐个加等于赌「以后新增的记得加」，漏一条就是一次静默越权且不会报错。</p>
+<p class="sub">写操作守卫放在 <code>onRequest</code> 的<b>路径规则表</b>（<code>WRITE_RULES</code> 11 条 + <code>exemptWriteAction</code> 豁免）里默认拒绝，读内容另用 <code>READ_RULES</code>（17 条：资产 / 缩略图 / 视频流 / 搜索 / 月份 / 统计 / 重复 / 对齐与迁移的清单和进度…）按路径拦：二十来条写路由逐个在 handler 开头加一句，等于赌「以后新增的记得加」，漏一条就是一次静默越权且不会报错。读表只增不减——少一条就是一条越权读的通道，尤其那几条读<b>全局单例</b>的进度接口（<code>migrate/state</code> 的 <code>current</code> 直接是正在搬的文件名）。</p>
+<p class="sub"><b>前端门禁只有两态</b>：<code>GET /api/session</code> 未登录回 <code>{ user: null }</code>（200，不是 401）→ 渲染 <code>LoginView</code>；已登录 → 照片墙。<code>usesInitialPassword</code> 为真时顶栏出一条「建议修改口令」，改完自动消失。前端 <code>api/http.ts</code> 把 401 汇成一条「回登录页」分支，调用点不各写一遍。</p>
 </div>
 
 <div class="card">
@@ -115,7 +121,7 @@
 <p><code>schema_migrations(version, name, applied_at)</code>，执行器在 <code>db/migrations/runner.ts</code>：只跑未落账的版本，每条在<b>一个事务</b>里完成「改结构 + 记账」，中途抛错整条回滚。账本里的版本号比代码里的 <code>currentSchemaVersion</code> 新时抛 <code>SchemaTooNewError</code> 拒绝启动（不降级）。</p>
 <table>
 <tr><th>库</th><th>当前版本</th><th>要点</th></tr>
-<tr><td><code>meta.db</code></td><td>v3（baseline → users-sessions-members → audit-log）</td><td>每日备份用 <code>VACUUM INTO</code>（WAL 下直接拷 <code>.db</code> 会漏掉未 checkpoint 的事务），且必须在 <code>getMetaDb()</code> 之前</td></tr>
+<tr><td><code>meta.db</code></td><td>v8（baseline → users-sessions-members → audit-log → single-super-session → drop-members-nonnull-owner → super-unique-index → rename-display-name-to-nickname → password-is-default-flag）</td><td>每日备份用 <code>VACUUM INTO</code>（WAL 下直接拷 <code>.db</code> 会漏掉未 checkpoint 的事务），且必须在 <code>getMetaDb()</code> 之前。v4 的教训：<b>已落账的迁移不许回头改</b>——v4 落账后才补的唯一索引不会重跑，于是「先升级的那台」缺索引、「全新安装」有它，同一个版本号产出两套 schema，只能单独开 v6 幂等补上</td></tr>
 <tr><td><code>library.db</code></td><td>v6（baseline → source-backfill → date-basis-unify → duplicate-mark → duplicate-ignore → dup-orphan-heal）</td><td>v2/v3/v6 是<b>纯数据迁移</b>，必须幂等；v4/v5 只加列与索引</td></tr>
 <tr><td>FTS 结构</td><td>不进账本</td><td>FTS 是可重建的派生数据，用 <code>PRAGMA user_version</code> + 每次启动核对（<code>db/fts.ts</code>）</td></tr>
 </table>
@@ -166,8 +172,8 @@
 <tr><th>步</th><th>内容</th><th>为什么</th></tr>
 <tr><td>0</td><td><code>prettier --check</code>（全仓代码，只读）</td><td>几毫秒失败；格式单独一次提交后就不再动文件</td></tr>
 <tr><td>1</td><td>三条 grep 守卫：HTTP 只经 <code>api/http.ts</code>、组件只经 <code>api/client</code>、删资产行只经 <code>deleteAssetById</code></td><td>这三种退化测试抓不到，代码里一眼能看出来</td></tr>
-<tr><td>2</td><td>后端 <code>tsc --noEmit</code> + <code>node --import tsx --test "src/**/*.test.ts"</code></td><td>约 500 例，是当前唯一的行为护栏</td></tr>
-<tr><td>3</td><td>前端 <code>vue-tsc -b</code> + <code>vitest run</code></td><td>约百例，只测踩过的坑与逐字对比的输出，不追覆盖率</td></tr>
+<tr><td>2</td><td>后端 <code>tsc --noEmit</code> + <code>node --import tsx --test "src/**/*.test.ts"</code></td><td>558 例（556 通过 / 2 skip），是当前唯一的行为护栏</td></tr>
+<tr><td>3</td><td>前端 <code>vue-tsc -b</code> + <code>vitest run</code></td><td>127 例，只测踩过的坑与逐字对比的输出，不追覆盖率</td></tr>
 <tr><td>4</td><td>前端 <code>vite build</code></td><td>最慢，但只有它抓得到「依赖图断了 / 模板表达式坏了」</td></tr>
 </table>
 <div class="note"><b>构建步骤不是形式主义。</b><code>vue-tsc</code> <b>不解析模板表达式</b>：2026-12-14 跑 Prettier 时，四处内联多语句处理器（<code>@x="a(); b()"</code>）被拆行丢分号，typecheck 全绿而 build 直接报 <code>Unexpected token</code>。同类问题只有 <code>vite build</code> 会亮红灯。</div>
@@ -220,7 +226,7 @@
   <div class="arrow">⇄</div>
   <div class="step"><b>领域层</b>扫描与配对 · 导入流水线 · 同步 · 云端对齐 · 视频迁移 · 缩略图调度 · 任务总线（进度只读各领域 state）</div>
   <div class="arrow">⇄</div>
-  <div class="step"><b>数据层</b>meta.db（用户/会话/成员/库注册表）+ 每库 library.db · 缩略图磁盘缓存 · 照片原件（受控删改，删前先校验）</div>
+  <div class="step"><b>数据层</b>meta.db（账号/会话/审计/库注册表）+ 每库 library.db · 缩略图磁盘缓存 · 照片原件（受控删改，删前先校验）</div>
 </div>
 
 <div class="callout"><b>核心设计原则</b>：把「计算」提前到入库阶段（一次扫描生成元数据 + 按需生成缩略图），把「渲染」放到前端虚拟化（永远只渲染视口附近的几十个节点），把「带宽」降到零（本地磁盘读取，Range 流式）。<b>安全与删除</b>另算一层：所有写操作先过权限矩阵（写 = 库 owner 且该库正挂载），凡动云端原件之前必须先在本机校验到「存在 + size + mtime」三项都对得上。</div>
@@ -308,7 +314,7 @@
 <p><b>实况照片视频</b>同样走此通道（HEVC 兼容问题一致）；由于实况视频通常仅 2~5 秒，按需转码极快，体验无损。</p>
 
 <h3>3.6 API 设计</h3>
-<div class="note">下面这份清单记的是 <b>2026-12 之前</b>的接口与字段；重构后新增的<b>会话与用户</b>（<code>/api/session[/login|logout|devices]</code>、<code>/api/users[/:id/devices|libraries]</code>）、<b>重复检测</b>（<code>/api/duplicates[/:id|/:id/ignore]</code>）、<code>/api/tasks/cancel-all</code> 不在其中。完整清单以根目录 README 的「API」一节为准，错误契约见 §0.5。</div>
+<div class="note">下面这份清单记的是 <b>2026-12 之前</b>的接口与字段；之后新增的<b>会话与账号</b>（<code>GET /api/session</code>、<code>POST /api/session/login|logout|password</code>、<code>GET|POST /api/users</code>、<code>PATCH|DELETE /api/users/:id</code>、<code>GET /api/users/:id/libraries</code>、<code>POST /api/users/:id/transfer-libraries</code>、<code>POST /api/libraries/:id/transfer</code>、<code>PATCH /api/libraries/:id/config</code>）、<b>重复检测</b>（<code>/api/duplicates[/:id|/:id/ignore]</code>）、<code>POST /api/tasks/cancel-all</code> 不在其中。完整清单以根目录 README 的「API」一节为准，权限口径见 §0.2，错误契约见 §0.5。</div>
 <pre>
 GET /api/assets?cursor=&lt;id&gt;&amp;limit=200&amp;source=&amp;type= <span class="c"># 资产流（时间倒序）：cursor 模式返回 {items, nextCursor}；source=all|icloud|import，type=all|photo|video|live，两者 AND</span>
 GET /api/assets?offset=&amp;limit=120           <span class="c"># 任意全局区间（offset+limit，照片墙全量骨架的懒加载取数）</span>
@@ -401,6 +407,48 @@ CREATE VIRTUAL TABLE assets_fts USING fts5(
   date_compact,
   tokenize = 'trigram'
 );
+</pre>
+<p class="sub">上面是每库的 <code>library.db</code>。库注册表、账号、会话与审计在 <code>meta.db</code>（语义与取舍见 §0.2 / §0.3，字段如下）。<b>没有 <code>library_members</code></b>：它在 v5 被删掉，库归属只有 <code>libraries.owner_user_id</code> 一个事实源。</p>
+<pre>
+CREATE TABLE users (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  username            TEXT NOT NULL,               <span class="c">-- 登录账号（字母/数字，2–20 位，大小写不敏感唯一）</span>
+  nickname            TEXT,                        <span class="c">-- 用户名（昵称，仅显示；v7 由 display_name 改名）</span>
+  password_hash       TEXT,                        <span class="c">-- scrypt$N$r$p$salt$hash；NULL = 历史遗留，verify 一律 false</span>
+  password_is_default INTEGER NOT NULL DEFAULT 0,  <span class="c">-- 1 = 仍在用首启写入的初始口令（v8），改口令时清零</span>
+  is_super            INTEGER NOT NULL DEFAULT 0,  <span class="c">-- 部分唯一索引：最多一行是 1（v4，v6 幂等补齐）</span>
+  created_at          TEXT NOT NULL,
+  last_login_at       TEXT
+);
+CREATE UNIQUE INDEX idx_users_username     ON users(lower(username));
+CREATE UNIQUE INDEX idx_users_single_super ON users(is_super) WHERE is_super = 1;
+
+CREATE TABLE sessions (
+  token_hash   TEXT PRIMARY KEY,                   <span class="c">-- sha256(token)：明文只活在前端 cookie 里</span>
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at   TEXT NOT NULL, last_seen_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+  user_agent   TEXT                                <span class="c">-- 只用于 409 接管文案，不参与任何判断</span>
+);
+CREATE UNIQUE INDEX idx_sessions_single ON sessions(user_id);  <span class="c">-- 单会话（v4）</span>
+
+CREATE TABLE libraries (                            <span class="c">-- 只列归属相关列，路径/同步参数见 v1/v5 的完整定义</span>
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  name          TEXT NOT NULL,
+  active        INTEGER NOT NULL DEFAULT 0,         <span class="c">-- 1 = 当前挂载库（全局唯一）</span>
+  owner_user_id INTEGER NOT NULL REFERENCES users(id),  <span class="c">-- v5 起 NOT NULL</span>
+  ...
+);
+CREATE UNIQUE INDEX idx_libraries_owner_name ON libraries(owner_user_id, name);  <span class="c">-- 同一个人名下库名唯一</span>
+
+CREATE TABLE audit_log (                            <span class="c">-- v3：故意不建外键，用户名/库名存快照</span>
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL, user_id INTEGER, username TEXT,
+  library_id INTEGER, library_name TEXT,
+  action TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL,
+  status INTEGER NOT NULL, ip TEXT
+);
+CREATE INDEX idx_audit_at      ON audit_log(at);
+CREATE INDEX idx_audit_library ON audit_log(library_id, at);
 </pre>
 
 <h3>3.8 P0 照片库同步与多库（已落地，feat/icloudpd-sync）</h3>
@@ -844,20 +892,20 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 │  │  ├─ context.ts            <span class="c"># 兼容层（老代码的库上下文入口）</span>
 │  │  ├─ core/
 │  │  │  ├─ libraryRuntime.ts   <span class="c"># 激活库路径唯一事实来源 + ALS 请求作用域（§0.1）</span>
-│  │  │  ├─ registry/           <span class="c"># users / sessions / members / bootstrap（meta.db）</span>
+│  │  │  ├─ registry/           <span class="c"># users / sessions / bootstrap（meta.db）</span>
 │  │  │  ├─ jobs.ts             <span class="c"># 任务总线：五种任务 + 固定优先级（§0.4）</span>
 │  │  │  ├─ errors.ts           <span class="c"># ErrorCodes + AppError + onSend 补 code（§0.5）</span>
 │  │  │  ├─ cancelAll.ts        <span class="c"># 一键叫停四项（扫描与认证不叫）</span>
 │  │  │  └─ audit.ts validation.ts logger.ts async.ts fsWalk.ts mediaTypes.ts projectRoot.ts runtime-pool.ts</span>
 │  │  ├─ http/
-│  │  │  ├─ session.ts          <span class="c"># 认人：cookie → 会话 → 用户（含本机回环自动签发）</span>
+│  │  │  ├─ session.ts          <span class="c"># 认人：cookie → 会话 → 用户；全局登录闸 + requireSuper</span>
 │  │  │  ├─ library-scope.ts    <span class="c"># 放行：路径规则表 + 权限矩阵 + 库作用域入射</span>
 │  │  │  └─ audit.ts            <span class="c"># 留痕：onResponse 挂审计</span>
 │  │  ├─ db/
 │  │  │  ├─ migrations/runner.ts  <span class="c"># 执行器：只跑未落账的，事务内改结构 + 记账</span>
 │  │  │  ├─ migrations/columns.ts <span class="c"># addColumnIfMissing（SQLite 无 ADD COLUMN IF NOT EXISTS）</span>
 │  │  │  ├─ libraryMigrations.ts  <span class="c"># library.db v1..v6</span>
-│  │  │  ├─ metaMigrations.ts     <span class="c"># meta.db v1..v3</span>
+│  │  │  ├─ metaMigrations.ts     <span class="c"># meta.db v1..v8</span>
 │  │  │  └─ schema.ts fts.ts libraries.ts metaBackup.ts index.ts</span>
 │  │  ├─ assets/               <span class="c"># dto / deleteFlow / duplicates / cloudRemoval / fileOps / cursor</span>
 │  │  ├─ scanner/              <span class="c"># collect → probe → pair → ingest → finalize；reconcile / prune / watcher / state</span>
@@ -875,8 +923,8 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 │  └─ cache/                   <span class="c"># meta.db + lib&lt;id&gt;/（library.db / thumbs / cookies / cloud-probe / migrate-batches）</span>
 └─ web/
    ├─ src/
-   │  ├─ views/                <span class="c"># GridView / DetailView / LoginView / AdminView</span>
-   │  ├─ components/           <span class="c"># Topbar / SettingsView / base（ModalShell·ErrorBox）/ settings（LibsTab·CloudDiffTab·DuplicateReviewDialog·AboutTab）/ detail</span>
+   │  ├─ views/                <span class="c"># GridView / DetailView / LoginView（管理台已并入设置中心）</span>
+   │  ├─ components/           <span class="c"># Topbar / SettingsView / base（ModalShell·ErrorBox）/ settings（LibsTab·CloudDiffTab·UsersTab·DuplicateReviewDialog·AboutTab）/ detail</span>
    │  ├─ composables/          <span class="c"># usePolling / useEscapeStack / useLazyImage / gridThumbnailScheduler / useTopbarStatus / useSuspectedDuplicates</span>
    │  ├─ stores/               <span class="c"># assets / search / selection / tasks / theme / toast / filter</span>
    │  ├─ api/                  <span class="c"># http（出站口）/ client（门面）/ 按域拆 11 个</span>

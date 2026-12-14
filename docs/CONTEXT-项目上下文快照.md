@@ -49,7 +49,7 @@
 - 工作区根的 `TestPhotoLib\` 是可弃测试数据，可随便造 / 删。**仓库内的 `PhotoLib\` 与 `server\cache\` 现在装着正式数据，不再可弃**（2026-11-04 那句「都可弃」已过期，别再照着删）。
 - **整库迁入的做法（已完成过一次，留作再迁时参考）**：先停后端 → 复制进 `icloud/` → 再启动，让 `runScan('startup')` 一次对账。否则 chokidar 会为每个新文件排 2 秒 `awaitWriteFinish`，几万文件就是事件洪峰。
 - **后端是 `tsx watch` 起的**：改后端代码即热重启，启动迁移会**立刻对真实库生效**。凡「要先备份再迁移」的改动，先请用户停后端。
-- 测试与闸门：后端 `npm test` **516 例**（514 通过 / 2 skip / 0 失败，`node --import tsx --test "src/**/*.test.ts"`，glob 不再需要手改用例清单）；前端 **95 例**（vitest：`useTopbarStatus` 27 / `format` 20 / `stores/tasks` 15 / `libAuth` 13 / `gridThumbnailScheduler` 11 / `useSuspectedDuplicates` 9）；提交前跑 **`bash scripts/check.sh`**，五步全绿（prettier --check → 3 条 grep 守卫 → 后端 typecheck+test → 前端 vue-tsc+vitest → 前端 build）。格式由仓库根的 Prettier 统一（`npm run format` / `format:check`），`docs/` 与 `*.md` 不在格式化范围内。仓库根 `.gitattributes` 固定 `eol=lf`，本机 `core.autocrlf` 已关（否则 Prettier 的 `endOfLine: lf` 会对全仓误报）。
+- 测试与闸门：后端 `npm test` **558 例**（556 通过 / 2 skip / 0 失败，`node --import tsx --test "src/**/*.test.ts"`，glob 不再需要手改用例清单）；前端 **127 例**（vitest 9 个文件：`useTopbarStatus` 28 / `format` 20 / `stores/tasks` 15 / `libAuth` 13 / `gridThumbnailScheduler` 11 / `transferLibraryCopy` 11 / `deleteAccountCopy` 10 / `deleteDialogCopy` 10 / `useSuspectedDuplicates` 9）；提交前跑 **`bash scripts/check.sh`**，五步全绿（prettier --check → 3 条 grep 守卫 → 后端 typecheck+test → 前端 vue-tsc+vitest → 前端 build）。格式由仓库根的 Prettier 统一（`npm run format` / `format:check`），`docs/` 与 `*.md` 不在格式化范围内。仓库根 `.gitattributes` 固定 `eol=lf`，本机 `core.autocrlf` 已关（否则 Prettier 的 `endOfLine: lf` 会对全仓误报）。
 - **日志口径（阶段 2-4）**：后端不再用 `console.*`，统一走 `core/logger.ts`（`2026-…Z INFO  [scope] 消息`），级别由 `LOG_LEVEL` 控制（默认 info）。日志是给本机用户看的，不用 JSON 行；Fastify 自身的请求日志仍是 pino JSON。
 
 ### 1.4 关键口径
@@ -63,10 +63,10 @@
 ### 1.5 重构后新增的骨架（2026-12-14，详细版见架构文档 §0）
 
 - **运行时（`core/libraryRuntime.ts`）**：激活库的四个路径（root / cacheDir / dbPath / cookieDir）收成一个对象。读路径一律 `libraryPaths()`（请求作用域内取 AsyncLocalStorage 那份），切换一律 `applyLibrary()` / `resetLibrary()`。另有 `mountedLibraryPaths()` 回答「后台任务挂在哪个库」——判写权限必须用它，不能用 `libraryPaths()`（在请求里两者恒等，护栏会退化成空判断）。
-- **认人与放行分两层**：`http/session.ts` 只回答「这次请求是谁」（cookie → 会话 → 用户），`http/library-scope.ts` 回答「哪个库 + 能不能读写」。**读 = 是该库归属人**（没有「成员」这一档了，`library_members` 已在 meta.db v5 删除）；**写** = 必须是该库 owner **且该库就是当前挂载库**，否则 409 让前端先切过去。写操作守卫写在 `onRequest` 的**路径规则表**里默认拒绝，不在各 handler 开头加一句（新增路由自动受保护）。删云端另有一层：`media/localVerify.ts` 校验本机副本「存在 + size + mtime」。
-- **首启引导（`core/registry/bootstrap.ts`）**：users 为空则建 `admin`（口令为 NULL = 尚未设置，verify 一律 false），不再认领无主库（`owner_user_id` 已 NOT NULL，那条路没了）。「引导期」只有一处定义 `isSetupRequired()`（超管存在但没口令），它同时决定三件事：本机回环要不要自动签发、别的设备是不是一律 `SETUP_REQUIRED`、前端要不要渲染首次设置页。**回环自动签发只在引导期生效**——设完口令之后本机也走 30 天 cookie，否则口令在本机上永远不被验证。自动签发只解决「你是谁」，不豁免权限判断。
+- **认人与放行分两层**：`http/session.ts` 只回答「这次请求是谁」（cookie → 会话 → 用户，并对 `/api/*` 做**全局登录闸**：除会话三个动作外一律要求已登录），`http/library-scope.ts` 回答「哪个库 + 能不能读写」。**读 = 是该库归属人**（没有「成员」这一档了，`library_members` 已在 meta.db v5 删除）；**写** = 必须是该库 owner **且该库就是当前挂载库**，否则 409 让前端先切过去。写操作守卫写在 `onRequest` 的**路径规则表**里默认拒绝，不在各 handler 开头加一句（新增路由自动受保护）。删云端另有一层：`media/localVerify.ts` 校验本机副本「存在 + size + mtime」。
+- **首启引导（`core/registry/bootstrap.ts`）**：users 为空则按 `config.initialAdmin` 建超管（`INITIAL_ADMIN_USERNAME` / `..._PASSWORD` / `..._NICKNAME`，默认 `owner` / `123456` / `管理员`），并标 `password_is_default = 1`；「有用户但没有超管」时把 id 最小的升上来并记 warn。**没有「引导期」**：`isSetupRequired()` / `POST /api/session/setup` / `SetupView.vue` / 远程 `403 SETUP_REQUIRED` 已随去本机化整层删除（见决策记录）。口令由顶栏「建议修改」提示条驱动用户改掉，改完标记清零、提示消失。
 - **会话与审计**：cookie 存明文 token、库里存哈希；**一个账号只有一条会话**（`UNIQUE(user_id)`，签发新会话即顶替旧的）；登录发现已有活跃会话时回 409 `SESSION_ACTIVE`，`force: true` 才接管。**没有「设备列表 / 踢下线」**——单会话下那两块没有意义，要让某人下线就改他的口令（会作废他唯一那条会话）。超管忘口令走 `npm run admin:reset`（离线后路，也可 `--username` 换人当超管）。审计挂 `onResponse`（只有响应真发出去才算发生过），用户名/库名存快照、不建外键。
-- **迁移账本**：`schema_migrations(version, name, applied_at)`，两库各一本（meta.db v3 / library.db v6），执行器 `db/migrations/runner.ts` 在事务里「改结构 + 记账」。**版本号写完不再改**（改了已落账的迁移不会重跑，只会让新库与升级库 schema 分叉）；FTS 结构不进账本，仍由 `PRAGMA user_version` + 启动核对。守卫用例要求「升级路径与全新库产出同一套 schema」（`KNOWN_DEFAULT_ONLY_DRIFT` 只放行 `assets.orientation` 这个历史默认值差异）。
+- **迁移账本**：`schema_migrations(version, name, applied_at)`，两库各一本（meta.db **v8** / library.db v6），执行器 `db/migrations/runner.ts` 在事务里「改结构 + 记账」。**版本号写完不再改**（改了已落账的迁移不会重跑，只会让新库与升级库 schema 分叉）；FTS 结构不进账本，仍由 `PRAGMA user_version` + 启动核对。守卫用例要求「升级路径与全新库产出同一套 schema」（`KNOWN_DEFAULT_ONLY_DRIFT` 只放行 `assets.orientation` 这个历史默认值差异）。
 - **任务总线（`core/jobs.ts`）**：五种长任务固定优先级 `import > sync > clouddiff > migrate > scan`，只 import 各领域的 `state.ts`（叶子模块，避免 core 反向依赖 db/metadata/pipeline 与环）。一键叫停只叫同步/导入/对齐/迁移四项，扫描与认证不叫（原因见决策记录）。
 - **统一错误契约**：失败响应永远是 `{ error: 人话, code: 机器码 }`，`code` 由 `onSend` 兜底补（不去改一百多处调用点）；500 对外只说「服务器内部错误」，原始异常只进日志。
 - **重复检测**：`library.db` 的 `dup_of`（指向保留项 = 本条隐藏）与 `dup_ignored`（判为不是同一张）两列分离。展示口径统一 `dup_of IS NULL`（列表/邻居、`/api/stats` 计数、`/api/dates`、`/api/search`、库卡片计数），体积缓存仍按全表算。**删资产行只能经 `deleteAssetById`**（删行 + FTS + 缩略图缓存 + 清指向该行的 `dup_of`），裸写 `DELETE FROM assets` 会被 `check.sh` 拦。
@@ -181,8 +181,10 @@
 | 2026-12-14 | **账号模型收敛成「一人一库、全库一个超管」**（meta.db v4/v5/v6，S1） | 用户评审的原话是「一个用户多设备登录、可互相踢下线，这分不清主次」。落地三件事：① `users.role` 删掉换成 `is_super`，并用**部分唯一索引** `idx_users_single_super ON users(is_super) WHERE is_super = 1` 让第二条超管在**写入时**失败——不是「业务层先查一遍」，那是可以被并发绕过的检查；② `sessions` 加 `UNIQUE(user_id)`，同一账号只有一条会话；③ 删整张 `library_members`，`libraries.owner_user_id` 改 NOT NULL，库归属只有一个事实源。**为什么不能再打补丁**：`library_members` + `role` 这两套结构从上线起就没被真正用过（实测真实库里 3 条成员记录全是 owner 行、`member` 分支零调用），继续叠功能只会让「谁是主人」永远有两个来源。v6 是补丁的补丁：v4 落账之后才补的索引不会重跑，所以单独一版幂等建索引（先把多条超管收敛成 id 最小那条） |
 | 2026-12-14 | 单会话从「静默踢掉」改成 **「接管需确认」**（409 `SESSION_ACTIVE` + `force: true`），S2 | 我最初按字面做成严格单会话，复审时发现和 D-4（本机记住 30 天）**直接冲突**：手机一登录，客厅大屏就掉线且要重登，「照片墙常驻大屏」这个主场景被砍了。而且静默踢的失败方式是「用户根本没意识到是自己刚才在手机上登了录」。改成两步：先验口令、再发现有活跃会话就回 409 并**带上设备名与最近活动时间**，用户明确点「继续」才挤掉。**接管判断必须在验口令之后**——放在前面等于白送一个「这个用户名存在且在线」的探针 |
 | 2026-12-14 | 回环自动签发收窄到**引导期**，并新增 `POST /api/session/setup`（只认本机）；忘口令走 CLI 后路，S2 | 修正 2026-12-14 那条「本机不给退出登录」（见下）。原设计里本机永久免登录，后果是**口令在本机上永远不被验证**：超管忘了口令也无从发现，整个口令机制只对别人生效。现在：超管没口令时（引导期）本机自动签发、别的设备一律 `403 SETUP_REQUIRED`（不再让人对着登录表单试一个不存在的口令）；设完口令后本机也走 30 天 cookie。`setup` 只接受本机回环，否则局域网里先打开页面的人就能把这个家唯一超管据为己有。唯一超管「不可删」要真的成立，必须有一条离线后路：`npm run admin:reset`（可不带参数随机生成，也可 `--username` 换人当超管，事务内先降后升以避开部分唯一索引）。**同时删掉**「设备列表 / 踢下线」四个接口与 `devicesOf` / `revokeDeviceOf`：单会话下设备数只可能是 0/1，管理台的 `deviceCount` 改成 `online` 布尔 |
+| 2026-12-14 | **推翻 D-4：删掉「回环自动签发」与整层「引导期」**，所有设备一律账号密码登录；首启从配置写超管与初始口令，`password_is_default` 驱动顶栏提示（meta.db v7 `display_name`→`nickname`、v8 加标记），S2' | 这是个 Web 应用：只有服务端与浏览器，没有「主机」这个特殊身份。给回环自动签发会话，等于**口令在本机上永远不被验证**——超管忘了口令也无从发现，而那套机制唯一的作用只是「首启不用输密码」。代价是「引导期」派生出的五处分支（`isSetupRequired()` / `POST /api/session/setup` / `SetupView.vue` / 远程 `403 SETUP_REQUIRED` / `SessionInfo.local`）最后整层删除，净减约千行；收益是门禁回到两态（未登录 / 已登录），少一套只有自己需要的状态机。术语同时统一：界面「登录账号 / 用户名（昵称）/ 密码」= 列 `username` / `nickname` / `password_hash`。**唯一的「本机」只剩导入的「本机迁移」**——它要填服务器所在机器的磁盘路径，远程浏览器看不到 |
+| 2026-12-14 | 二期第一项：**单库转移归属** `POST /api/libraries/:id/transfer`（S6） | 一期跨账号搬库只有一条路——「删账号时一键把库转给我」，代价是账号必须消失；而真实需求常常只是「这个库从 A 挪到 B」。只改 `owner_user_id`，照片/缓存/`library.db`/iCloud 会话原地不动。四条约束：仅超管（把数据交给谁是管理决定）；目标必须存在；已经归目标 409（静默成功会让前端以为转过去了）；**激活库拒绝**（watcher / 缩略图队列 / 任务单例还挂着它，转走就是「半切换」，删库能自动切走是因为那个库马上不存在了）。同名冲突拒绝而**不自动改名**：悄悄改成「家庭照片 (2)」等于让用户下次看到一个自己没建过的库名。写闸为此开一条豁免：它是**登记性写**，不读也不写内容，S3 的死线是读内容；权限由 handler 的 `requireSuper()` 兜底，比作用域里的 owner 更严格 |
 
-**修正 2026-12-14 第 175 行那条**：本机现在**也给退出登录**，「本机登出是假按钮」只在引导期成立（那时下一个请求确实会被重新签成超管）。`AdminView` 的 `v-if="!isLocal"` 保留，但语义从「本机永远免登录」变成「引导期本机不给这个假按钮」。同理 `SessionInfo.local` 的用途已经从「这台是主机所以免检」缩成「这台是主机，引导期该渲染设置页」。
+**修正 2026-12-14 第 175 行那条**：本机现在**也给退出登录**，「本机登出是假按钮」只在引导期成立（那时下一个请求确实会被重新签成超管）。`AdminView` 的 `v-if="!isLocal"` 保留，但语义从「本机永远免登录」变成「引导期本机不给这个假按钮」。同理 `SessionInfo.local` 的用途已经从「这台是主机所以免检」缩成「这台是主机，引导期该渲染设置页」。**S2' 之后这两个字段与整个 AdminView 都不存在了**：管理台并入设置中心的 `settings/UsersTab.vue`，`SessionInfo` 只回 `{ user }`——读这段时按历史理解，别去代码里找。
 
 **明确不做的功能**（已决策，不必再提）：HEVC 按需转码缓存、逆地理编码、收藏、最近删除、下载原片、内存 LRU、`--auto-delete` / `--keep-icloud-recent-days` 等自动云端删除（一律不开放；定点删除只有**两条**受控路径：视频迁移的 `--delete-list`，以及照片墙/详情页的「同时从云端删除」）。P2+-3 语义搜索（人脸/场景）暂缓。
 
@@ -212,6 +214,7 @@
 - **虚拟滚动三坑**：① `estimateSize` 不在测量 memo 的响应式依赖里，尺寸变化必须显式 `measure()` 且**锚定首可视行**，否则视口跳几十行；② `GridItem :key="asset.id"` 不含 `rev`，组件会复用不重建，随 rev 变化的东西必须 getter 现读；③ 切数据源时 `props` 更新晚于同步调用，滚动归零必须 `nextTick` 之后调。
 - **`fs.cp({preserveTimestamps})` 的 mtime 精度**：源 mtime 的 100ns 精度会被进位成 1ms（`...4331.9983` → `...332`），`Math.trunc` 取整后恰好差 1ms。判重必须留 1ms 容差，否则同一文件被判成两份。
 - **`getDb()` 返回永不失效的 Proxy**：`await` 之后写 DB 会落到切库后的新库。跨 await 的操作要重新取库上下文。
+- **「没有库」不等于「不能读」是错觉**（2026-12-14，越权实测）：`resolveLibraryScope()` 返回 null（该账号没有任何可见库）时，钩子只把 `libraryScope` 置 null 就放行；而 handler 里的 `getDb()` / `libraryPaths()` 是 Proxy，会退回**全局挂载库**——那是别人的库。实测零库账号 `GET /api/assets` 回 200 并吐出挂载库的照片内容。修法是 `checkReadWithoutScope()`：无库时按 `READ_RULES` 拦内容读、409 `NO_LIBRARY_SCOPE`，只放 `/api/stats`（它的 handler 自己回零值快照，压根不碰库）。**通用教训：无上下文时的默认值必须是最严的那个，不是最方便的那个。**
 - **全局单例状态不绑定库**：`scanProgress` / `syncState` / `importState` / `authState` 都是模块级单例，组件按库渲染却读全局状态 —— 这是当前 4 个 P0 的共同根因。任何「按库展示」的新功能都要先问：这个状态属于哪个库？
 - **缩略图缓存写盘用原子写**：`.tmp` + `rename`，否则并发读会读到半截文件。
 - **临时目录删除**：本机 `rm` / `fs.rmSync` 走系统回收站（安全钩子拦），仓库内临时文件用 `mv` 移出；`os.tmpdir()` 下的测试临时目录不受影响。
@@ -263,12 +266,13 @@
 - **本轮系统重构（8 个阶段）已完成，过程文档归档在 `docs/archive/整体审查与重构评估-2026-12-10.md`**：阶段 0（口径）、1（安全底线）、1.5（本地库身份）、2（迁移/错误码/zod/日志）、3（LibraryRuntime 到零全局库状态、扫描拆段、一键叫停）、3.5（用户·会话·权限·审计·管理台 + 3.5-15 补绑去重）、4（前端结构）、5（vitest / 一键闸门 / Prettier / 文档回填）。分支 `refactor/stages-0-1-1p5` 已合入 main 并推送。
 - **仍明确未做**：4-5 OpenAPI 生成类型（复核后暂缓：全库 0 个 response schema，补 schema 会让 Fastify 按 schema 序列化并静默裁剪未声明字段，风险大于收益）；`VideoMigrateDialog` 的窄屏适配（`mv-body` 是 `minmax(0,1fr) 320px`，560px 以下右栏吃掉主区，`mv-row` 的表格列同样没断点；这是桌面为主的重型功能，等真要在手机上迁移再改）；库级共享（见决策记录 U-4）。
 - **3-5 判定线已过**：`core/noGlobalLibraryPaths.test.ts` 三条件进 `npm test`，非测试代码零命中 `config.libraryRoot/cacheDir/dbPath`。
-- 动 schema 前必须先停后端 + 备份 `server/cache`（`server/cache/_bak/2026-12-13-2115/` 有完整备份；meta.db 另有每日自动备份到 `server/cache/_bak/meta/`，保留 7 份；真实库已到 meta.db v3 / library.db v6）。
+- 动 schema 前必须先停后端 + 备份 `server/cache`（`server/cache/_bak/2026-12-13-2115/` 有完整备份；meta.db 另有每日自动备份到 `server/cache/_bak/meta/`，保留 7 份；真实库已到 meta.db **v8** / library.db v6）。
 - **删资产行只有 `deleteAssetById` 一个入口**（`server/src/scanner/reconcile.ts`）：它除了删行还要删 FTS / 缩略图缓存 / 清指向这一行的 `dup_of`；裸写 `DELETE FROM assets` 会被 `check.sh` 第三条守卫拦下。少清那一步，被标记的照片会变成「照片墙看不到、已处理页也查不到」的隐形行（2026-12-14 实测复现并修复）。
 - **每阶段结束跑 `bash scripts/check.sh` 全绿再提交**（五步：prettier --check → 3 条 grep 守卫 → 后端 typecheck/test → 前端 vue-tsc/vitest → 前端 build）。
 - **后端热重载看启动方式**：`npm run dev` 是 `tsx watch`（改文件自动重启），`npm start` 是裸 `tsx`（必须手停再起）。迁移日志 `[db] library.db 迁移 vN ... 已执行` 只在**真的有待执行迁移**时打印，重启看到空的不等于没迁移——查 `schema_migrations` 表。
 
 **功能类**
+- **`PATCH /api/libraries/:id/config` 落进了「要求挂载」的默认规则**（2026-12-15 核对代码时发现，**未修，等确认**）：`WRITE_RULES` 只给 `/active` 与 `/api/libraries/:id` 两条写了 `requireMount: false`，`config` 没登记 → 落到默认 `{ action: '修改照片库', requireMount: true }`。而 `LibsTab.vue` 的「详情大图缓存」面板对**每张库卡片**都渲染（非激活库也能改保留期），保存就会撞 409 `LIBRARY_NOT_MOUNTED`「修改或删除照片库前请先切换到该库」。`canWrite` 的 JSDoc 里明写「切库、**改库配置**、删未激活的老库这几条要传 false」，代码与注释不一致。修法是一行规则（`/^\/api\/libraries\/\d+\/config$/` → `requireMount: false`）+ 一条「非激活库可改配置」的用例；因为动的是写闸，按流程等确认。
 - ~~删除语义统一进回收区~~ **2026-12-08 定案：不做回收区**。照片墙 / 详情页删除与对齐清理都是「确认后直接删本地文件」，语义一致，也不需要为软删除给所有查询/统计/扫描对账加过滤条件。代价是删除不可恢复，UI 已在两处写明（对齐清理确认弹窗、设置页说明）。
 - ~~ffmpeg 换 lgpl-shared 构建~~ **已于 2026-12-07 完成**：`ffmpeg-master-latest-win64-lgpl-shared.zip`
   （79.3MB，构建 `N-129609-g8538c65284-20261206`）已上传到本仓库 Release `vendor-binaries` 的
@@ -291,12 +295,12 @@
 - 视频迁移**不限制访问来源**（2026-12-07 用户定调）：这台机器就是服务器，局域网其它设备访问是正当场景。曾一度加过 `isLocalRequest()` 403，随后撤回——那个判定只适用于「本机迁移」，因为它要填主机磁盘路径，远程访客看不到。视频迁移的 id 与相对路径都由服务端解析，没有这层依赖。因此它和其它写操作（删除照片、对齐清理、切库、扫描）一样，**局域网下暂无身份校验**，等统一权限方案。
 - 视频迁移的 **`apply` 已真实跑通**（2026-12-07，单条人工操作）：删除云端 + 搬迁 + 台账 + 定向校验全链路在真实数据上验证过（资产 id 保留、`source` 变 `import`、缩略图沿用未重抽、原 `icloud/` 路径已不存在）。
   **仍未验证的两条路**：① **批量**（多条目一次执行时，摊销效果、部分失败与结果页「需继续处理」的配合、一次删几十条会不会触发 iCloud 限流——未知）；② **「停止」按钮**（逻辑是「云端已删的必须搬完才停」，只有单测覆盖）。按用户 2026-12-07 的决定，这两条**都用正式库之外的机会再验**，不拿现有数据试。
-- 前端测试 **95 例**（vitest，只测踩过的坑与会被逐字对比的输出，不追覆盖率）。新增用例跟 `gridThumbnailScheduler.test.ts` 的范式写：先造可观测的假依赖，再断言「谁在什么时候被调用」。后端端到端脚手架仍是 `scanner/scan.test.ts`（临时目录 + sharp 造真 JPEG + ffmpeg 造真 MP4）。
+- 前端测试 **127 例**（9 个文件：`useTopbarStatus` 28 / `format` 20 / `stores/tasks` 15 / `libAuth` 13 / `gridThumbnailScheduler` 11 / `transferLibraryCopy` 11 / `deleteAccountCopy` 10 / `deleteDialogCopy` 10 / `useSuspectedDuplicates` 9；只测踩过的坑与会被逐字对比的输出，不追覆盖率）。新增用例跟 `gridThumbnailScheduler.test.ts` 的范式写：先造可观测的假依赖，再断言「谁在什么时候被调用」。后端端到端脚手架仍是 `scanner/scan.test.ts`（临时目录 + sharp 造真 JPEG + ffmpeg 造真 MP4）。
 - 对齐检查的**「云端独有」组不能预览**（本地没有原图，只能看文件名/日期/大小）。要预览得按需单张下载，会消耗云端流量与时间，V1 明确不做。
 - 对齐检查的报告**只保留最近 10 份**，超期的 `runId` 失效、无法再 apply。这是有意的：报告的作用是「刚对比完就清理」，不是长期档案。
 - 对齐检查的状态是**模块级单例**（`cloudDiffState`），与 `scanProgress` 等同类。当前单活跃库 + 单任务互斥下够用；若将来要做「多库同时对比」必须先把它绑定库作用域（参见第四节「全局单例状态不绑定库」）。
 - `assets.source` 只在扫描/导入写库时派生，**手工往库目录塞文件不会被扫描以外的方式修正**；健康状态仍依赖「库目录程序独占」这条约定。
-- ~~**局域网写操作仍无鉴权**~~ **2026-12-13/14 已由用户体系收口**：应用账号（多用户 + 超管）+ cookie 会话；**读 = 是成员即可，写 = 必须是该库 owner 且该库正挂载**，写操作守卫在 `onRequest` 的路径规则表里默认拒绝，所有写操作落审计。**本机回环自动签发 owner 会话**（否则本机每次打开都要登录），但自动签发**不豁免**权限判断。`utils/net.ts` 的 `isLocalRequest()` 现在只服务于「本机迁移」这一条（它会填/删主机磁盘，远程访客看不到），不再充当全局护身符。
+- ~~**局域网写操作仍无鉴权**~~ **2026-12-13/14 已由用户体系收口**：应用账号（多用户 + 超管）+ cookie 会话；**读内容 = 必须是该库归属人**（`managed` 档只能看元信息），**写 = 必须是该库 owner 且该库正挂载**，写操作守卫在 `onRequest` 的路径规则表里默认拒绝，所有写操作落审计。**没有任何「本机免登录」**：所有设备一律账号密码登录，`utils/net.ts` 的 `isLocalRequest()` 现在只服务于「本机迁移」这一条（它会填/删主机磁盘，远程访客看不到），不再充当全局护身符。
 
 **风险类**
 - icloudpd 项目维护者空缺。当前靠黑盒 + 版本锁定兜底，需关注仓库动态。

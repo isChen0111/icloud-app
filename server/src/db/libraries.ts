@@ -287,7 +287,7 @@ export function listLibraries(): LibraryRow[] {
  *
  * 替代原来的 `library_members` 查询：**可见性就是归属**，不再有第二套事实源。
  * 超管也走这条——他自己的库照常返回；别人的库要经 `/api/users` 的管理视图看，
- * 不混进「我的照片库」（管理权与浏览权分开，见 docs/用户与权限模型-方案-2026-12-14.md）。
+ * 不混进「我的照片库」（管理权与浏览权分开，见 docs/archive/用户与权限模型-方案-2026-12-14.md）。
  */
 export function listLibraryIdsOf(userId: number): number[] {
   const rows = getMetaDb()

@@ -59,7 +59,7 @@ iCloud 的免费额度装不下手机拍的视频，扩容是一笔长期的月�
 - **三个字符起就能搜**。文件名和日期都进了 FTS5 索引，输中间一段片段也能命中；搜索结果同样是一整面可滚动的照片墙，不是只给一百条。
 - **在网页里登录 iCloud**。密码、双重验证码走图形界面，登录凭据存在本地，全量与增量同步一键完成。
 - **一人一库**。每个库有独立的目录、数据库和 iCloud 登录状态，家里几口人各存各的；iCloud 拉取和本地导入在同一个库里混排。
-- **应用账号**。本机打开即用（回环自动登录），别的设备要访问时用账号登录；管理台能看设备列表、踢下线、按库看占用。一个库只有一个所有者，「谁能看」按归属判，不做共享库。
+- **应用账号**。一个部署一个管理员，可再建普通账号；所有设备（含运行后端这台）一律账号密码登录，没有「本机免登录」。同一账号同一时刻只在一台设备在线，在别处登录要先确认接管；改口令会立刻作废那条会话。一个库只有一个所有者，「谁能看」按归属判，不做共享库。
 - **同一批照片重复了能发现**。照片既跟着同步进了云端目录、又被导入进导入目录时，会在顶栏和库卡片上提示「疑似重复 N 项」，逐项确认保留哪一份，需要时把多余的那份文件删掉。
 - **旧硬盘里的照片可以导入**。任意目录结构导入后按拍摄日期重新归置，缺失的拍摄时间补进 EXIF，实况自动配对，重名自动处理。
 - **手机平板直接看**。Web 应用，局域网内打开浏览器即用，不用装 App。
@@ -351,10 +351,10 @@ iCloud 空间不够时，可以把占地方的视频搬到本机 `import/`，再
 
 一个部署只有**一个管理员**（超管），它可以再建普通账号。每个账号同一时刻只在一台设备上登录。
 
-- **首次打开**会要求给管理员设一个口令。没设之前，局域网里别的设备打不开任何页面——它们会看到「请先在运行本应用的电脑上完成首次设置」。
-- **设好之后**本机会记住 30 天，日常打开不用再输。手机、平板用同一个口令登录，登录后只能看到自己的照片库。
+- **首次启动**由后端按配置直接写入管理员账号：登录账号 `owner`、口令 `123456`、用户名「管理员」（可用 `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD` / `INITIAL_ADMIN_NICKNAME` 覆盖）。**这是公开的默认值**，登录后请在右上角头像 › 修改口令；顶栏那条「建议修改」的提示会在改完后自动消失。
+- **没有「本机免登录」**：运行后端这台、手机、平板一视同仁，打开页面就要登录。登录一次记 30 天，期间不用再输；想立刻失效就登出或改口令。
 - **在别处登录会提示**：如果这个账号正在另一台设备（比如客厅那台常驻的电脑）上用着，登录页会告诉你是哪台、最近什么时候用过，确认之后才接管——不会静默把对面踢回登录页。
-- **改口令 = 强制下线**：在设置中心给某个账号改口令，它那唯一一条会话立刻作废，需要用新口令重新登录。
+- **改口令 = 强制下线**：在设置中心给某个账号改口令，它那唯一一条会话立刻作废，需要用新口令重新登录；自己改口令时保留当前这台。
 - **忘了口令**（进不去界面，所以只能走命令行）。先停掉后端，再在 `server/` 目录下跑：
 
 ```bash
@@ -504,7 +504,8 @@ icloud-app/
 - **扫描**：`POST /api/scan`（重扫当前库）
 - **库管理**：`GET|POST /api/libraries`、`PATCH /api/libraries/:id/active`、`PATCH /api/libraries/:id/config`、`DELETE /api/libraries/:id`
 - **导入**：`POST /api/libraries/:id/import/scan`、`POST /api/libraries/:id/import/upload`、`GET|DELETE /api/libraries/:id/import`
-- **账号与权限**：`POST /api/session/login`、`POST /api/session/logout`、`GET /api/session`、`GET /api/session/devices`、`POST /api/session/devices/revoke`；超管：`GET|POST /api/users`、`PATCH|DELETE /api/users/:id`、`GET /api/users/:id/devices`、`POST /api/users/:id/devices/revoke`、`GET /api/users/:id/libraries`
+- **账号与会话**：`GET /api/session`（`{ user }`，未登录时 `null`；不是 401）、`POST /api/session/login`（body `force: true` 才接管已有会话，否则 409 `SESSION_ACTIVE`）、`POST /api/session/logout`、`POST /api/session/password`（要验旧口令）
+- **管理台（仅超管）**：`GET|POST /api/users`、`PATCH|DELETE /api/users/:id`（删号必须先把名下库转走或删掉）、`GET /api/users/:id/libraries`、`POST /api/users/:id/transfer-libraries`；单库转移归属 `POST /api/libraries/:id/transfer`（仅超管，激活库拒绝）
 - **iCloud**：`POST /api/auth`、`POST /api/auth/input`、`POST /api/auth/cancel`、`GET /api/auth`、`POST|GET|DELETE /api/library/:id/sync`
 - **云端对齐检查**：`POST|DELETE /api/clouddiff/scan`、`GET /api/clouddiff/state`、`GET /api/clouddiff/items|ids`、`POST /api/clouddiff/apply`
 - **视频迁移**：`GET /api/migrate/candidates`、`POST /api/migrate/precheck|apply`、`DELETE /api/migrate/apply`、`POST /api/migrate/fixups/move`、`GET /api/migrate/state`、`GET /api/migrate/verdicts`
@@ -517,8 +518,8 @@ icloud-app/
 
 ## 开发与测试
 
-- 后端 **513 例**（511 通过 / 2 skip，0 失败），覆盖扫描对账、两库版本化迁移（升级路径与全新库 schema 同构）、视频 Range 解析、导入流水线、文件监听、接口契约、统一错误码与入参校验、纯 JS 视频元数据校验、云端清单可信度与差异匹配、delete-list 构造、迁移台账、用户会话与权限矩阵、重复检测等。`npm test` 跑 `src/**/*.test.ts`，`npm run typecheck` 跑类型检查。
-- 前端 **95 例**（vitest）：顶栏状态派生、库身份四态、格式化输出、任务轮询与取消语义、缩略图调度器、疑似重复提示。只测踩过的坑与会被逐字对比的输出，不追覆盖率。
+- 后端 **558 例**（556 通过 / 2 skip，0 失败），覆盖扫描对账、两库版本化迁移（升级路径与全新库 schema 同构）、视频 Range 解析、导入流水线、文件监听、接口契约、统一错误码与入参校验、纯 JS 视频元数据校验、云端清单可信度与差异匹配、delete-list 构造、迁移台账、用户会话与权限矩阵（含零库读闸、转移归属、删号护栏）、重复检测等。`npm test` 跑 `src/**/*.test.ts`，`npm run typecheck` 跑类型检查。
+- 前端 **127 例**（vitest，9 个文件）：顶栏状态派生 28、格式化输出 20、任务轮询与取消语义 15、库身份四态 13、缩略图调度器 11、转移归属文案 11、删号文案 10、删除确认文案 10、疑似重复提示 9。只测踩过的坑与会被逐字对比的输出，不追覆盖率。
 - 扫描有端到端测试脚手架：在临时目录里用 sharp 生成真 JPEG、用 ffmpeg 生成真 MP4，直接跑完整扫描断言数据库结果。
 - 提交前跑 `bash scripts/check.sh`（格式 → 守卫 → 后端 → 前端 → 构建，五步）。
 - 更细的架构说明见 [`docs/架构设计文档.html`](docs/架构设计文档.html)（§0 是重构后的全貌），现状与决策记录见 [`docs/CONTEXT-项目上下文快照.md`](docs/CONTEXT-项目上下文快照.md)。
