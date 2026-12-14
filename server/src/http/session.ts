@@ -143,4 +143,28 @@ export function currentUserOf(request: FastifyRequest): UserRow | null {
   return request.currentUser
 }
 
+/**
+ * 超管守卫：`is_super = 1`，其余一律 403。
+ *
+ * 为什么只有这一条判据、不看「是不是本机回环」：回环可被同局域网的任何转发伪造
+ * （见 `用户系统-去本机化` 方案 D-4 的反面），身份是唯一可靠的凭据。
+ *
+ * @param action 403 文案里的动词（「管理账号」「转移照片库」），让拒绝说清是哪件事
+ */
+export function requireSuper(
+  request: FastifyRequest,
+  action = '管理账号',
+):
+  | { error: { status: 401 | 403; message: string; code: string }; user?: undefined }
+  | { user: UserRow; error?: undefined } {
+  const user = currentUserOf(request)
+  // 走到这里必然是登录过的（`registerSession` 的身份闸先拦），留这行是兜底：
+  // 哪天守卫被挪到闸之前，也不该把「没身份」当成「是超管」。
+  if (!user) return { error: { status: 401, message: '请先登录', code: 'UNAUTHENTICATED' } }
+  if (user.is_super !== 1) {
+    return { error: { status: 403, message: `只有超级管理员可以${action}`, code: 'FORBIDDEN' } }
+  }
+  return { user }
+}
+
 export { SESSION_COOKIE }

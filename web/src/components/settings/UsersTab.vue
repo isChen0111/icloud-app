@@ -35,9 +35,11 @@ import {
   fetchSession,
   fetchUserLibraries,
   fetchUsers,
+  transferLibrary,
   updateUser,
 } from '../../api/client'
 import { deleteAccountCopy } from '../../utils/deleteAccountCopy'
+import { transferLibraryCopy } from '../../utils/transferLibraryCopy'
 import { formatBytes } from '../../utils/format'
 import type { AdminLibrary, AdminUser, SessionUser } from '../../types'
 
@@ -81,6 +83,34 @@ const deleteLibs = ref<Array<{ id: number; name: string }>>([])
 const deleteLibsLoading = ref(false)
 const deleting = ref(false)
 const deleteError = ref('')
+
+/* ---------- 转移库归属（S6） ---------- */
+/**
+ * 转移要同时盯住「哪个库」和「它现在的主人」：弹窗里两句文案都要用到主人名字，
+ * 目标候选也要按「不等于现主人」过滤。只存库的话，切账号后文案会串。
+ */
+const transferTarget = ref<{ lib: AdminLibrary; owner: AdminUser } | null>(null)
+const transferToId = ref<number | null>(null)
+const transferring = ref(false)
+const transferError = ref('')
+
+/** 目标候选：除了现主人，其他账号都行（含超管自己） */
+const transferCandidates = computed(() => users.value.filter((u) => u.id !== transferTarget.value?.owner.id))
+
+const transferCopy = computed(() => {
+  const t = transferTarget.value
+  const to = users.value.find((u) => u.id === transferToId.value)
+  if (!t || !to) return null
+  return transferLibraryCopy({
+    libraryName: t.lib.name,
+    fromName: t.owner.nickname || t.owner.username,
+    toName: to.nickname || to.username,
+    toUsername: to.username,
+    photos: t.lib.photos,
+    videos: t.lib.videos,
+    totalBytes: t.lib.totalBytes,
+  })
+})
 
 const isSelf = (u: AdminUser): boolean => currentUser.value?.id === u.id
 
@@ -311,6 +341,56 @@ const emit = defineEmits<{
   'libraries-changed': []
 }>()
 
+/* ---------- 转移库归属（S6） ---------- */
+/**
+ * 打开转移弹窗。
+ *
+ * 默认目标取「第一个候选」而不是空：候选本来就不多（一台机器几个账号），
+ * 先选中一个能让文案立刻完整可读；用户改选即改文案，不会误以为「不选也能确认」。
+ *
+ * 只有一个账号时必须显式说一句：否则弹窗因为「没有候选」根本不渲染，
+ * 点按钮会变成一个**静默无反应**的动作，比报错更让人困惑。
+ */
+function openTransfer(lib: AdminLibrary, owner: AdminUser): void {
+  if (transferCandidates.value.length === 0) {
+    notice.value = '这台机器只有这一个账号，没有可以接手的人。先新建一个账号，再转移。'
+    return
+  }
+  transferTarget.value = { lib, owner }
+  transferError.value = ''
+  transferToId.value = transferCandidates.value[0]?.id ?? null
+}
+
+/** 转移按钮的提示语：两件「点了也没用」的情况都在这里说清，按钮本身照常显示 */
+function transferHint(lib: AdminLibrary): string {
+  if (lib.active) return '这是当前激活库，先在「照片库管理」里切换到其他库再转移'
+  if (users.value.length < 2) return '这台机器只有一个账号，没有可以接手的人'
+  return '把这个库转到另一个账号名下（不移动任何文件）'
+}
+
+async function submitTransfer(): Promise<void> {
+  const t = transferTarget.value
+  const to = users.value.find((u) => u.id === transferToId.value)
+  if (!t || !to || transferring.value) return
+  transferring.value = true
+  transferError.value = ''
+  try {
+    await transferLibrary(t.lib.id, to.id)
+    transferTarget.value = null
+    // 两侧的「库数 / 占用」都变了：重拉一次比在本地加减更不容易算错
+    users.value = (await fetchUsers()).users
+    // 展开的还是原主人时，它的库列表要跟着刷新（被转走的那个应该消失）
+    if (expandedId.value === t.owner.id) await loadLibraries(t.owner)
+    notice.value = `「${t.lib.name}」已转到「${to.nickname || to.username}」名下`
+    // 库列表本身在父级（照片库管理页），这里同样只报「变了」
+    emit('libraries-changed')
+  } catch (err) {
+    transferError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    transferring.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -370,6 +450,18 @@ onMounted(load)
                   {{ lib.photos }} 照片 · {{ lib.videos }} 视频 · {{ formatBytes(lib.totalBytes) }}
                 </span>
                 <span class="lib-sync">同步于 {{ whenText(lib.lastSyncAt) }}</span>
+                <!-- 转移：激活库不给点。后端同样会 409（LIBRARY_IS_MOUNTED）——
+                     挂载点还指着它，转走之后写操作会全部撞上「未激活」。
+                     只有一个账号时也不给点（没有接手人），提示语说明原因。 -->
+                <button
+                  class="lib-transfer"
+                  type="button"
+                  :disabled="lib.active || users.length < 2"
+                  :title="transferHint(lib)"
+                  @click="openTransfer(lib, u)"
+                >
+                  转移
+                </button>
               </li>
             </ul>
           </section>
@@ -480,6 +572,36 @@ onMounted(load)
           </button>
         </div>
       </div>
+    </ModalShell>
+    <!-- 转移库归属（S6）：文案全在 transferLibraryCopy 里，这里只摆放 -->
+    <ModalShell
+      v-if="transferTarget && transferCopy"
+      :z="Z.modal"
+      name="users-transfer"
+      @close="transferTarget = null"
+    >
+      <form class="card" @submit.prevent="submitTransfer">
+        <h3>{{ transferCopy.title }}</h3>
+        <p class="card-hint">{{ transferCopy.body }}</p>
+        <label class="field">
+          <span>转到哪个账号</span>
+          <select v-model.number="transferToId" :disabled="transferring">
+            <option v-for="c in transferCandidates" :key="c.id" :value="c.id">
+              {{ c.nickname || c.username }}{{ c.nickname ? `（@${c.username}）` : '' }}
+            </option>
+          </select>
+        </label>
+        <p class="card-hint">{{ transferCopy.consequence }}</p>
+        <ErrorBox :text="transferError" />
+        <div class="actions">
+          <button class="btn" type="button" :disabled="transferring" @click="transferTarget = null">
+            取消
+          </button>
+          <button class="btn primary" type="submit" :disabled="transferring || transferToId === null">
+            {{ transferring ? '转移中…' : transferCopy.confirmText }}
+          </button>
+        </div>
+      </form>
     </ModalShell>
   </div>
 </template>
@@ -717,6 +839,26 @@ onMounted(load)
   color: var(--text-3);
   font-size: 11px;
 }
+/* 转移按钮：库行里的轻量动作，不抢「删除库」那种危险色的风头。
+   它排在「同步于」之后，所以 margin-left 用固定间距而不是 auto（auto 已被 lib-sync 占） */
+.lib-transfer {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.lib-transfer:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.lib-transfer:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .detail-actions {
   display: flex;
   gap: 8px;
@@ -761,7 +903,8 @@ onMounted(load)
   color: var(--text-2);
   font-size: 12px;
 }
-.field input {
+.field input,
+.field select {
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -772,7 +915,8 @@ onMounted(load)
   font-family: inherit;
   outline: none;
 }
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: var(--accent);
 }
 .actions {

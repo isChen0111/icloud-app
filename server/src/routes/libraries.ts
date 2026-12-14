@@ -21,6 +21,7 @@ import {
   createLibrary,
   findLibraryByName,
   setActiveLibrary,
+  transferLibraries,
   updateLibraryConfig,
   type LibraryRow,
 } from '../db/libraries.js'
@@ -32,7 +33,9 @@ import { createLibraryBody, libraryConfigBody } from '../libraries/schemas.js'
 import { switchToLibrary } from '../libraries/switchFlow.js'
 import { deleteLibraryFlow } from '../libraries/deleteFlow.js'
 import { assertIdle } from '../core/jobs.js'
-import { listLibraryIdsOf } from '../db/libraries.js'
+import { listLibraryIdsOf, listLibrariesOf } from '../db/libraries.js'
+import { requireSuper } from '../http/session.js'
+import { getUserById } from '../core/registry/users.js'
 
 const log = createLogger('libraries')
 
@@ -190,6 +193,83 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
           untilFound: updated.until_found,
           recentLimit: updated.recent_limit,
           detailCacheDays: updated.detail_cache_days,
+        },
+      })
+    },
+  )
+
+  /**
+   * 转移库归属（S6，二期第一项）
+   *
+   * 为什么需要它：一期的跨账号搬库只有一条路——**删账号时「一键把库转给我」**。
+   * 那条路能完成搬库，代价是账号必须消失。而真实需求常常只是「这个库从这个账号
+   * 挪到那个账号」，比如家人先用自己的账号建了库、后来想把库归到主账号下。
+   *
+   * 与「删库」的区别（文案与后端都必须说清）：这里**不删任何东西**——
+   * 照片、缩略图缓存、`library.db`、iCloud 登录状态都留在原地，只改
+   * `libraries.owner_user_id` 一个字段。磁盘上一个字节都不移动。
+   *
+   * 四条约束：
+   *   ① 仅超管。这是「把数据交给谁」的决定，普通用户不该能把库甩给别人；
+   *   ② 目标账号必须存在（否则 404，别写出一个指向空气的归属）；
+   *   ③ 已经归目标所有 → 409：静默成功会让前端以为「转过去了」而实际什么也没变；
+   *   ④ **当前激活库不许转**：挂载点（watcher、缩略图队列、各任务单例）还指着它，
+   *      转走之后超管自己的写操作会全部撞上 `LIBRARY_NOT_MOUNTED`，
+   *      而挂载点却挂在别人的库上——这类「半切换」只能靠切库恢复，不如直接拒绝并指路。
+   *      删库时能自动切走是因为那个库马上就不存在了；这里库还活着，没有「必须切」的理由。
+   *
+   * 同名校验：目标名下有同名库时拒绝（`LIBRARY_NAME_TAKEN`）。库名是同一个人名下的
+   * 唯一标签，两份同名库会让之后的删库、对齐、切换全部说不清在说哪一个。
+   */
+  typed.post(
+    '/api/libraries/:id/transfer',
+    {
+      schema: { params: positiveIdParams, body: z.object({ toUserId: z.coerce.number().int().positive() }) },
+    },
+    async (request, reply) => {
+      const guard = requireSuper(request, '转移照片库')
+      if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
+
+      const lib = getLibraryById(request.params.id)
+      if (!lib) return sendError(reply, 404, '库不存在', 'LIBRARY_NOT_FOUND')
+
+      const target = getUserById(request.body.toUserId)
+      if (!target) return sendError(reply, 404, '目标账号不存在', 'USER_NOT_FOUND')
+
+      if (lib.owner_user_id === target.id) {
+        return sendError(
+          reply,
+          409,
+          `「${lib.name}」已经在「${target.username}」名下，不需要转移`,
+          'ALREADY_OWNER',
+        )
+      }
+      if (lib.active === 1) {
+        return sendError(
+          reply,
+          409,
+          `「${lib.name}」是当前激活库，请先在「照片库管理」里切换到其他库，再转移它。`,
+          'LIBRARY_IS_MOUNTED',
+        )
+      }
+
+      const taken = listLibrariesOf(target.id).map((l) => l.name)
+      if (taken.includes(lib.name)) {
+        return sendError(
+          reply,
+          409,
+          `「${target.username}」名下已经有一个叫「${lib.name}」的照片库。请先给其中一个改名，再转移。`,
+          'LIBRARY_NAME_TAKEN',
+        )
+      }
+
+      transferLibraries([lib.id], target.id)
+      log.info(`[libraries] 转移库归属：${lib.name}（id=${lib.id}）→ ${target.username}（id=${target.id}）`)
+      return reply.send({
+        library: {
+          id: lib.id,
+          name: lib.name,
+          owner: { id: target.id, username: target.username, nickname: target.nickname },
         },
       })
     },

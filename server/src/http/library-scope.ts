@@ -435,6 +435,12 @@ export function checkRead(
 function exemptWriteAction(method: string, pathOnly: string): string | null {
   if (pathOnly === '/api/auth' || pathOnly.startsWith('/api/auth/')) return 'iCloud 登录'
   if (method === 'POST' && pathOnly === '/api/libraries') return '新建照片库'
+  // 转移库归属（S6）：**注册表写操作**，不读也不写任何库内容与磁盘文件，只改
+  // `libraries.owner_user_id`。它必须能被超管作用在「不属于自己」的库上，而 `canWrite`
+  // 对 managed 一律 403（S3 的死线是**读内容**，不是这条登记性写）。
+  // 权限改由 handler 的 `requireSuper()` 判——比作用域里的 owner 更严格，且不进作用域、
+  // 不写 cookie，所以不存在「转完自己的界面落到别人库上」。
+  if (method === 'POST' && /^\/api\/libraries\/\d+\/transfer$/.test(pathOnly)) return '转移照片库'
   if (pathOnly === '/api/session/login') return '登录'
   if (pathOnly === '/api/session/logout') return '登出'
   if (pathOnly === '/api/session/password') return '修改密码'

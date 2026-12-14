@@ -33,6 +33,24 @@ export function updateLibraryConfig(
 }
 
 /**
+ * 转移库归属（S6）：把整个库换到另一个账号名下。
+ *
+ * **不删也不搬任何文件**——照片、缩略图缓存、`library.db`、iCloud 登录状态全部原地不动，
+ * 后端只改 `libraries.owner_user_id` 一个字段。与删库是两件事，别混用。
+ *
+ * 后端会拦三种情况（前端不预判，避免两边口径不一致）：
+ *   - 409 `ALREADY_OWNER`：这个库本来就在目标名下；
+ *   - 409 `LIBRARY_IS_MOUNTED`：它是当前激活库，要先在「照片库管理」里切走；
+ *   - 409 `LIBRARY_NAME_TAKEN`：目标名下已有同名库，得先改名。
+ */
+export function transferLibrary(
+  id: number,
+  toUserId: number,
+): Promise<{ library: { id: number; name: string; owner: { id: number; username: string } } }> {
+  return post(`/libraries/${id}/transfer`, { toUserId })
+}
+
+/**
  * 删除照片库（仅本地）。
  *
  * `removePhotos=true` 时连同照片根整棵删除，否则仅删注册 + 缓存。

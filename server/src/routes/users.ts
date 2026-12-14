@@ -24,7 +24,7 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import { z, type ZodTypeProvider } from '../core/validation.js'
 import { sendError } from '../core/errors.js'
-import { currentUserOf } from '../http/session.js'
+import { requireSuper } from '../http/session.js'
 import {
   SuperAdminExistsError,
   UserNameTakenError,
@@ -64,19 +64,12 @@ export const idParams = z.object({
 })
 
 /**
- * 超管校验：401（没登录）与 403（不是超管）必须分开，前端要分别处理。
+ * 超管校验由 `http/session.ts` 的 `requireSuper()` 提供（S6 起与「转移库归属」共用）。
  *
- * 只认 `is_super`，**不认「本机回环」**：回环本身会把请求签成超管身份，
- * 再写一条「本机 = 免检」只会成为将来的后门。
+ * 401（没登录）与 403（不是超管）必须分开，前端要分别处理；判据只认 `is_super`，
+ * **不认「本机回环」**——回环本身会把请求签成超管身份，再写一条「本机 = 免检」
+ * 只会成为将来的后门。
  */
-function requireSuper(request: FastifyRequest) {
-  const user = currentUserOf(request)
-  if (!user) return { error: { status: 401 as const, message: '请先登录', code: 'UNAUTHENTICATED' } }
-  if (user.is_super !== 1) {
-    return { error: { status: 403 as const, message: '只有超管可以管理账号', code: 'FORBIDDEN' } }
-  }
-  return { user }
-}
 
 /**
  * 管理台里的用户行：公开信息 + 聚合数（库数、总体积、是否在线）。
