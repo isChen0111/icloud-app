@@ -111,6 +111,7 @@
 <tr><td>删账号</td><td><code>DELETE /api/users/:id</code>：超管不可删、不能删自己、名下有库必须先转走（否则 409 <code>USER_HAS_LIBRARIES</code> 带库明细）；先转库再删号，失败即返回；会话显式作废后才删行</td><td>外键在本项目的连接上不生效，删了用户会留下一批「指向空气」的库：谁都看不见、谁都删不掉，而磁盘上的照片还在</td></tr>
 <tr><td>删库</td><td><code>DELETE /api/libraries/:id</code>：<code>removePhotos</code> 且库里存在导入来源资产时，必须再给 <code>confirmImportLoss</code>，否则 409 <code>IMPORT_ASSETS_WILL_BE_LOST</code>（校验在 <code>rm</code> 之前）</td><td><code>import/</code> 的照片云端没有原件，删了是永久丢失，而 <code>icloud/</code> 的可以再同步回来——两者代价不对等，不能一个确认位了事</td></tr>
 <tr><td>删云端</td><td>额外一层 <code>media/localVerify.ts</code>：本机副本存在 + size + mtime 三项都对得上才动云端</td><td>「盘没挂载」是真实场景，删了云端就两头都没了</td></tr>
+<tr><td>空扫描</td><td><code>collectOrphanIds()</code>：本轮 <b>0 个媒体文件</b>且库里 ≥50 行时整段跳过删除对账，并打 warn 说明（资产行与缩略图都保留）</td><td>「遍历完整」不等于「真的没照片」：照片盘没挂载 / 库路径指错时目录就在、就是空的。删下去整库归零且不可逆；代价只是「真把照片删光的用户要手动删库」</td></tr>
 <tr><td>留痕</td><td><code>http/audit.ts</code> 挂 <code>onResponse</code>，与写权限<b>共用同一张 <code>WRITE_RULES</code></b>；用户名/库名存快照、不建外键、保留 365 天</td><td>只有响应真发出去才算发生过；被 403 拦下的写同样落库（越权尝试比成功的更值得看）。被拒的<b>读</b>目前只进 warn 日志，不落审计表</td></tr>
 </table>
 <p class="sub">写操作守卫放在 <code>onRequest</code> 的<b>路径规则表</b>（<code>WRITE_RULES</code> 12 条 + <code>exemptWriteAction</code> 豁免）里默认拒绝，读内容另用 <code>READ_RULES</code>（17 条：资产 / 缩略图 / 视频流 / 搜索 / 月份 / 统计 / 重复 / 对齐与迁移的清单和进度…）按路径拦：二十来条写路由逐个在 handler 开头加一句，等于赌「以后新增的记得加」，漏一条就是一次静默越权且不会报错。读表只增不减——少一条就是一条越权读的通道，尤其那几条读<b>全局单例</b>的进度接口（<code>migrate/state</code> 的 <code>current</code> 直接是正在搬的文件名）。</p>

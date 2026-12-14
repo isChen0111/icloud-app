@@ -45,6 +45,29 @@ test('collectOrphanIds：白名单只影响自己，不影响其他孤儿判定'
   assert.deepEqual(collectOrphanIds(dbRows, new Set(), new Set(['a.HEIC']), true), [2])
 })
 
+/** 造 n 条「磁盘上都已经没有」的行 */
+function goneRows(n: number): { id: number; file_path: string }[] {
+  return Array.from({ length: n }, (_, i) => ({ id: i + 1, file_path: `2024/09/01/IMG_${i}.HEIC` }))
+}
+
+test('collectOrphanIds：本轮一个都没扫到 + 库里有 100 行 → 判定盘没挂上，一个都不删', () => {
+  const dbRows = goneRows(100)
+  // 遍历「完整」但目录是空的：这是照片盘掉线/路径指错的形状，不是「用户删光了照片」
+  assert.deepEqual(collectOrphanIds(dbRows, new Set(), new Set(), true), [])
+})
+
+test('collectOrphanIds：本轮一个都没扫到但库里只有 10 行（小库真被清空）→ 照删', () => {
+  const dbRows = goneRows(10)
+  assert.equal(collectOrphanIds(dbRows, new Set(), new Set(), true).length, 10)
+})
+
+test('collectOrphanIds：不是空扫描时保护不生效——只删真的缺的那一条', () => {
+  const dbRows = goneRows(100)
+  // 第 0 条还在，其余 99 条确实不见了
+  const present = new Set([dbRows[0]!.file_path])
+  assert.equal(collectOrphanIds(dbRows, present, new Set(), true).length, 99)
+})
+
 test('walkDir：普通目录递归收录媒体文件，无 error', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-walk-'))
   try {

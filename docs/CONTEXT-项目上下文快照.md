@@ -220,6 +220,7 @@
 - **「没有库」不等于「不能读」是错觉**（2026-12-14，越权实测）：`resolveLibraryScope()` 返回 null（该账号没有任何可见库）时，钩子只把 `libraryScope` 置 null 就放行；而 handler 里的 `getDb()` / `libraryPaths()` 是 Proxy，会退回**全局挂载库**——那是别人的库。实测零库账号 `GET /api/assets` 回 200 并吐出挂载库的照片内容。修法是 `checkReadWithoutScope()`：无库时按 `READ_RULES` 拦内容读、409 `NO_LIBRARY_SCOPE`，只放 `/api/stats`（它的 handler 自己回零值快照，压根不碰库）。**通用教训：无上下文时的默认值必须是最严的那个，不是最方便的那个。**
 - **全局单例状态不绑定库**：`scanProgress` / `syncState` / `importState` / `authState` 都是模块级单例，组件按库渲染却读全局状态 —— 这是当前 4 个 P0 的共同根因。任何「按库展示」的新功能都要先问：这个状态属于哪个库？
 - **缩略图缓存写盘用原子写**：`.tmp` + `rename`，否则并发读会读到半截文件。
+- **「本轮扫到 0 个文件」不等于「用户把照片删光了」**（2026-12-15，加保护）：删除对账原先只看「遍历完整 + `SCAN_LIMIT<=0`」，而**空目录的遍历是完整的**——照片盘没挂载 / 库路径指错就是这个形状（目录还在，就是空的）。那时对账会把整库资产行删光，行没了缩略图也没了，重新扫只能靠文件回来，而文件不在正是因为盘不在。加 `isEmptyScanSuspicious(assetCount, dbRowCount)`：`assetCount === 0 && dbRowCount >= 50` → `collectOrphanIds()` 返回空，`reconcileMissingAssets()` 打 warn 说清「已跳过删除对账」。阈值 50 的分界理由：小库（10 条）真被清空照删；大库一律先当故障。用例 `scanner/reconcile.test.ts` 三例（100 行→不删、10 行→照删、非空扫描→只删真缺的那条），摘掉保护第一例会红。
 - **临时目录删除**：本机 `rm` / `fs.rmSync` 走系统回收站（安全钩子拦），仓库内临时文件用 `mv` 移出；`os.tmpdir()` 下的测试临时目录不受影响。
 - **git commit message 用 heredoc**（`git commit -F - <<'EOF'`），Git Bash 下中文编码正常。
 - **`git merge --no-ff <branch> -F -` 不认 stdin**，得先写临时文件。

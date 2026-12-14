@@ -24,10 +24,35 @@ import type { RawFile } from './types.js'
 const log = createLogger('scanner')
 
 /**
+ * 「本轮一个媒体文件都没扫到，而库里有一批行」的行数下限。
+ *
+ * 低于它（小库、刚建的库）按「用户真的清空了」处理，照常对账；高于它一律当成
+ * **照片盘没挂载 / 库路径指错**——这是本项目的真实故障模式（照片库可以整个放在
+ * 移动硬盘或网络盘上，盘掉线后目录还在、就是空的）。
+ */
+export const EMPTY_SCAN_MIN_ROWS = 50
+
+/**
+ * 「这轮扫描看起来不是真的没有照片，而是根本没看到照片」。
+ *
+ * 判据只有一条：**本轮 0 个媒体资产** 且 库里行数 ≥ {@link EMPTY_SCAN_MIN_ROWS}。
+ * 不按比例判（比如「本轮少于原库一半」）：用户真的删掉大半照片是合法操作，
+ * 而「一个都没扫到」在正常使用里不会发生——删除是逐张的，全清得靠删库。
+ */
+export function isEmptyScanSuspicious(assetCount: number, dbRowCount: number): boolean {
+  return assetCount === 0 && dbRowCount >= EMPTY_SCAN_MIN_ROWS
+}
+
+/**
  * 计算删除对账要清理的孤儿资产 id（R-03 抽出的纯函数，便于单测守住不变量）。
  *
  * 「孤儿」的定义非常严格：遍历完整 + 本轮确实扫描过该文件所在目录 + 该路径既没被
  * 扫描到、也不是 stat 失败（无法确认存在性）。任何一项不确定都不删。
+ *
+ * 外加一道「空扫描」保护（2026-12-15）：本轮 0 个媒体文件 + 库里有 ≥50 行时一律不删。
+ * 原先只看「遍历完整不完整」，而空目录的遍历**是完整的** —— 盘没挂上就是这个形状，
+ * 删下去等于整库归零，且行没了缩略图也没了，重新扫描还得靠那些文件回来（而它们不在
+ * 正是因为盘不在）。代价：真把照片删光的用户要手动删库才收得干净，这个取舍是值的。
  *
  * @param dbRows      库内全部资产（id + 相对库根路径）
  * @param assetPaths  本轮扫描在磁盘上真实见到的资产路径
@@ -41,6 +66,7 @@ export function collectOrphanIds(
   enabled: boolean,
 ): number[] {
   if (!enabled) return []
+  if (isEmptyScanSuspicious(assetPaths.size, dbRows.length)) return []
   const orphanIds: number[] = []
   for (const r of dbRows) {
     if (!assetPaths.has(r.file_path) && !statFailed.has(r.file_path)) orphanIds.push(r.id)
@@ -109,6 +135,12 @@ export function reconcileMissingAssets({
 }: ReconcileArgs): ReconcileResult {
   const assetPaths = new Set(assets.map((asset) => asset.image.relPath))
   const dbRows = db.prepare(`SELECT id, file_path FROM assets`).all() as { id: number; file_path: string }[]
+  // 空扫描保护命中时什么都没删，必须说清原因：否则用户会以为「扫完了怎么照片还在」
+  if (enabled && isEmptyScanSuspicious(assetPaths.size, dbRows.length)) {
+    log.warn(
+      `[scan] 本轮一个媒体文件都没扫到，而库里有 ${dbRows.length} 条资产——判定为照片盘未挂载或库路径异常，**已跳过删除对账**（资产行与缩略图都保留）`,
+    )
+  }
   const orphanIds = collectOrphanIds(dbRows, assetPaths, statFailed, enabled)
   const orphanSet = new Set(orphanIds)
   if (orphanIds.length > 0) {
