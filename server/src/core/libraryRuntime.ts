@@ -123,6 +123,27 @@ export function enterLibraryScope(paths: LibraryPaths): void {
   requestScope.enterWith(paths)
 }
 
+/**
+ * 把一段**长任务**钉在指定库上跑（扫描专用）。
+ *
+ * 与 `enterLibraryScope` 的区别：那个是 `enterWith`（改当前异步链的环境，不收回，只给
+ * 「钩子里进、handler 里读」这种同一请求的用法）；这里是 `run`（有明确边界，任务结束即失效）。
+ *
+ * 为什么扫描必须钉住（2026-12-15 真机事故）：`getDb()` 是**每次属性访问都重新解析**
+ * `libraryPaths()` 的代理，而扫描是分钟级任务、中途有几十个 await。切库走的是
+ * `applyLibraryPaths()`，改的是全局 `current` —— 于是「遍历的是 A 的目录、写入的是 B 的
+ * 库」：某次扫描在 `lib = libraryPaths()` 拍完快照之后用户切了库，后面所有 UPSERT 都落进了
+ * 新库。实测后果：`33333` 这个空库的 `library.db` 里躺着 `我的相册` 的全部 12196 条资产
+ * （抽样 200 条路径，200 条在 lib1 下存在、0 条在 lib3 下存在），此后每次缩略图队列碰到它
+ * 就是整片 `源文件不存在` 的 ERROR。
+ *
+ * 钉住之后「是否还被允许继续写」由调用方用 `mountedLibraryPaths()`（**忽略作用域**，
+ * 永远回答「后台任务实际挂在哪个库」）单独判断——这正是它存在的原因。
+ */
+export function runWithLibrary<T>(paths: LibraryPaths, fn: () => T): T {
+  return requestScope.run(paths, fn)
+}
+
 /** 当前是否在请求作用域内（诊断与测试用） */
 export function inRequestScope(): boolean {
   return requestScope.getStore() !== undefined

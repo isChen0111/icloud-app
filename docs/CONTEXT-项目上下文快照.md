@@ -216,7 +216,7 @@
 - **sharp 0.33.5**：构造选项 `rotate:true` 不生效，必须链式 `.rotate()`。
 - **虚拟滚动三坑**：① `estimateSize` 不在测量 memo 的响应式依赖里，尺寸变化必须显式 `measure()` 且**锚定首可视行**，否则视口跳几十行；② `GridItem :key="asset.id"` 不含 `rev`，组件会复用不重建，随 rev 变化的东西必须 getter 现读；③ 切数据源时 `props` 更新晚于同步调用，滚动归零必须 `nextTick` 之后调。
 - **`fs.cp({preserveTimestamps})` 的 mtime 精度**：源 mtime 的 100ns 精度会被进位成 1ms（`...4331.9983` → `...332`），`Math.trunc` 取整后恰好差 1ms。判重必须留 1ms 容差，否则同一文件被判成两份。
-- **`getDb()` 返回永不失效的 Proxy**：`await` 之后写 DB 会落到切库后的新库。跨 await 的操作要重新取库上下文。
+- **`getDb()` 返回永不失效的 Proxy**：每次属性访问都重新解析「当前库」，`await` 之后写 DB 会落到切库后的新库。**长任务必须整轮钉住**（2026-12-15 真机事故）：扫描只拍了 `lib` 快照护住遍历用的 `root`/`cacheDir`，入库那一半仍走代理 —— 用户在扫描中途切库，剩下几十条 UPSERT 全写进了**新库**。现场证据：空库 `33333` 的 `library.db` 里躺着 `我的相册` 的全部 **12196** 条资产（id 连续 1..12196 = 一次全新扫描，而真库 id 已到 12994），抽样 200 条路径 **200 条在 lib1 下存在、0 条在 lib3 下存在**；此后每次启动缩略图队列碰到它就是整片 `[thumb] 生成失败 … 源文件不存在或无法访问` 的 ERROR。修法两道：`runWithLibrary(lib, …)` 把整轮钉在快照库的作用域里（`requestScope.run`，任务结束即失效），写库前再用 `mountedLibraryPaths()`（**故意忽略作用域**）复核「还是我这一轮的库吗」，切走了就整段放弃。回归闸 `scanner/scan.switch.test.ts` 两例：摘掉修复会报「切库后仍有 300 行落进了新库」，只摘钉住则被第二例（作用域内 `getDb()` 仍解析到作用域库）拦住。**通用教训：长任务里凡是「读当前库」的地方，要么钉住、要么显式传参，靠快照只护住一半。**
 - **「没有库」不等于「不能读」是错觉**（2026-12-14，越权实测）：`resolveLibraryScope()` 返回 null（该账号没有任何可见库）时，钩子只把 `libraryScope` 置 null 就放行；而 handler 里的 `getDb()` / `libraryPaths()` 是 Proxy，会退回**全局挂载库**——那是别人的库。实测零库账号 `GET /api/assets` 回 200 并吐出挂载库的照片内容。修法是 `checkReadWithoutScope()`：无库时按 `READ_RULES` 拦内容读、409 `NO_LIBRARY_SCOPE`，只放 `/api/stats`（它的 handler 自己回零值快照，压根不碰库）。**通用教训：无上下文时的默认值必须是最严的那个，不是最方便的那个。**
 - **全局单例状态不绑定库**：`scanProgress` / `syncState` / `importState` / `authState` 都是模块级单例，组件按库渲染却读全局状态 —— 这是当前 4 个 P0 的共同根因。任何「按库展示」的新功能都要先问：这个状态属于哪个库？
 - **缩略图缓存写盘用原子写**：`.tmp` + `rename`，否则并发读会读到半截文件。

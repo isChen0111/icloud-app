@@ -26,7 +26,8 @@ import { getDb } from '../db/index.js'
 import { pairLiveAssets } from './pair.js'
 import { resetThumbnailProgress } from '../pipeline/queue.js'
 import { createLogger } from '../core/logger.js'
-import { libraryPaths } from '../core/libraryRuntime.js'
+import { libraryPaths, mountedLibraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
+import type { LibraryPaths } from '../core/libraryRuntime.js'
 import { collectMediaFiles } from './collect.js'
 import { probeAll } from './probe.js'
 import { ingestAssets, loadExistingMeta } from './ingest.js'
@@ -93,6 +94,25 @@ export function runScan(
 }
 
 /**
+ * 本轮扫描开始之后是否已经被切库切走。
+ *
+ * 用 `mountedLibraryPaths()`（**忽略请求作用域**，永远回答「后台任务实际挂在哪个库」）
+ * 对比，不能用 `libraryPaths()`：扫描本身已被 `runWithLibrary` 钉在 lib 上，
+ * 后者永远返回同一个库，问不出「用户已经切走了」。
+ *
+ * 切走了就整段放弃写库——不是客气，是因为 `prepareLibrarySwitch()` 会把这个库的连接
+ * 关掉，继续写只会抛 `database is closed`，且写进去也没有任何界面再看得到它。
+ */
+function librarySwitchedAway(lib: LibraryPaths): boolean {
+  const mounted = mountedLibraryPaths()
+  if (mounted.dbPath === lib.dbPath) return false
+  scanProgress.status = 'done'
+  scanProgress.message = '扫描已放弃：期间切换了照片库（本轮未写库）'
+  log.warn(`[scan] 扫描期间切库（库 ${lib.libraryId ?? '无'} → ${mounted.libraryId ?? '无'}），本轮放弃写库`)
+  return true
+}
+
+/**
  * 实际扫描：按七段顺序编排。可重复调用（增量幂等）。
  *
  * 只由 runScan 调用——不要直接调用，否则绕过互斥（C-05）。
@@ -107,9 +127,6 @@ async function doRunScan(
   source: Exclude<ScanSource, 'idle'> = 'manual',
   options: RunScanOptions = {},
 ): Promise<void> {
-  scanProgress.source = source
-  scanProgress.runId++
-  const db = getDb()
   /**
    * 本轮扫描所属的库（阶段 3-4）。
    *
@@ -118,6 +135,22 @@ async function doRunScan(
    * 台账与缩略图缓存会串到另一个库上去。
    */
   const lib = libraryPaths()
+  // 光有快照不够：`getDb()` 是「每次属性访问都重新解析当前库」的代理，切库改的是
+  // 全局 current，于是快照只护住了遍历用的 root/cacheDir，入库那一半会跟着换库走
+  // （2026-12-15 实测：空库 `33333` 的库里躺进了 `我的相册` 的全部 12196 条资产）。
+  // 整轮跑在 lib 的作用域里，`libraryPaths()` / `getDb()` 就都钉死在 lib 上。
+  return runWithLibrary(lib, () => scanLibrary(source, options, lib))
+}
+
+/** 真正的一轮扫描（在 lib 的作用域内执行，只由 doRunScan 调用） */
+async function scanLibrary(
+  source: Exclude<ScanSource, 'idle'>,
+  options: RunScanOptions,
+  lib: LibraryPaths,
+): Promise<void> {
+  scanProgress.source = source
+  scanProgress.runId++
+  const db = getDb()
   scanProgress.status = 'scanning'
   scanProgress.message = '正在遍历目录…'
   scanProgress.totalFiles = 0
@@ -142,11 +175,18 @@ async function doRunScan(
     // 进入 ③ 前把文案切走：否则会停在「读取实况标识 N/N」，让入库阶段看起来没开始
     scanProgress.message = '正在写入元数据…'
 
+    // 写入之前最后一道闸：遍历与探测都是长任务，用户可能刚在这几秒里切了库。
+    // 切走了就整段放弃——这一轮的行写进去也没有任何界面会再显示它（库里已经换成新库了）。
+    if (librarySwitchedAway(lib)) return
+
     // ③④ 提取元数据 + 入库（每 200 行一个事务）
     await ingestAssets({ db, assets, existingMeta, probe, cacheDir: lib.cacheDir })
 
     // ⑤ 删除对账 + ⑤.5 空目录清理：SCAN_LIMIT 或遍历不完整时一律不动手
     const reconcileSafe = config.scanLimit <= 0 && traversalComplete
+    // 入库（每 200 行一个事务）之后仍可能已经切库；对账是删除动作，
+    // 更要确认「我这一轮确实还是这个库的人」，不让它去删新库的行
+    if (librarySwitchedAway(lib)) return
     const { validIds } = reconcileMissingAssets({
       db,
       assets,
