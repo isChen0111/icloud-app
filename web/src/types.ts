@@ -622,24 +622,13 @@ export interface SessionInfo {
   user: SessionUser | null
   /** 请求来自本机回环：前端据此显示「这台是主机」并隐藏登录表单 */
   local: boolean
+  /**
+   * 还在引导期（超管没设口令）。本机 → 渲染首次设置页；别的设备 → 渲染
+   * 「去电脑上设置」，而不是一个注定失败的登录表单。
+   */
+  needsSetup: boolean
   /** 已设口令的账号数。0 时登录页要提示「去电脑上设置口令」，而不是让人反复试 */
   passwordAccounts: number
-}
-
-/** 一条登录设备（会话） */
-export interface DeviceInfo {
-  /** token 的 sha256：只用于踢下线，不能当凭据使用 */
-  key: string
-  /** 是不是当前这台设备 */
-  current: boolean
-  createdAt: string
-  lastSeenAt: string
-  expiresAt: string
-  userAgent: string | null
-}
-
-export interface DevicesResult {
-  devices: DeviceInfo[]
 }
 
 /** 管理台里的用户行：公开信息 + 聚合数 */
@@ -647,7 +636,8 @@ export interface AdminUser extends SessionUser {
   createdAt: string
   lastLoginAt: string | null
   libraryCount: number
-  deviceCount: number
+  /** 现在有没有人在用（单会话：设备数只可能是 0/1，没有信息量） */
+  online: boolean
 }
 
 /** 管理台里的库行：只有聚合与状态，没有文件名、没有 cookie 目录 */

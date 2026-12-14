@@ -31,21 +31,28 @@ import Topbar from './components/Topbar.vue'
 import ToastHost from './components/ToastHost.vue'
 import ThumbFailuresDialog from './components/ThumbFailuresDialog.vue'
 import LoginView from './views/LoginView.vue'
+import SetupView from './views/SetupView.vue'
 import ModalShell from './components/base/ModalShell.vue'
 import ErrorBox from './components/base/ErrorBox.vue'
 import { Z } from './utils/layers'
 
 /**
- * 应用账号会话（阶段 4-C）。
+ * 应用账号会话（阶段 4-C，S2 加引导期）。
  *
- * 三种状态必须分清，它们的界面完全不同：
+ * 四种状态必须分清，它们的界面完全不同：
  *   ① `sessionChecked=false` → 还不知道，别渲染主界面（否则会先闪一下空照片墙）
- *   ② `session.user === null` → 远程设备未登录 → 整页登录页
- *   ③ 有 user → 正常主界面；本机回环永远落在这一支
+ *   ② `needsSetup && local` → 引导期 + 本机 → 首次设置口令页
+ *   ③ `user === null` → 未登录 → 登录页（含「引导期 + 别的设备」：登录页会说明原因）
+ *   ④ 有 user → 正常主界面
+ *
+ * 为什么「引导期 + 本机」不能靠 `user` 判断：后端在引导期会把本机回环自动签成超管
+ * （否则没人能调 setup），所以那时 `user` 不为 null，光看它永远进不了设置页。
  */
 const session = ref<SessionInfo | null>(null)
 const sessionChecked = ref(false)
 const currentUser = computed<SessionUser | null>(() => session.value?.user ?? null)
+/** 引导期 + 本机：该渲染首次设置页 */
+const needsSetupHere = computed(() => session.value?.needsSetup === true && session.value.local === true)
 
 /**
  * 最后一次成功读到的「已设口令的账号数」。
@@ -68,10 +75,10 @@ async function loadSession(): Promise<void> {
   }
 }
 
-/** 登录成功：重拉会话（拿到 local/passwordAccounts 的准确值），再启动主界面所需的一切 */
+/** 登录成功（含设完首启口令）：重拉会话，再启动主界面所需的一切 */
 async function onLoginDone(): Promise<void> {
   await loadSession()
-  if (!currentUser.value) return
+  if (!currentUser.value || needsSetupHere.value) return
   void checkLibraries()
   tasks.start()
 }
@@ -325,7 +332,8 @@ watch(
   (isOnline) => {
     if (!isOnline) return
     // 后端恢复：未登录的话先重新认人（可能是登录页停在那里时后端才启动）
-    if (!currentUser.value) {
+    // 引导期本机也算「还没进主界面」：交给 boot 去把 needsSetup 认出来
+    if (!currentUser.value || needsSetupHere.value) {
       void boot()
       return
     }
@@ -424,7 +432,8 @@ onMounted(() => {
  */
 async function boot(): Promise<void> {
   await loadSession()
-  if (!currentUser.value) return
+  // 引导期本机会被后端自动签成超管，但此刻该做的是设口令，不是拉照片墙
+  if (!currentUser.value || needsSetupHere.value) return
   void checkLibraries()
   // 唯一轮询源启动（内部立刻拉一次，并按状态自适应频率）
   tasks.start()
@@ -437,10 +446,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- 远程设备未登录：整页登录页。本机回环不会走到这里（后端自动签发 owner 会话） -->
+  <!-- 引导期 + 本机：先设口令，否则没人能远程登录（登录页也说明不了这件事） -->
+  <SetupView v-if="sessionChecked && needsSetupHere" @done="onLoginDone" />
+
+  <!-- 未登录：整页登录页。含「引导期 + 别的设备」，那里会直接说明「去电脑上设置」 -->
   <LoginView
-    v-if="sessionChecked && !currentUser"
+    v-else-if="sessionChecked && !currentUser"
     :password-accounts="knownPasswordAccounts"
+    :needs-setup="session?.needsSetup ?? false"
     @done="onLoginDone"
   />
 

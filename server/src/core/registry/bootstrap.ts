@@ -69,3 +69,21 @@ export function currentSuperPublic(): PublicUser | null {
   const superUser = findSuper()
   return superUser ? toPublicUser(superUser) : null
 }
+
+/**
+ * 是否还在「引导期」：超管存在，但还没设口令。
+ *
+ * 这一个判断同时决定三件事，所以必须只有一处定义：
+ *   ① 本机回环要不要自动签发会话（引导期要，否则没人能调 `POST /api/session/setup`；
+ *      设完口令之后就不再自动签发，本机改走正常的 30 天 cookie）；
+ *   ② 别的设备是不是一律回 `SETUP_REQUIRED`（引导期谁都进不来，直接说清原因，
+ *      比让它们在登录页反复试一个不存在的口令好）；
+ *   ③ 前端要不要渲染「首次设置」页。
+ *
+ * 判定用「超管没口令」而不是「口令账号数为 0」：后者在有多个普通账号时也可能为 0，
+ * 但它回答的是另一个问题。
+ */
+export function isSetupRequired(): boolean {
+  const superUser = findSuper()
+  return superUser !== null && superUser.password_hash === null
+}

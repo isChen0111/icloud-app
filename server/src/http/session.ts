@@ -1,16 +1,18 @@
 /**
- * 请求身份：cookie → 会话 → 用户（阶段 3.5-A 第 5 项）
+ * 请求身份：cookie → 会话 → 用户（阶段 3.5-A 第 5 项，S2 收窄回环自动签发）
  *
  * 本文件现在只解决一件事：**这次请求是谁**。权限（谁能写哪个库）在阶段 3.5-B 的
  * `http/library-scope.ts` 里做，两者分开是因为「认人」与「放行」的失败方式不同：
  * 认错人必须回 401，放错行是数据事故。
  *
- * 本机回环自动签发 owner 会话（**不豁免权限判断**）：
- *   这台机器就是主人的机器，打开浏览器就该能看见自己的照片库——要求他先在网页上登录，
- *   等于把「局域网安全」的代价强加给唯一一个不需要它的人。
- *   但自动签发只解决「你是谁」，接下来每个请求仍照常走权限矩阵：B 组以后，回环身份
- *   若指向一个只读成员，它照样只能读。这一条刻意写在这里——「本机 = 免检」是将来最
- *   容易图省事的地方，也是这个功能最危险的退化。
+ * 本机回环自动签发**只在引导期**（超管还没设口令）生效：
+ *   那时没有任何人可以登录，不自动签发就没有人能调 `POST /api/session/setup`，
+ *   应用会在首启时锁死自己。
+ *   设完口令之后回环不再自动签发——否则「口令」在本机上永远不被验证，
+ *   超管忘口令也无从发现（本机照样能进），整个口令机制等于只对别人生效。
+ *   本机此后靠 30 天 cookie：日常使用没有额外成本，清掉 cookie 才需要输一次。
+ *
+ * 自动签发从不豁免权限判断：接下来每个请求仍照常走权限矩阵。
  *
  * 为什么 cookie 里是明文 token 而库里是哈希：见 `core/registry/sessions.ts` 文件头。
  */
@@ -19,6 +21,7 @@ import cookie from '@fastify/cookie'
 import { isLocalRequest } from '../utils/net.js'
 import { createLogger } from '../core/logger.js'
 import { findSuper, type UserRow } from '../core/registry/users.js'
+import { isSetupRequired } from '../core/registry/bootstrap.js'
 import {
   SESSION_COOKIE,
   hashToken,
@@ -29,6 +32,23 @@ import {
 } from '../core/registry/sessions.js'
 
 const log = createLogger('auth')
+
+/**
+ * 引导期里放行的接口。分两类，理由不同：
+ *
+ *  - `GET /api/session`：前端启动第一件事就是问它，必须能答「现在是什么状态」——
+ *    别的设备要靠这个响应知道「不是口令错，是主机还没设口令」。其余 `/api/*` 一律
+ *    回 `SETUP_REQUIRED`：让它们看到一片 401（像是「要登录」）会把用户送去一个
+ *    注定失败的登录表单。
+ *  - `POST /api/session/setup`：放行到路由，由它自己判「是不是本机」（`SETUP_LOCAL_ONLY`）。
+ *    在这里拦也能挡住，但两层都判才是真的纵深防御；而且它只需要回答「这台是不是主机」，
+ *    不碰用户名，放行不会多出枚举面。
+ *    `login` **故意不在**白名单：引导期放它进来会多一个用户名枚举面——
+ *    未设口令的号回 `PASSWORD_NOT_SET`、不存在的号回 `LOGIN_FAILED`，差别一读就出来。
+ *
+ * 只拦 `/api/`：静态资源放行，否则别的设备连这个提示页都打不开。
+ */
+const SETUP_WHITELIST = new Set(['/api/session', '/api/session/setup'])
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -92,17 +112,33 @@ export async function registerSession(app: FastifyInstance): Promise<void> {
       return
     }
 
-    // cookie 存在但不能用（过期 / 被踢 / 用户已删）→ 清掉，别让前端一直带着一个死 token
+    // cookie 存在但不能用（过期 / 被挤下线 / 用户已删）→ 清掉，别让前端一直带着死 token
     if (token) reply.clearCookie(SESSION_COOKIE, { path: '/' })
 
-    // 本机回环：自动以 owner 身份签发（只解决「你是谁」，不豁免权限）
-    if (isLocalRequest(request)) {
+    const setupRequired = isSetupRequired()
+
+    // 引导期 + 非本机：直接说清「还没设口令」，别让人对着登录表单试
+    if (setupRequired && !isLocalRequest(request)) {
+      const path = request.url.split('?')[0] ?? ''
+      if (path.startsWith('/api/') && !SETUP_WHITELIST.has(path)) {
+        return reply.code(403).send({
+          error: '这台设备还不是主机。请先在运行本应用的电脑上打开并完成首次设置。',
+          code: 'SETUP_REQUIRED',
+        })
+      }
+      request.currentUser = null
+      request.currentSessionHash = null
+      return
+    }
+
+    // 引导期内只有本机需要「免登录」：不自动签发就没人能设口令，应用会在首启锁死自己
+    if (setupRequired && isLocalRequest(request)) {
       const superUser = findSuper()
       if (superUser) {
         const issued = issueSessionFor(reply, superUser.id, request.headers['user-agent'])
         request.currentUser = superUser
         request.currentSessionHash = hashToken(issued.token)
-        log.info(`[auth] 本机回环自动签发会话：${superUser.username}`)
+        log.info(`[auth] 引导期：本机回环自动签发会话：${superUser.username}`)
         return
       }
     }

@@ -3,16 +3,19 @@
  *
  * 设计口径（来自 §4.8）：管理台是「别退化」而不是新权力——
  * 单用户时代库列表天然就是全局视图，加了账号体系后普通用户只看得到自己的库，
- * 所以要给超管留一个「谁有账号、各自有哪些库、哪些设备登录着」的地方。
+ * 所以要给超管留一个「谁有账号、各自有哪些库、谁在线」的地方。
  *
  * 三条克制：
  *   ① 只回库级聚合（照片数 / 占用 / 认证状态），**不回文件名**——
  *      超管能代管操作，没有「翻看别人相册内容」的正当需求；
- *   ② 权限只认 `role === 'owner'`，不认「本机回环」。本机回环已经自动签成 owner，
+ *   ② 权限只认 `is_super`，不认「本机回环」。引导期之外回环不再自动签发会话，
  *      多写一条「本机 = 免检」只会在将来某天变成后门（同 http/session.ts 的告诫）；
  *   ③ 不做「停用账号」：users 表没有 disabled_at 列，加列要动 schema 迁移。
- *      在迁移之前，管理台能做的是「改口令 / 改角色」——改口令会顺手踢掉该用户所有会话，
- *      这就是当前语义下的「强制下线」。真正的停用等 §4.3 的 disabled_at 落地。
+ *      在迁移之前，管理台能做的是「改口令 / 改显示名」——改口令会顺手作废该账号的
+ *      会话（单会话下就是那唯一一条），这就是当前语义下的「强制下线」。
+ *
+ * 没有「改角色」接口：唯一超管是产品约束，由 `idx_users_single_super` 保证。
+ * 换人只能走 `npm run admin:reset` 那条后路，不做成按钮。
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import fs from 'node:fs'
@@ -32,10 +35,9 @@ import {
   updateUser,
   type UserRow,
 } from '../core/registry/users.js'
-import { listUserSessions, revokeUserSessions } from '../core/registry/sessions.js'
+import { activeSessionOf, revokeUserSessions } from '../core/registry/sessions.js'
 import { listLibraries, type LibraryRow } from '../db/libraries.js'
 import { countAssetsCached, countCacheToken } from '../libraries/counts.js'
-import { devicesOf, revokeDeviceOf } from './session.js'
 
 const createBody = z.object({
   username: z
@@ -77,7 +79,13 @@ function requireSuper(request: FastifyRequest) {
   return { user }
 }
 
-/** 管理台里的用户行：公开信息 + 两个聚合数（库数、登录设备数） */
+/**
+ * 管理台里的用户行：公开信息 + 两个聚合数（库数、是否在线）。
+ *
+ * 用「在线与否」而不是「设备数」：单会话下设备数只可能是 0 或 1，
+ * 显示成「1 设备」既啰嗦又容易读成「他有一台设备」。真正有意义的信息是
+ * 「这个账号现在有没有人在用」——超管要判断的也是这个。
+ */
 function adminView(user: UserRow) {
   const libraries = listLibraries().filter((l) => l.owner_user_id === user.id)
   return {
@@ -85,7 +93,7 @@ function adminView(user: UserRow) {
     createdAt: user.created_at,
     lastLoginAt: user.last_login_at,
     libraryCount: libraries.length,
-    deviceCount: listUserSessions(user.id).length,
+    online: activeSessionOf(user.id) !== null,
   }
 }
 
@@ -193,29 +201,4 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
         .map((l) => libraryView(l, token)),
     }
   })
-
-  typed.get('/api/users/:id/devices', { schema: { params: idParams } }, async (request, reply) => {
-    const guard = requireSuper(request)
-    if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
-    const target = getUserById(request.params.id)
-    if (!target) return sendError(reply, 404, '账号不存在', 'USER_NOT_FOUND')
-    reply.header('Cache-Control', 'no-store')
-    // current 标记按「发起请求的这台设备」算：超管看自己的设备列表时才有意义
-    return { devices: devicesOf(target.id, request.currentSessionHash) }
-  })
-
-  typed.post(
-    '/api/users/:id/devices/revoke',
-    { schema: { params: idParams, body: z.object({ key: z.string().min(1).max(128) }) } },
-    async (request, reply) => {
-      const guard = requireSuper(request)
-      if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
-      const target = getUserById(request.params.id)
-      if (!target) return sendError(reply, 404, '账号不存在', 'USER_NOT_FOUND')
-      if (!revokeDeviceOf(target.id, request.body.key)) {
-        return sendError(reply, 404, '这个设备已经不在了，刷新看看', 'DEVICE_NOT_FOUND')
-      }
-      return { devices: devicesOf(target.id, request.currentSessionHash) }
-    },
-  )
 }

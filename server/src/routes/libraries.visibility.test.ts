@@ -6,7 +6,7 @@
  * 所有库名、照片数与三个本地路径（libraryRoot / cacheDir / cookieDir）。
  *
  * 作用域钩子只覆盖「针对单个库的读写」，列表这种「把多个库聚合起来」的接口不在它的
- * 判断范围内，必须自己按 `library_members` 过滤。这个文件锁的就是这一条。
+ * 判断范围内，必须自己按 `owner_user_id` 过滤。这个文件锁的就是这一条。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,7 +18,7 @@ import { config } from '../config.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
 import { bootstrapSuper } from '../core/registry/bootstrap.js'
-import { createUser } from '../core/registry/users.js'
+import { createUser, setPassword } from '../core/registry/users.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { registerSession } from '../http/session.js'
 import { registerLibraryScope } from '../http/library-scope.js'
@@ -35,10 +35,9 @@ interface Harness {
 }
 
 /**
- * 库 1、2 归 owner，库 3 归 guest；guest 只是库 2 的**只读成员**。
- *
- * 这正好造出三种可见性：自己的（3）、别人的但共享给我的（2）、别人的且没共享的（1）。
- * 注意超管（owner）在库 3 上既不是成员也不是归属人，所以**列表里也看不到库 3**——
+ * 库 1、2 归 owner，库 3 归 guest。三种可见性正好各一例：自己的（3）、
+ * 别人的（1、2）——没有「共享给我」这一档了，别人的就是看不见、也不存在。
+ * 超管（owner）在库 3 上不是归属人，所以**列表里也看不到库 3**：
  * 本轮的口径是「超管通过管理台看聚合，不代进别人的库」（§4.8 的克制）。
  * 真正实现「代管进入」需要二次确认 UI，留待后续，见文档的偏差记录。
  */
@@ -79,6 +78,9 @@ async function setup(): Promise<Harness> {
   config.metaDbPath = path.join(tmp, 'meta.db')
 
   const owner = bootstrapSuper().superUser
+  // 超管设了口令才算离开「引导期」；否则远程请求会被 SETUP_REQUIRED 先挡掉，
+  // 这个文件要测的「未登录 → 401」就永远走不到
+  setPassword(owner.id, 'owner-pass-123')
   const guest = createUser({ username: '家人' })
   seed(tmp, owner.id, guest.id)
 

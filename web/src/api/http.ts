@@ -9,6 +9,44 @@
 export const BASE = '/api'
 
 /**
+ * 带机器码的接口错误。
+ *
+ * 为什么需要它：错误契约早就统一成 `{error, code, details}`（见后端 core/errors.ts），
+ * 但前端一直把它压成一句话，于是「按原因走分支」只能靠中文匹配——典型例子是
+ * 接管确认（409 `SESSION_ACTIVE` 要弹「继续登录会让那台退出」而不是一个红条），
+ * 以及引导期（403 `SETUP_REQUIRED` 要换整页，不是显示错误）。
+ *
+ * 仍然 `extends Error`：所有现存 `catch (e) { e.message }` 的代码不用改一行。
+ */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+/** 把一次失败响应折成 ApiError（body 不是 JSON 时用状态码兜底） */
+async function toApiError(path: string, res: Response): Promise<ApiError> {
+  const fallback = `API ${path} → ${res.status}`
+  try {
+    const body = (await res.json()) as { error?: unknown; code?: unknown; details?: unknown }
+    return new ApiError(
+      res.status,
+      typeof body.code === 'string' ? body.code : null,
+      typeof body.error === 'string' ? body.error : fallback,
+      body.details,
+    )
+  } catch {
+    return new ApiError(res.status, null, fallback)
+  }
+}
+
+/**
  * 请求超时（毫秒）。审查 C-18：fetch 默认没有超时，后端假死 / icloudpd spawn 挂住时
  * 请求会一直 pending，前端把「关闭弹窗」等动作 await 在它上面 → 只能刷新页面。
  * 这里给所有走 get/post 的请求加一个 AbortController 兜底超时。
@@ -55,7 +93,7 @@ export async function request(
 
 export async function get<T>(path: string): Promise<T> {
   const res = await request(path)
-  if (!res.ok) throw new Error(`API ${path} → ${res.status}`)
+  if (!res.ok) throw await toApiError(path, res)
   return res.json() as Promise<T>
 }
 
@@ -80,10 +118,7 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!res.ok) {
-    const error = (await res.json()) as { error?: unknown }
-    throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
-  }
+  if (!res.ok) throw await toApiError(path, res)
   return res.json() as Promise<T>
 }
 
@@ -99,10 +134,7 @@ export async function patch<T>(path: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!res.ok) {
-    const payload = (await res.json().catch(() => ({}))) as { error?: unknown }
-    throw new Error(typeof payload.error === 'string' ? payload.error : `API ${path} → ${res.status}`)
-  }
+  if (!res.ok) throw await toApiError(path, res)
   return res.json() as Promise<T>
 }
 
@@ -124,10 +156,7 @@ export async function postWithTimeout<T>(path: string, body: unknown, timeoutMs:
     },
     timeoutMs,
   )
-  if (!res.ok) {
-    const error = (await res.json().catch(() => ({}))) as { error?: unknown }
-    throw new Error(typeof error.error === 'string' ? error.error : `API ${path} → ${res.status}`)
-  }
+  if (!res.ok) throw await toApiError(path, res)
   return res.json() as Promise<T>
 }
 
@@ -138,15 +167,6 @@ export async function del<T>(path: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body ?? {}),
   })
-  if (!res.ok) {
-    let message = `API ${path} DELETE → ${res.status}`
-    try {
-      const payload = (await res.json()) as { error?: unknown }
-      if (typeof payload.error === 'string') message = payload.error
-    } catch {
-      // 非 JSON 响应用状态码兜底
-    }
-    throw new Error(message)
-  }
+  if (!res.ok) throw await toApiError(path, res)
   return res.json() as Promise<T>
 }

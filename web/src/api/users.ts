@@ -1,5 +1,5 @@
 /**
- * 管理台域（超管专用）：账号列表、建号、改口令、看某人的库与设备。
+ * 管理台域（超管专用）：账号列表、建号、改口令、看某人的库。
  *
  * 所有接口只对 `isSuper === true` 开放，403 的文案由后端给（「只有超管可以管理账号」），
  * 前端不自己判断「我是不是超管」——前端的判断只用来决定入口显不显示，
@@ -7,8 +7,11 @@
  *
  * 没有「改角色」接口：超管唯一，且由数据库的部分唯一索引保证（`idx_users_single_super`）。
  * 想把别人的号升成超管，只能走 `npm run admin:reset` 那条后路，不做成按钮。
+ *
+ * 没有「设备列表 / 踢下线」：一个账号同一时刻只有一条会话（S2 起后端 `UNIQUE(user_id)`），
+ * 设备数只可能是 0 或 1。要让某人下线就改他的口令——那会作废他那唯一一条会话。
  */
-import type { AdminLibrary, AdminUser, DevicesResult } from '../types'
+import type { AdminLibrary, AdminUser } from '../types'
 import { get, patch, post } from './http.js'
 
 export function fetchUsers(): Promise<{ users: AdminUser[] }> {
@@ -33,12 +36,4 @@ export function updateUser(
 
 export function fetchUserLibraries(id: number): Promise<{ libraries: AdminLibrary[] }> {
   return get(`/users/${id}/libraries`)
-}
-
-export function fetchUserDevices(id: number): Promise<DevicesResult> {
-  return get(`/users/${id}/devices`)
-}
-
-export function revokeUserDevice(id: number, key: string): Promise<DevicesResult> {
-  return post(`/users/${id}/devices/revoke`, { key })
 }

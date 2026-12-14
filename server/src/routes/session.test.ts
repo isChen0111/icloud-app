@@ -17,6 +17,7 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { closeMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
+import { registerErrorHandler } from '../core/errors.js'
 import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { createUser, findUserByName, setPassword } from '../core/registry/users.js'
 import { issueSession, hashToken, listUserSessions } from '../core/registry/sessions.js'
@@ -45,6 +46,10 @@ function useTempMeta(): () => void {
 async function buildApp() {
   const app = Fastify({ logger: false })
   registerValidation(app)
+  // 必须挂上真实错误处理器：接管冲突是 `throw new AppError(409, 'SESSION_ACTIVE', …, {device})`，
+  // 不挂的话 Fastify 默认处理器会把它落成 `{statusCode, error, message}`，
+  // `code` 与 `details` 全丢——那正好是前端要拿来判断「是不是接管确认」的两个字段。
+  registerErrorHandler(app)
   await registerSession(app)
   await registerSessionRoutes(app)
   await registerUserRoutes(app)
@@ -81,7 +86,7 @@ test('未登录的远程设备：GET /api/session 回 200 + user:null，不是 4
   }
 })
 
-test('本机回环：GET /api/session 直接是超管（自动签发），local=true', async () => {
+test('引导期：本机回环 GET /api/session 直接是超管（否则没人能设口令）', async () => {
   const done = useTempMeta()
   const owner = bootstrapSuper().superUser
   const app = await buildApp()
@@ -97,16 +102,100 @@ test('本机回环：GET /api/session 直接是超管（自动签发），local=
   }
 })
 
-test('未设口令的账号不能远程登录：403 PASSWORD_NOT_SET（不是「口令错」）', async () => {
+test('引导期：别的设备一律 403 SETUP_REQUIRED，别让人对着登录表单试口令', async () => {
+  const done = useTempMeta()
+  bootstrapSuper() // 首启：超管已建，但还没设口令
+  const app = await buildApp()
+  try {
+    // /api/session 必须放行：它是前端唯一能问出「现在是什么状态」的接口
+    const info = await app.inject({ method: 'GET', url: '/api/session', remoteAddress: REMOTE })
+    assert.equal(info.statusCode, 200)
+    const state = info.json() as { user: unknown; local: boolean; needsSetup: boolean }
+    assert.equal(state.user, null)
+    assert.equal(state.local, false)
+    assert.equal(state.needsSetup, true, '前端据此把登录页换成「去电脑上设置」')
+
+    // 其余接口不装作「请登录」：那会把用户送进一个注定失败的循环
+    const blocked = await app.inject({ method: 'GET', url: '/api/libraries', remoteAddress: REMOTE })
+    assert.equal(blocked.statusCode, 403)
+    assert.equal((blocked.json() as { code: string }).code, 'SETUP_REQUIRED')
+
+    // 设口令本身也只认本机：否则局域网里谁先打开页面谁就能把这个号据为己有
+    const remoteSetup = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      remoteAddress: REMOTE,
+      payload: { password: 'hijack-123' },
+    })
+    assert.equal(remoteSetup.statusCode, 403)
+    assert.equal((remoteSetup.json() as { code: string }).code, 'SETUP_LOCAL_ONLY')
+  } finally {
+    await app.close()
+    done()
+  }
+})
+
+test('首启设口令：本机设完立刻签发会话，之后回环不再自动签发', async () => {
+  const done = useTempMeta()
+  bootstrapSuper()
+  const app = await buildApp()
+  try {
+    // 引导期：本机回环自动签成超管，否则没有任何人能调 setup（应用会锁死自己）
+    const before = await app.inject({ method: 'GET', url: '/api/session' })
+    assert.equal((before.json() as { needsSetup: boolean }).needsSetup, true)
+    assert.ok(sidCookie(before.headers), '引导期本机应自动签发')
+
+    const tooShort = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      payload: { password: '123' },
+    })
+    assert.equal(tooShort.statusCode, 400)
+
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      payload: { password: 'right-horse-battery' },
+    })
+    assert.equal(ok.statusCode, 200)
+    assert.equal((ok.json() as { user: { isSuper: boolean } }).user.isSuper, true)
+    const cookie = sidCookie(ok.headers)
+    assert.ok(cookie, '设完口令应直接登录，不能让用户马上再输一遍')
+
+    // 再设一次：已经不是引导期了
+    const again = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      payload: { password: 'another-one' },
+    })
+    assert.equal(again.statusCode, 409)
+    assert.equal((again.json() as { code: string }).code, 'ALREADY_SETUP')
+
+    // 关键行为：设过口令之后，本机回环**不再**免登录——口令对本机也真的生效
+    const after = await app.inject({ method: 'GET', url: '/api/session' })
+    const state = after.json() as { user: unknown; needsSetup: boolean }
+    assert.equal(state.needsSetup, false)
+    assert.equal(state.user, null, '没有 cookie 的本机请求不再自动签发')
+    assert.equal(sidCookie(after.headers), null)
+  } finally {
+    await app.close()
+    done()
+  }
+})
+
+test('未设口令的普通账号不能远程登录：403 PASSWORD_NOT_SET（不是「口令错」）', async () => {
   const done = useTempMeta()
   const owner = bootstrapSuper().superUser
+  // 超管先设口令（否则整个部署还在引导期），再造一个没口令的家人账号
+  setPassword(owner.id, 'owner-pass-123')
+  createUser({ username: '家人' })
   const app = await buildApp()
   try {
     const res = await app.inject({
       method: 'POST',
       url: '/api/session/login',
       remoteAddress: REMOTE,
-      payload: { username: owner.username, password: 'whatever' },
+      payload: { username: '家人', password: 'whatever' },
     })
     // 文案必须指向「去设口令」：回「口令不正确」用户会一直重试一个不存在的口令
     assert.equal(res.statusCode, 403)
@@ -182,44 +271,50 @@ test('口令正确：下发 plib_sid，之后远程请求就认成这个人', as
   }
 })
 
-test('单会话：登录会顶掉先前那台设备，列表只剩当前一台', async () => {
+test('接管需确认：已有会话时登录回 409，force 才挤掉，被挤的那条真的失效', async () => {
   const done = useTempMeta()
   const owner = bootstrapSuper().superUser
   setPassword(owner.id, 'correct-horse')
   // 先造一条「手机」会话，模拟同一账号已经在别处登录
   const phone = issueSession(owner.id, 'iPhone Safari')
   const app = await buildApp()
-  try {
-    const login = await app.inject({
+  const login = (extra: Record<string, unknown> = {}) =>
+    app.inject({
       method: 'POST',
       url: '/api/session/login',
       remoteAddress: REMOTE,
-      payload: { username: owner.username, password: 'correct-horse' },
+      payload: { username: owner.username, password: 'correct-horse', ...extra },
     })
-    const cookie = sidCookie(login.headers)!
+  try {
+    // ① 不带 force：口令正确，但先问一句「那台会被挤下去，你确定吗」
+    const blocked = await login()
+    assert.equal(blocked.statusCode, 409)
+    const conflict = blocked.json() as { code: string; details: { device: string; lastSeenAt: string } }
+    assert.equal(conflict.code, 'SESSION_ACTIVE')
+    // 文案要能指出是哪台：用户决定「继续」之前得知道会踢掉谁
+    assert.match(conflict.details.device, /iPhone/)
+    assert.ok(conflict.details.lastSeenAt, '前端要显示「最近活动时间」帮用户判断')
+    assert.equal(sidCookie(blocked.headers), null, '409 不能顺手签一条会话')
+    assert.equal(listUserSessions(owner.id).length, 1, '409 也不能动现有会话')
+    assert.equal(listUserSessions(owner.id)[0]!.token_hash, hashToken(phone.token))
 
-    const list = await app.inject({
-      method: 'GET',
-      url: '/api/session/devices',
-      remoteAddress: REMOTE,
-      headers: { cookie },
-    })
-    const { devices } = list.json() as { devices: Array<{ key: string; current: boolean }> }
-    assert.equal(devices.length, 1, '单会话：只剩当前这一台')
-    assert.equal(devices[0]!.current, true)
-
-    // 不是自己的会话摘要 → 不能踢（key 是客户端可控参数，必须校验归属）
-    const foreign = await app.inject({
+    // ② 口令错时必须先 401：不能让「409 有人在用」变成用户名+在线状态的探针
+    const wrong = await app.inject({
       method: 'POST',
-      url: '/api/session/devices/revoke',
+      url: '/api/session/login',
       remoteAddress: REMOTE,
-      headers: { cookie },
-      payload: { key: 'f'.repeat(64) },
+      payload: { username: owner.username, password: 'nope-nope' },
     })
-    assert.equal(foreign.statusCode, 404)
-    assert.equal(listUserSessions(owner.id).length, 1, '404 那次不能顺手删掉任何东西')
+    assert.equal(wrong.statusCode, 401, '接管判断在验口令之后，错误口令不该看到 409')
 
-    // 先前那台设备是真的失效了，不是只在列表里藏起来
+    // ③ force：确认接管，手机那台被挤掉
+    const taken = await login({ force: true })
+    assert.equal(taken.statusCode, 200)
+    const cookie = sidCookie(taken.headers)
+    assert.ok(cookie, 'force 登录成功必须带 set-cookie')
+    assert.equal(listUserSessions(owner.id).length, 1, '单会话：始终只有一条')
+
+    // ④ 旧的 cookie 真的不能用了，不是「列表里没显示」
     const dead = await app.inject({
       method: 'GET',
       url: '/api/session',
@@ -227,6 +322,16 @@ test('单会话：登录会顶掉先前那台设备，列表只剩当前一台',
       headers: { cookie: `plib_sid=${phone.token}` },
     })
     assert.equal((dead.json() as { user: unknown }).user, null)
+
+    // ⑤ 带着自己那条 cookie 重登不该被自己挡住（比的是 token 不是 IP/UA）
+    const relogin = await app.inject({
+      method: 'POST',
+      url: '/api/session/login',
+      remoteAddress: REMOTE,
+      headers: { cookie },
+      payload: { username: owner.username, password: 'correct-horse' },
+    })
+    assert.equal(relogin.statusCode, 200, '同一台设备刷新后重新登录不该收到接管确认')
   } finally {
     await app.close()
     done()
@@ -236,10 +341,11 @@ test('单会话：登录会顶掉先前那台设备，列表只剩当前一台',
 test('管理台：成员调 /api/users 回 403，超管回 200 且能看到所有账号', async () => {
   const done = useTempMeta()
   const owner = bootstrapSuper().superUser
+  setPassword(owner.id, 'owner-pass-123')
   const member = createUser({ username: '家人', password: 'member-pass' })
   const app = await buildApp()
   try {
-    // 成员会话直接签一条，避免依赖登录流程（登录已在上面单独测过）
+    // 两条会话直接签，避免依赖登录流程（登录已在上面单独测过）
     const memberSession = issueSession(member.id, 'iPad')
     const memberRes = await app.inject({
       method: 'GET',
@@ -248,17 +354,32 @@ test('管理台：成员调 /api/users 回 403，超管回 200 且能看到所�
       headers: { cookie: `plib_sid=${memberSession.token}` },
     })
     assert.equal(memberRes.statusCode, 403)
+    assert.equal((memberRes.json() as { code: string }).code, 'FORBIDDEN')
 
-    const ownerRes = await app.inject({ method: 'GET', url: '/api/users' })
+    // 超管自己登录拿会话：不再依赖「本机回环自动签发」（那只在引导期有效）
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/session/login',
+      remoteAddress: REMOTE,
+      payload: { username: owner.username, password: 'owner-pass-123' },
+    })
+    const ownerRes = await app.inject({
+      method: 'GET',
+      url: '/api/users',
+      remoteAddress: REMOTE,
+      headers: { cookie: sidCookie(login.headers)! },
+    })
     assert.equal(ownerRes.statusCode, 200)
     const { users } = ownerRes.json() as {
-      users: Array<{ username: string; libraryCount: number; deviceCount: number }>
+      users: Array<{ username: string; libraryCount: number; online: boolean; isSuper: boolean }>
     }
     assert.equal(users.length, 2)
     assert.ok(users.some((u) => u.username === '家人'))
-    // 聚合字段存在（值在这里是 0：没有库、也没有会话）
+    // 聚合字段存在；「家人」刚被签了会话 → online 为 true，这条断言顺带证明它不是写死的
     assert.equal(typeof users[0]!.libraryCount, 'number')
-    assert.equal(typeof users[0]!.deviceCount, 'number')
+    assert.equal(typeof users[0]!.online, 'boolean')
+    assert.equal(users.find((u) => u.username === '家人')!.online, true)
+    assert.equal(users.find((u) => u.username === '家人')!.isSuper, false, '唯一超管可一眼看出')
     assert.ok(owner.username)
   } finally {
     await app.close()
@@ -269,11 +390,20 @@ test('管理台：成员调 /api/users 回 403，超管回 200 且能看到所�
 test('建号接口造不出第二个超管：传 role 被忽略，建出来仍是普通用户', async () => {
   const done = useTempMeta()
   const owner = bootstrapSuper().superUser
+  setPassword(owner.id, 'owner-pass-123')
   const app = await buildApp()
   try {
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/session/login',
+      remoteAddress: REMOTE,
+      payload: { username: owner.username, password: 'owner-pass-123' },
+    })
     const res = await app.inject({
       method: 'POST',
       url: '/api/users',
+      remoteAddress: REMOTE,
+      headers: { cookie: sidCookie(login.headers)! },
       payload: { username: '假超管', role: 'owner' },
     })
     assert.equal(res.statusCode, 201)
@@ -285,46 +415,65 @@ test('建号接口造不出第二个超管：传 role 被忽略，建出来仍�
   }
 })
 
-test('改自己的口令：保留当前会话，踢掉其它设备', async () => {
+test('改口令：自己那台留着，别人那台立刻下线', async () => {
   const done = useTempMeta()
   const owner = bootstrapSuper().superUser
   setPassword(owner.id, 'old-password')
+  const member = createUser({ username: '家人', password: 'member-pass' })
   const app = await buildApp()
   try {
-    // 本机回环拿到一条当前会话（cookie 里是刚签发的 plib_sid）
-    const local = await app.inject({ method: 'GET', url: '/api/session' })
-    const current = sidCookie(local.headers)
-    assert.ok(current, '回环请求应拿到自动签发的 cookie')
-    const other = issueSession(owner.id, '旧手机')
-    const otherHash = hashToken(other.token)
+    // 已经设过口令 → 不是引导期，本机回环不再自动签发。走正常登录拿一条会话
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/session/login',
+      remoteAddress: REMOTE,
+      payload: { username: owner.username, password: 'old-password' },
+    })
+    const current = sidCookie(login.headers)
+    assert.ok(current, '登录应下发 cookie')
 
-    const res = await app.inject({
+    const memberSession = issueSession(member.id, 'iPad')
+    const memberHash = hashToken(memberSession.token)
+    assert.equal(listUserSessions(member.id).length, 1)
+
+    // 超管改自己的口令：当前这条必须留着（改口令不该把自己也踢出去）
+    const self = await app.inject({
       method: 'PATCH',
       url: `/api/users/${owner.id}`,
+      remoteAddress: REMOTE,
       headers: { cookie: current! },
       payload: { password: 'new-password' },
     })
-    assert.equal(res.statusCode, 200)
-    const after = listUserSessions(owner.id)
-    assert.equal(after.length, 1, '只应剩下发起请求的这台设备')
-    assert.ok(!after.some((s) => s.token_hash === otherHash), '旧手机的会话必须被删掉')
+    assert.equal(self.statusCode, 200)
+    assert.equal(listUserSessions(owner.id).length, 1, '自己发起的那条会话应保留')
+    assert.equal(listUserSessions(member.id)[0]!.token_hash, memberHash, '改自己的口令不该动别人的会话')
 
-    // 旧会话真的不能用了（不是「列表里没显示」）
+    // 旧口令失效、新口令可用（否则「改了口令」只对新登录生效，形同虚设）
+    const oldPwd = await app.inject({
+      method: 'POST',
+      url: '/api/session/login',
+      remoteAddress: REMOTE,
+      payload: { username: owner.username, password: 'old-password' },
+    })
+    assert.equal(oldPwd.statusCode, 401)
+
+    // 超管改别人的口令：那个人被强制下线（这是单会话下「踢下线」的唯一形态）
+    const kick = await app.inject({
+      method: 'PATCH',
+      url: `/api/users/${member.id}`,
+      remoteAddress: REMOTE,
+      headers: { cookie: current! },
+      payload: { password: 'member-new-yzkh' },
+    })
+    assert.equal(kick.statusCode, 200)
+    assert.equal(listUserSessions(member.id).length, 0, '被改口令的账号所有会话作废')
     const dead = await app.inject({
       method: 'GET',
       url: '/api/session',
       remoteAddress: REMOTE,
-      headers: { cookie: `plib_sid=${other.token}` },
+      headers: { cookie: `plib_sid=${memberSession.token}` },
     })
-    assert.equal((dead.json() as { user: unknown }).user, null)
-    // 新口令可登录
-    const relogin = await app.inject({
-      method: 'POST',
-      url: '/api/session/login',
-      remoteAddress: REMOTE,
-      payload: { username: owner.username, password: 'new-password' },
-    })
-    assert.equal(relogin.statusCode, 200)
+    assert.equal((dead.json() as { user: unknown }).user, null, '旧 cookie 必须真的不认识')
   } finally {
     await app.close()
     done()

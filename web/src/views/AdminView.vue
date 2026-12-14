@@ -4,32 +4,33 @@
  *
  * 存在的理由是「别退化」：单用户时代，库列表本来就是全局视图；加了账号体系以后，
  * 普通用户只看得到自己的库，所以超管需要一个地方回答三个问题——
- * 谁有账号、每个人的库是什么状态、哪些设备还登录着。
+ * 谁有账号、每个人的库是什么状态、谁现在在线。
  *
  * 三条克制（来自 §4.8）：
  *   ① 只显示库级聚合（照片数 / 占用 / 认证状态 / 最后同步），**不显示文件名**。
  *      超管能代为操作，没有翻看别人相册内容的正当需求；
  *   ② 不做「停用账号」：users 表没有 disabled_at 列。当前语义下「改口令」就是
- *      「强制该用户所有设备下线」——改口令会顺手删掉他除当前设备外的所有会话；
- *   ③ 不代进别人的库：本轮的库作用域只认「归属或成员」，管理台到此为止。
+ *      「强制该账号下线」——一个账号同一时刻只有一条会话，作废它就是下线；
+ *   ③ 不代进别人的库：库作用域只认归属人，管理台到此为止。
+ *
+ * 没有「设备列表 / 踢下线」（S2 删除）：单会话模型下那两块失去意义——
+ * 设备数只可能是 0 或 1，而「踢下线」等于「他自己在别处登录」。
+ * 这里只保留「在线 / 不在线」，超管要判断的就是这个。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ErrorBox from '../components/base/ErrorBox.vue'
 import ModalShell from '../components/base/ModalShell.vue'
-import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { Z } from '../utils/layers'
 import {
   createUser,
-  fetchUserDevices,
   fetchUserLibraries,
   fetchUsers,
-  revokeUserDevice,
   updateUser,
   fetchSession,
   logout as logoutApi,
 } from '../api/client'
-import type { AdminLibrary, AdminUser, DeviceInfo, SessionUser } from '../types'
+import type { AdminLibrary, AdminUser, SessionUser } from '../types'
 
 /**
  * 当前账号自己取（而不是由 App 传 prop）。
@@ -43,9 +44,10 @@ const currentUser = ref<SessionUser | null>(null)
 /**
  * 本次请求是否来自本机回环。
  *
- * 本机永远免登录：登出会删掉当前会话，但下一次请求没有 cookie、来源是 127.0.0.1，
- * 后端又会自动以 owner 签发一条——刷新一下照片墙就回来了。所以「退出登录」在本机
- * 是个假按钮，不能给（详见 `server/src/http/session.ts` 的钩子顺序）。
+ * 注意口径变了（S2）：回环**只在引导期**自动签发会话，设过口令之后本机也要靠 cookie。
+ * 所以这里不能再假设「本机永远免登录」——它只用来决定「退出登录」这个按钮给不给：
+ * 引导期在本机登出等于立刻又被签成超管，那个按钮是假的。设过口令之后本机就是
+ * 一台普通设备，登出是真登出。
  */
 const isLocal = ref(false)
 
@@ -58,12 +60,10 @@ const loading = ref(false)
 const error = ref('')
 const notice = ref('')
 
-/** 展开的账号（同时显示它的库与设备） */
+/** 展开的账号（只显示它的库） */
 const expandedId = ref<number | null>(null)
 const libsLoading = ref(false)
 const userLibraries = ref<AdminLibrary[]>([])
-const devices = ref<DeviceInfo[]>([])
-const devicesLoading = ref(false)
 
 /* ---------- 新建账号 ---------- */
 const createOpen = ref(false)
@@ -76,10 +76,6 @@ const passwordTarget = ref<AdminUser | null>(null)
 const passwordValue = ref('')
 const passwordBusy = ref(false)
 const passwordError = ref('')
-
-/* ---------- 踢下线确认 ---------- */
-const kickTarget = ref<{ user: AdminUser; device: DeviceInfo } | null>(null)
-const kicking = ref(false)
 
 const isSelf = (u: AdminUser): boolean => currentUser.value?.id === u.id
 
@@ -103,15 +99,6 @@ function whenText(iso: string | null): string {
   if (Number.isNaN(d.getTime())) return iso
   const p = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
-
-/** 设备名：UA 只取「系统 + 浏览器」能读懂的那几段，猜不出来就原样截断 */
-function deviceName(ua: string | null): string {
-  if (!ua) return '未知设备'
-  const os = /iPhone|iPad|Android|Mac OS X|Windows|Linux/.exec(ua)?.[0] ?? ''
-  const browser = /Edg\/|Chrome\/|Firefox\/|Safari\//.exec(ua)?.[0]?.replace('/', ' ') ?? ''
-  const label = [os, browser].filter(Boolean).join(' · ')
-  return label || ua.slice(0, 40)
 }
 
 async function load(): Promise<void> {
@@ -149,8 +136,7 @@ async function toggleExpand(user: AdminUser): Promise<void> {
   }
   expandedId.value = user.id
   userLibraries.value = []
-  devices.value = []
-  await Promise.all([loadLibraries(user), loadDevices(user)])
+  await loadLibraries(user)
 }
 
 async function loadLibraries(user: AdminUser): Promise<void> {
@@ -161,17 +147,6 @@ async function loadLibraries(user: AdminUser): Promise<void> {
     error.value = err instanceof Error ? err.message : String(err)
   } finally {
     libsLoading.value = false
-  }
-}
-
-async function loadDevices(user: AdminUser): Promise<void> {
-  devicesLoading.value = true
-  try {
-    devices.value = (await fetchUserDevices(user.id)).devices
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    devicesLoading.value = false
   }
 }
 
@@ -227,38 +202,11 @@ async function submitPassword(): Promise<void> {
     const { user } = await updateUser(target.id, { password: passwordValue.value })
     users.value = users.value.map((u) => (u.id === user.id ? user : u))
     passwordTarget.value = null
-    notice.value = isSelf(user)
-      ? '口令已更新，其它设备已下线'
-      : `「${user.username}」的口令已更新，他/她的其它设备已下线`
+    notice.value = isSelf(user) ? '口令已更新' : `「${user.username}」的口令已更新，那个账号需要重新登录`
   } catch (err) {
     passwordError.value = err instanceof Error ? err.message : String(err)
   } finally {
     passwordBusy.value = false
-  }
-}
-
-/* ---------- 踢下线 ---------- */
-function askKick(user: AdminUser, device: DeviceInfo): void {
-  kickTarget.value = { user, device }
-}
-
-async function confirmKick(): Promise<void> {
-  const target = kickTarget.value
-  if (!target || kicking.value) return
-  kicking.value = true
-  try {
-    devices.value = (await revokeUserDevice(target.user.id, target.device.key)).devices
-    // 自己的其它设备被踢不影响当前会话；只有「踢掉当前这台」才会把自己请出去
-    if (target.device.current && isSelf(target.user)) {
-      emit('logout')
-      return
-    }
-    notice.value = '已把这台设备踢下线'
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    kicking.value = false
-    kickTarget.value = null
   }
 }
 
@@ -272,13 +220,6 @@ async function doLogout(): Promise<void> {
   emit('logout')
 }
 
-const kickDescription = computed(() => {
-  const t = kickTarget.value
-  if (!t) return ''
-  const name = deviceName(t.device.userAgent)
-  return `「${t.user.username}」的这台设备（${name}）需要重新登录才能继续访问。`
-})
-
 onMounted(load)
 </script>
 
@@ -286,13 +227,13 @@ onMounted(load)
   <div class="admin-page">
     <header class="admin-bar">
       <button class="admin-back" type="button" @click="router.push('/')">← 返回照片墙</button>
-      <h1>账号与设备</h1>
+      <h1>账号</h1>
       <span class="admin-spacer" />
       <span v-if="currentUser" class="admin-me">
         {{ currentUser.displayName || currentUser.username }}
         <i>{{ roleLabel(currentUser) }}</i>
       </span>
-      <!-- 本机不给登出：删掉的会话会被下一次请求的自动签发补回来，刷新即恢复 -->
+      <!-- 引导期本机登出是假按钮（下一次请求又会被签成超管），所以那时不给 -->
       <button v-if="!isLocal" class="admin-ghost" type="button" @click="doLogout">退出登录</button>
       <button class="admin-primary" type="button" @click="openCreate">新建账号</button>
     </header>
@@ -315,13 +256,14 @@ onMounted(load)
             </span>
             <span class="user-role" :class="u.isSuper ? 'owner' : 'member'">{{ roleLabel(u) }}</span>
             <span class="user-stats">
-              <b>{{ u.libraryCount }}</b> 库 · <b>{{ u.deviceCount }}</b> 设备
+              <b>{{ u.libraryCount }}</b> 库
+              <i v-if="u.online" class="user-online">在线</i>
             </span>
             <span class="user-login-time">上次登录 {{ whenText(u.lastLoginAt) }}</span>
             <span v-if="!u.hasPassword" class="user-warn">未设口令</span>
           </button>
 
-          <!-- 展开区：库 + 设备。用 v-if 而不是 CSS 折叠：设备列表要按需加载 -->
+          <!-- 展开区：库。用 v-if 而不是 CSS 折叠：库列表要按需加载 -->
           <div v-if="expandedId === u.id" class="user-detail">
             <section class="detail-block">
               <h2>照片库</h2>
@@ -342,32 +284,6 @@ onMounted(load)
               </ul>
             </section>
 
-            <section class="detail-block">
-              <h2>登录设备</h2>
-              <p v-if="devicesLoading" class="detail-empty">读取中…</p>
-              <p v-else-if="devices.length === 0" class="detail-empty">没有登录中的设备。</p>
-              <ul v-else class="dev-list">
-                <li v-for="d in devices" :key="d.key" class="dev-row">
-                  <span class="dev-name">
-                    {{ deviceName(d.userAgent) }}
-                    <i v-if="d.current" class="dev-current">这台</i>
-                  </span>
-                  <span class="dev-time">最近 {{ whenText(d.lastSeenAt) }}</span>
-                  <span class="dev-expire">到期 {{ whenText(d.expiresAt) }}</span>
-                  <!-- 本机这条踢不动：踢掉后下一个请求就会自动重签，等于没踢 -->
-                  <button
-                    v-if="!(d.current && isLocal)"
-                    class="dev-kick"
-                    type="button"
-                    @click="askKick(u, d)"
-                  >
-                    踢下线
-                  </button>
-                  <span v-else class="dev-kick-muted">本机免登录</span>
-                </li>
-              </ul>
-            </section>
-
             <div class="detail-actions">
               <button class="admin-ghost" type="button" @click="openPassword(u)">设置新口令</button>
             </div>
@@ -376,8 +292,8 @@ onMounted(load)
       </ul>
 
       <p class="admin-note">
-        改口令会让该账号在其它设备上立即下线。删除账号与「停用」暂未开放——
-        当前还没有给账号加「停用」状态，用改口令强制下线是这一版的做法。
+        改口令会让那个账号立刻下线，需要用新口令重新登录。删除账号与「停用」暂未开放—— users
+        表还没有「停用」状态，用改口令强制下线是这一版的做法。
       </p>
     </main>
 
@@ -419,7 +335,7 @@ onMounted(load)
       <form class="admin-card" @submit.prevent="submitPassword">
         <h3>给「{{ passwordTarget.displayName || passwordTarget.username }}」设置新口令</h3>
         <p class="admin-card-hint">
-          保存后，这个账号在其它设备上的登录会立即失效；正在使用的这台如果就是他本人，会保留。
+          保存后这个账号会立刻下线，需要用新口令重新登录。如果改的是你自己，当前这台会保留。
         </p>
         <label class="admin-field">
           <span>新口令</span>
@@ -436,16 +352,6 @@ onMounted(load)
         </div>
       </form>
     </ModalShell>
-
-    <!-- 踢下线确认 -->
-    <ConfirmDialog
-      v-if="kickTarget"
-      title="把这台设备踢下线？"
-      :desc="kickDescription"
-      confirm-text="踢下线"
-      @confirm="confirmKick"
-      @cancel="kickTarget = null"
-    />
   </div>
 </template>
 
@@ -551,8 +457,7 @@ onMounted(load)
 }
 
 .user-list,
-.lib-list,
-.dev-list {
+.lib-list {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -639,6 +544,16 @@ onMounted(load)
   color: var(--text-1);
 }
 
+/* 「在线」：单会话下设备数只有 0/1，用一个点表达就够，不必写「1 台设备」 */
+.user-online {
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+  color: #2c9c5a;
+  font-size: 11px;
+  font-style: normal;
+}
+
 .user-login-time {
   margin-left: auto;
   color: var(--text-3);
@@ -670,8 +585,7 @@ onMounted(load)
   letter-spacing: 0.02em;
 }
 
-.lib-row,
-.dev-row {
+.lib-row {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -681,8 +595,7 @@ onMounted(load)
   font-size: 12px;
 }
 
-.lib-row + .lib-row,
-.dev-row + .dev-row {
+.lib-row + .lib-row {
   margin-top: 6px;
 }
 
@@ -694,8 +607,7 @@ onMounted(load)
   font-weight: 600;
 }
 
-.lib-active,
-.dev-current {
+.lib-active {
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-active);
@@ -715,54 +627,14 @@ onMounted(load)
 }
 
 .lib-counts,
-.lib-sync,
-.dev-time,
-.dev-expire {
+.lib-sync {
   color: var(--text-2);
 }
 
-.lib-sync,
-.dev-expire {
+.lib-sync {
   margin-left: auto;
   color: var(--text-3);
   font-size: 11px;
-}
-
-.dev-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 170px;
-  font-weight: 600;
-}
-
-.dev-kick {
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: transparent;
-  color: #d05245;
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.dev-kick:hover {
-  background: rgb(208 82 69 / 10%);
-}
-
-/* 本机那条设备：不给按钮，用等宽虚线占位，避免同一行右侧参差不齐 */
-.dev-kick-muted {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 6px;
-  border: 1px dashed var(--border);
-  border-radius: 7px;
-  color: var(--text-3);
-  font-size: 11px;
-  white-space: nowrap;
 }
 
 .detail-actions {

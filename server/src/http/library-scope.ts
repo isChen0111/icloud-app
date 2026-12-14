@@ -222,18 +222,18 @@ interface WriteRule {
  *   在「刚建完库还没切过去就点绑定 iCloud」时误伤。
  * - `POST /api/libraries`（精确匹配）：建库。新库此刻还不属于任何人，
  *   没有「对哪个库做写操作」可言；建出来的库的归属由 handler 按请求身份写。
- * - `/api/session*`：应用账号登录/登出/设备列表。它们回答的是「你是谁」，
+ * - `/api/session*`：应用账号登录/登出/首启设口令。它们回答的是「你是谁」，
  *   而库作用域的前提正是「已经知道你是谁」——放进钩子会形成循环
  *   （未登录 → 作用域 401 → 永远调不到登录接口）。
  * - `/api/users*`：管理台。它管的是账号与聚合，不属于任何单个库；
- *   归属校验（只认 role=owner）在 handler 里，比库作用域更严格。
+ *   权限校验（只认 `is_super = 1`）在 handler 里，比库作用域更严格。
  */
 function exemptWriteAction(method: string, pathOnly: string): string | null {
   if (pathOnly === '/api/auth' || pathOnly.startsWith('/api/auth/')) return 'iCloud 登录'
   if (method === 'POST' && pathOnly === '/api/libraries') return '新建照片库'
   if (pathOnly === '/api/session/login') return '登录'
+  if (pathOnly === '/api/session/setup') return '设置管理员口令'
   if (pathOnly === '/api/session/logout') return '登出'
-  if (pathOnly.startsWith('/api/session/devices')) return '踢下线设备'
   if (pathOnly.startsWith('/api/users')) return '管理账号'
   return null
 }
