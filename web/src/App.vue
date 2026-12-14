@@ -102,8 +102,7 @@ async function doLogout(): Promise<void> {
     // 登出失败也要离开主界面：会话是否真的失效由后端决定，留着只会全是 401
   }
   onSessionLost()
-  // 管理台在 /admin：登出后若留在那里，重新登录会直接落回管理台，
-  // 而使用者此刻想看的通常是照片墙
+  // 登出后回到照片墙：详情页 / 任何带 id 的地址在会话清空后都只剩一屏 401
   void router.replace('/')
   toast.info('已退出登录')
 }
@@ -470,9 +469,8 @@ onBeforeUnmount(() => {
 
   <div v-else class="app-shell">
     <!-- 顶栏（阶段 4-4b 抽出为 components/Topbar.vue）。
-         管理台自带标题栏（含返回），这里不再叠一条，否则页面顶部两条横栏 -->
+         管理台并进设置页之后，这里不再需要为 /admin 让位（S4）。 -->
     <Topbar
-      v-if="route.name !== 'admin'"
       :libraries="libraries"
       :current-user="currentUser"
       @pick-library="pickLibrary"
@@ -558,9 +556,14 @@ onBeforeUnmount(() => {
       @close="onAuthClose"
     />
 
-    <!-- P0：设置中心（照片库管理 / 下载与同步 / 关于） -->
+    <!-- P0：设置中心（照片库管理 / 云端对齐检查 / 云端空间释放 / 用户与照片库 / 关于）。
+         管理台在 2026-12-14 并进这里成为第五个导航页（S4），不再有 /admin 路由：
+         它和其余四页共享同一件事——这台机器上有哪些账号、各自的库是什么样，
+         为了它多养一条路由与一套页面骨架，换来的只是「打开时照片墙被整页替换」。
+         `current-user` 只用来决定侧栏那一项显不显示，权限判断在后端。 -->
     <SettingsView
       v-if="settingsOpen"
+      :current-user="currentUser"
       :auth-epoch="authEpoch"
       :library-epoch="libraryEpoch"
       :import-request="importRequest"

@@ -2,10 +2,11 @@
 /**
  * 设置中心外壳（设计稿 ④）
  *
- * 左侧四个导航页，右侧内容面板：
+ * 左侧五个导航页，右侧内容面板：
  * - 照片库管理 → `settings/LibsTab.vue`
  * - 云端对齐检查 → `settings/CloudDiffTab.vue`
  * - 云端空间释放 → `StorageView.vue`（独立组件，早在阶段 4 之前就拆出去了）
+ * - 用户与照片库 → `settings/UsersTab.vue`（仅超管可见；S4 由 views/AdminView.vue 迁入）
  * - 关于 → `settings/AboutTab.vue`
  *
  * 外壳只做四件事：
@@ -25,11 +26,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchLibraries } from '../api/client'
 import { useTaskStore } from '../stores/tasks'
-import type { LibraryInfo } from '../types'
+import type { LibraryInfo, SessionUser } from '../types'
 import StorageView from './StorageView.vue'
 import ModalShell from './base/ModalShell.vue'
 import LibsTab from './settings/LibsTab.vue'
 import CloudDiffTab from './settings/CloudDiffTab.vue'
+import UsersTab from './settings/UsersTab.vue'
 import AboutTab from './settings/AboutTab.vue'
 import { Z } from '../utils/layers'
 
@@ -43,6 +45,14 @@ const stats = computed(() => tasks.stats)
 
 const props = withDefaults(
   defineProps<{
+    /**
+     * 当前登录账号。**只用于两件事**：决定侧栏「用户与照片库」那一项显不显示，
+     * 以及「是不是超管」的入口判断。
+     *
+     * 权限判断本身全在后端：非超管手敲调 `/api/users` 一律 403，
+     * `UsersTab` 会就地显示「只有超级管理员可以管理账号」。
+     */
+    currentUser?: SessionUser | null
     /**
      * 认证纪元：App 在「认证成功 / 认证面板关闭」时 +1。
      *
@@ -69,6 +79,7 @@ const props = withDefaults(
     importRequest?: { libId: number; seq: number } | null
   }>(),
   {
+    currentUser: null,
     authEpoch: 0,
     importRequest: null,
   },
@@ -86,7 +97,7 @@ const emit = defineEmits<{
   'library-switched': [payload: { id: number; name: string }]
 }>()
 
-type Tab = 'libs' | 'clouddiff' | 'storage' | 'about'
+type Tab = 'libs' | 'clouddiff' | 'storage' | 'users' | 'about'
 const tab = ref<Tab>('libs')
 /** 子页读写的同一份库列表（LibsTab 用 v-model 直接改，避免第二条数据通道） */
 const libraries = ref<LibraryInfo[]>([])
@@ -223,6 +234,19 @@ onBeforeUnmount(() => {
           >
             云端空间释放
           </button>
+          <!-- 管理项只在超管这里出现一次。分组标题写「这台机器」而不是「应用」：
+               它管的是账号，不是这台电脑的偏好设置。 -->
+          <template v-if="currentUser?.isSuper">
+            <div class="settings-nav-label gap">这台机器</div>
+            <button
+              class="settings-nav-item"
+              :class="{ selected: tab === 'users' }"
+              type="button"
+              @click="selectTab('users')"
+            >
+              用户与照片库
+            </button>
+          </template>
           <div class="settings-nav-label gap">应用</div>
           <button
             class="settings-nav-item"
@@ -265,6 +289,11 @@ onBeforeUnmount(() => {
             @library-switched="(payload) => emit('library-switched', payload)"
           />
 
+          <!-- 用户与照片库：仅超管可见（入口判断在这里，权限在后端）。
+               删账号可能把库转到超管名下，所以 changed 时要重拉库列表——
+               否则用户切到「照片库管理」会看不到刚转过来的库。 -->
+          <UsersTab v-else-if="tab === 'users'" @libraries-changed="onDataChanged" />
+
           <AboutTab v-else />
         </div>
       </div>
@@ -274,7 +303,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .settings-window {
-  width: min(880px, 100%);
+  /* 用 calc(100vw - 48px) 而不是 100%：外层 ModalShell 是 grid 居中，隐式列是
+     auto 轨 —— 内容（对齐检查的表格）的 min-content 会把轨撑到比视口还宽，
+     此时 100% 拿到的是那条被撑宽的轨，而不是可视宽度，窗口右侧就被裁掉了。
+     vw 直接对准视口，48 = 遮罩左右各 24px 的内边距，绕开父容器测量。 */
+  width: min(880px, calc(100vw - 48px));
+  min-width: 0;
   /* 固定高度：各导航页内容长短不一，用 max-height 会让窗口随页面伸缩，
      切换时整块窗口跳一下、周围遮罩也跟着变，观感很碎。固定后内容在面板内滚动。
      小屏（92vh 不够 680）时仍按视口收缩，不会顶出屏幕。 */

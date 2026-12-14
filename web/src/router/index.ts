@@ -12,9 +12,11 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'grid', component: () => import('../views/GridView.vue') },
     { path: '/photo/:id', name: 'detail', component: () => import('../views/DetailView.vue') },
-    // 管理台（仅超管）。刻意不开二级子路由：页面里就是「用户 → 库 / 设备」两层展开，
-    // 拆成路由只会让「返回时还记得展开谁」变成额外的状态同步
-    { path: '/admin', name: 'admin', component: () => import('../views/AdminView.vue') },
+    // 管理台曾经是 `/admin` 一个独立路由（已随 S4 删除，2026-12-14）：
+    // 它并进设置中心的「用户与照片库」标签页。留一个 302 到设置页没有意义——
+    // 路由组件无法「打开设置页」这个状态，redirect 过去只会落到照片墙。
+    // 老书签 `#/admin` 会落到下面的 catch-all，回照片墙，这与「页面已经不在」一致。
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 

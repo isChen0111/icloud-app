@@ -440,3 +440,34 @@ export function activeDetailCacheDays(): number {
 export function deleteLibrary(id: number): void {
   getMetaDb().prepare(`DELETE FROM libraries WHERE id = ?`).run(id)
 }
+
+/**
+ * 把一批库的归属改到另一个用户名下（S4：删账号前的「一键转库」）。
+ *
+ * 一个事务里做完的原因：这个函数只在「转完就要删账号」的路径上被调用，
+ * 中途失败会留下「一半库归了别人、一半还挂在待删账号上」的状态——
+ * 那个账号随后被删掉，剩下一半库就成了没人能看见的孤儿（owner_user_id 指向不存在的行）。
+ *
+ * **不动磁盘**：库目录、缓存、cookie 全按 `lib<id>` 命名，与归属人无关，
+ * 转移只是改一行 `owner_user_id`。所以这条路径比「代删 + 重建」安全得多——
+ * 照片一个字节都不会移动。
+ *
+ * 撞名的处理（唯一索引是 `(owner_user_id, name)`）：同一批里若有库名在接受方名下已存在，
+ * 直接抛错让调用方回 409，而不是自动改名。自动改名会让用户下次看到一个
+ * 名字被悄悄改过的库（「家庭照片 → 家庭照片 (2)」），而这条路径本来就该由人决定。
+ */
+export function transferLibraries(ids: number[], toUserId: number): number {
+  if (ids.length === 0) return 0
+  const db = getMetaDb()
+  return db.transaction(() => {
+    const stmt = db.prepare(`UPDATE libraries SET owner_user_id = ? WHERE id = ?`)
+    let changed = 0
+    for (const id of ids) changed += stmt.run(toUserId, id).changes
+    return changed
+  })()
+}
+
+/** 某用户名下的库（转移归属时用来算「要转哪些」） */
+export function listLibrariesOf(userId: number): LibraryRow[] {
+  return listLibraries().filter((l) => l.owner_user_id === userId)
+}

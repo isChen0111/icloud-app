@@ -629,6 +629,8 @@ export interface AdminUser extends SessionUser {
   createdAt: string
   lastLoginAt: string | null
   libraryCount: number
+  /** 名下所有库的文件占用合计（字节）：删账号前唯一能判断「会动到多少东西」的数字 */
+  totalBytes: number
   /** 现在有没有人在用（单会话：设备数只可能是 0/1，没有信息量） */
   online: boolean
 }

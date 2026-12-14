@@ -12,7 +12,7 @@
  * 设备数只可能是 0 或 1。要让某人下线就改他的密码——那会作废他那唯一一条会话。
  */
 import type { AdminLibrary, AdminUser } from '../types'
-import { get, patch, post } from './http.js'
+import { del, get, patch, post } from './http.js'
 
 export function fetchUsers(): Promise<{ users: AdminUser[] }> {
   return get('/users')
@@ -37,4 +37,31 @@ export function updateUser(
 
 export function fetchUserLibraries(id: number): Promise<{ libraries: AdminLibrary[] }> {
   return get(`/users/${id}/libraries`)
+}
+
+/**
+ * 把某账号名下的全部库转给当前超管。
+ *
+ * 目标写死「当前超管」，不接受 toUserId：这个动作的唯一用途是「要删这个账号了，
+ * 先把库捞出来」。转到第三方是二期的转移归属，混进来会让删账号这条路径
+ * 多出一个需要校验的目标参数。
+ */
+export function transferUserLibraries(
+  id: number,
+): Promise<{ libraries: Array<{ id: number; name: string }> }> {
+  return post(`/users/${id}/transfer-libraries`, {})
+}
+
+/**
+ * 删除账号。
+ *
+ * `transferLibraries: true` 表示「把库转给我之后再删」——没有它而对方名下有库时，
+ * 后端会回 409 `USER_HAS_LIBRARIES`（带库名清单，给弹窗列出来）。
+ * 这条确认位是后端强制的：前端哪天把二次确认做漏了，库仍然不会被连坐删掉。
+ */
+export function deleteUser(
+  id: number,
+  opts: { transferLibraries?: boolean } = {},
+): Promise<{ deleted: string; transferred: Array<{ id: number; name: string }> }> {
+  return del(`/users/${id}`, opts)
 }

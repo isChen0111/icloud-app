@@ -18,7 +18,6 @@
  * 两段式选择、叫停是否在飞。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { cancelAllTasks } from '../api/client'
 import { toast } from '../stores/toast'
 import { useTaskStore } from '../stores/tasks'
@@ -52,7 +51,6 @@ const emit = defineEmits<{
 }>()
 
 const tasks = useTaskStore()
-const router = useRouter()
 const themeStore = useThemeStore()
 
 const {
@@ -656,15 +654,9 @@ onBeforeUnmount(() => {
           <span class="user-menu-account">{{ currentUser?.username }}</span>
         </div>
         <div class="user-menu-sep" aria-hidden="true" />
-        <button
-          v-if="currentUser?.isSuper"
-          class="user-menu-item"
-          type="button"
-          role="menuitem"
-          @click="router.push('/admin')"
-        >
-          管理账号
-        </button>
+        <!-- 管理账号的入口在「设置 › 用户与照片库」（S4 并进去了）。
+             这里不再留一个直达项：同一个页面有两个入口，改一处忘另一处
+             就会出现「菜单还在、页面已经不在」的死链接。 -->
         <button class="user-menu-item" type="button" role="menuitem" @click="openPassword">修改密码</button>
         <div class="user-menu-sep" aria-hidden="true" />
         <button class="user-menu-item danger" type="button" role="menuitem" @click="doLogout">
