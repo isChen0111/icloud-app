@@ -33,6 +33,7 @@ import { getCurrentLibrary } from '../context.js'
 import { syncState } from '../icloudpd/state.js'
 import { publicImportState, isImportBusy } from '../import/state.js'
 import { getLibraryById } from '../db/libraries.js'
+import { currentUserOf } from '../http/session.js'
 import { createSizeCache } from '../stats/sizeCache.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
@@ -171,7 +172,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
   // 启动即尝试恢复落盘缓存；未命中且当前无任务时后台开算（不阻塞任何请求）
   sizeCache.ensure()
 
-  app.get('/api/stats', async (_req, reply) => {
+  app.get('/api/stats', async (request, reply) => {
     // 展示口径排除已确认的重复项（3.5-15）：否则照片墙上少一张、顶栏却仍按两道算
     const byType = db
       .prepare(`SELECT type, COUNT(*) AS count FROM assets WHERE dup_of IS NULL GROUP BY type`)
@@ -218,8 +219,16 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       library: (() => {
         const lib = getCurrentLibrary()
         if (!lib) return null
-        // account 脱敏（is***@domain 形式）后再返回给前端
-        // 本地单机应用：账号原样返回（与 /api/libraries 一致，供设置中心/认证弹窗完整显示与固定邮箱）
+        /**
+         * 只回「这个库是你的」时才算「当前库」（S3）。
+         *
+         * `getCurrentLibrary()` 在 managed 场景下仍会拿到**别人的**那一行（作用域里登记了
+         * 库行，上下文没切）——那时把 name/account/authStatus 回给超管，等于把别人的
+         * Apple ID 邮箱和认证状态送到前端顶栏。那不是聚合数，是库的私有属性，
+         * managed 的权限止于「库名 + 数量 + 体积」（见 /api/users/:id/libraries）。
+         */
+        const me = currentUserOf(request)
+        if (!me || lib.owner_user_id !== me.id) return null
         return {
           id: lib.id,
           name: lib.name,

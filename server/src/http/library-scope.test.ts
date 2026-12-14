@@ -25,9 +25,13 @@ import { createUser } from '../core/registry/users.js'
 import { enterLibraryScope, libraryPaths } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
 import { registerAuditLog } from './audit.js'
+import { registerSessionRoutes } from '../routes/session.js'
+import { registerValidation } from '../core/validation.js'
 import { listAudit } from '../core/audit.js'
 import {
+  canRead,
   canWrite,
+  checkRead,
   checkWrite,
   registerLibraryScope,
   resolveLibraryScope,
@@ -86,9 +90,15 @@ function seedTwoLibraries(tmp: string, ownerUserId: number, guestUserId: number)
 
 async function buildApp() {
   const app = Fastify({ logger: false })
+  // zod 校验器：会话路由声明了 body schema，不注册会在建路由时直接抛
+  // `data/required must be array`（Fastify 拿 zod 对象当 JSON Schema 编译）
+  registerValidation(app)
   await registerSession(app)
   await registerLibraryScope(app)
   await registerAuditLog(app)
+  // 会话路由也要挂：登录/登出/改密码是**唯一**不受身份闸约束的一组接口，
+  // 只挂钩子不挂路由的话，测「未登录能不能进登录页」只会得到 404，测了个寂寞
+  await registerSessionRoutes(app)
 
   // 探针：故意 await 一次，给并发用例制造交错窗口
   app.get('/probe', async (req) => {
@@ -109,6 +119,22 @@ async function buildApp() {
     if (verdict.ok === false)
       return reply.code(verdict.status).send({ error: verdict.message, code: verdict.code })
     return { ok: true }
+  })
+
+  /**
+   * 真实路径的读探针（`/api/assets` 在 READ_RULES 里）。
+   *
+   * 它必须放在 `/api/` 前缀下，否则测不到钩子里的读闸与身份闸。
+   * 返回 `dbMarker` 是关键：它证明「handler 真的读到了哪个库的数据」——
+   * 只看状态码会漏掉「回了 200 但读到别人的库」这种更糟的情况。
+   */
+  app.get('/api/assets', async (req) => {
+    const probe = getDb().prepare(`SELECT v FROM probe LIMIT 1`).get() as { v: string } | undefined
+    return {
+      dbMarker: probe?.v ?? null,
+      scopedId: libraryPaths().libraryId,
+      role: req.libraryScope?.role ?? null,
+    }
   })
 
   await app.ready()
@@ -340,7 +366,7 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
       }) as never
     const ownerScope = { library: libRow(2), paths: {} as never, role: 'owner' } as LibraryScope
     // managed = 超管对别人的库：元信息可看，写操作一律 403（与 owner 的差别就在这里）
-    const memberScope = { library: libRow(2), paths: {} as never, role: 'managed' } as LibraryScope
+    const managedScope = { library: libRow(2), paths: {} as never, role: 'managed' } as LibraryScope
     const req = (method: string, url: string) => ({ method, url }) as never
 
     // 读操作永不拦
@@ -351,10 +377,10 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
     assert.equal(checkWrite(req('POST', '/api/auth'), null), null)
     assert.equal(checkWrite(req('POST', '/api/libraries'), null), null)
 
-    // 只读成员：任何写都 403，且文案点明是只读
-    const readonly = checkWrite(req('DELETE', '/api/assets'), memberScope)
-    assert.equal(readonly?.status, 403)
-    assert.equal(readonly?.code, 'LIBRARY_READONLY')
+    // managed：任何写都 403，且文案/码与「只读」区分开（这是别人的库，不是「你只读」）
+    const managed = checkWrite(req('DELETE', '/api/assets'), managedScope)
+    assert.equal(managed?.status, 403)
+    assert.equal(managed?.code, 'LIBRARY_MANAGED_ONLY')
 
     // owner 但库未挂载（挂载的是库 1）：删照片 409
     const notMounted = checkWrite(req('DELETE', '/api/assets'), ownerScope)
@@ -366,8 +392,9 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
     assert.equal(checkWrite(req('PATCH', '/api/libraries/2'), ownerScope), null)
     assert.equal(checkWrite(req('DELETE', '/api/libraries/2'), ownerScope), null)
 
-    // 但切库仍要 owner：别人不能把你正看的库切成他的
-    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/active'), memberScope)?.status, 403)
+    // 但切库仍要 owner：超管不能把别人的库切成自己的激活库
+    // （这是 §4「激活库只接受 owner」那条安全边界的直接体现）
+    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/active'), managedScope)?.status, 403)
 
     // 未知写路径按最严格处理（要求挂载），不给「新路由忘了登记」留后门
     const unknown = checkWrite(req('POST', '/api/something-new'), ownerScope)
@@ -378,6 +405,77 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
     const noScope = checkWrite(req('POST', '/api/scan'), null)
     assert.equal(noScope?.status, 409)
     assert.equal(noScope?.code, 'NO_LIBRARY_SCOPE')
+  } finally {
+    h.done()
+  }
+})
+
+/**
+ * S3 的读闸（checkRead）。
+ *
+ * 这一组是「超管能读元信息、读不到资产」的唯一机械保证：
+ * `enterLibraryScope` 只在 owner 分支发生，但即使将来有人在 managed 分支补了 enter，
+ * 这道闸也必须先拦住 `GET /api/assets?lib=N`。
+ */
+test('读内容：managed 一律 403，owner 放行，白名单外的读接口不拦', () => {
+  const h = setup()
+  try {
+    const libRow = (id: number): never =>
+      ({
+        id,
+        name: `库${id}`,
+        library_root: `/tmp/photos${id}`,
+        cache_dir: `/tmp/lib${id}`,
+        cookie_dir: `/tmp/lib${id}/cookies`,
+        account: null,
+        auth_status: 'none',
+        last_sync_at: null,
+        created_at: '2026-12-13T00:00:00.000Z',
+        active: 0,
+        until_found: 20,
+        recent_limit: 0,
+        detail_cache_days: 90,
+        owner_user_id: 1,
+      }) as never
+    const ownerScope = { library: libRow(3), paths: {} as never, role: 'owner' } as LibraryScope
+    const managedScope = { library: libRow(3), paths: {} as never, role: 'managed' } as LibraryScope
+    const req = (url: string) => ({ url }) as never
+
+    // 会返回照片内容的接口：managed 全部 403，错误码统一是 MANAGED_ONLY
+    const contentPaths = [
+      '/api/assets?lib=3',
+      '/api/assets/12?lib=3',
+      '/api/assets/12/info?lib=3',
+      '/api/thumb/12?size=grid&lib=3',
+      '/api/video/12/poster?size=grid&lib=3',
+      '/api/video/12/stream?lib=3',
+      '/api/search?q=IMG&lib=3',
+      '/api/dates?lib=3',
+      '/api/stats?lib=3',
+      '/api/duplicates?lib=3',
+      '/api/clouddiff/items?lib=3',
+      '/api/clouddiff/ids?lib=3',
+      '/api/migrate/candidates?lib=3',
+      '/api/migrate/verdicts?lib=3',
+      '/api/thumbnails/failed?lib=3',
+    ]
+    for (const url of contentPaths) {
+      const denied = checkRead(req(url), managedScope)
+      assert.equal(denied?.status, 403, `${url} 应被拦下`)
+      assert.equal(denied?.code, 'LIBRARY_MANAGED_ONLY', `${url} 的码应为 managed`)
+    }
+
+    // owner 读同样这些接口一律放行
+    for (const url of contentPaths) {
+      assert.equal(checkRead(req(url), ownerScope), null, `${url} 对 owner 应放行`)
+    }
+
+    // 白名单外的读接口不按库判（几十条读路由，默认拒绝会把正常浏览打死）
+    assert.equal(checkRead(req('/api/env'), managedScope), null)
+    assert.equal(checkRead(req('/api/session'), managedScope), null)
+
+    // 无作用域时读一律放行：前端要先读 stats 才知道自己有没有库
+    assert.equal(checkRead(req('/api/assets'), null), null)
   } finally {
     h.done()
   }
@@ -412,6 +510,181 @@ test('审计：被拦下的越权写操作同样落库，带用户名与状态',
     // 读操作不记（一天几万次，会把有用的几十行淹掉）
     await h.app.inject({ method: 'GET', url: '/probe?lib=3', cookies: { plib_sid: h.guestToken } })
     assert.equal(listAudit({ limit: 10 }).length, 1, 'GET 不应产生审计行')
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+/**
+ * S3 的端到端验收（真实路径 + 真实钩子）。
+ *
+ * 前两组用例是纯函数级，只能证明「判定函数说对了」。这一组走 `/api/assets`——
+ * 它在 READ_RULES 里，也是方案 §4 点名的「超管读别人照片」通道。
+ *
+ * 最关键的一条不是状态码，而是 `dbMarker`：超管用 `?lib=3` 请求时，
+ * 若上下文被切过去了，handler 会读到 lib3 的数据，即便再被别的东西拦住也没意义。
+ * 所以断言同时看「403」与「没读到 lib3」。
+ */
+test('超管用 ?lib=别人的库：403 且 handler 读不到别人的数据（上下文没切过去）', async () => {
+  const h = await setupWithApp()
+  try {
+    // guest 的库是 3；owner 是超管，对库 3 只有 managed 关系
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/assets?lib=3',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.ownerToken },
+    })
+    assert.equal(res.statusCode, 403)
+    const body = res.json() as { code: string; error: string }
+    assert.equal(body.code, 'LIBRARY_MANAGED_ONLY')
+    // 文案必须说「不属于你」，而不是「不存在」——超管在管理台确实看得见这个库
+    assert.match(body.error, /不属于你/)
+
+    // 反向确认：同一条请求换成 guest 本人 → 200 且读到 lib3
+    const mine = await h.app.inject({
+      method: 'GET',
+      url: '/api/assets?lib=3',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.equal(mine.statusCode, 200)
+    assert.deepEqual(mine.json(), { dbMarker: 'lib3', scopedId: 3, role: 'owner' })
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('超管对别人的库也不能写、不能切成激活库（managed 的权限止于元信息）', async () => {
+  const h = await setupWithApp()
+  try {
+    // 写别人的库：403 MANAGED_ONLY（不是「只读」——那是给已删掉的成员档留的码）
+    const write = await h.app.inject({
+      method: 'POST',
+      url: '/write?lib=3',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.ownerToken },
+    })
+    assert.equal(write.statusCode, 403)
+    assert.equal((write.json() as { code: string }).code, 'LIBRARY_MANAGED_ONLY')
+
+    // 切别人的库为激活库：这是 §4 那条安全边界的核心——
+    // 一旦允许，mountedLibraryPaths 就指向别人的库，之后所有后台写都落在别人数据上
+    const activate = await h.app.inject({
+      method: 'PATCH',
+      url: '/api/libraries/3/active',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.ownerToken },
+    })
+    assert.equal(activate.statusCode, 403)
+    assert.equal((activate.json() as { code: string }).code, 'LIBRARY_MANAGED_ONLY')
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('匿名：不带 cookie 请求 /api/assets 一律 401（去本机化后补的登录闸）', async () => {
+  const h = await setupWithApp()
+  try {
+    // 未登录且不带 ?lib=：以前会解析成「无库」→ 读放行 → handler 对挂载库出图。
+    // 这是「去本机化」移除回环自动会话后暴露的洞，实测确认过能读到真实照片。
+    const res = await h.app.inject({ method: 'GET', url: '/api/assets', remoteAddress: '192.168.1.23' })
+    assert.equal(res.statusCode, 401)
+    assert.equal((res.json() as { code: string }).code, 'UNAUTHENTICATED')
+
+    // 带一个非法库参数也一样：闸在作用域解析之前，轮不到它
+    const withLib = await h.app.inject({
+      method: 'GET',
+      url: '/api/assets?lib=3',
+      remoteAddress: '192.168.1.23',
+    })
+    assert.equal(withLib.statusCode, 401)
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('会话三件套在未登录时仍可用（否则永远进不去登录页）', async () => {
+  const h = await setupWithApp()
+  try {
+    // 问身份：200 + user:null（不是 401——前端要据此渲染登录页而不是红条）
+    const who = await h.app.inject({ method: 'GET', url: '/api/session', remoteAddress: '192.168.1.23' })
+    assert.equal(who.statusCode, 200)
+
+    // 登录：能到 handler（密码错回 401 LOGIN_FAILED，而不是被闸拦成 UNAUTHENTICATED）
+    const login = await h.app.inject({
+      method: 'POST',
+      url: '/api/session/login',
+      remoteAddress: '192.168.1.23',
+      payload: { username: 'guest', password: 'wrong-pass' },
+    })
+    assert.equal(login.statusCode, 401)
+    assert.equal((login.json() as { code: string }).code, 'LOGIN_FAILED', '必须走到 handler 的密码校验')
+
+    // 登出：未登录也算成功，不能 401（否则前端登出会卡住）
+    const logout = await h.app.inject({
+      method: 'POST',
+      url: '/api/session/logout',
+      remoteAddress: '192.168.1.23',
+    })
+    assert.equal(logout.statusCode, 200)
+
+    // 改密码**不**在豁免名单里：未登录必须 401
+    const pwd = await h.app.inject({
+      method: 'POST',
+      url: '/api/session/password',
+      remoteAddress: '192.168.1.23',
+      payload: { currentPassword: 'a', newPassword: 'bbbbbb' },
+    })
+    assert.equal(pwd.statusCode, 401, '改密码必须要求已登录')
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+/**
+ * `plib_lib` cookie 越权提示的修复（S3 一并处理）。
+ *
+ * cookie 是「上次看哪个库」的**提示**，浏览器里留一年。换账号登录后它指向别人的库，
+ * 旧实现照旧采信 → 作用域解析成别人的库 → 404，用户连库列表都打不开。
+ * 新口径：cookie 里的库必须是自己名下的，否则当没这条 cookie。
+ */
+test('cookie 指向别人的库时不采信：自动回落到自己的库', async () => {
+  const h = await setupWithApp()
+  try {
+    // guest 的 cookie 指向 owner 的库 1 —— 他根本没有这个库
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/assets',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.guestToken, plib_lib: '1' },
+    })
+    assert.equal(res.statusCode, 200, '不该因为一条脏 cookie 就 404')
+    // 回落到他唯一可见的库 3，而不是照 cookie 去读库 1
+    assert.deepEqual(res.json(), { dbMarker: 'lib3', scopedId: 3, role: 'owner' })
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('cookie 指向自己的库时正常采信（未带 ?lib= 的多库用户能续上上次看的库）', async () => {
+  const h = await setupWithApp()
+  try {
+    // owner 有库 1（激活）与库 2。cookie 指 2 → 应落到库 2，而不是激活库 1
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/assets',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.ownerToken, plib_lib: '2' },
+    })
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(res.json(), { dbMarker: 'lib2', scopedId: 2, role: 'owner' })
   } finally {
     await h.app.close()
     h.done()

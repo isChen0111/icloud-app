@@ -68,9 +68,34 @@ export function clearSession(request: FastifyRequest, reply: FastifyReply): void
 }
 
 /**
- * 注册 cookie 插件 + 身份解析钩子。
+ * 不需要登录就能访问的 API 前缀。
+ *
+ * 只有会话自己的三个动作：问「我是谁」、登录、登出。
+ * 改密码（`/api/session/password`）**不在此列**——它必须要求已登录，
+ * 所以下面用精确匹配而不是整体前缀放行。
+ *
+ * 为什么不做成「白名单 + 其余全拒」还要留一个函数：将来加「健康检查」「首启信息」
+ * 这类接口时，唯一要改的就是这里，且改的时候一眼能看出「这等于对外开口」。
+ */
+function isAuthExempt(method: string, pathOnly: string): boolean {
+  if (pathOnly === '/api/session') return true // GET 问身份
+  if (method === 'POST' && pathOnly === '/api/session/login') return true
+  if (method === 'POST' && pathOnly === '/api/session/logout') return true
+  return false
+}
+
+/**
+ * 注册 cookie 插件 + 身份解析钩子 + **登录守卫**。
  *
  * 顺序要求：必须在所有业务路由注册**之前**调用（`onRequest` 钩子只作用于其后注册的路由）。
+ *
+ * 登录守卫是 2026-12-14「去本机化」重构后补上的：以前本机回环会自动签发会话，
+ * 于是「未登录」这个状态在本机上根本不存在，谁也没注意到业务路由**没有一道统一的
+ * 身份闸**——`GET /api/assets` 在未登录时照样 200 并且吐出真实照片（实测确认过）。
+ * 移除回环后这个洞就露出来了：局域网里任何人打开地址、不登录，就能翻完所有照片。
+ *
+ * 所以这里的口径是：**除了会话自己的三个动作，`/api/*` 一律要求已登录**。
+ * 不做「按路由挑」——那种写法要逐个文件记得加，漏一条就是一次匿名读取。
  */
 export async function registerSession(app: FastifyInstance): Promise<void> {
   await app.register(cookie)
@@ -92,6 +117,24 @@ export async function registerSession(app: FastifyInstance): Promise<void> {
 
     request.currentUser = null
     request.currentSessionHash = null
+  })
+
+  /**
+   * 身份闸。排在身份解析**之后**（同一插件内顺序即执行顺序），业务路由**之前**。
+   *
+   * 只覆盖 `/api/`：静态资源（web/dist）不经过这里，登录页本身要能打开。
+   */
+  app.addHook('onRequest', async (request, reply) => {
+    const pathOnly = request.url.split('?')[0]!
+    if (!pathOnly.startsWith('/api/')) return
+    // 预检请求不带 cookie（浏览器从不给 OPTIONS 带凭据），拦它等于让所有跨源调用
+    // 在预检阶段就死掉。真正的放行判定在后面那条实际请求上，预检放行不会漏任何东西。
+    if (request.method === 'OPTIONS') return
+    if (isAuthExempt(request.method.toUpperCase(), pathOnly)) return
+    if (request.currentUser) return
+
+    // 401 + UNAUTHENTICATED：前端 http 层据此触发「回登录页」，与「被踢下线」同一个分支
+    return reply.code(401).send({ error: '请先登录', code: 'UNAUTHENTICATED' })
   })
 }
 

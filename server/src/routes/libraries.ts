@@ -105,7 +105,15 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
             ownedByMe: true,
           }
         }),
-      activeId: current?.id ?? null,
+      /**
+       * 激活库 id（S3 收窄）。
+       *
+       * `getCurrentLibrary()` 在 managed 场景下会返回**别人的**那一行（作用域登记了库行、
+       * 上下文没切）。若照旧回它的 id，超管打开自己的界面会看到一个不在自己列表里的
+       * `activeId`，前端顶栏与缩略图 URL 都会跟着串到别人的库上。
+       * 列表里没有它，就不该报它——回 null 让前端按「无可激活库」处理。
+       */
+      activeId: current && visible.has(current.id) ? current.id : null,
     }
   })
 
