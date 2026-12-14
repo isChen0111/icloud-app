@@ -27,6 +27,9 @@ import {
   fetchDuplicates,
 } from '../../api/client'
 import { formatBytes } from '../../utils/format'
+import { deleteDialogCopy } from '../../utils/deleteDialogCopy'
+/** 弹窗未打开时的占位来源计数（避免 computed 里反复写 {photos:0,videos:0}） */
+const EMPTY_SOURCE = { photos: 0, videos: 0 }
 import {
   canSync,
   libAuthAction,
@@ -118,6 +121,20 @@ const removePhotos = ref(false)
 const photoConfirmArmed = ref(false)
 const deleting = ref(false)
 const deleteError = ref('')
+
+/**
+ * 删库弹窗的文案（按来源分述）。
+ *
+ * 判断逻辑抽在 `utils/deleteDialogCopy.ts` 里并有单测：它是用户做决定的唯一依据，
+ * 不能只是模板里几个三元表达式。见该文件的注释——老文案对导入库说了假话。
+ */
+const deleteCopy = computed(() =>
+  deleteDialogCopy(deleteTarget.value?.imported ?? EMPTY_SOURCE, deleteTarget.value?.icloud ?? EMPTY_SOURCE, {
+    removePhotos: removePhotos.value,
+    armed: photoConfirmArmed.value,
+    deleting: deleting.value,
+  }),
+)
 /** 正在切换的库 id（「切换照片库」按钮的 loading 态，兼防连点） */
 const switchingId = ref<number | null>(null)
 /** 最近一次切换失败的库 id（把 409 文案挂到该库卡片下） */
@@ -198,7 +215,14 @@ async function confirmDelete(): Promise<void> {
   deleteError.value = ''
   try {
     const wasActive = lib.active
-    await deleteLibrary(lib.id, removePhotos.value)
+    /**
+     * 二次确认已经点过了，所以这里直接把 `confirmImportLoss` 置 true。
+     *
+     * 为什么不「先不带、等 409 再重发」：那会让用户点一次按钮却什么都没发生，
+     * 然后凭空冒出一条错误——他刚刚已经在红字下面确认过了。
+     * 后端那道 409 是给「脚本/改坏了的前端」兜底的，不是正常路径的必经环节。
+     */
+    await deleteLibrary(lib.id, removePhotos.value, removePhotos.value)
     // 删除激活库 → 整页刷新（切库/回无库，前端状态全重置）
     // 删除非激活库 → 主页数据不受影响，仅本地移除，不刷新主页
     if (wasActive) {
@@ -1119,11 +1143,12 @@ onBeforeUnmount(() => {
     <small>新建后可从 iCloud 拉取，或导入本地照片目录</small>
   </button>
 
-  <!-- 删除确认弹窗（仅本地；复选框决定是否连同本地照片副本删除） -->
+  <!-- 删除确认弹窗（仅本地；复选框决定是否连同照片根删除）
+       文案按来源分开说：icloud 有云端原件，import 没有。 -->
   <ModalShell v-if="deleteTarget" :z="Z.nested" name="delete-library" @close="deleteTarget = null">
     <section class="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title">
       <h3 id="delete-dialog-title">删除照片库「{{ deleteTarget.name }}」</h3>
-      <p class="delete-warn">以下内容将被删除（<b>均在本地，云端 iCloud 原片永不删除</b>）：</p>
+      <p class="delete-warn">以下内容将被删除：</p>
       <ul class="delete-list">
         <li>照片库注册记录（从列表 / 切换 / 设置中移除）</li>
         <li>本地缓存目录（缩略图 / 数据库 / cookies 会话）</li>
@@ -1131,21 +1156,37 @@ onBeforeUnmount(() => {
       <label class="delete-check">
         <input v-model="removePhotos" type="checkbox" @change="photoConfirmArmed = false" />
         <span
-          >同时删除本地已下载的照片副本（<code>{{ deleteTarget.libraryRoot ?? '—' }}</code
+          >同时删除照片根目录（<code>{{ deleteTarget.libraryRoot ?? '—' }}</code
           >，含你手动放入该目录的任何文件）</span
         >
       </label>
+
+      <!-- 勾选后必须说清两类来源的不同后果。这是本弹窗存在的核心理由：
+           导入的照片云端没有原件，是本机独有的一份。 -->
+      <div v-if="removePhotos" class="delete-source-split">
+        <!-- 有导入资产：红色警告，点明云端没有原件 -->
+        <p
+          v-if="deleteCopy.importWarning"
+          class="delete-danger"
+          :class="{ armed: photoConfirmArmed }"
+          role="alert"
+        >
+          <b>{{ deleteCopy.importWarning }}</b>
+        </p>
+        <!-- 纯 iCloud 库 / iCloud 那一部分的说明（中性色，不是「安全绿灯」） -->
+        <p v-if="deleteCopy.allSyncedNote" class="delete-safe-note">{{ deleteCopy.allSyncedNote }}</p>
+        <p v-if="deleteCopy.icloudNote" class="delete-safe-note">{{ deleteCopy.icloudNote }}</p>
+      </div>
+
       <!-- R-21：勾选后必须说清后果，并且要再点一次按钮才真正删（默认不勾选）。
            文案随二次确认状态切换，两段共用一个提示框（不在弹窗里堆两条红字） -->
       <p v-if="removePhotos" class="delete-danger" :class="{ armed: photoConfirmArmed }" role="alert">
         <template v-if="photoConfirmArmed">
-          <b>已进入确认状态</b
-          >：再点一次下方按钮，该目录内的全部文件（含你手动放入的）将被永久删除，且不进回收站、无法恢复。云端
-          iCloud 原片不受影响。
+          <b>已进入确认状态</b>：再点一次下方按钮，上述目录内的全部文件
+          （含你手动放入的）将被永久删除，且<b>不进回收站、无法恢复</b>。
         </template>
         <template v-else>
-          勾选后上述目录内的<b>全部文件（含你手动放入的）会被永久删除且不进回收站</b>，无法恢复。云端 iCloud
-          原片不受影响。
+          勾选后上述目录内的<b>全部文件（含你手动放入的）会被永久删除且不进回收站</b>，无法恢复。
         </template>
       </p>
       <ErrorBox v-if="deleteError" :text="deleteError" />
@@ -1162,15 +1203,7 @@ onBeforeUnmount(() => {
             <path d="M8 2.2 14.4 13.4H1.6L8 2.2Z" />
             <path d="M8 6.2v3.4M8 11.6v.1" />
           </svg>
-          {{
-            deleting
-              ? '删除中…'
-              : photoConfirmArmed
-                ? '确认永久删除照片'
-                : removePhotos
-                  ? '删除照片副本并移除库'
-                  : '确认删除'
-          }}
+          {{ deleteCopy.buttonLabel }}
         </button>
       </footer>
     </section>
@@ -2204,6 +2237,31 @@ onBeforeUnmount(() => {
 .delete-danger.armed {
   border-color: #d05245;
   background: rgb(208 82 69 / 16%);
+}
+/*
+ * 按来源分述的容器（S4）：上面一条讲「导入的照片会永久丢失」，下面一条讲
+ * 「iCloud 的副本云端还有」。两块之间给一点间距，让它们读起来是两件事，
+ * 而不是同一段警告的两句话。
+ */
+.delete-source-split {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+/*
+ * 「这一类删了也没关系」的说明。刻意用中性色而不是绿色——
+ * 绿色会读成「安全，可以放心删」，而它真正的意思是「这部分有云端备份」。
+ */
+.delete-safe-note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-field);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.6;
 }
 .delete-actions {
   display: flex;

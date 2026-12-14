@@ -48,8 +48,12 @@ function emptyCounts(): LibraryCounts {
  * 来源表达式：优先用 source 列；旧库（本版本之前建、且从未被激活过所以没走过启动补列）
  * 退回按 file_path 首段派生，口径与 db/libraryMigrations.ts 的 v2 回填完全一致，切过去之后数字不会跳变。
  * 两者都没有只会出现在测试的极简表里，此时全部计入 iCloud。
+ *
+ * 2026-12-14：导出了（原先私有）。删库前的「导入照片会永久丢失」判定要实时数一遍，
+ * **不能读缓存**——缓存 key 带扫描轮次，删库这一刻的扫描可能还没落账，
+ * 用缓存里的旧数会把「有导入照片」误判成「没有」，那正是最不该错的地方。
  */
-function countAssets(dbPath: string): LibraryCounts {
+export function countAssets(dbPath: string): LibraryCounts {
   const zero = emptyCounts()
   try {
     if (!fs.existsSync(dbPath)) return zero

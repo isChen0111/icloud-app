@@ -27,7 +27,7 @@ import {
 import { getCurrentLibrary } from '../context.js'
 import fs from 'node:fs'
 import path from 'node:path'
-import { countAssetsCached, countCacheToken } from '../libraries/counts.js'
+import { countAssets, countAssetsCached, countCacheToken } from '../libraries/counts.js'
 import { createLibraryBody, libraryConfigBody } from '../libraries/schemas.js'
 import { switchToLibrary } from '../libraries/switchFlow.js'
 import { deleteLibraryFlow } from '../libraries/deleteFlow.js'
@@ -196,16 +196,26 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
   )
 
   /**
-   * 删除照片库（仅本地：注册 + 缓存；勾选时连同本地已下载照片副本一起删。云端 iCloud 不受影响）
+   * 删除照片库（仅本地：注册 + 缓存；勾选时连同本地照片副本一起删）
    *
    * 删除范围说明（安全边界，用户确认弹窗同文案）：
    *   - 永远删除：meta.db 库注册 + server/cache/lib<id>（缩略图/library.db/stats/cookies 会话）
-   *   - 可选删除（removePhotos=true）：PhotoLib/lib<id> 本地照片副本；云端原片不动
+   *   - 可选删除（removePhotos=true）：PhotoLib/lib<id> 整棵照片根；云端原片不动
    *   - 绝不调用 icloudpd 删除类命令
+   *
+   * **来源分红线（S4，2026-12-14）**：这个库里的照片分两类，删掉的后果完全不同——
+   *   - `source = 'icloud'`：从 iCloud 同步下来的副本，云端有原件，删了可以再同步回来
+   *   - `source = 'import'`：用户上传或本机迁移进来的，**云端没有原件**，删了就是永久丢失
+   * 所以当 `removePhotos=true` 且库里存在导入来源的资产时，必须再要一个显式确认位
+   * `confirmImportLoss`。这是后端**强制**的，不是靠前端文案自觉：前端哪天把提示改成
+   * 统一的一句「云端原片不受影响」，这条校验仍然会把它拦下来。
+   *
+   * 校验位置必须在 `deleteLibraryFlow` **之前**——那个函数一进去就开始 rm 目录，
+   * 等它跑完再返回 409 已经没有照片可救了。
    *
    * 约束：
    *   - 同步任务执行中 → 409（防止删到正在写入的目录）
-   *   - 删除当前激活库 → 自动切到剩余库（id 最小）；删最后一个 → 回到无库状态（前端整页刷新走首次引导）
+   *   - 删除当前激活库 → 自动切到剩余库（id 最小）；删最后一个 → 回到无库状态
    */
   typed.delete('/api/libraries/:id', { schema: { params: positiveIdParams } }, async (request, reply) => {
     const { id } = request.params
@@ -215,8 +225,30 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     const busy = assertIdle('delete', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
 
-    const body = request.body as { removePhotos?: boolean } | null
-    const result = await deleteLibraryFlow(lib, body?.removePhotos === true)
+    const body = request.body as { removePhotos?: boolean; confirmImportLoss?: boolean } | null
+    const removePhotos = body?.removePhotos === true
+
+    if (removePhotos) {
+      // 实时数，不走缓存（理由见 countAssets 的注释）
+      const counts = countAssets(path.join(lib.cache_dir, 'library.db'))
+      const importTotal = counts.imported.photos + counts.imported.videos
+      if (importTotal > 0 && body?.confirmImportLoss !== true) {
+        return reply.code(409).send({
+          error:
+            `这个库里还有 ${importTotal} 个本地导入的照片/视频，云端没有原件，删除后无法恢复。` +
+            `请确认后再删。`,
+          code: 'IMPORT_ASSETS_WILL_BE_LOST',
+          // 明细给前端展示用：让文案能写出具体数字，而不是笼统的「有些照片」
+          details: {
+            imported: counts.imported,
+            icloud: counts.icloud,
+            libraryRoot: lib.library_root,
+          },
+        })
+      }
+    }
+
+    const result = await deleteLibraryFlow(lib, removePhotos)
     return reply.code(result.status).send(result.body)
   })
 }

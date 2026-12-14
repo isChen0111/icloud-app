@@ -33,12 +33,19 @@ export function updateLibraryConfig(
 }
 
 /**
- * 删除照片库（仅本地；云端 iCloud 原片不受影响）。
- * removePhotos=true 时连同本地已下载照片副本一起删，否则仅删注册 + 缓存。
+ * 删除照片库（仅本地）。
+ *
+ * `removePhotos=true` 时连同照片根整棵删除，否则仅删注册 + 缓存。
+ *
+ * **`confirmImportLoss` 不是可选的礼貌参数**：库里的导入照片（`source='import'`）
+ * 云端没有原件，删了就永久没了。后端在「勾了删照片」且「库里还有导入资产」时
+ * 会回 409 `IMPORT_ASSETS_WILL_BE_LOST`，必须带上这个确认位再发一次才真的删。
+ * 前端不预先算这个布尔值——由后端数，避免两边口径不一致。
  */
 export function deleteLibrary(
   id: number,
   removePhotos: boolean,
+  confirmImportLoss = false,
 ): Promise<{ ok: boolean; activeId: number | null; remaining: number }> {
-  return del(`/libraries/${id}`, { removePhotos })
+  return del(`/libraries/${id}`, { removePhotos, confirmImportLoss })
 }
