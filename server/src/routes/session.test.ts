@@ -17,7 +17,7 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { closeMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
-import { bootstrapOwner } from '../core/registry/bootstrap.js'
+import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { createUser, findUserByName, setPassword } from '../core/registry/users.js'
 import { issueSession, hashToken, listUserSessions } from '../core/registry/sessions.js'
 import { registerSession } from '../http/session.js'
@@ -63,7 +63,7 @@ function sidCookie(headers: Record<string, unknown>): string | null {
 
 test('未登录的远程设备：GET /api/session 回 200 + user:null，不是 401', async () => {
   const done = useTempMeta()
-  bootstrapOwner()
+  bootstrapSuper()
   const app = await buildApp()
   try {
     // 200 而不是 401：前端要靠它区分「没登录」和「后端坏了」。
@@ -81,16 +81,16 @@ test('未登录的远程设备：GET /api/session 回 200 + user:null，不是 4
   }
 })
 
-test('本机回环：GET /api/session 直接是 owner（自动签发），local=true', async () => {
+test('本机回环：GET /api/session 直接是超管（自动签发），local=true', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   const app = await buildApp()
   try {
     const res = await app.inject({ method: 'GET', url: '/api/session' })
-    const body = res.json() as { user: { username: string; role: string } | null; local: boolean }
+    const body = res.json() as { user: { username: string; isSuper: boolean } | null; local: boolean }
     assert.equal(body.local, true)
     assert.equal(body.user?.username, owner.username)
-    assert.equal(body.user?.role, 'owner')
+    assert.equal(body.user?.isSuper, true)
   } finally {
     await app.close()
     done()
@@ -99,7 +99,7 @@ test('本机回环：GET /api/session 直接是 owner（自动签发），local=
 
 test('未设口令的账号不能远程登录：403 PASSWORD_NOT_SET（不是「口令错」）', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   const app = await buildApp()
   try {
     const res = await app.inject({
@@ -121,7 +121,7 @@ test('未设口令的账号不能远程登录：403 PASSWORD_NOT_SET（不是「
 
 test('口令错误与用户名不存在回同一句 401（不做用户名枚举）', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   setPassword(owner.id, 'correct-horse')
   const app = await buildApp()
   try {
@@ -152,7 +152,7 @@ test('口令错误与用户名不存在回同一句 401（不做用户名枚举�
 
 test('口令正确：下发 plib_sid，之后远程请求就认成这个人', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   setPassword(owner.id, 'correct-horse')
   const app = await buildApp()
   try {
@@ -182,13 +182,12 @@ test('口令正确：下发 plib_sid，之后远程请求就认成这个人', as
   }
 })
 
-test('设备列表：current 只标自己，踢别人的 key 回 404，踢完列表少一条', async () => {
+test('单会话：登录会顶掉先前那台设备，列表只剩当前一台', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   setPassword(owner.id, 'correct-horse')
-  // 另造一条「手机」会话，模拟同一账号第二台设备
+  // 先造一条「手机」会话，模拟同一账号已经在别处登录
   const phone = issueSession(owner.id, 'iPhone Safari')
-  const phoneHash = hashToken(phone.token)
   const app = await buildApp()
   try {
     const login = await app.inject({
@@ -206,12 +205,8 @@ test('设备列表：current 只标自己，踢别人的 key 回 404，踢完列
       headers: { cookie },
     })
     const { devices } = list.json() as { devices: Array<{ key: string; current: boolean }> }
-    assert.equal(devices.length, 2)
-    assert.equal(devices.filter((d) => d.current).length, 1, 'current 有且只有一条')
-    assert.ok(
-      devices.some((d) => d.key === phoneHash && !d.current),
-      '手机那条应存在且不是 current',
-    )
+    assert.equal(devices.length, 1, '单会话：只剩当前这一台')
+    assert.equal(devices[0]!.current, true)
 
     // 不是自己的会话摘要 → 不能踢（key 是客户端可控参数，必须校验归属）
     const foreign = await app.inject({
@@ -222,21 +217,9 @@ test('设备列表：current 只标自己，踢别人的 key 回 404，踢完列
       payload: { key: 'f'.repeat(64) },
     })
     assert.equal(foreign.statusCode, 404)
-    assert.equal(listUserSessions(owner.id).length, 2, '404 那次不能顺手删掉任何东西')
+    assert.equal(listUserSessions(owner.id).length, 1, '404 那次不能顺手删掉任何东西')
 
-    const revoke = await app.inject({
-      method: 'POST',
-      url: '/api/session/devices/revoke',
-      remoteAddress: REMOTE,
-      headers: { cookie },
-      payload: { key: phoneHash },
-    })
-    assert.equal(revoke.statusCode, 200)
-    const after = revoke.json() as { devices: Array<{ key: string }> }
-    assert.equal(after.devices.length, 1)
-    assert.ok(!after.devices.some((d) => d.key === phoneHash))
-
-    // 被踢的那台设备真的用不了了
+    // 先前那台设备是真的失效了，不是只在列表里藏起来
     const dead = await app.inject({
       method: 'GET',
       url: '/api/session',
@@ -252,8 +235,8 @@ test('设备列表：current 只标自己，踢别人的 key 回 404，踢完列
 
 test('管理台：成员调 /api/users 回 403，超管回 200 且能看到所有账号', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
-  const member = createUser({ username: '家人', password: 'member-pass', role: 'member' })
+  const owner = bootstrapSuper().superUser
+  const member = createUser({ username: '家人', password: 'member-pass' })
   const app = await buildApp()
   try {
     // 成员会话直接签一条，避免依赖登录流程（登录已在上面单独测过）
@@ -283,20 +266,19 @@ test('管理台：成员调 /api/users 回 403，超管回 200 且能看到所�
   }
 })
 
-test('最后一个超管不能被降级：409 LAST_OWNER', async () => {
+test('建号接口造不出第二个超管：传 role 被忽略，建出来仍是普通用户', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   const app = await buildApp()
   try {
     const res = await app.inject({
-      method: 'PATCH',
-      url: `/api/users/${owner.id}`,
-      payload: { role: 'member' },
+      method: 'POST',
+      url: '/api/users',
+      payload: { username: '假超管', role: 'owner' },
     })
-    assert.equal(res.statusCode, 409)
-    assert.equal((res.json() as { code: string }).code, 'LAST_OWNER')
-    // 降级被拒后，库里那个账号必须还是 owner（不能出现「拒绝但改了」）
-    assert.equal(findUserByName(owner.username)!.role, 'owner')
+    assert.equal(res.statusCode, 201)
+    assert.equal(findUserByName('假超管')!.is_super, 0, '唯一超管是产品约束，建号接口不提供角色入参')
+    assert.equal(owner.is_super, 1)
   } finally {
     await app.close()
     done()
@@ -305,7 +287,7 @@ test('最后一个超管不能被降级：409 LAST_OWNER', async () => {
 
 test('改自己的口令：保留当前会话，踢掉其它设备', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   setPassword(owner.id, 'old-password')
   const app = await buildApp()
   try {
@@ -349,21 +331,19 @@ test('改自己的口令：保留当前会话，踢掉其它设备', async () =>
   }
 })
 
-test('会话条数上限：连续签发超过 10 条时，最旧的被丢弃，刚签的必须还在', async () => {
+test('单会话：连续签发 14 次，表里始终只有最新一条', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   const issued = [] as string[]
-  // 模拟「无 cookie 的脚本反复请求」：每次都会新签一条
+  // 模拟「无 cookie 的脚本反复请求」：每次都会新签一条，并顶掉上一条
   for (let i = 0; i < 14; i += 1) {
     issued.push(issueSession(owner.id, `agent-${i}`).token)
   }
   try {
     const rows = listUserSessions(owner.id)
-    assert.equal(rows.length, 10, '上限是 10 条')
-    // 最新的那条一定还在（同一毫秒内签发时会按 rowid 兜底排序，不能把刚签的删掉）
-    assert.ok(rows.some((r) => r.token_hash === hashToken(issued[issued.length - 1]!)))
-    // 最早的几条已经不在了
-    assert.ok(!rows.some((r) => r.token_hash === hashToken(issued[0]!)))
+    assert.equal(rows.length, 1, '单会话：不是「上限几条」，而是只有一条')
+    assert.equal(rows[0]!.token_hash, hashToken(issued[issued.length - 1]!), '留下的必须是最新的')
+    assert.ok(!rows.some((r) => r.token_hash === hashToken(issued[0]!)), '最早那条已经被顶掉')
   } finally {
     done()
   }

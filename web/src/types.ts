@@ -611,7 +611,8 @@ export interface SessionUser {
   id: number
   username: string
   displayName: string | null
-  role: 'owner' | 'member'
+  /** 是否为那个唯一的超级管理员（数据库部分唯一索引保证只有一条 true） */
+  isSuper: boolean
   /** 是否设了口令；false 的账号只能在本机自动登录时使用 */
   hasPassword: boolean
 }

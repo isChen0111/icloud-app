@@ -135,13 +135,15 @@ test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大�
   closeMetaDb()
   config.metaDbPath = path.join(dir, 'meta.db')
   const meta = getMetaDb()
-  const ins = meta.prepare(
-    `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  )
   const ts = '2026-12-13T00:00:00.000Z'
-  ins.run(1, '库A', '/a/photos', '/a/cache', '/a/cache/cookies', 'a@example.com', ts)
-  ins.run(2, '库B', '/b/photos', '/b/cache', '/b/cache/cookies', null, ts)
+  // v5 之后 owner_user_id 是 NOT NULL：先落一个用户，库才有地方挂
+  meta.prepare(`INSERT INTO users (id, username, is_super, created_at) VALUES (1, 'u', 1, ?)`).run(ts)
+  const ins = meta.prepare(
+    `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, created_at, owner_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+  ins.run(1, '库A', '/a/photos', '/a/cache', '/a/cache/cookies', 'a@example.com', ts, 1)
+  ins.run(2, '库B', '/b/photos', '/b/cache', '/b/cache/cookies', null, ts, 1)
 
   // 大小写不同 = 同一个账号（Apple ID 是邮箱，本身大小写不敏感）
   assert.throws(

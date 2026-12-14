@@ -17,8 +17,7 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
-import { bootstrapOwner } from '../core/registry/bootstrap.js'
-import { addMember } from '../core/registry/members.js'
+import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { createUser } from '../core/registry/users.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { registerSession } from '../http/session.js'
@@ -79,14 +78,9 @@ async function setup(): Promise<Harness> {
   resetCountCache()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const owner = bootstrapOwner().owner
-  const guest = createUser({ username: '家人', role: 'member' })
+  const owner = bootstrapSuper().superUser
+  const guest = createUser({ username: '家人' })
   seed(tmp, owner.id, guest.id)
-  addMember(1, owner.id, 'owner')
-  addMember(2, owner.id, 'owner')
-  addMember(3, guest.id, 'owner')
-  // 把库 2 共享给 guest：列表里应出现，但 cookieDir 必须打码
-  addMember(2, guest.id, 'member')
 
   const app = Fastify({ logger: false })
   registerValidation(app)
@@ -123,7 +117,7 @@ test('未登录的远程设备：GET /api/libraries 回 401，不泄露任何库
   }
 })
 
-test('成员看到自己的库 + 共享给他的库，但看不到没共享的', async () => {
+test('每人只看到自己的库：别人名下的库不会出现在列表里', async () => {
   const h = await setup()
   try {
     const res = await h.app.inject({
@@ -134,15 +128,18 @@ test('成员看到自己的库 + 共享给他的库，但看不到没共享的',
     })
     assert.equal(res.statusCode, 200)
     const { libraries } = res.json() as { libraries: Array<{ id: number; name: string }> }
-    // 2 = 共享给他的，3 = 他自己建的；1 既没共享也没归属，绝不能出现
-    assert.deepEqual(libraries.map((l) => l.id).sort(), [2, 3])
+    // 3 = 他自己建的；1、2 都归主人。没有「共享」这一档，看不见就是不存在。
+    assert.deepEqual(
+      libraries.map((l) => l.id),
+      [3],
+    )
   } finally {
     await h.app.close()
     h.done()
   }
 })
 
-test('共享来的库 cookieDir 打码，自己的原样；超管只看得到自己的两个库', async () => {
+test('自己的库 cookieDir 原样；超管也不代进别人的库', async () => {
   const h = await setup()
   try {
     const guestRes = await h.app.inject({
@@ -156,10 +153,11 @@ test('共享来的库 cookieDir 打码，自己的原样；超管只看得到自
         libraries: Array<{ id: number; cookieDir: string | null; ownedByMe: boolean }>
       }
     ).libraries
-    const shared = guestLibs.find((l) => l.id === 2)!
-    const own = guestLibs.find((l) => l.id === 3)!
-    assert.equal(shared.ownedByMe, false)
-    assert.equal(shared.cookieDir, null, '共享成员的页面不需要（也不该拿到）别人的 iCloud 凭据目录')
+    assert.deepEqual(
+      guestLibs.map((l) => l.id),
+      [3],
+    )
+    const own = guestLibs[0]!
     assert.equal(own.ownedByMe, true)
     assert.ok(typeof own.cookieDir === 'string' && own.cookieDir.length > 0)
 

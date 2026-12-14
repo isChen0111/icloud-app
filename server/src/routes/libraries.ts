@@ -32,7 +32,7 @@ import { createLibraryBody, libraryConfigBody } from '../libraries/schemas.js'
 import { switchToLibrary } from '../libraries/switchFlow.js'
 import { deleteLibraryFlow } from '../libraries/deleteFlow.js'
 import { assertIdle } from '../core/jobs.js'
-import { listLibraryIdsForUser } from '../core/registry/members.js'
+import { listLibraryIdsOf } from '../db/libraries.js'
 
 const log = createLogger('libraries')
 
@@ -88,23 +88,21 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     const current = getCurrentLibrary()
     // token 在循环外算一次：同一次响应里所有库共享同一份状态快照，口径一致
     const token = countCacheToken()
-    const visible = new Set(listLibraryIdsForUser(user.id))
-    const isSuperAdmin = user.role === 'owner'
+    // 这个接口的语义是「我的照片库」：超管也只看自己的。别人的库在
+    // `/api/users/:id/libraries` 的管理视图里，两者不混（管理权 ≠ 浏览权）。
+    const visible = new Set(listLibraryIdsOf(user.id))
     return {
       libraries: listLibraries()
-        // 归属兜底与作用域解析同一口径：members 表缺行但 owner_user_id 是他，仍算他的库
-        .filter((l) => visible.has(l.id) || l.owner_user_id === user.id)
+        .filter((l) => visible.has(l.id))
         .map((l) => {
-          const ownedByMe = l.owner_user_id === user.id
           const pub = toPublic(l)
           return {
             ...pub,
             ...countAssetsCached(path.join(l.cache_dir, 'library.db'), token),
-            // cookie_dir 是 iCloud 会话凭据目录：只给库的主人看。
-            // 超管能「代为操作」，但看别人的凭据路径没有正当用途（B-11 的加固口径）
-            cookieDir: ownedByMe || isSuperAdmin ? pub.cookieDir : null,
-            // 同理：别人的库告诉前端「能不能写」即可，不必暴露归属 id
-            ownedByMe,
+            // 列表里只剩自己的库，cookie_dir 一律给。别人的库根本不会出现在这里，
+            // 超管要看也只能看到聚合数（见 /api/users/:id/libraries）。
+            cookieDir: pub.cookieDir,
+            ownedByMe: true,
           }
         }),
       activeId: current?.id ?? null,
@@ -113,10 +111,12 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
 
   typed.post('/api/libraries', { schema: { body: createLibraryBody } }, async (request, reply) => {
     const name = request.body.name ?? ''
-    // 阶段 3.5-A：库名从「全局唯一」改为「每用户唯一」，所以重名判断也收窄到本用户名下。
-    // 归属用户取本次请求的身份（本机回环已被自动签成 owner）；拿不到身份时按无主处理，
-    // 下次启动会被 adoptOrphanLibraries 认领——不在这里抛错，否则首启竞态下建不了库。
-    const ownerUserId = request.currentUser?.id ?? null
+    // 库名「每用户唯一」，重名判断收窄到本用户名下。
+    //
+    // 归属必须是确定的人：`owner_user_id` 现在是 NOT NULL，已经没有
+    // 「先建个无主库、下次启动再认领」那条路了，所以身份缺失直接拒。
+    const ownerUserId = request.currentUser?.id
+    if (!ownerUserId) return sendError(reply, 401, '请先登录', 'UNAUTHENTICATED')
     const existing = findLibraryByName(name, ownerUserId)
     if (existing) return sendError(reply, 409, '库名已存在', 'LIB_NAME_TAKEN')
 

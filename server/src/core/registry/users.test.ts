@@ -20,7 +20,7 @@ import {
   UserNameTakenError,
   countUsers,
   createUser,
-  findOwner,
+  findSuper,
   findUserByName,
   getUserById,
   listUsers,
@@ -54,7 +54,7 @@ test('建用户：库里存 scrypt 哈希而不是原串，对外结构不含哈
   const done = useTempMeta()
   try {
     const pw = fresh()
-    const user = createUser({ username: 'alice', password: pw, role: 'owner' })
+    const user = createUser({ username: 'alice', password: pw })
     assert.match(user.password_hash!, /^scrypt\$16384\$8\$1\$/)
     assert.ok(!user.password_hash!.includes(pw), '哈希串里不能出现原串')
 
@@ -112,18 +112,19 @@ test('改口令：新口令可验、旧口令失效；太短的口令被拒', as
   }
 })
 
-test('findOwner：取最早的 owner；普通成员不算', () => {
+test('findSuper：没有超管时返回 null；建了超管就返回它，且对外只给布尔', () => {
   const done = useTempMeta()
   try {
-    createUser({ username: 'member1', role: 'member' })
-    const owner = createUser({ username: 'owner1', role: 'owner' })
-    createUser({ username: 'owner2', role: 'owner' })
-    assert.equal(findOwner()?.id, owner.id)
-    assert.equal(countUsers(), 3)
-    assert.deepEqual(
-      listUsers().map((u) => u.username),
-      ['member1', 'owner1', 'owner2'],
-    )
+    createUser({ username: 'member1' })
+    assert.equal(findSuper(), null, '只有普通用户时没有超管')
+
+    const admin = createUser({ username: 'admin1', isSuper: true })
+    assert.equal(findSuper()?.id, admin.id)
+    assert.equal(countUsers(), 2)
+
+    const pub = toPublicUser(admin)
+    assert.equal(pub.isSuper, true)
+    assert.ok(!('is_super' in pub), '对外用 isSuper 布尔，不把数据库列名漏出去')
   } finally {
     done()
   }

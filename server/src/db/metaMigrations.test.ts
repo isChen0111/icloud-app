@@ -1,9 +1,11 @@
 /**
- * 注册表（meta.db）迁移测试（阶段 2-1）
+ * 注册表（meta.db）迁移测试
  *
- * meta.db 只有一张 libraries 表，但它决定「所有库还在不在」：
- * 这条迁移把列补错/回填错，用户会看到库凭空消失或配置变默认值。
- * 所以除了全新库，还必须造一个**真正缺列**的老注册表来验补列与默认值。
+ * meta.db 很小，但它决定「所有库还在不在」：这条迁移把列补错/回填错，
+ * 用户会看到库凭空消失或配置变默认值。所以除了全新库，还必须造一个**真正缺列**的老注册表。
+ *
+ * v4/v5 之后多了两个更危险的动作：删 `users.role`、重建 `libraries` 补 NOT NULL。
+ * 前者不可逆，后者一旦丢了 `id`，`lib<id>` 目录就全部对不上——两者都要有用例守着。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,7 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { META_MIGRATIONS, initializeMetaDb } from './metaMigrations.js'
-import { currentSchemaVersion } from './migrations/runner.js'
+import { currentSchemaVersion, runMigrations } from './migrations/runner.js'
 import { closeMetaDb, getMetaDb, listLibraries } from './libraries.js'
 import { config } from '../config.js'
 
@@ -20,7 +22,13 @@ function columnsOf(db: Database.Database, table: string): string[] {
   return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((row) => row.name)
 }
 
-/** 改造前的 libraries 表：没有 until_found / recent_limit / detail_cache_days */
+function tablesOf(db: Database.Database): string[] {
+  return (db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]).map(
+    (r) => r.name,
+  )
+}
+
+/** 改造前的 libraries 表：没有 until_found / recent_limit / detail_cache_days / owner_user_id */
 const LEGACY_SQL = `
   CREATE TABLE libraries (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,13 +58,55 @@ test('新建 meta.db：建出完整 libraries 表并记账', () => {
     for (const name of ['until_found', 'recent_limit', 'detail_cache_days', 'owner_user_id']) {
       assert.ok(columns.includes(name), `libraries 应有列 ${name}`)
     }
-    // v3 起有审计表（阶段 3.5-B）
-    const tables = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table'`)
-      .all()
-      .map((r) => (r as { name: string }).name)
+    const tables = tablesOf(db)
     assert.ok(tables.includes('audit_log'), 'v3 应建出 audit_log')
+    assert.ok(!tables.includes('library_members'), 'v5 应删掉成员表')
     assert.equal(currentSchemaVersion(db), META_MIGRATIONS.length)
+  } finally {
+    db.close()
+  }
+})
+
+test('v4：users 没有 role 只剩 is_super，session 每人唯一', () => {
+  const db = new Database(':memory:')
+  try {
+    // 先跑一个 v3 时代的库：手工建到 v3 的成本太高，这里直接建表再补记账
+    initializeMetaDb(db)
+    const userCols = columnsOf(db, 'users')
+    assert.ok(userCols.includes('is_super'), 'users 应有 is_super')
+    assert.ok(!userCols.includes('role'), 'role 必须删掉：它与「库的主人」同名不同义')
+
+    const indexes = (
+      db.prepare(`SELECT name FROM sqlite_master WHERE type='index'`).all() as { name: string }[]
+    ).map((r) => r.name)
+    assert.ok(indexes.includes('idx_users_single_super'), '唯一超管必须由部分唯一索引兜底')
+    assert.ok(indexes.includes('idx_sessions_single'), '单会话必须由唯一索引兜底')
+
+    // 两个超管建不出来
+    db.prepare(`INSERT INTO users (username, is_super, created_at) VALUES ('a', 1, 'x')`).run()
+    assert.throws(
+      () => db.prepare(`INSERT INTO users (username, is_super, created_at) VALUES ('b', 1, 'x')`).run(),
+      /UNIQUE/,
+    )
+    // 普通用户可以有多个
+    db.prepare(`INSERT INTO users (username, is_super, created_at) VALUES ('c', 0, 'x')`).run()
+    db.prepare(`INSERT INTO users (username, is_super, created_at) VALUES ('d', 0, 'x')`).run()
+
+    // 同一用户第二条会话建不出来
+    db.prepare(
+      `INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
+       VALUES ('h1', 2, 'x', 'x', '2099-01-01T00:00:00.000Z')`,
+    ).run()
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            `INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
+             VALUES ('h2', 2, 'x', 'x', '2099-01-01T00:00:00.000Z')`,
+          )
+          .run(),
+      /UNIQUE/,
+    )
   } finally {
     db.close()
   }
@@ -92,7 +142,7 @@ test('老 meta.db：补三列，存量行取默认值（20 / 0 / DETAIL_CACHE_DA
   }
 })
 
-test('v2：老库升级数据不丢，库名唯一性从「全局」改成「每用户」', () => {
+test('v2/v5：老库升级数据不丢，库名唯一性改「每用户」，无主库回填给超管', () => {
   const db = new Database(':memory:')
   try {
     db.exec(LEGACY_SQL)
@@ -110,50 +160,90 @@ test('v2：老库升级数据不丢，库名唯一性从「全局」改成「每
     // 数据不丢：行、id、显式列都还在（重建表最容易在这漏一列）
     const rows = db.prepare(`SELECT * FROM libraries ORDER BY id`).all() as Record<string, unknown>[]
     assert.equal(rows.length, 2)
-    assert.equal(rows[0]!.id, 1)
+    assert.equal(rows[0]!.id, 1, 'id 必须原样保留：lib<id> 目录名由它派生')
     assert.equal(rows[0]!.name, '库A')
     assert.equal(rows[0]!.library_root, '/a/p')
     assert.equal(rows[0]!.active, 1)
     assert.equal(rows[0]!.detail_cache_days, 90, '重建后默认值仍在')
-    assert.equal(rows[0]!.owner_user_id, null, '老库先留无主，由启动引导认领')
 
-    // 三张新表都在
-    const tables = (
-      db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]
-    ).map((t) => t.name)
-    for (const name of ['users', 'sessions', 'library_members']) {
-      assert.ok(tables.includes(name), `应建出 ${name} 表`)
+    // 有库、没用户 → v5 落一个占位超管并把库全归给它
+    const admin = db.prepare(`SELECT id FROM users WHERE is_super = 1`).get() as { id: number } | undefined
+    assert.ok(admin, '「有库无用户」的老库必须能升上来，否则没人接得住这些库')
+    assert.equal(rows[0]!.owner_user_id, admin!.id)
+    assert.equal(rows[1]!.owner_user_id, admin!.id)
+
+    for (const name of ['users', 'sessions', 'audit_log']) {
+      assert.ok(tablesOf(db).includes(name), `应建出 ${name} 表`)
     }
 
     // 每用户唯一：不同用户名下可以同名，同一用户名下不行
-    db.prepare(`INSERT INTO users (id, username, role, created_at) VALUES (1, 'u1', 'owner', 'x')`).run()
-    db.prepare(`INSERT INTO users (id, username, role, created_at) VALUES (2, 'u2', 'member', 'x')`).run()
-    db.prepare(`UPDATE libraries SET owner_user_id = 1 WHERE id = 1`).run()
-    db.prepare(
-      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
-       VALUES ('库A', '/p', '/c', '/c/k', 'x', 2)`,
-    ).run()
+    db.prepare(`INSERT INTO users (id, username, is_super, created_at) VALUES (9, 'u2', 0, 'x')`).run()
     assert.throws(
       () =>
         db
           .prepare(
             `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
-             VALUES ('库A', '/p', '/c', '/c/k', 'x', 1)`,
+             VALUES ('库A', '/p', '/c', '/c/k', 'x', ?)`,
           )
-          .run(),
+          .run(admin!.id),
       /UNIQUE/,
       '同一用户名下同名库应被唯一索引挡住',
     )
+    db.prepare(
+      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+       VALUES ('库A', '/p', '/c', '/c/k', 'x', 9)`,
+    ).run()
 
-    // 无主（NULL owner）不受唯一索引约束：升级期存在多个同名孤儿也不会炸
-    db.prepare(
-      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
-       VALUES ('孤儿', '/p', '/c', '/c/k', 'x', NULL)`,
-    ).run()
-    db.prepare(
-      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
-       VALUES ('孤儿', '/p', '/c', '/c/k', 'x', NULL)`,
-    ).run()
+    // owner 必填：无主库这条路已经不存在
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+             VALUES ('孤儿', '/p', '/c', '/c/k', 'x', NULL)`,
+          )
+          .run(),
+      /NOT NULL/,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('v6：v4 落账后补建的唯一超管索引（幂等 + 收敛多条超管）', () => {
+  const db = new Database(':memory:')
+  try {
+    // 造出真实故障现场：库停在 v5，且 v4 当时没建索引（迁移体里还没那一行）
+    runMigrations(db, META_MIGRATIONS.slice(0, 5), 'meta.db')
+    db.exec(`DROP INDEX idx_users_single_super`)
+    db.prepare(`INSERT INTO users (id, username, is_super, created_at) VALUES (1, 'a', 1, 'x')`).run()
+    db.prepare(`INSERT INTO users (id, username, is_super, created_at) VALUES (2, 'b', 0, 'x')`).run()
+    db.prepare(`INSERT INTO users (id, username, is_super, created_at) VALUES (3, 'c', 0, 'x')`).run()
+    db.prepare(`UPDATE users SET is_super = 1 WHERE id IN (2, 3)`).run()
+
+    const report = initializeMetaDb(db)
+    assert.deepEqual(report.applied, [6], '只应补这一版，前面几版不重跑')
+
+    const indexes = (
+      db.prepare(`SELECT name FROM sqlite_master WHERE type='index'`).all() as { name: string }[]
+    ).map((r) => r.name)
+    assert.ok(indexes.includes('idx_users_single_super'), '索引必须补回来')
+
+    const supers = db.prepare(`SELECT id FROM users WHERE is_super = 1 ORDER BY id`).all() as {
+      id: number
+    }[]
+    assert.deepEqual(
+      supers.map((r) => r.id),
+      [1],
+      '多条超管要收敛成 id 最小那条（否则建索引会抛错、后端起不来）',
+    )
+
+    // 幂等：再跑什么都不做，索引还在
+    assert.deepEqual(initializeMetaDb(db).applied, [])
+    assert.ok(
+      (db.prepare(`SELECT name FROM sqlite_master WHERE name='idx_users_single_super'`).get() as
+        { name: string } | undefined) !== undefined,
+    )
   } finally {
     db.close()
   }
@@ -167,10 +257,11 @@ test('getMetaDb 接线：临时目录里的真实 meta.db 走同一条迁移并�
   try {
     const meta = getMetaDb()
     assert.equal(currentSchemaVersion(meta), META_MIGRATIONS.length)
+    meta.prepare(`INSERT INTO users (username, is_super, created_at) VALUES ('u', 1, 'x')`).run()
     meta
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, created_at, active)
-         VALUES (1, '库A', '/a/p', '/a/c', '/a/c/cookies', '2026-12-13T00:00:00.000Z', 1)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
+         VALUES (1, '库A', '/a/p', '/a/c', '/a/c/cookies', '2026-12-13T00:00:00.000Z', 1, 1)`,
       )
       .run()
     const rows = listLibraries()

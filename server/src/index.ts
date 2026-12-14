@@ -18,7 +18,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from './config.js'
 import { backupMetaDbOncePerDay } from './db/metaBackup.js'
-import { bootstrapOwner } from './core/registry/bootstrap.js'
+import { bootstrapSuper } from './core/registry/bootstrap.js'
 import { purgeExpiredSessions } from './core/registry/sessions.js'
 import { registerSession } from './http/session.js'
 import { registerLibraryScope } from './http/library-scope.js'
@@ -71,12 +71,9 @@ async function main(): Promise<void> {
   // 出事之后再备份等于备份了一份坏的。每天只备一份，已备过就跳过。
   backupMetaDbOncePerDay()
   getMetaDb()
-  // 首启建 owner + 认领无主库（幂等；必须在任何权限判断生效之前跑完）
-  const bootstrap = bootstrapOwner()
-  log.info(
-    `[users] 当前主人：${bootstrap.owner.username}${bootstrap.createdOwner ? '（本次新建）' : ''}` +
-      (bootstrap.adopted > 0 ? `，已认领 ${bootstrap.adopted} 个库` : ''),
-  )
+  // 首启建超管（幂等；必须在任何权限判断生效之前跑完）
+  const bootstrap = bootstrapSuper()
+  log.info(`[users] 当前超管：${bootstrap.superUser.username}${bootstrap.created ? '（本次新建）' : ''}`)
 
   const lib = ensureDefaultLibrary()
   if (lib) {

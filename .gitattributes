@@ -1,0 +1,28 @@
+# 行尾统一为 LF，且**工作区**也用 LF。
+#
+# 为什么需要这个文件：本机 ~/.gitconfig 里 core.autocrlf=true，检出时会把工作区
+# 全换成 CRLF，而 .prettierrc.json 是 endOfLine: 'lf' —— 结果 `npm run format:check`
+# 对全仓 200 多个文件报错，且报的是「格式不一致」，看起来像代码问题，实际是行尾问题。
+#
+# 仓库里存的一直是 LF（autocrlf 在 add 时就转过了），所以这条规则不改变任何已提交
+# 内容，只是把「检出成什么」钉死，避免换机器/重新 clone 之后再踩一次。
+* text=auto eol=lf
+
+# 明确的二进制：不要参与行尾转换，也不要让 git 做文本 diff
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.heic binary
+*.gif binary
+*.webp binary
+*.mp4 binary
+*.mov binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.db binary
+*.db-wal binary
+*.db-shm binary
+*.exe binary
+*.zip binary
+*.7z binary

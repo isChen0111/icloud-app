@@ -15,7 +15,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { config } from '../config.js'
 import { closeMetaDb } from '../db/libraries.js'
-import { bootstrapOwner } from '../core/registry/bootstrap.js'
+import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
 import { registerSession } from './session.js'
@@ -57,7 +57,7 @@ function sessionCookies(headers: Record<string, unknown>): string[] {
 
 test('本机回环：无 cookie 自动签成 owner，并下发 HttpOnly cookie', async () => {
   const done = useTempMeta()
-  const owner = bootstrapOwner().owner
+  const owner = bootstrapSuper().superUser
   const app = await buildApp()
   try {
     const res = await app.inject({ method: 'GET', url: '/whoami', remoteAddress: '127.0.0.1' })
@@ -77,7 +77,7 @@ test('本机回环：无 cookie 自动签成 owner，并下发 HttpOnly cookie',
 
 test('局域网设备：无 cookie 什么也拿不到，且不下发 cookie', async () => {
   const done = useTempMeta()
-  bootstrapOwner()
+  bootstrapSuper()
   const app = await buildApp()
   try {
     const res = await app.inject({ method: 'GET', url: '/whoami', remoteAddress: '192.168.1.23' })
@@ -93,8 +93,8 @@ test('局域网设备：无 cookie 什么也拿不到，且不下发 cookie', as
 
 test('远程设备带有效 cookie：认成该 cookie 的主人（不因非本机降级）', async () => {
   const done = useTempMeta()
-  bootstrapOwner()
-  const guest = createUser({ username: 'guest', role: 'member' })
+  bootstrapSuper()
+  const guest = createUser({ username: 'guest' })
   const issued = issueSession(guest.id, 'remote')
   const app = await buildApp()
   try {
@@ -115,7 +115,7 @@ test('远程设备带有效 cookie：认成该 cookie 的主人（不因非本�
 
 test('死 cookie：currentUser 为 null 且 cookie 被清掉', async () => {
   const done = useTempMeta()
-  bootstrapOwner()
+  bootstrapSuper()
   const app = await buildApp()
   try {
     const res = await app.inject({

@@ -22,6 +22,7 @@ import { z, type ZodTypeProvider } from '../core/validation.js'
 import { sendError } from '../core/errors.js'
 import { currentUserOf } from '../http/session.js'
 import {
+  SuperAdminExistsError,
   UserNameTakenError,
   createUser,
   getUserById,
@@ -45,7 +46,6 @@ const createBody = z.object({
   displayName: z.string().trim().max(32, '显示名不能超过 32 个字').optional(),
   /** 不传 = 不设口令（只能在本机使用）；传了就要求达到口令强度 */
   password: z.string().min(1, '口令不能为空').optional(),
-  role: z.enum(['owner', 'member'], { message: '角色只能是 owner 或 member' }).optional(),
 })
 
 const patchBody = z
@@ -53,9 +53,8 @@ const patchBody = z
     displayName: z.string().trim().max(32, '显示名不能超过 32 个字').nullable().optional(),
     /** 传 null = 清空口令（回到「仅本机可用」） */
     password: z.string().min(1, '口令不能为空').nullable().optional(),
-    role: z.enum(['owner', 'member'], { message: '角色只能是 owner 或 member' }).optional(),
   })
-  .refine((v) => v.displayName !== undefined || v.password !== undefined || v.role !== undefined, {
+  .refine((v) => v.displayName !== undefined || v.password !== undefined, {
     message: '没有要修改的内容',
   })
 
@@ -63,11 +62,16 @@ export const idParams = z.object({
   id: z.coerce.number({ message: '账号 id 无效' }).int('账号 id 无效').positive('账号 id 无效'),
 })
 
-/** 超管校验：401（没登录）与 403（不是超管）必须分开，前端要分别处理 */
-function requireOwner(request: FastifyRequest) {
+/**
+ * 超管校验：401（没登录）与 403（不是超管）必须分开，前端要分别处理。
+ *
+ * 只认 `is_super`，**不认「本机回环」**：回环本身会把请求签成超管身份，
+ * 再写一条「本机 = 免检」只会成为将来的后门。
+ */
+function requireSuper(request: FastifyRequest) {
   const user = currentUserOf(request)
   if (!user) return { error: { status: 401 as const, message: '请先登录', code: 'UNAUTHENTICATED' } }
-  if (user.role !== 'owner') {
+  if (user.is_super !== 1) {
     return { error: { status: 403 as const, message: '只有超管可以管理账号', code: 'FORBIDDEN' } }
   }
   return { user }
@@ -126,45 +130,40 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
   const typed = app.withTypeProvider<ZodTypeProvider>()
 
   typed.get('/api/users', async (request, reply) => {
-    const guard = requireOwner(request)
+    const guard = requireSuper(request)
     if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
     reply.header('Cache-Control', 'no-store')
     return { users: listUsers().map(adminView) }
   })
 
   typed.post('/api/users', { schema: { body: createBody } }, async (request, reply) => {
-    const guard = requireOwner(request)
+    const guard = requireSuper(request)
     if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
     try {
       const user = createUser({
         username: request.body.username,
         displayName: request.body.displayName,
         password: request.body.password,
-        role: request.body.role,
       })
       return reply.code(201).send({ user: adminView(user) })
     } catch (err) {
       if (err instanceof UserNameTakenError) return sendError(reply, 409, err.message, 'USERNAME_TAKEN')
+      if (err instanceof SuperAdminExistsError) {
+        return sendError(reply, 409, err.message, 'SUPER_ADMIN_EXISTS')
+      }
       // validateUsername / validatePassword 的中文文案可以原样给用户看
       return sendError(reply, 400, (err as Error).message, 'INVALID_USER')
     }
   })
 
   typed.patch('/api/users/:id', { schema: { params: idParams, body: patchBody } }, async (request, reply) => {
-    const guard = requireOwner(request)
+    const guard = requireSuper(request)
     if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
     const target = getUserById(request.params.id)
     if (!target) return sendError(reply, 404, '账号不存在', 'USER_NOT_FOUND')
 
-    // 把最后一个超管降级 = 管理台从此进不去（bootstrapOwner 要重启才会修）。
-    // 这里直接拒绝，比「允许但下一次启动悄悄改回来」清楚。
-    if (request.body.role === 'member' && target.role === 'owner') {
-      const owners = listUsers().filter((u) => u.role === 'owner')
-      if (owners.length <= 1) {
-        return sendError(reply, 409, '至少要保留一个超管，不能把最后一个超管降级', 'LAST_OWNER')
-      }
-    }
-
+    // 超管身份不可改：唯一超管是产品约束（`idx_users_single_super` 兜底），
+    // 入口上连「降级」都不提供——没有降级动作，就不存在「最后一个超管被降级」这种状态。
     try {
       if (request.body.password !== undefined) {
         setPassword(target.id, request.body.password)
@@ -175,10 +174,7 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
           target.id === guard.user.id ? (request.currentSessionHash ?? undefined) : undefined,
         )
       }
-      const updated = updateUser(target.id, {
-        displayName: request.body.displayName,
-        role: request.body.role,
-      })
+      const updated = updateUser(target.id, { displayName: request.body.displayName })
       return { user: adminView(updated ?? target) }
     } catch (err) {
       return sendError(reply, 400, (err as Error).message, 'INVALID_USER')
@@ -186,7 +182,7 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
   })
 
   typed.get('/api/users/:id/libraries', { schema: { params: idParams } }, async (request, reply) => {
-    const guard = requireOwner(request)
+    const guard = requireSuper(request)
     if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
     const target = getUserById(request.params.id)
     if (!target) return sendError(reply, 404, '账号不存在', 'USER_NOT_FOUND')
@@ -199,7 +195,7 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
   })
 
   typed.get('/api/users/:id/devices', { schema: { params: idParams } }, async (request, reply) => {
-    const guard = requireOwner(request)
+    const guard = requireSuper(request)
     if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
     const target = getUserById(request.params.id)
     if (!target) return sendError(reply, 404, '账号不存在', 'USER_NOT_FOUND')
@@ -212,7 +208,7 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
     '/api/users/:id/devices/revoke',
     { schema: { params: idParams, body: z.object({ key: z.string().min(1).max(128) }) } },
     async (request, reply) => {
-      const guard = requireOwner(request)
+      const guard = requireSuper(request)
       if (guard.error) return sendError(reply, guard.error.status, guard.error.message, guard.error.code)
       const target = getUserById(request.params.id)
       if (!target) return sendError(reply, 404, '账号不存在', 'USER_NOT_FOUND')

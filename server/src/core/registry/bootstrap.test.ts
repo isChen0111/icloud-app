@@ -1,11 +1,11 @@
 /**
- * 首启引导测试（阶段 3.5-A）
+ * 首启引导测试
  *
  * 这个函数每次启动都跑，出错的后果是「库都在，但一个也进不去」，所以重点验：
- *   ① 幂等：第二次启动不再建用户、不重复认领
- *   ② 老库认领：owner_user_id 置上、library_members 同步写（少一条 = 看不见自己的库）
- *   ③ 同名兜底：认领时撞上 UNIQUE(owner, name) 要改名而不是整批失败
- *   ④ 异常态修复：users 有数据但没有 owner → 提升最早的账号
+ *   ① 幂等：第二次启动不再建用户
+ *   ② 唯一超管：部分唯一索引兜底，第二个超管建不出来
+ *   ③ 异常态修复：users 有数据但没有超管 → 把最早的账号升上来
+ *   ④ 库归属必填：v5 之后 owner_user_id 不能为空
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,9 +14,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { config } from '../../config.js'
 import { closeMetaDb, getMetaDb } from '../../db/libraries.js'
-import { bootstrapOwner } from './bootstrap.js'
-import { addMember, listMembers, listLibraryIdsForUser, removeMember } from './members.js'
-import { createUser, countUsers, findOwner, listUsers } from './users.js'
+import { DEFAULT_SUPER_USERNAME, bootstrapSuper } from './bootstrap.js'
+import { SuperAdminExistsError, countUsers, createUser, findSuper, listUsers } from './users.js'
 
 function useTempMeta(): () => void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boot-'))
@@ -35,7 +34,7 @@ function useTempMeta(): () => void {
 }
 
 /** 直接插一行注册表（不走 createLibrary：那个会往真实 PhotoLib 目录写目录） */
-function insertLibrary(name: string, ownerUserId: number | null): number {
+function insertLibrary(name: string, ownerUserId: number): number {
   const info = getMetaDb()
     .prepare(
       `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
@@ -45,92 +44,55 @@ function insertLibrary(name: string, ownerUserId: number | null): number {
   return info.lastInsertRowid as number
 }
 
-test('首启：无用户 → 建出 owner（不设口令），第二次启动不再建', () => {
+test('首启：无用户 → 建出超管（不设口令），第二次启动不再建', () => {
   const done = useTempMeta()
   try {
-    const first = bootstrapOwner()
-    assert.equal(first.createdOwner, true)
-    assert.equal(first.owner.username, 'owner')
-    assert.equal(first.owner.role, 'owner')
-    assert.equal(first.owner.password_hash, null, '首启不设口令：本机回环自动登录')
+    const first = bootstrapSuper()
+    assert.equal(first.created, true)
+    assert.equal(first.superUser.username, DEFAULT_SUPER_USERNAME)
+    assert.equal(first.superUser.is_super, 1)
+    assert.equal(first.superUser.password_hash, null, '首启不设口令：口令由引导页当场设置')
     assert.equal(countUsers(), 1)
 
-    const second = bootstrapOwner()
-    assert.equal(second.createdOwner, false)
-    assert.equal(second.owner.id, first.owner.id)
-    assert.equal(countUsers(), 1, '幂等：不能建出第二个 owner')
+    const second = bootstrapSuper()
+    assert.equal(second.created, false)
+    assert.equal(second.superUser.id, first.superUser.id)
+    assert.equal(countUsers(), 1, '幂等：不能建出第二个用户')
   } finally {
     done()
   }
 })
 
-test('老库认领：owner_user_id 置上，library_members 写 owner 行', () => {
+test('唯一超管：已有超管时再建第二个会被索引拦下', () => {
   const done = useTempMeta()
   try {
-    const a = insertLibrary('我的相册', null)
-    const b = insertLibrary('旧相册', null)
-
-    const result = bootstrapOwner()
-    assert.equal(result.adopted, 2)
-
-    const rows = getMetaDb().prepare(`SELECT id, owner_user_id FROM libraries ORDER BY id`).all() as {
-      id: number
-      owner_user_id: number | null
-    }[]
-    assert.deepEqual(
-      rows.map((r) => r.owner_user_id),
-      [result.owner.id, result.owner.id],
+    bootstrapSuper()
+    assert.throws(
+      () => createUser({ username: 'another-admin', isSuper: true }),
+      SuperAdminExistsError,
+      '第二个超管必须被拒，否则「谁是管理员」就不确定了',
     )
-    assert.deepEqual(listLibraryIdsForUser(result.owner.id), [a, b])
-
-    const members = listMembers(a)
-    assert.equal(members.length, 1)
-    assert.equal(members[0]!.role, 'owner')
-    assert.equal(members[0]!.user_id, result.owner.id)
-
-    // 再跑一次：没人可认领
-    assert.equal(bootstrapOwner().adopted, 0)
+    assert.equal(listUsers().filter((u) => u.is_super === 1).length, 1)
   } finally {
     done()
   }
 })
 
-test('认领时同名：改名「原名 (2)」而不是整批失败', () => {
+test('异常态：users 有数据但没有超管 → 提升最早的账号', () => {
   const done = useTempMeta()
   try {
-    // 无主库不受 UNIQUE(owner, name) 约束（NULL 互不相等），可以造出同名
-    insertLibrary('同名库', null)
-    insertLibrary('同名库', null)
+    createUser({ username: 'early' })
+    createUser({ username: 'later' })
+    assert.equal(findSuper(), null)
 
-    const result = bootstrapOwner()
-    assert.equal(result.adopted, 2)
-    const names = (
-      getMetaDb().prepare(`SELECT name FROM libraries ORDER BY id`).all() as { name: string }[]
-    ).map((r) => r.name)
-    assert.equal(new Set(names).size, 2, '认领后同属下不能重名')
-    assert.ok(names.includes('同名库'))
-    assert.ok(names.some((n) => n.startsWith('同名库 (')))
-  } finally {
-    done()
-  }
-})
-
-test('异常态：users 有数据但没有 owner → 提升最早的账号', () => {
-  const done = useTempMeta()
-  try {
-    createUser({ username: 'early', role: 'member' })
-    createUser({ username: 'later', role: 'member' })
-    assert.equal(findOwner(), null)
-
-    const result = bootstrapOwner()
-    assert.equal(result.createdOwner, false)
-    assert.equal(result.owner.username, 'early')
-    assert.equal(result.owner.role, 'owner')
+    const result = bootstrapSuper()
+    assert.equal(result.created, false)
+    assert.equal(result.superUser.username, 'early')
     assert.deepEqual(
-      listUsers().map((u) => [u.username, u.role]),
+      listUsers().map((u) => [u.username, u.is_super]),
       [
-        ['early', 'owner'],
-        ['later', 'member'],
+        ['early', 1],
+        ['later', 0],
       ],
     )
   } finally {
@@ -138,24 +100,22 @@ test('异常态：users 有数据但没有 owner → 提升最早的账号', () 
   }
 })
 
-test('成员表：加/改/删，角色变更不动 created_at', () => {
+test('库归属必填：owner_user_id 不能再空着', () => {
   const done = useTempMeta()
   try {
-    const owner = bootstrapOwner().owner
-    const guest = createUser({ username: 'guest', role: 'member' })
-    const lib = insertLibrary('共享库', owner.id)
-
-    addMember(lib, guest.id, 'member')
-    const first = listMembers(lib).find((m) => m.user_id === guest.id)!
-    assert.equal(first.role, 'member')
-
-    addMember(lib, guest.id, 'owner') // UPSERT 改角色
-    const upgraded = listMembers(lib).find((m) => m.user_id === guest.id)!
-    assert.equal(upgraded.role, 'owner')
-    assert.equal(upgraded.created_at, first.created_at, '角色变更不该刷新 created_at')
-
-    removeMember(lib, guest.id)
-    assert.deepEqual(listLibraryIdsForUser(guest.id), [])
+    const superUser = bootstrapSuper().superUser
+    insertLibrary('我的相册', superUser.id)
+    assert.throws(
+      () =>
+        getMetaDb()
+          .prepare(
+            `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
+             VALUES ('无主库', '/p/x', '/c/x', '/c/x/cookies', ?, 0, NULL)`,
+          )
+          .run(new Date().toISOString()),
+      /NOT NULL/,
+      '「先建无主库、下次启动再认领」这条路已经不存在了',
+    )
   } finally {
     done()
   }

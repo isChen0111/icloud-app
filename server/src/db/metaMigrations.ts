@@ -178,10 +178,155 @@ function auditLog(db: Database.Database): void {
   `)
 }
 
+/**
+ * v4：唯一超管 + 单会话。
+ *
+ * 为什么 `role` 必须删而不是留着不用：`users.role` 的 `'owner'` 与
+ * `libraries.owner_user_id` 的「库主人」完全同名但含义不同，是全库最容易读错的一处。
+ * 留着它，后来人一定会当成「库主人」去用。
+ *
+ * 为什么唯一性放到索引上：`is_super` 上的**部分唯一索引**让「两条超管」在写入时就失败。
+ * 业务层「先查一遍有没有超管」的写法，在多入口（建号、改角色、直接改库）下迟早漏一处，
+ * 而漏掉的后果是「谁是超管」变得不确定——权限判断正是从这里开始不可信的。
+ *
+ * 单会话同理：`UNIQUE(user_id)` 让「同一用户两条会话」在表上不可能存在，
+ * 而不是依赖每个调用点记得先清理。
+ */
+function singleSuperSession(db: Database.Database): void {
+  addColumnIfMissing(db, 'users', 'is_super', 'is_super INTEGER NOT NULL DEFAULT 0')
+
+  // 选一个现有 owner 当唯一超管：取最早创建的那个（id 最小），确定的规则胜过多数规则
+  db.exec(`
+    UPDATE users SET is_super = 1
+      WHERE id = (SELECT id FROM users WHERE role = 'owner' ORDER BY id ASC LIMIT 1);
+    UPDATE users SET is_super = 1
+      WHERE id = (SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE is_super = 1);
+  `)
+
+  // role 无索引、无触发器引用，SQLite 3.35+ 可直接删列（本项目 3.53）
+  db.exec(`ALTER TABLE users DROP COLUMN role`)
+
+  // 部分唯一索引：`is_super = 1` 最多一行。建在 UPDATE 之后——先把历史数据收敛成一条，
+  // 否则老库里若真有多条 owner，建索引会当场失败，整个迁移回滚。
+  db.exec(`CREATE UNIQUE INDEX idx_users_single_super ON users(is_super) WHERE is_super = 1`)
+
+  // 多会话压缩到「每人最近一条」，否则唯一索引建不上
+  db.exec(`
+    DELETE FROM sessions WHERE token_hash IN (
+      SELECT token_hash FROM (
+        SELECT token_hash,
+               ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY last_seen_at DESC, rowid DESC) AS rn
+        FROM sessions
+      ) WHERE rn > 1
+    );
+    CREATE UNIQUE INDEX idx_sessions_single ON sessions(user_id);
+  `)
+}
+
+/**
+ * v5：删库成员表，owner 变必填。
+ *
+ * 为什么删表而不是「保留但不写」：`library_members` 与 `libraries.owner_user_id` 是
+ * 两套事实源，不变式靠「建库 / 认领成对写」维持。少写一条就出现「库是我的但列表里没有」。
+ * 只读共享（`role='member'`）从来没有生产入口，这条分支是死代码。
+ *
+ * 重建表而不是 `ALTER`：SQLite 不能直接改列的 NOT NULL 约束，唯一路径是建新表搬数据。
+ * **必须显式搬 `id`**——`PhotoLib/lib<id>` 与 `cache/lib<id>` 的目录名都由它派生，
+ * 让自增重排一次，全部库都会指向错误的目录。
+ */
+function dropMembersNonNullOwner(db: Database.Database): void {
+  // 「有库、但一个用户都没有」是真实存在的升级路径：2026-10 之前的老库只有
+  // `libraries`，用户表是 v2 才建的。这类库在 v4 里无事可做（没有 owner 可升），
+  // 到这里就没有人能接住这些库——所以先落一个占位超管，`bootstrapSuper` 启动时
+  // 会发现已有超管而跳过创建，用户下次进引导页设口令即可。
+  //
+  // 只在「确实有库要归属」时才建：全新安装（0 个库）留给 bootstrap 正常创建，
+  // 否则首启日志会少一句「本次新建」，看起来像坏了。
+  const now = new Date().toISOString()
+  db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, is_super, created_at)
+     SELECT ?, ?, NULL, 1, ?
+     WHERE NOT EXISTS (SELECT 1 FROM users)
+       AND EXISTS (SELECT 1 FROM libraries)`,
+  ).run('admin', '本机主人', now)
+
+  db.exec(`
+    UPDATE libraries SET owner_user_id = (
+      SELECT id FROM users WHERE is_super = 1 ORDER BY id ASC LIMIT 1
+    ) WHERE owner_user_id IS NULL;
+  `)
+  const orphans = db.prepare(`SELECT COUNT(*) AS n FROM libraries WHERE owner_user_id IS NULL`).get() as {
+    n: number
+  }
+  if (orphans.n > 0) {
+    throw new Error('libraries.owner_user_id 仍有空值，且没有可用超管——拒绝迁移，先修 users 表')
+  }
+
+  // 先删子表：它带 REFERENCES libraries(id) ON DELETE CASCADE，重建 libraries 前必须先清掉引用
+  db.exec(`DROP TABLE IF EXISTS library_members`)
+
+  db.exec(`
+    CREATE TABLE libraries_v3 (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      name          TEXT NOT NULL,
+      library_root  TEXT NOT NULL,
+      cache_dir     TEXT NOT NULL,
+      cookie_dir    TEXT NOT NULL,
+      account       TEXT,
+      auth_status   TEXT NOT NULL DEFAULT 'none',
+      last_sync_at  TEXT,
+      created_at    TEXT NOT NULL,
+      active        INTEGER NOT NULL DEFAULT 0,
+      until_found   INTEGER NOT NULL DEFAULT 20,
+      recent_limit  INTEGER NOT NULL DEFAULT 0,
+      detail_cache_days INTEGER NOT NULL DEFAULT 90,
+      owner_user_id INTEGER NOT NULL REFERENCES users(id)
+    );
+    INSERT INTO libraries_v3
+      (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at,
+       created_at, active, until_found, recent_limit, detail_cache_days, owner_user_id)
+    SELECT
+       id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at,
+       created_at, active, until_found, recent_limit, detail_cache_days, owner_user_id
+    FROM libraries;
+    DROP TABLE libraries;
+    ALTER TABLE libraries_v3 RENAME TO libraries;
+    CREATE UNIQUE INDEX idx_libraries_owner_name ON libraries(owner_user_id, name);
+  `)
+}
+
+/**
+ * v6：把 v4 漏掉的唯一超管索引补上（幂等）。
+ *
+ * 背景是一次真实的踩坑：v4 已经落账之后，我才往 v4 的迁移体里加了
+ * `CREATE UNIQUE INDEX idx_users_single_super`——已落账的迁移不会重跑，于是
+ * 「先升级的那台」永远缺这个索引，而「全新安装」有它。同一个版本号在两种机器上
+ * 产出不同 schema，`is_super` 的唯一性就只在部分机器上成立。
+ *
+ * 这里的写法与 v4 一字不差，只多 `IF NOT EXISTS`：全新库走到这里空跑，升级库补上。
+ * **不要再回头改 v4**——迁移体一旦落账就是历史，改它只会再造一次同样的坑。
+ *
+ * 建索引前先把「多于一条超管」收敛掉：这种状态正常路径造不出来（v4 的 UPDATE 只会
+ * 选出 id 最小那条），但如果谁手工改过库，直接建索引会让迁移抛错、后端起不来。
+ * 收敛规则与 v4 一致——id 最小者留下。
+ */
+function superUniqueIndex(db: Database.Database): void {
+  db.exec(`
+    UPDATE users SET is_super = 0
+      WHERE is_super = 1
+        AND id <> (SELECT MIN(id) FROM users WHERE is_super = 1);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_super
+      ON users(is_super) WHERE is_super = 1;
+  `)
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
   { version: 3, name: 'audit-log', up: auditLog },
+  { version: 4, name: 'single-super-session', up: singleSuperSession },
+  { version: 5, name: 'drop-members-nonnull-owner', up: dropMembersNonNullOwner },
+  { version: 6, name: 'super-unique-index', up: superUniqueIndex },
 ]
 
 /** 打开 meta.db 时初始化 schema */

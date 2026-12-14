@@ -324,12 +324,15 @@ test('cloudReady：无库 / 未链接 / 已过期 / 缺 cookie 四种拒绝原�
     const cacheDir = path.join(dir, 'cache')
     const cookieDir = path.join(cacheDir, 'cookies')
     fs.mkdirSync(cookieDir, { recursive: true })
+    // v5 之后库必须挂在某个人名下：先落用户，再建库
+    const now = new Date().toISOString()
+    meta.prepare(`INSERT INTO users (id, username, is_super, created_at) VALUES (1, 'u', 1, ?)`).run(now)
     meta
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active)
-         VALUES (1, '库A', ?, ?, ?, 'a@example.com', 'none', ?, 1)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
+         VALUES (1, '库A', ?, ?, ?, 'a@example.com', 'none', ?, 1, 1)`,
       )
-      .run(path.join(dir, 'photos'), cacheDir, cookieDir, new Date().toISOString())
+      .run(path.join(dir, 'photos'), cacheDir, cookieDir, now)
 
     // ② 已填账号但还没链接成功
     const notLinked = cloudReady()

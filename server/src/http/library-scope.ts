@@ -27,8 +27,8 @@ import {
   libraryPathsOf,
   mountedLibraryPaths,
 } from '../core/libraryRuntime.js'
-import { getActiveLibrary, getLibraryById, type LibraryRow } from '../db/libraries.js'
-import { libraryRole, listLibraryIdsForUser, type LibraryRole } from '../core/registry/members.js'
+import { getActiveLibrary, getLibraryById, listLibraryIdsOf, type LibraryRow } from '../db/libraries.js'
+import type { UserRow } from '../core/registry/users.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import { createLogger } from '../core/logger.js'
 
@@ -42,6 +42,17 @@ const log = createLogger('scope')
  * 且它不是凭据（真正的会话在 `SESSION_COOKIE` 里，HttpOnly）。
  */
 export const LIBRARY_COOKIE = 'plib_lib'
+
+/**
+ * 人和某个库的关系。
+ *
+ * 只有两档：`owner`（自己的库，可读可写）与 `managed`（超管对别人的库，只能看元信息）。
+ * 原来的 `member`（只读共享）删掉了——`library_members` 从来没有写入入口，是死分支。
+ *
+ * 本次迁移只产出 `owner`。`managed` 的判定要在「元信息接口与资产接口分流」做完之后才启用，
+ * 否则超管能通过 `/api/assets?lib=N` 直接读到别人的照片。
+ */
+export type LibraryRole = 'owner' | 'managed'
 
 export interface LibraryScope {
   library: LibraryRow
@@ -96,6 +107,19 @@ function libraryIdFromQuery(request: FastifyRequest): number | null {
 }
 
 /**
+ * 这个人对这个库是什么关系。
+ *
+ * 唯一判据是 `owner_user_id`。原来还有一份 `library_members` 投影，靠「建库时成对写」
+ * 维持一致，漏一条就会出现「库是我的、列表里却没有」；现在只有一份事实源。
+ *
+ * 超管此刻返回 null（等同「不存在」）。`managed` 必须等读接口把「元信息」与「资产」
+ * 分流之后才敢放开——在这里提前返回 `managed`，等于给超管开了读别人照片的直通车。
+ */
+function roleOnLibrary(library: LibraryRow, user: UserRow): LibraryRole | null {
+  return library.owner_user_id === user.id ? 'owner' : null
+}
+
+/**
  * 解析本次请求的库作用域。
  *
  * 返回 `null` 表示「不指定库」——没有任何可见库（首次引导），调用方继续走无库路径。
@@ -114,7 +138,7 @@ export function resolveLibraryScope(request: FastifyRequest): ScopeResult | null
     return { ok: false, status: 401, code: 'UNAUTHENTICATED', message: '请先登录' }
   }
 
-  const visible = listLibraryIdsForUser(user.id)
+  const visible = listLibraryIdsOf(user.id)
   if (candidates.length === 0) {
     // 未指定：优先该用户可见的「激活库」，其次他可见的第一个库
     const active = getActiveLibrary()
@@ -126,14 +150,7 @@ export function resolveLibraryScope(request: FastifyRequest): ScopeResult | null
   const id = candidates[0]!
   const library = getLibraryById(id)
   // 库不存在与无权访问**故意不区分**：区分等于提供一个「哪些库 id 存在」的探测器
-  //
-  // 归属兜底：`library_members` 里没有行、但 `owner_user_id` 是他 → 仍按 owner 放行。
-  // 两者本该成对写（createLibrary / adoptOrphanLibraries 都一起写），兜底是给
-  // 「手工改过库、或某个将来新增的写库路径漏了一条」留的活路——
-  // 归属是硬事实（删库、审计都认它），可见表只是它的投影，投影缺了不该把主人锁在门外。
-  const role = library
-    ? (libraryRole(id, user.id) ?? (library.owner_user_id === user.id ? 'owner' : null))
-    : null
+  const role = library ? roleOnLibrary(library, user) : null
   if (!library || !role) {
     return { ok: false, status: 404, code: 'LIBRARY_NOT_FOUND', message: '照片库不存在或无权访问' }
   }

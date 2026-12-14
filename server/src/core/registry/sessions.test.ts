@@ -16,6 +16,7 @@ import { config } from '../../config.js'
 import { closeMetaDb, getMetaDb } from '../../db/libraries.js'
 import { createUser, deleteUser } from './users.js'
 import {
+  activeSessionOf,
   hashToken,
   issueSession,
   listUserSessions,
@@ -45,7 +46,7 @@ function useTempMeta(): () => void {
 test('签发与解析：明文只回给调用方，库里存哈希', () => {
   const done = useTempMeta()
   try {
-    const user = createUser({ username: 'alice', role: 'owner' })
+    const user = createUser({ username: 'alice' })
     const issued = issueSession(user.id, 'test-agent')
     assert.ok(issued.token.length >= 32)
     assert.ok(issued.expiresAt.getTime() > Date.now())
@@ -97,41 +98,41 @@ test('过期：解析为 null 并清掉该行（不留死会话在表里）', ()
   }
 })
 
-test('清过期：purgeExpiredSessions 只删过期的', () => {
+test('清过期：purgeExpiredSessions 只删过期的，不碰有效会话', () => {
   const done = useTempMeta()
   try {
     const user = createUser({ username: 'dave' })
-    const alive = issueSession(user.id)
-    const dead = issueSession(user.id)
+    const issued = issueSession(user.id)
     getMetaDb()
       .prepare(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`)
-      .run(new Date(Date.now() - 1000).toISOString(), hashToken(dead.token))
-
+      .run(new Date(Date.now() - 1000).toISOString(), hashToken(issued.token))
     assert.equal(purgeExpiredSessions(), 1)
+
+    // 再签一条有效的：purge 不该动它
+    const alive = issueSession(user.id)
+    assert.equal(purgeExpiredSessions(), 0)
     assert.ok(resolveSession(alive.token))
-    assert.equal(resolveSession(dead.token), null)
   } finally {
     done()
   }
 })
 
-test('踢其他设备：保留 exceptTokenHash 那一条', () => {
+test('单会话：签发新会话即顶替旧的，旧 token 立刻失效', () => {
   const done = useTempMeta()
   try {
     const user = createUser({ username: 'erin' })
     const phone = issueSession(user.id, 'phone')
-    const pad = issueSession(user.id, 'pad')
+    assert.equal(activeSessionOf(user.id)?.user_agent, 'phone')
+
     const desktop = issueSession(user.id, 'desktop')
+    assert.equal(resolveSession(phone.token), null, '旧设备的 token 必须当场失效')
+    assert.ok(resolveSession(desktop.token))
+    assert.equal(listUserSessions(user.id).length, 1, '任何时刻只有一条会话')
 
-    const revoked = revokeUserSessions(user.id, hashToken(desktop.token))
-    assert.equal(revoked, 2)
-    assert.ok(resolveSession(desktop.token), '当前这条不能被踢')
-    assert.equal(resolveSession(phone.token), null)
-    assert.equal(resolveSession(pad.token), null)
-
-    // 不传 except：全清
+    // revokeUserSessions 仍然可用：改口令、超管强制下线都走它
     assert.equal(revokeUserSessions(user.id), 1)
     assert.deepEqual(listUserSessions(user.id), [])
+    assert.equal(activeSessionOf(user.id), null)
   } finally {
     done()
   }

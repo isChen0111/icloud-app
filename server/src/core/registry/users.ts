@@ -34,15 +34,14 @@ const SCRYPT_P = 1
 const SCRYPT_KEYLEN = 64
 const SALT_BYTES = 16
 
-export type UserRole = 'owner' | 'member'
-
 export interface UserRow {
   id: number
   username: string
   display_name: string | null
   /** `scrypt$N$r$p$salt$hash`；null = 尚未设置口令 */
   password_hash: string | null
-  role: UserRole
+  /** 0 普通用户 / 1 超管。唯一性由 `idx_users_single_super` 部分唯一索引保证 */
+  is_super: number
   created_at: string
   last_login_at: string | null
 }
@@ -52,7 +51,7 @@ export interface PublicUser {
   id: number
   username: string
   displayName: string | null
-  role: UserRole
+  isSuper: boolean
   hasPassword: boolean
 }
 
@@ -61,7 +60,7 @@ export function toPublicUser(user: UserRow): PublicUser {
     id: user.id,
     username: user.username,
     displayName: user.display_name,
-    role: user.role,
+    isSuper: user.is_super === 1,
     hasPassword: user.password_hash !== null,
   }
 }
@@ -137,7 +136,7 @@ function toRow(row: Record<string, unknown>): UserRow {
     username: row.username as string,
     display_name: (row.display_name as string | null) ?? null,
     password_hash: (row.password_hash as string | null) ?? null,
-    role: (row.role as UserRole) ?? 'member',
+    is_super: (row.is_super as number) ?? 0,
     created_at: row.created_at as string,
     last_login_at: (row.last_login_at as string | null) ?? null,
   }
@@ -148,6 +147,19 @@ export class UserNameTakenError extends Error {
   constructor(readonly username: string) {
     super(`用户名「${username}」已被占用`)
     this.name = 'UserNameTakenError'
+  }
+}
+
+/**
+ * 已经有一个超管了。
+ *
+ * 单列一个错误类而不是复用 UserNameTakenError：调用方（建号接口）要给出完全不同的文案，
+ * 而且这是**产品约束**（系统只有一个管理员）而不是「起名撞了」，混在一起以后会很难解释。
+ */
+export class SuperAdminExistsError extends Error {
+  constructor() {
+    super('系统只能有一个超级管理员')
+    this.name = 'SuperAdminExistsError'
   }
 }
 
@@ -191,12 +203,32 @@ export function countPasswordUsers(): number {
   return row.n
 }
 
-/** 超管（首个 owner）。多 owner 也只会返回最早那个，够用 */
-export function findOwner(): UserRow | null {
-  const row = getMetaDb()
-    .prepare(`SELECT * FROM users WHERE role = 'owner' ORDER BY id ASC LIMIT 1`)
-    .get() as Record<string, unknown> | undefined
+/**
+ * 唯一超管。
+ *
+ * 表上的 `idx_users_single_super` 保证最多一条。这里仍写 `ORDER BY id ASC LIMIT 1`，
+ * 是为了「库被外部工具改坏成两条」时行为确定，而不是让 SQLite 按行序随便挑。
+ */
+export function findSuper(): UserRow | null {
+  const row = getMetaDb().prepare(`SELECT * FROM users WHERE is_super = 1 ORDER BY id ASC LIMIT 1`).get() as
+    Record<string, unknown> | undefined
   return row ? toRow(row) : null
+}
+
+export function countSupers(): number {
+  const row = getMetaDb().prepare(`SELECT COUNT(*) AS n FROM users WHERE is_super = 1`).get() as {
+    n: number
+  }
+  return row.n
+}
+
+/**
+ * 升为超管。已有超管时会撞唯一索引并抛错——**这是有意的**：
+ * 调用方必须先 `countSupers() === 0` 再调，让「什么时候会出两个超管」变成一处能看懂的判断，
+ * 而不是靠一条静默的 UPSERT 把它掩盖过去。
+ */
+export function promoteToSuper(userId: number): void {
+  getMetaDb().prepare(`UPDATE users SET is_super = 1 WHERE id = ?`).run(userId)
 }
 
 export interface CreateUserInput {
@@ -204,7 +236,8 @@ export interface CreateUserInput {
   /** 不传 = 不设口令（仅本机回环可用，直到设置口令） */
   password?: string
   displayName?: string
-  role?: UserRole
+  /** 只有首启引导会传 true；管理台建号一律普通用户（唯一超管不可新增） */
+  isSuper?: boolean
 }
 
 export function createUser(input: CreateUserInput): UserRow {
@@ -221,24 +254,28 @@ export function createUser(input: CreateUserInput): UserRow {
   }
   // 唯一性先查一次给出清晰错误；并发下仍可能撞索引，把 SQLITE_CONSTRAINT 也翻译成同一句话
   if (findUserByName(username)) throw new UserNameTakenError(username)
+  if (input.isSuper && countSupers() > 0) throw new SuperAdminExistsError()
 
   const now = new Date().toISOString()
   try {
     const info = getMetaDb()
       .prepare(
-        `INSERT INTO users (username, display_name, password_hash, role, created_at)
+        `INSERT INTO users (username, display_name, password_hash, is_super, created_at)
          VALUES (?, ?, ?, ?, ?)`,
       )
       .run(
         username,
         input.displayName?.trim() || null,
         input.password === undefined ? null : hashPasswordSync(input.password),
-        input.role ?? 'member',
+        input.isSuper ? 1 : 0,
         now,
       )
     return getUserById(info.lastInsertRowid as number)!
   } catch (err) {
-    if (String((err as Error).message).includes('UNIQUE')) throw new UserNameTakenError(username)
+    const message = String((err as Error).message)
+    // 两个唯一索引用同一个 SQLITE_CONSTRAINT 报错，只能靠索引名区分
+    if (message.includes('idx_users_single_super')) throw new SuperAdminExistsError()
+    if (message.includes('UNIQUE')) throw new UserNameTakenError(username)
     throw err
   }
 }
@@ -260,22 +297,17 @@ export function touchLogin(userId: number): void {
 }
 
 /**
- * 改显示名 / 角色（管理台用）。
+ * 改显示名（管理台用）。
  *
- * 不在这里判「最后一个超管不能降级」——那是管理台的口径，不是数据层的约束：
- * 数据层允许「没有 owner」（启动时 bootstrapOwner 会自己修回来），
- * 让本函数静默拒绝只会让调用方以为改成功了。
+ * **不提供改超管身份的能力**：唯一超管是产品约束，不是可编辑字段。
+ * 需要换人时走 `promoteToSuper`（只在「一个超管都没有」的修复路径上调用），
+ * 而不是让这个函数接受一个 `isSuper` 参数——那种写法一旦被路由透传，
+ * 就变成「超管能给自己再造一个超管」，单超管的约束当场失效。
  */
-export function updateUser(
-  userId: number,
-  patch: { displayName?: string | null; role?: UserRole },
-): UserRow | null {
+export function updateUser(userId: number, patch: { displayName?: string | null }): UserRow | null {
   if (patch.displayName !== undefined && patch.displayName !== null) {
     const err = validateDisplayName(patch.displayName)
     if (err) throw new Error(err)
-  }
-  if (patch.role !== undefined) {
-    getMetaDb().prepare(`UPDATE users SET role = ? WHERE id = ?`).run(patch.role, userId)
   }
   if (patch.displayName !== undefined) {
     getMetaDb()

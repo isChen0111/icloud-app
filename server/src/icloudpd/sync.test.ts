@@ -186,11 +186,16 @@ test('handleLine：会话失效输出 → error + 过期文案', () => {
  */
 function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
   const row: LibraryRow = { ...lib, id, name: `lib-${id}`, ...patch }
-  getMetaDb()
+  const meta = getMetaDb()
+  // v5 之后库必须挂在某个人名下（owner 是 NOT NULL）：测试里统一挂到 id=1 的用户
+  meta
+    .prepare(`INSERT OR IGNORE INTO users (id, username, is_super, created_at) VALUES (1, 'u', 1, ?)`)
+    .run(row.created_at)
+  meta
     .prepare(
       `INSERT OR REPLACE INTO libraries
-         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, active, until_found, recent_limit)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, active, until_found, recent_limit, owner_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -205,6 +210,7 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
       row.active,
       row.until_found,
       row.recent_limit,
+      row.owner_user_id ?? 1,
     )
   return row
 }

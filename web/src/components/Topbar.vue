@@ -598,9 +598,9 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 管理台入口：只有超管可见。前端可见性只决定「入口显不显示」，
-         真正的权限在后端（非 owner 调 /api/users 一律 403） -->
+         真正的权限在后端（非超管调 /api/users 一律 403） -->
     <button
-      v-if="currentUser?.role === 'owner'"
+      v-if="currentUser?.isSuper"
       class="theme-btn theme-btn-text"
       title="账号与设备"
       type="button"

@@ -67,7 +67,7 @@ const devicesLoading = ref(false)
 
 /* ---------- 新建账号 ---------- */
 const createOpen = ref(false)
-const createForm = ref({ username: '', displayName: '', password: '', role: 'member' as 'owner' | 'member' })
+const createForm = ref({ username: '', displayName: '', password: '' })
 const creating = ref(false)
 const createError = ref('')
 
@@ -83,7 +83,8 @@ const kicking = ref(false)
 
 const isSelf = (u: AdminUser): boolean => currentUser.value?.id === u.id
 
-const roleLabel = (role: 'owner' | 'member'): string => (role === 'owner' ? '超管' : '成员')
+/** 只用于展示。角色本身不接受修改——超管唯一，由数据库保证 */
+const roleLabel = (u: { isSuper: boolean }): string => (u.isSuper ? '超管' : '成员')
 
 const authLabel = (s: AdminLibrary['authStatus']): string =>
   s === 'authed' ? '已链接 iCloud' : s === 'expired' ? '会话过期' : '未链接'
@@ -120,9 +121,9 @@ async function load(): Promise<void> {
     const info = await fetchSession()
     currentUser.value = info.user
     isLocal.value = info.local
-    if (!info.user || info.user.role !== 'owner') {
+    if (!info.user || !info.user.isSuper) {
       // 不是超管：直接退回照片墙。留一个「无权限」的空页面没有意义——
-      // 用户进不来这里是因为入口就没显示，能进来只可能是手敲了地址或账号被降级
+      // 用户进不来这里是因为入口就没显示，能进来只可能是手敲了地址
       error.value = '只有超管可以管理账号'
       void router.replace('/')
       return
@@ -176,7 +177,7 @@ async function loadDevices(user: AdminUser): Promise<void> {
 
 /* ---------- 新建账号 ---------- */
 function openCreate(): void {
-  createForm.value = { username: '', displayName: '', password: '', role: 'member' }
+  createForm.value = { username: '', displayName: '', password: '' }
   createError.value = ''
   createOpen.value = true
 }
@@ -195,7 +196,6 @@ async function submitCreate(): Promise<void> {
       displayName: createForm.value.displayName.trim() || undefined,
       // 空口令 = 不设口令（只能在本机使用）；这是合法状态，不是「忘了填」
       password: createForm.value.password || undefined,
-      role: createForm.value.role,
     })
     users.value = [...users.value, user]
     createOpen.value = false
@@ -204,19 +204,6 @@ async function submitCreate(): Promise<void> {
     createError.value = err instanceof Error ? err.message : String(err)
   } finally {
     creating.value = false
-  }
-}
-
-/* ---------- 改角色 ---------- */
-async function toggleRole(user: AdminUser): Promise<void> {
-  const next = user.role === 'owner' ? 'member' : 'owner'
-  error.value = ''
-  try {
-    const { user: updated } = await updateUser(user.id, { role: next })
-    users.value = users.value.map((u) => (u.id === updated.id ? updated : u))
-    notice.value = `「${updated.username}」现在是${roleLabel(updated.role)}`
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
   }
 }
 
@@ -303,7 +290,7 @@ onMounted(load)
       <span class="admin-spacer" />
       <span v-if="currentUser" class="admin-me">
         {{ currentUser.displayName || currentUser.username }}
-        <i>{{ roleLabel(currentUser.role) }}</i>
+        <i>{{ roleLabel(currentUser) }}</i>
       </span>
       <!-- 本机不给登出：删掉的会话会被下一次请求的自动签发补回来，刷新即恢复 -->
       <button v-if="!isLocal" class="admin-ghost" type="button" @click="doLogout">退出登录</button>
@@ -326,7 +313,7 @@ onMounted(load)
               <i v-if="u.displayName" class="user-login">@{{ u.username }}</i>
               <i v-if="isSelf(u)" class="user-self">你</i>
             </span>
-            <span class="user-role" :class="u.role">{{ roleLabel(u.role) }}</span>
+            <span class="user-role" :class="u.isSuper ? 'owner' : 'member'">{{ roleLabel(u) }}</span>
             <span class="user-stats">
               <b>{{ u.libraryCount }}</b> 库 · <b>{{ u.deviceCount }}</b> 设备
             </span>
@@ -383,9 +370,6 @@ onMounted(load)
 
             <div class="detail-actions">
               <button class="admin-ghost" type="button" @click="openPassword(u)">设置新口令</button>
-              <button class="admin-ghost" type="button" @click="toggleRole(u)">
-                {{ u.role === 'owner' ? '降为成员' : '升为超管' }}
-              </button>
             </div>
           </div>
         </li>
@@ -417,13 +401,6 @@ onMounted(load)
             :disabled="creating"
             placeholder="留空则只能在主机上使用"
           />
-        </label>
-        <label class="admin-field">
-          <span>角色</span>
-          <select v-model="createForm.role" :disabled="creating">
-            <option value="member">成员（只能看自己的库）</option>
-            <option value="owner">超管（能管理账号）</option>
-          </select>
         </label>
         <ErrorBox :text="createError" />
         <div class="admin-actions">

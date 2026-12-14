@@ -19,10 +19,9 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
-import { bootstrapOwner } from '../core/registry/bootstrap.js'
+import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
-import { addMember } from '../core/registry/members.js'
 import { enterLibraryScope, libraryPaths } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
 import { registerAuditLog } from './audit.js'
@@ -45,11 +44,20 @@ interface Harness {
 }
 
 /** 两个临时库，各自 cache 里一个 library.db，db 内插一行标记用来证明「读的是哪个库」 */
-function seedTwoLibraries(tmp: string, ownerUserId: number): void {
+function seedTwoLibraries(tmp: string, ownerUserId: number, guestUserId: number): void {
   const meta = getMetaDb()
   const now = new Date().toISOString()
-  for (const id of [1, 2]) {
-    const cacheDir = path.join(tmp, `lib${id}`)
+  // 三个库：
+  //   1 = 主人的激活库（挂载库）
+  //   2 = 主人自己的、但没挂载的库（验 409「请先切换」）
+  //   3 = 另一个人的库（验「看不见就是无权」）
+  const plans: Array<{ id: number; ownerId: number; active: number }> = [
+    { id: 1, ownerId: ownerUserId, active: 1 },
+    { id: 2, ownerId: ownerUserId, active: 0 },
+    { id: 3, ownerId: guestUserId, active: 0 },
+  ]
+  for (const p of plans) {
+    const cacheDir = path.join(tmp, `lib${p.id}`)
     const cookieDir = path.join(cacheDir, 'cookies')
     fs.mkdirSync(cookieDir, { recursive: true })
     meta
@@ -57,16 +65,7 @@ function seedTwoLibraries(tmp: string, ownerUserId: number): void {
         `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
          VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?, ?)`,
       )
-      .run(
-        id,
-        `库${id}`,
-        path.join(tmp, `photos${id}`),
-        cacheDir,
-        cookieDir,
-        now,
-        id === 1 ? 1 : 0,
-        ownerUserId,
-      )
+      .run(p.id, `库${p.id}`, path.join(tmp, `photos${p.id}`), cacheDir, cookieDir, now, p.active, p.ownerId)
   }
   // 每个库的 library.db 各写一行标记（getDb 首次访问会建表并跑迁移）
   const paths = (id: number) => ({
@@ -76,7 +75,7 @@ function seedTwoLibraries(tmp: string, ownerUserId: number): void {
     dbPath: path.join(tmp, `lib${id}`, 'library.db'),
     cookieDir: path.join(tmp, 'cookies'),
   })
-  for (const id of [1, 2]) {
+  for (const id of [1, 2, 3]) {
     enterLibraryScope(paths(id))
     const db = getDb()
     db.exec(`CREATE TABLE IF NOT EXISTS probe (v TEXT)`)
@@ -122,13 +121,9 @@ function setup(): Harness {
   closeMetaDb()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const owner = bootstrapOwner().owner
-  const guest = createUser({ username: 'guest', role: 'member' })
-  seedTwoLibraries(tmp, owner.id)
-  // 归属（owner_user_id）与可见范围（library_members）成对写——少一条就是「库是我的，我却进不去」
-  addMember(1, owner.id, 'owner')
-  addMember(2, owner.id, 'owner')
-  addMember(2, guest.id, 'member')
+  const owner = bootstrapSuper().superUser
+  const guest = createUser({ username: 'guest' })
+  seedTwoLibraries(tmp, owner.id, guest.id)
 
   const ownerToken = issueSession(owner.id, 'test').token
   const guestToken = issueSession(guest.id, 'test').token
@@ -157,17 +152,17 @@ async function setupWithApp(): Promise<Harness> {
   return h
 }
 
-test('指定 ?lib=2：作用域、libraryPaths() 与 getDb() 三者一致落在库 2', async () => {
+test('指定 ?lib=3：作用域、libraryPaths() 与 getDb() 三者一致落在自己的库', async () => {
   const h = await setupWithApp()
   try {
     const res = await h.app.inject({
       method: 'GET',
-      url: '/probe?lib=2',
+      url: '/probe?lib=3',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
     assert.equal(res.statusCode, 200)
-    assert.deepEqual(res.json(), { scopedId: 2, dbMarker: 'lib2', role: 'member' })
+    assert.deepEqual(res.json(), { scopedId: 3, dbMarker: 'lib3', role: 'owner' })
   } finally {
     await h.app.close()
     h.done()
@@ -213,14 +208,14 @@ test('未指定库：落到该用户可见的激活库；可见库为空则视�
     })
     assert.deepEqual(asOwner.json(), { scopedId: 1, dbMarker: 'lib1', role: 'owner' })
 
-    // guest 只可见库 2（库 1 不是他的），激活库 1 不可见 → 落到他可见的第一个库
+    // guest 只有库 3，激活库 1 不可见 → 落到他可见的那个库
     const asGuest = await h.app.inject({
       method: 'GET',
       url: '/probe',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
-    assert.deepEqual(asGuest.json(), { scopedId: 2, dbMarker: 'lib2', role: 'member' })
+    assert.deepEqual(asGuest.json(), { scopedId: 3, dbMarker: 'lib3', role: 'owner' })
   } finally {
     await h.app.close()
     h.done()
@@ -241,33 +236,32 @@ test('并发隔离：两个请求同时在飞，各读各的库，不会读到�
       }),
       h.app.inject({
         method: 'GET',
-        url: '/probe?lib=2',
+        url: '/probe?lib=3',
         remoteAddress: '192.168.1.23',
         cookies: { plib_sid: h.guestToken },
       }),
     ])
     assert.deepEqual(a.json(), { scopedId: 1, dbMarker: 'lib1', role: 'owner' })
-    assert.deepEqual(b.json(), { scopedId: 2, dbMarker: 'lib2', role: 'member' })
+    assert.deepEqual(b.json(), { scopedId: 3, dbMarker: 'lib3', role: 'owner' })
   } finally {
     await h.app.close()
     h.done()
   }
 })
 
-test('权限矩阵：只读成员写 403，owner 写未挂载的库 409', async () => {
+test('权限矩阵：别人的库一律 404，自己的库未挂载时写 409', async () => {
   const h = await setupWithApp()
   try {
-    // guest 对库 2 是 member → 只读
-    const readOnly = await h.app.inject({
+    // guest 对库 1 没有任何关系 → 与「库不存在」同一句，不泄漏存在性。
+    // 这是单 owner 模型的关键差别：没有「只读成员」这一档，看不见就是无权。
+    const notMine = await h.app.inject({
       method: 'POST',
-      url: '/write?lib=2',
+      url: '/write?lib=1',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
-    assert.equal(readOnly.statusCode, 403)
-    const body = readOnly.json() as { code: string; error: string }
-    assert.equal(body.code, 'LIBRARY_READONLY')
-    assert.match(body.error, /只读/)
+    assert.equal(notMine.statusCode, 404)
+    assert.equal((notMine.json() as { code: string }).code, 'LIBRARY_NOT_FOUND')
 
     // owner 对库 2 有写权限，但库 2 不是后台挂载库（挂载的是 active=1 的库 1）→ 409
     const notMounted = await h.app.inject({
@@ -291,7 +285,7 @@ test('解析纯函数：路径里的库 id 优先于 ?lib=（操作某库的路�
       url,
       query: lib === undefined ? {} : { lib },
       cookies: {},
-      currentUser: { id: 1, username: 'u', display_name: null, password_hash: null, role: 'owner' },
+      currentUser: { id: 1, username: 'u', display_name: null, password_hash: null, is_super: 1 },
     }) as never
 
   const h = setup()
@@ -345,7 +339,8 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
         owner_user_id: 1,
       }) as never
     const ownerScope = { library: libRow(2), paths: {} as never, role: 'owner' } as LibraryScope
-    const memberScope = { library: libRow(2), paths: {} as never, role: 'member' } as LibraryScope
+    // managed = 超管对别人的库：元信息可看，写操作一律 403（与 owner 的差别就在这里）
+    const memberScope = { library: libRow(2), paths: {} as never, role: 'managed' } as LibraryScope
     const req = (method: string, url: string) => ({ method, url }) as never
 
     // 读操作永不拦
@@ -392,29 +387,30 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
  * 被拦下的写操作也要留痕。
  *
  * 审计若是「成功后记一笔」，越权尝试就永远查不到——而那正是最该看的一类。
- * 这里断言 403 的请求在 audit_log 里有一行 status=403、带用户名与库名快照。
+ * 这里用「访问别人的库」制造一条 404：库根本没解析出来，所以库名只能是 null，
+ * 但「谁、什么时候、想写哪条路径」必须留下。
  */
-test('审计：被 403 拦下的写操作同样落库，且带用户名/库名快照', async () => {
+test('审计：被拦下的越权写操作同样落库，带用户名与状态', async () => {
   const h = await setupWithApp()
   try {
     const res = await h.app.inject({
       method: 'POST',
-      url: '/write?lib=2',
+      url: '/write?lib=1',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
-    assert.equal(res.statusCode, 403)
+    assert.equal(res.statusCode, 404)
 
     const rows = listAudit({ limit: 10 })
     assert.equal(rows.length, 1, '拒绝也要记一条')
-    assert.equal(rows[0]!.status, 403)
+    assert.equal(rows[0]!.status, 404)
     assert.equal(rows[0]!.username, 'guest')
-    assert.equal(rows[0]!.library_name, '库2')
+    assert.equal(rows[0]!.library_name, null, '库没解析出来，库名只能为空')
     assert.equal(rows[0]!.method, 'POST')
     assert.equal(rows[0]!.path, '/write')
 
     // 读操作不记（一天几万次，会把有用的几十行淹掉）
-    await h.app.inject({ method: 'GET', url: '/probe?lib=2', cookies: { plib_sid: h.guestToken } })
+    await h.app.inject({ method: 'GET', url: '/probe?lib=3', cookies: { plib_sid: h.guestToken } })
     assert.equal(listAudit({ limit: 10 }).length, 1, 'GET 不应产生审计行')
   } finally {
     await h.app.close()

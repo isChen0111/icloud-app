@@ -5,9 +5,13 @@
  * meta.db 是本机磁盘上的明文文件，一旦被拷走，存明文 token 等于把所有人当前的
  * 登录状态一起送出去；存哈希则拿到库也只能看到一串摘要。
  *
+ * **单会话**：`sessions` 上有 `UNIQUE(user_id)`，签发即「先删该用户全部会话、再插新的」，
+ * 两步在同一事务里。这不是为了限制设备数量，而是让「同一账号同一时刻只有一处在线」
+ * 成为数据层事实——多端并存时「现在是谁在用这个账号」根本说不清，而权限判断正需要这个起点。
+ * 接管是显式的：登录接口发现已有活跃会话会先回 409，用户确认后才走这里。
+ *
  * 过期策略：签发时写死 `expires_at`（默认 30 天），读的时候判一次、顺手删掉过期的。
- * 不做滑动续期——「多久没来就失效」对家用相册没有意义，反而让「设备列表 / 踢下线」
- * （阶段 3.5 第 14 项）变得说不清。last_seen_at 仍然记，用于展示。
+ * 不做滑动续期——「多久没来就失效」对家用相册没有意义。last_seen_at 仍然记，用于展示。
  */
 import crypto from 'node:crypto'
 import { getMetaDb } from '../../db/libraries.js'
@@ -43,17 +47,24 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-/** 签发会话。同一用户可以有多个（多设备），互不影响 */
+/**
+ * 签发会话。**先删该用户全部会话，再插新的**，两步同一事务。
+ *
+ * 顺序不能反：`idx_sessions_single` 是 `UNIQUE(user_id)`，先插后删在中间态就会撞索引。
+ * 也不能拆成两个事务：拆开之后，进程在两步之间退出会留下「旧会话已删、新会话没落」的
+ * 状态——用户被踢下线却拿不到新 cookie，只能重新登录一次。事务保证要么全成要么全不成。
+ */
 export function issueSession(userId: number, userAgent?: string | null): IssuedSession {
   const token = crypto.randomBytes(32).toString('base64url')
   const now = new Date()
   const expires = new Date(now.getTime() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000)
-  getMetaDb()
-    .prepare(
+  const db = getMetaDb()
+  db.transaction(() => {
+    db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(userId)
+    db.prepare(
       `INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, user_agent)
        VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
+    ).run(
       hashToken(token),
       userId,
       now.toISOString(),
@@ -61,35 +72,20 @@ export function issueSession(userId: number, userAgent?: string | null): IssuedS
       expires.toISOString(),
       userAgent ?? null,
     )
-  pruneUserSessions(userId)
+  })()
   return { token, expiresAt: expires }
 }
 
 /**
- * 每个账号最多保留最近的 N 条会话（默认 10）。
+ * 该用户当前是否已有活跃会话（未过期）。登录接口用它决定要不要回 409 让用户确认接管。
  *
- * 为什么需要：本机回环在**没有 cookie 时**每次请求都会自动签发一条（浏览器有 cookie，
- * 所以平时只占一条；但 curl / 脚本 / 反复清 cookie 会持续堆积）。实测一台机器的
- * meta.db 里同一个账号积了 26 条，设备列表里排满 `curl/8.19.0`——那不是用户能理解的
- * 「设备」，也让他找不到真正想踢的那台手机。
- *
- * 为什么是「删最旧的」而不是「不显示最旧的」：会话是真的凭据，藏起来但仍有効，
- * 「设备列表里看不到却还能用」比直接作废更糟。10 条对家用（手机 + 平板 + 两三台电脑 +
- * 几个浏览器的多份）够宽，超出的是自动化留下的。
- *
- * 30 天 TTL 仍然独立生效：这里管条数上限，`purgeExpiredSessions` 管时间上限。
+ * 只读，不顺手清过期行：登录分支删行是副作用，过期行的清理归 `purgeExpiredSessions`。
  */
-export function pruneUserSessions(userId: number, keep = 10): number {
-  const info = getMetaDb()
-    .prepare(
-      `DELETE FROM sessions
-        WHERE user_id = ?
-          AND token_hash NOT IN (
-            SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC, rowid DESC LIMIT ?
-          )`,
-    )
-    .run(userId, userId, keep)
-  return info.changes
+export function activeSessionOf(userId: number): SessionRow | null {
+  const row = getMetaDb()
+    .prepare(`SELECT * FROM sessions WHERE user_id = ? AND expires_at > ? LIMIT 1`)
+    .get(userId, nowIso()) as SessionRow | undefined
+  return row ?? null
 }
 
 export interface ResolvedSession {

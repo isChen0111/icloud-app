@@ -18,7 +18,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
 import { isLocalRequest } from '../utils/net.js'
 import { createLogger } from '../core/logger.js'
-import { findOwner, type UserRow } from '../core/registry/users.js'
+import { findSuper, type UserRow } from '../core/registry/users.js'
 import {
   SESSION_COOKIE,
   hashToken,
@@ -97,12 +97,12 @@ export async function registerSession(app: FastifyInstance): Promise<void> {
 
     // 本机回环：自动以 owner 身份签发（只解决「你是谁」，不豁免权限）
     if (isLocalRequest(request)) {
-      const owner = findOwner()
-      if (owner) {
-        const issued = issueSessionFor(reply, owner.id, request.headers['user-agent'])
-        request.currentUser = owner
+      const superUser = findSuper()
+      if (superUser) {
+        const issued = issueSessionFor(reply, superUser.id, request.headers['user-agent'])
+        request.currentUser = superUser
         request.currentSessionHash = hashToken(issued.token)
-        log.info(`[auth] 本机回环自动签发会话：${owner.username}`)
+        log.info(`[auth] 本机回环自动签发会话：${superUser.username}`)
         return
       }
     }
