@@ -35,6 +35,7 @@ import {
   checkWrite,
   registerLibraryScope,
   resolveLibraryScope,
+  resolveReadRule,
   type LibraryScope,
 } from './library-scope.js'
 
@@ -458,6 +459,14 @@ test('读内容：managed 一律 403，owner 放行，白名单外的读接口�
       '/api/migrate/candidates?lib=3',
       '/api/migrate/verdicts?lib=3',
       '/api/thumbnails/failed?lib=3',
+      // 运行态单例：虽然不是照片，但 migrate 的 current 是文件名，
+      // clouddiff 的 message 带 icloudpd 原始输出，同样不能给 managed 看
+      '/api/library/3/sync?lib=3',
+      '/api/clouddiff/state?lib=3',
+      '/api/migrate/state?lib=3',
+      '/api/libraries/3/import?lib=3',
+      '/api/thumb-cache?lib=3',
+      '/api/thumb-cache/detail?lib=3',
     ]
     for (const url of contentPaths) {
       const denied = checkRead(req(url), managedScope)
@@ -479,6 +488,62 @@ test('读内容：managed 一律 403，owner 放行，白名单外的读接口�
   } finally {
     h.done()
   }
+})
+
+/**
+ * 静态核对：所有 GET 路由都必须被明确分到「按库判」或「不按库判」两类里。
+ *
+ * 为什么值得单独一条用例：`READ_RULES` 是**默认放行**的表，漏登记不会报错，
+ * 只会静默放过去。而「漏一条」的代价是一个读越权通道——`/api/migrate/state`
+ * 的 `current` 是文件名、`/api/clouddiff/state` 的 message 带 icloudpd 输出，
+ * 这两个都是我在 S3 收尾时才发现没登记的。
+ *
+ * 做法：直接扫 `routes/*.ts` 源码里的 `app.get(` / `typed.get(` 字面量路径，
+ * 与两张表（READ_RULES 命中，或显式列在下面的「不按库判」白名单里）对账。
+ * 新增一条 GET 路由而不来这里登记，这条用例就会红——它逼着人做一次判断，
+ * 而不是让「忘了」变成「没有」。
+ */
+test('静态核对：每条 GET 路由都被明确登记（按库判 / 不按库判二选一）', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const routesDir = join(import.meta.dirname, '..', 'routes')
+
+  /** 不按库判的读接口：理由必须写清，否则下一个人无从判断能不能改 */
+  const intentionallyUnscoped: Record<string, string> = {
+    '/api/session': '回答「你是谁」，是库作用域的前提，检查顺序上不可能反过来',
+    '/api/users': '管理台，权限在 handler 里认 is_super，比库作用域更严',
+    '/api/users/:id/libraries': '管理台聚合视图，只给计数与库名，不给任何内容',
+    '/api/env': '只回一个 localAccess 布尔值，与库无关',
+    '/api/auth': '认证会话按 authLibraryId 判归属（handler 内），不是 URL 里的库',
+    '/api/libraries': '库列表，本身已按 listLibraryIdsOf 过滤，只有自己的库',
+  }
+
+  const found = new Set<string>()
+  for (const file of readdirSync(routesDir)) {
+    if (!file.endsWith('.ts') || file.endsWith('.test.ts')) continue
+    const src = readFileSync(join(routesDir, file), 'utf8')
+    for (const m of src.matchAll(/\b(?:app|typed)\.(?:get|head)\(\s*'([^']+)'/g)) {
+      found.add(m[1]!)
+    }
+  }
+  assert.ok(found.size >= 15, `扫到的 GET 路由太少（${found.size}），正则可能失效了`)
+
+  const reg = /^\/api\/librar(?:y|ies)\/\d+/ // 仅用于失败信息里提示「有 :id 的参数化路由」
+  const missing: string[] = []
+  for (const route of found) {
+    if (intentionallyUnscoped[route]) continue
+    // 参数化路径要换成具体值再喂给规则表（规则都写在 \d+ 上）
+    const concrete = route.replace(/:[A-Za-z_]\w*/g, '3')
+    if (resolveReadRule(concrete)) continue
+    if (reg.test(route) && resolveReadRule(route.replace(/:[A-Za-z_]\w*/g, '3'))) continue
+    missing.push(route)
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `以下 GET 路由既不在 READ_RULES 里，也不在「不按库判」白名单里：\n${missing.join('\n')}\n` +
+      `要么登记进 READ_RULES（它会读库内数据/运行态），要么加进 intentionallyUnscoped 并写清理由`,
+  )
 })
 
 /**

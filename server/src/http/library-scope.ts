@@ -319,8 +319,12 @@ interface ReadRule {
  *   - 读默认放行：漏一条 = 该拦的没拦（但内容仍受 `enterLibraryScope` 保护，
  *     且真正读数据的那几条路径都在下面的表里）
  *
- * 表里列的是**真正会返回照片内容**的接口：资产列表/详情、缩略图、视频流/封面、
- * 搜索、月份骨架、信息面板。少一条就是一条越权读的通道，所以这张表只增不减。
+ * 表里列的是**真正会返回照片内容或该库运行态**的接口：资产列表/详情、缩略图、
+ * 视频流/封面、搜索、月份骨架、信息面板，以及同步/对比/迁移/导入的进度。
+ * 后一组不是「照片」，但它们是**全局单例**——managed 不切上下文，读到的就是那唯一的
+ * 单例，而它此刻描述的可能是别人的库（`migrate/state` 的 `current` 直接是文件名）。
+ *
+ * 少一条就是一条越权读的通道，所以这张表只增不减。
  */
 const READ_RULES: Array<{ test: RegExp; rule: ReadRule }> = [
   { test: /^\/api\/assets(?:\/|$)/, rule: { action: '浏览照片' } },
@@ -343,6 +347,17 @@ const READ_RULES: Array<{ test: RegExp; rule: ReadRule }> = [
   // 里面的 message 会带 icloudpd 输出（含 Apple ID 与失败原因）。
   // managed 看不到别人的库，就不该看到它的同步日志。
   { test: /^\/api\/librar(?:y|ies)\/\d+\/sync(?:\/|$)/, rule: { action: '查看同步进度' } },
+  // 同一类问题：云端对比与视频迁移的进度也是**全局单例**，不随作用域切换。
+  // managed 请求不 enterLibraryScope，所以这两个接口照旧读到那唯一的单例——
+  // 若此刻是别人的库在跑任务，读到的就是别人库的进度。
+  // 危害程度不同：clouddiff 的 message 带 icloudpd 原始输出（邮箱、错误码），
+  // migrate 的 `current` 直接就是**正在搬的文件名**（migrate/index.ts:510）。
+  { test: /^\/api\/clouddiff\/state(?:\/|$)/, rule: { action: '查看云端对比进度' } },
+  { test: /^\/api\/migrate\/state(?:\/|$)/, rule: { action: '查看视频迁移进度' } },
+  // 导入进度同样是单例。这一条现在其实已被 handler 的「必须是激活库」挡住（409），
+  // 但那是一句关于激活状态的判断，不是权限判断；哪天那个前置校验放宽，
+  // 这里就会变成直通车。登记进来是低成本的双保险。
+  { test: /^\/api\/librar(?:y|ies)\/\d+\/import(?:\/|$)/, rule: { action: '查看导入进度' } },
 ]
 
 /** 解析一次读请求对应的规则；返回 null = 不按库判（白名单外的读接口） */
