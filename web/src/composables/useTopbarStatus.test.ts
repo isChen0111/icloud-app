@@ -260,4 +260,17 @@ describe('useTopbarStatus', () => {
       expect(bar.runningTask.value?.libraryName).toBe('老家')
     })
   })
+
+  describe('名下没有库', () => {
+    /**
+     * 后端在「没有库」时回零值快照 + `library: null`（S3 收尾的读闸）。
+     * 顶栏若照旧走「扫描 idle」分支会显示「等待照片库检查」——读起来像
+     * 「库在、只是还没扫」，而实际是一个库都没有。这条守的是「说真话」。
+     */
+    it('stats.library 为 null → 顶栏说「还没有照片库」，不说「等待照片库检查」', async () => {
+      const empty = { ...makeStats(), library: null }
+      await load(empty)
+      expect(bar.statusSummary.value).toBe('还没有照片库')
+    })
+  })
 })

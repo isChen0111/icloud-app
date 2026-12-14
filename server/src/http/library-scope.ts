@@ -367,6 +367,42 @@ export function resolveReadRule(url: string): ReadRule | null {
 }
 
 /**
+ * 「没有库」时仍然允许的读接口。
+ *
+ * 目前只有 `/api/stats`：它的 handler 在无作用域时**直接回零值快照**，不碰任何库
+ * （见 `routes/stats.ts` 开头那条短路）。放开它是因为前端一启动就轮询 stats，
+ * 若这里回 409，零库账号会一路把任务 store 打成「后端离线」。
+ *
+ * **只放这种「handler 自己保证不读库」的接口**，不要因为「前端调得勤」就往里加。
+ */
+const NO_SCOPE_SAFE_READ = /^\/api\/stats$/
+
+/**
+ * 「这个人没有任何库」时的读闸。
+ *
+ * 为什么必须有这道：`resolveLibraryScope` 返回 null（没有任何可见库）时，
+ * 钩子把 `libraryScope` 置 null 就放行了——但 handler 里的 `getDb()` /
+ * `libraryPaths()` 是 Proxy，退回到**挂载库**，而挂载库是全局单例，可能是别人的库。
+ * 实测（`http/zero-lib.test.ts`）：刚建好、还没分库的账号 `GET /api/assets`
+ * 回 200，读到的是当前挂载库的照片。这是 S3 只补了「认人」没补「无库」留下的口子。
+ *
+ * 口径与写闸对称：没有库就没有「读哪个库」的答案，一律 409 说真话。
+ */
+export function checkReadWithoutScope(
+  request: FastifyRequest,
+): { status: 409; code: string; message: string } | null {
+  const pathOnly = request.url.split('?')[0]!
+  if (NO_SCOPE_SAFE_READ.test(pathOnly)) return null
+  const rule = resolveReadRule(request.url)
+  if (!rule) return null
+  return {
+    status: 409,
+    code: 'NO_LIBRARY_SCOPE',
+    message: `你名下还没有照片库，无法${rule.action}`,
+  }
+}
+
+/**
  * 判定这次读请求是否放行。返回 null = 放行。
  *
  * 只在**解析出作用域**时被调用（无库时不拦，见上）。
@@ -522,8 +558,16 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
     const result = resolveLibraryScope(request)
     if (result === null) {
       request.libraryScope = null
-      // 无库时读操作照常放行（前端要读 stats 才能显示首次引导），写操作一律拒：
-      // 没有库就没有「写到哪」的答案。例外见 exemptWriteAction（登录、建库）。
+      // 无库时读操作**不能一律放行**：handler 的 getDb() 会退回到挂载库，
+      // 而挂载库可能是别人的（零库账号看到别人照片，见 checkReadWithoutScope）。
+      const noScopeRead = checkReadWithoutScope(request)
+      if (noScopeRead) {
+        log.warn(
+          `[scope] 拒绝读 ${request.method} ${request.url} → ${noScopeRead.status} ${noScopeRead.code}：${noScopeRead.message}`,
+        )
+        return reply.code(noScopeRead.status).send({ error: noScopeRead.message, code: noScopeRead.code })
+      }
+      // 写操作一律拒：没有库就没有「写到哪」的答案。例外见 exemptWriteAction（登录、建库）。
       const noScope = checkWrite(request, null)
       if (noScope) return reply.code(noScope.status).send({ error: noScope.message, code: noScope.code })
       return

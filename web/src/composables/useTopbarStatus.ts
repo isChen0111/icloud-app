@@ -148,6 +148,13 @@ export function useTopbarStatus() {
 
   const statusSummary = computed(() => {
     if (!stats.value) return tasks.online ? '资源状态暂不可用' : '正在连接照片库…'
+    /**
+     * 名下还没有库。必须在这里先说清：后端 `GET /api/stats` 在「没有库」时
+     * 回的是零值快照且 `library: null`（S3 收尾补的读闸，见 `http/library-scope.ts`），
+     * 若继续走下面的「扫描 idle」分支，顶栏会显示「等待照片库检查」——
+     * 那读起来像「库在、只是还没扫」，而实际是这个账号一个库都没有。
+     */
+    if (stats.value.library === null) return '还没有照片库'
 
     const { scan, thumbnails } = stats.value
     if (scan.status === 'scanning') {

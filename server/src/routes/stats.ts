@@ -34,6 +34,7 @@ import { syncState } from '../icloudpd/state.js'
 import { publicImportState, isImportBusy } from '../import/state.js'
 import { getLibraryById } from '../db/libraries.js'
 import { currentUserOf } from '../http/session.js'
+import { scopeOf } from '../http/library-scope.js'
 import { createSizeCache } from '../stats/sizeCache.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
@@ -130,6 +131,76 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
   const db = getDb()
 
   /**
+   * 「你名下还没有库」时的零值快照。
+   *
+   * 为什么必须在这里短路，而不是让下面的代码照常跑：本文件里所有 `db.` 都会经
+   * `getDb()` 的 Proxy 解析到 `libraryPaths()`，而请求没有作用域时它退回到**挂载库**
+   * （全局单例，可能是别人的库）。照常跑就会把别人库的照片数、体积、同步日志
+   * （含 Apple ID）一起回给一个零库账号。
+   *
+   * 各字段逐条给中性的零值，而不是只把计数清零：`sync.log` / `import.failures`
+   * 都是全局单例，同样可能描述着别人的库。
+   */
+  function emptyStats() {
+    return {
+      assets: 0,
+      photos: 0,
+      videos: 0,
+      livePhotos: 0,
+      totalBytes: 0,
+      totalSizeGB: 0,
+      thumbQueue: 0,
+      // 并发上限是配置常量、与库无关，照常给（前端调度器要用它）
+      thumbConcurrency: config.thumbConcurrency,
+      thumbQueueMetrics: { running: 0, interactiveRunning: 0, interactiveWaiting: 0, cancelled: 0 },
+      thumbnails: { status: 'idle' as const, total: 0, processed: 0, completed: 0, pending: 0, failed: 0 },
+      ignoredThumbnails: 0,
+      scan: {
+        status: 'idle' as const,
+        runId: 0,
+        source: 'idle' as const,
+        totalFiles: 0,
+        scannedFiles: 0,
+        assetsFound: 0,
+        assetsAdded: 0,
+        message: '',
+      },
+      library: null,
+      sync: {
+        status: 'idle' as const,
+        libraryId: 0,
+        kind: 'full' as const,
+        message: '',
+        downloaded: 0,
+        startedAt: null,
+        finishedAt: null,
+        log: [] as string[],
+      },
+      import: {
+        status: 'idle' as const,
+        phase: 'idle' as const,
+        libraryId: 0,
+        source: 'local' as const,
+        mode: 'copy' as const,
+        message: '',
+        totalFiles: 0,
+        processedFiles: 0,
+        skipped: 0,
+        exifPatched: 0,
+        exifSkipped: 0,
+        exifFailed: 0,
+        exifMtimeFailed: 0,
+        failedCount: 0,
+        failures: [],
+        cancelRequested: false,
+        startedAt: null,
+        finishedAt: null,
+      },
+      task: null,
+    }
+  }
+
+  /**
    * 体积缓存（逻辑见 stats/sizeCache.ts）。
    *
    * 三条规则决定它什么时候真的去遍历磁盘：
@@ -173,6 +244,10 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
   sizeCache.ensure()
 
   app.get('/api/stats', async (request, reply) => {
+    // 没有任何库（还没建库，或这个账号名下没有库）→ 回零值，**不碰任何库**。
+    // 理由见 emptyStats()：没有作用域时 db 会退回到挂载库，那是别人的。
+    if (!scopeOf(request)) return reply.send(emptyStats())
+
     // 展示口径排除已确认的重复项（3.5-15）：否则照片墙上少一张、顶栏却仍按两道算
     const byType = db
       .prepare(`SELECT type, COUNT(*) AS count FROM assets WHERE dup_of IS NULL GROUP BY type`)
