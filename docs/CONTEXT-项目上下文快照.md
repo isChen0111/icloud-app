@@ -385,9 +385,10 @@
 
 用户要给「不会敲 npm、网络也差」的人用，定下只做**绿色离线包**一条路线（不做单独开源准备，开源 6 条里 LICENSE / 运行方式 / 安装说明被复用，CI 与 SHA256 降级延后）。包里有便携 `node.exe`、`web/dist`、`tsc` 编译后的 `server/dist`、生产 `node_modules`、预放的 `vendor` 与 `启动.bat`；源码不入包。
 
-- 第 1 步 **可写数据根**（进行中）：`data-dir.txt` 整体决定 `cache` 与 `PhotoLib` 位置；默认开发模式仍是 `server/cache` 与 `PhotoLib`。决策理由：否决过的是「单项环境变量覆盖」（半迁移），这是整体根、全有或全无，不冲突。
-- 后续步骤：② `build-release.ps1` 一键出包（含便携 node 获取、`npm ci --omit=dev`、`tsc` 编译）；③ LICENSE + 第三方许可（FFmpeg lgpl-shared、icloudpd）+ 解压即用说明；④ 日志落盘。
-- 启动器还会负责首次运行选数据目录（默认 `%LOCALAPPDATA%\iCloudPhoto`，写进 `data-dir.txt`）、端口占用检查、自动开浏览器。
+- 第 1 步 **可写数据根**（已完成，`792d24a`）：`data-dir.txt` 整体决定 `cache` 与 `PhotoLib` 位置；默认开发模式仍是 `server/cache` 与 `PhotoLib`。决策理由：否决过的是「单项环境变量覆盖」（半迁移），这是整体根、全有或全无，不冲突。
+- 第 2 步 **一键出包**（已完成）：`scripts/build-release.ps1`（产出 `release\iCloudPhoto-v<版本>-win-x64.zip`，约 178MB）+ `scripts/release/启动.bat` + `scripts/release/pick-data-dir.ps1`（首次选择数据目录，默认 `%LOCALAPPDATA%\iCloudPhoto`，写 `data-dir.txt`）+ `server/tsconfig.build.json`（编译到 `server/dist`，不含测试）。实现要点：依赖从开发机 `node_modules` 拷过来再 `npm prune --omit=dev`（`npm ci` 会触发 better-sqlite3 现场 node-gyp 编译，本机无 VS 必挂）；zip 用 .NET ZipFile 写（bsdtar 打的 zip 中文文件名乱码）；便携 node 从 nodejs.org 下载并校验 SHA256。脚本产物 `release/`、`server/dist/` 已入 `.gitignore`。
+- 已冒烟验证：暂存目录用包内 `node.exe server\dist\index.js` 启动，`data-dir.txt` 指向临时目录时 `cache\meta.db` 落在那里，`/api/session` 返回 `setupRequired: true`。
+- 后续步骤：③ LICENSE + 第三方许可（FFmpeg lgpl-shared、icloudpd）+ 解压即用说明（README 面向使用者的部分）；④ 日志落盘。
 
 ## 附：去哪找什么
 

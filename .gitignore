@@ -34,6 +34,10 @@ desktop.ini
 # WorkBuddy 项目记忆目录（AI 助手的本地工作记录，非项目资产）
 /.workbuddy/
 
+# 绿色离线包的打包输出与后端编译产物（可重建，不入库）
+/release/
+/server/dist/
+
 # 数据目录指定文件（绿色包首次启动写入，每台机器/每个人不同，不入库）
 /data-dir.txt
 

@@ -8,6 +8,9 @@
 # 内容，只是把「检出成什么」钉死，避免换机器/重新 clone 之后再踩一次。
 * text=auto eol=lf
 
+# Windows 批处理（绿色包的 启动.bat）：cmd 解析对行尾敏感，检出成 CRLF
+*.bat text eol=crlf
+
 # 明确的二进制：不要参与行尾转换，也不要让 git 做文本 diff
 *.png binary
 *.jpg binary
