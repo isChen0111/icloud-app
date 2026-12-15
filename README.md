@@ -178,6 +178,12 @@ bash scripts/check.sh
 
 它依次做五件事：格式检查（`prettier --check`，只读不改文件）、三条 grep 守卫（所有 HTTP 必须经 `web/src/api/http.ts`；组件只能从 `api/client` 取接口；删资产行只能经 `deleteAssetById`）、后端 `typecheck` + 全量测试、前端 `vue-tsc` + `vitest`、前端 `npm run build`。任一项红了都会打 ✗ 并给出失败摘要，退出码非 0。
 
+> Windows 上如果 `bash` 指向的是 WSL（`C:\Windows\system32\bash.exe`），脚本会因为 WSL 虚拟盘挂载失败而起不来。改用 Git Bash 的绝对路径：
+>
+> ```powershell
+> & "C:\Program Files\Git\bin\bash.exe" scripts/check.sh
+> ```
+
 格式由仓库根的 Prettier 统一（**在仓库根**跑，不是 `server/` 或 `web/`）：
 
 ```bash
@@ -419,7 +425,7 @@ icloud-app/
 ### 数据安全
 
 - **删除是永久的**。应用内的删除直接删掉磁盘上的源文件，不进回收站，无法从应用恢复。删之前请确认重要照片另有备份。
-- **账号只到「家人之间」这一层**。本机打开即自动登录；别的设备要访问时用账号登录，能看到的库按归属判（写操作还要求先切到该库）。但它**没有 HTTPS、没有限流**：局域网内拿到账号的人能看到对应库的全部照片并执行删除。**不要暴露到公网**。
+- **账号只到「家人之间」这一层**。所有设备（含运行后端这台）都要账号密码登录，没有「本机免登录」；能看到的库按归属判（写操作还要求先切到该库）。但它**没有 HTTPS、也没有登录失败限流**（家庭局域网自用场景下的有意取舍）：局域网内拿到账号的人能看到对应库的全部照片并执行删除。**不要暴露到公网**。
 - **`PhotoLib/` 是你的唯一原件**。删了就得重新从 iCloud 下。`server/cache/` 是可重建的缓存 —— 删掉只会重新生成缩略图、重新扫描，两个目录的重要性完全不同。
 - **iCloud cookie 明文保存在 `server/cache/lib<id>/`**，等同于一份登录凭据。备份或分享目录时注意别把它一起带出去。
 
@@ -504,7 +510,7 @@ icloud-app/
 - **扫描**：`POST /api/scan`（重扫当前库）
 - **库管理**：`GET|POST /api/libraries`、`PATCH /api/libraries/:id/active`、`PATCH /api/libraries/:id/config`、`DELETE /api/libraries/:id`
 - **导入**：`POST /api/libraries/:id/import/scan`、`POST /api/libraries/:id/import/upload`、`GET|DELETE /api/libraries/:id/import`
-- **账号与会话**：`GET /api/session`（`{ user }`，未登录时 `null`；不是 401）、`POST /api/session/login`（body `force: true` 才接管已有会话，否则 409 `SESSION_ACTIVE`）、`POST /api/session/logout`、`POST /api/session/password`（要验旧口令）
+- **账号与会话**：`GET /api/session`（`{ user, setupRequired }`，未登录时 `user` 为 `null`；不是 401）、`POST /api/session/setup`（**仅当 `users` 表为空**时创建唯一超管并登录；账号/昵称缺省取 `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_NICKNAME`，密码必须由用户在页面自设）、`POST /api/session/login`（body `force: true` 才接管已有会话，否则 409 `SESSION_ACTIVE`）、`POST /api/session/logout`、`POST /api/session/password`（要验旧口令）
 - **管理台（仅超管）**：`GET|POST /api/users`、`PATCH|DELETE /api/users/:id`（删号必须先把名下库转走或删掉）、`GET /api/users/:id/libraries`、`POST /api/users/:id/transfer-libraries`；单库转移归属 `POST /api/libraries/:id/transfer`（仅超管，激活库拒绝）
 - **iCloud**：`POST /api/auth`、`POST /api/auth/input`、`POST /api/auth/cancel`、`GET /api/auth`、`POST|GET|DELETE /api/library/:id/sync`
 - **云端对齐检查**：`POST|DELETE /api/clouddiff/scan`、`GET /api/clouddiff/state`、`GET /api/clouddiff/items|ids`、`POST /api/clouddiff/apply`
@@ -518,7 +524,7 @@ icloud-app/
 
 ## 开发与测试
 
-- 后端 **569 例**（566 通过 / 3 skip，0 失败），覆盖扫描对账、两库版本化迁移（升级路径与全新库 schema 同构）、视频 Range 解析、导入流水线、文件监听、接口契约、统一错误码与入参校验、纯 JS 视频元数据校验与「ffprobe 真值可用性」判定、云端清单可信度与差异匹配、delete-list 构造、迁移台账、用户会话与权限矩阵（含零库读闸、转移归属、删号护栏、非激活库改配置）、重复检测等。`npm test` 跑 `src/**/*.test.ts`（`--test-concurrency=3`：默认 6 路并发会把导入时序类用例挤到时好时坏），`npm run typecheck` 跑类型检查。
+- 后端全量用例**以 `npm test` 的输出版本为准，不在这里写死数字**（最近一次闸门：576 项 / 573 通过 / 3 skip / 0 失败），覆盖扫描对账、两库版本化迁移（升级路径与全新库 schema 同构）、视频 Range 解析、导入流水线、文件监听、接口契约、统一错误码与入参校验、纯 JS 视频元数据校验与「ffprobe 真值可用性」判定、云端清单可信度与差异匹配、delete-list 构造、迁移台账、用户会话与权限矩阵（含零库读闸、按库隔离的任务状态、首启设置、转移归属、删号护栏、非激活库改配置）、重复检测等。`npm test` 跑 `src/**/*.test.ts`（`--test-concurrency=3`：默认 6 路并发会把导入时序类用例挤到时好时坏），`npm run typecheck` 跑类型检查。
 - 前端 **127 例**（vitest，9 个文件）：顶栏状态派生 28、格式化输出 20、任务轮询与取消语义 15、库身份四态 13、缩略图调度器 11、转移归属文案 11、删号文案 10、删除确认文案 10、疑似重复提示 9。只测踩过的坑与会被逐字对比的输出，不追覆盖率。
 - 扫描有端到端测试脚手架：在临时目录里用 sharp 生成真 JPEG、用 ffmpeg 生成真 MP4，直接跑完整扫描断言数据库结果。
 - 提交前跑 `bash scripts/check.sh`（格式 → 守卫 → 后端 → 前端 → 构建，五步）。
