@@ -30,7 +30,7 @@ const props = withDefaults(
     count: number
     /** 选中项里位于云端目录（icloud/）的数量；>0 才出现云端确认 */
     cloudCount?: number
-    /** 合计体积（字节），可选；给了就在对应行后面显示 */
+    /** 合计体积（字节），可选；纯本地那档括注在句子里，含云端那档显示在「本机文件」行 */
     totalBytes?: number
     cloudBytes?: number
   }>(),
@@ -111,7 +111,9 @@ function fmt(bytes?: number): string {
         </label>
       </template>
       <p v-else class="desc">
-        这些项目将从本地照片库中永久删除，且无法恢复。如果这是它们唯一的副本，请先另存一份备份。
+        这些项目将从本地照片库中永久删除，且无法恢复<template v-if="fmt(totalBytes)"
+          >（共 {{ fmt(totalBytes) }}）</template
+        >。如果这是它们唯一的副本，请先另存一份备份。
       </p>
 
       <div class="actions">

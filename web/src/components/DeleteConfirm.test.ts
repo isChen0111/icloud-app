@@ -95,9 +95,17 @@ describe('含云端原片：必须勾一下才能确认', () => {
 })
 
 describe('体积只作补充信息', () => {
-  it('给了字节数就在数字行后面格式化显示，没给就不显示', () => {
-    // 体积只在含云端那一档的「本机 N 项 / 云端 M 项」数字行里出现；
-    // 纯本地那一档模板里没有这一行（只删本地时传 totalBytes 目前不显示，见交付说明）
+  it('纯本地：给了字节数就括注在句子里（删除前该知道自己要删多少）', () => {
+    const withBytes = mountConfirm({ count: 2, totalBytes: 1610612736 })
+    expect(withBytes.text()).toContain('（共 1.5 GB）')
+
+    const withoutBytes = mountConfirm({ count: 2 })
+    expect(withoutBytes.text()).not.toContain('GB')
+    // 没给体积时不能留一对空括号
+    expect(withoutBytes.text()).not.toContain('（共')
+  })
+
+  it('含云端：体积显示在「本机文件」那一行后面', () => {
     const withBytes = mountConfirm({ count: 2, cloudCount: 1, totalBytes: 1610612736 })
     expect(withBytes.text()).toContain('1.5 GB')
 
