@@ -110,7 +110,7 @@
 <tr><td>归属变更</td><td><code>POST /api/libraries/:id/transfer</code>（单库转给指定账号，仅超管；激活库拒绝 409 <code>LIBRARY_IS_MOUNTED</code>；同名冲突 409）；删账号时 <code>POST /api/users/:id/transfer-libraries</code> 一次性全转给超管</td><td>只改 <code>owner_user_id</code> 一个字段：照片、缓存、<code>library.db</code>、iCloud 会话原地不动。激活库不许转，是因为 watcher / 缩略图队列 / 任务单例还挂着它，转了就是「半切换」；不做自动改名，撞名由人决定</td></tr>
 <tr><td>删账号</td><td><code>DELETE /api/users/:id</code>：超管不可删、不能删自己、名下有库必须先转走（否则 409 <code>USER_HAS_LIBRARIES</code> 带库明细）；先转库再删号，失败即返回；会话显式作废后才删行</td><td>外键在本项目的连接上不生效，删了用户会留下一批「指向空气」的库：谁都看不见、谁都删不掉，而磁盘上的照片还在</td></tr>
 <tr><td>删库</td><td><code>DELETE /api/libraries/:id</code>：<code>removePhotos</code> 且库里存在导入来源资产时，必须再给 <code>confirmImportLoss</code>，否则 409 <code>IMPORT_ASSETS_WILL_BE_LOST</code>（校验在 <code>rm</code> 之前）</td><td><code>import/</code> 的照片云端没有原件，删了是永久丢失，而 <code>icloud/</code> 的可以再同步回来——两者代价不对等，不能一个确认位了事</td></tr>
-<tr><td>删云端</td><td>额外一层 <code>media/localVerify.ts</code>：本机副本存在 + size + mtime 三项都对得上才动云端</td><td>「盘没挂载」是真实场景，删了云端就两头都没了</td></tr>
+<tr><td>删云端</td><td>额外一层 <code>media/localVerify.ts</code>：本机副本存在 + size + mtime 三项都对得上才动云端。<b>这是变更检测，不是内容哈希</b>——挡得住盘未挂载、文件被截断、同名换图，挡不住同尺寸且 mtime 未变的静默损坏（那种情况文件仍在盘上，不会两头都空）</td><td>「盘没挂载」是真实场景，删了云端就两头都没了</td></tr>
 <tr><td>空扫描</td><td><code>collectOrphanIds()</code>：本轮 <b>0 个媒体文件</b>且库里 ≥50 行时整段跳过删除对账，并打 warn 说明（资产行与缩略图都保留）</td><td>「遍历完整」不等于「真的没照片」：照片盘没挂载 / 库路径指错时目录就在、就是空的。删下去整库归零且不可逆；代价只是「真把照片删光的用户要手动删库」</td></tr>
 <tr><td>留痕</td><td><code>http/audit.ts</code> 挂 <code>onResponse</code>，与写权限<b>共用同一张 <code>WRITE_RULES</code></b>；用户名/库名存快照、不建外键、保留 365 天</td><td>只有响应真发出去才算发生过；被 403 拦下的写同样落库（越权尝试比成功的更值得看）。被拒的<b>读</b>目前只进 warn 日志，不落审计表</td></tr>
 </table>
@@ -232,7 +232,7 @@
   <div class="step"><b>数据层</b>meta.db（账号/会话/审计/库注册表）+ 每库 library.db · 缩略图磁盘缓存 · 照片原件（受控删改，删前先校验）</div>
 </div>
 
-<div class="callout"><b>核心设计原则</b>：把「计算」提前到入库阶段（一次扫描生成元数据 + 按需生成缩略图），把「渲染」放到前端虚拟化（永远只渲染视口附近的几十个节点），把「带宽」降到零（本地磁盘读取，Range 流式）。<b>安全与删除</b>另算一层：所有写操作先过权限矩阵（写 = 库 owner 且该库正挂载），凡动云端原件之前必须先在本机校验到「存在 + size + mtime」三项都对得上。</div>
+<div class="callout"><b>核心设计原则</b>：把「计算」提前到入库阶段（一次扫描生成元数据 + 按需生成缩略图），把「渲染」放到前端虚拟化（永远只渲染视口附近的几十个节点），把「带宽」降到零（本地磁盘读取，Range 流式）。<b>安全与删除</b>另算一层：所有写操作先过权限矩阵（写 = 库 owner 且该库正挂载），凡动云端原件之前必须先在本机校验到「存在 + size + mtime」三项都对得上（变更检测，非内容哈希；边界见 §0 与 README「iCloud 减容」一节）。</div>
 
 <h2>3. 后端设计（Node.js）</h2>
 

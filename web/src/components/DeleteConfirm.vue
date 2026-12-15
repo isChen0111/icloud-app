@@ -18,6 +18,12 @@ import { Z } from '../utils/layers'
  * 为什么文案不说「永久删除、立即释放空间」：
  *   云端删除是进「最近删除」，30 天内可恢复、期间仍占配额。说「永久」不准确，
  *   说「释放空间」更是骗人——想释放得用户自己去 iCloud 清空最近删除。
+ *
+ * 为什么「只有本地」那一半只加一句话、不加第二个勾选：
+ *   本地删除的代价与云端不同等——本机这份就是原件时，删掉确实没处找回，
+ *   但这条路径每次批量整理照片都会走（云端对齐清理也是它）。每批都多点一次勾，
+ *   几天之后就变成机械性点击，提醒反而失效。所以改成一句「唯一副本请先备份」，
+ *   把判断留给用户；真正的二次确认只留给代价更高的云端删除。
  */
 const props = withDefaults(
   defineProps<{
@@ -104,7 +110,9 @@ function fmt(bytes?: number): string {
           <span>我知道这会从 iCloud 云端删除原片</span>
         </label>
       </template>
-      <p v-else class="desc">这些项目将从本地照片库中永久删除，且无法恢复。</p>
+      <p v-else class="desc">
+        这些项目将从本地照片库中永久删除，且无法恢复。如果这是它们唯一的副本，请先另存一份备份。
+      </p>
 
       <div class="actions">
         <button type="button" class="btn cancel" @click="emit('cancel')">取消</button>
