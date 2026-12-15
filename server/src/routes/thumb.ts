@@ -6,6 +6,11 @@
  *   - 长缓存：缩略图路径含资产 id，可安全长缓存（max-age 1 年）；不用 immutable，
  *     留刷新协商通道（见下方修复注释）
  *   - ETag：基于文件 mtime+size 的弱校验，省重复传输
+ *   - `private` 而不是 `public`（2026-12-15）：这些图属于**某个账号的库**，不是公开资源。
+ *     `public` 的语义是「任何中间缓存都可以存一份再发给别人」——家里直连路由器时没有
+ *     中间缓存，看不出差别；但一旦有人用群晖反代 / Cloudflare 之类挂在前面，共享缓存
+ *     就可能把 A 的缩略图发给 B。`private` 只禁中间缓存，浏览器自己的缓存照旧，
+ *     看图的体验与流量都不变。
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fs from 'node:fs'
@@ -72,7 +77,7 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     const etag = etagFor(filePath)
     if (req.headers['if-none-match'] === etag) return reply.code(304).send()
     return reply
-      .header('Cache-Control', 'public, max-age=31536000')
+      .header('Cache-Control', 'private, max-age=31536000')
       .header('ETag', etag)
       .type('image/webp')
       .header('Content-Length', fs.statSync(filePath).size)
@@ -178,7 +183,7 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(304).send()
     }
     return reply
-      .header('Cache-Control', 'public, max-age=31536000')
+      .header('Cache-Control', 'private, max-age=31536000')
       .header('ETag', etag)
       .type('image/webp')
       .header('Content-Length', fs.statSync(outPath).size)
@@ -226,7 +231,7 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     const etag = etagFor(outPath)
     if (req.headers['if-none-match'] === etag) return reply.code(304).send()
     return reply
-      .header('Cache-Control', 'public, max-age=31536000')
+      .header('Cache-Control', 'private, max-age=31536000')
       .header('ETag', etag)
       .type('image/webp')
       .send(fs.createReadStream(outPath))
