@@ -334,22 +334,22 @@
 
 ## 当前整改交接（2026-12-15）
 
-当前任务按用户要求暂停。接手前先看 `git status --short`，保留所有未提交文档，不要清理或重置工作区。
+接手前先看 `git status --short`：工作区里有用户自己的未提交改动（`docs/README.md`）与三份未跟踪的评审报告，**不要清理、重置或顺手暂存**。
 
 ### 分支与提交
 
-- 工作分支：`fix/stats-state-isolation`
+- **已合并进 `main`（`--ff-only`），旧分支 `fix/stats-state-isolation` 已删除**；本地 `main` `de0e301`，**领先 `origin/main`（`38f5421`）5 个提交，尚未推送**（2026-12-15 `git push` 两次卡在网络层：`Recv failure: Connection was reset` / `Failed to connect to github.com:443 after 21352 ms`，`Test-NetConnection` 却返回 True，无代理配置。不是凭据问题，网络恢复后直接 `git push origin main`）。
 - `030c0f2 fix(stats): 按库隔离全局任务状态`：按当前库 owner 过滤 `/api/stats` 中进程级扫描、同步、导入和任务快照；补齐扫描状态的库归属，并增加跨 owner 回归测试。
 - `f835548 fix(authz): 默认拒绝未登记的读接口`：未命中具体规则的 `/api/*` GET/HEAD 默认按 owner 权限处理；明确列出非库读取豁免，写请求继续走原写权限规则。
 - `a319b4f fix(auth): 首启强制设置管理员口令`：移除公开默认管理员口令；空白安装通过首次设置页创建管理员并自设密码，首次创建后自动登录。已有安装的账号和密码不自动重置。
+- `b863014 docs(context): 记录评审整改交接`：本段的前一版。
+- `de0e301 docs: 对齐安全整改后的文档口径（A3–A7）`：修掉整改后仍按旧行为写的六处（README 的「本机自动登录」/ API 清单缺 `setup` / 写死 569 例、`.env.example` 的 `INITIAL_ADMIN_PASSWORD=123456`、产品定位第 3/4 条、架构文档的 Vite 5 与「并发默认 8」），并把「不做登录失败限流」「首次设置页开放」从本段提升进 §二决策记录。
 
 ### 验证结果
 
-- 最近一次后端全量测试：576 项，573 通过、3 跳过、0 失败。
-- 首次设置与 bootstrap 定向测试：16 项通过；后端 TypeScript 类型检查通过。
-- 前端测试：127 项通过；前端生产构建通过。
-- `npm run format:check` 通过。
-- 本轮没有再运行 `bash scripts/check.sh`。
+- `& "C:\Program Files\Git\bin\bash.exe" scripts/check.sh` 全绿（Windows 上裸 `bash` 指向 WSL，会因虚拟盘挂载失败起不来；README「提交前自检」已补这条写法）。
+- 闸门内：格式检查通过、三条 grep 守卫通过、后端 typecheck + 576 项（573 通过 / 3 跳过 / 0 失败）、前端 `vue-tsc` + 127 项通过、生产构建通过（`dist/assets/index-*.js` 327.30 kB / gzip 111.83 kB）。
+- 首次设置与 bootstrap 定向测试：16 项通过。
 
 ### 用户已确认的行为边界
 
@@ -359,8 +359,12 @@
 
 ### 后续候选与工作区注意
 
-- 若继续按整合评审优先级整改，下一项可先评估 `server/src/media/localVerify.ts` 的校验边界（目前主要依赖文件存在、size 与 mtime），再决定验证强度、性能代价和缺少 mtime 时的安全行为；随后再处理备份提醒等文档/运维项。此处是候选，不代表用户已授权继续实施。
-- 本轮后，`docs/README.md` 仍有之前评审文档索引相关的未提交修改；三份 `docs/整体评审报告-2026-12-15*.md` 仍未跟踪。它们不属于上述三个代码提交；原稿 `docs/整体评审报告-2026-12-15.md` 必须保持不变，后续提交时不要顺手暂存这些文件。
+- 第 1 批（文档一致性）已随 `de0e301` 落地。剩下的批次在整合评审里有明确出处，未开工：
+  - **第 2 批 · 审计与用例**（要开新分支）：`exemptWriteAction` 漏登记 `POST /api/session/setup`，现在首启建超管在审计里被记成「修改照片库」；`isScopeExempt` 在钩子最前面短路，使 `exemptWriteAction` 里的 session/users 分支成死代码，需要注释说明谁先命中；keep-alive 连接顺序请求的权限用例（`app.inject()` 不复用连接，要 `app.listen({ port: 0 })` + `http.Agent({ keepAlive: true })`）。
+  - **第 3 批 · 文案**：`localVerify` 的表述由「完整性校验」改为「变更检测」（三条判据是存在 / size / 可选 mtime，挡得住盘未挂载、截断、同尺寸换名，挡不住同尺寸同 mtime 的静默损坏——但那种情况文件仍在）；灾备提醒做成提示还是强制勾选待定。
+  - **第 4 批 · 配额可观测**：meta.db v9 + `/api/stats` + `StorageView` 进度条。
+- **待用户拍板一项**：`docs/产品定位.md:45` 写「定点删除只有一条受控路径（迁移的删除清单）」，而本节 §二 2026-12-14 那条与 README、代码都是**两条**（加照片墙/详情页的「同时从云端删除」）。属产品口径，未改。
+- `docs/README.md` 仍有之前评审文档索引相关的未提交修改；三份 `docs/整体评审报告-2026-12-15*.md` 仍未跟踪。它们不属于上述提交；原稿 `docs/整体评审报告-2026-12-15.md` 必须保持不变，后续提交时不要顺手暂存这些文件。
 
 ## 附：去哪找什么
 
