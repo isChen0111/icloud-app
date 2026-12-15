@@ -9,6 +9,7 @@
 #
 # 包里有什么：
 #   iCloudPhoto\
+#   ├─ 使用说明.md / README.md / LICENSE / THIRD-PARTY-NOTICES.md ← 给人看的说明与许可
 #   ├─ 启动.bat / pick-data-dir.ps1   ← 双击入口 + 首次选数据目录
 #   ├─ node.exe                        ← 便携版 Node（官方 zip 里的单文件）
 #   ├─ web\dist\                       ← 前端构建产物
@@ -108,6 +109,13 @@ if (Test-Path -LiteralPath (Join-Path $root 'README.md')) {
 if (Test-Path -LiteralPath (Join-Path $root 'LICENSE')) {
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $appDir 'LICENSE')
 }
+if (Test-Path -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.md')) {
+    Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $appDir 'THIRD-PARTY-NOTICES.md')
+}
+# 给不装环境的人看的短说明，放包根目录叫「使用说明.md」，和 README 区分开
+$guide = Join-Path $root 'docs\绿色离线包使用说明.md'
+if (-not (Test-Path -LiteralPath $guide)) { Fail "缺少 $guide" }
+Copy-Item -LiteralPath $guide -Destination (Join-Path $appDir '使用说明.md')
 
 # 暂存的 package.json 去掉 postinstall：vendor 已经拷进包里，不能再让 npm 装依赖时联网下载二进制
 $stagedPkgPath = Join-Path $appDir 'server\package.json'

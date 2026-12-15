@@ -16,6 +16,7 @@ iCloud 的免费空间装不下手机拍的视频，扩容要按月付费。这�
 - [定位与边界](#定位与边界)
 - [更多能力](#更多能力)
 - [技术栈](#技术栈)
+- [绿色离线包（不装环境直接用）](#绿色离线包不装环境直接用)
 - [快速开始](#快速开始)
 - [第一次打开](#第一次打开扫描与缩略图)
 - [使用](#使用)
@@ -110,6 +111,20 @@ iCloud 的免费额度装不下手机拍的视频，扩容是一笔长期的月�
 - **批量首扫的视频元数据走纯 JS 解析**：直接读 MP4/MOV 容器，约 2.5ms/个，替代 ffprobe 每次约 219ms 的进程启动；增量与解析失败退 ffprobe，四层防御防静默写错。
 - **缩略图 URL 带 `rev`（源文件 mtime）与 `lib`（库 id）**。源文件被覆盖、或切到另一个库，URL 自动变化，浏览器不会拿旧缓存顶替。
 - **扫描对未变化的文件跳过写库**：签名（size + mtime）与类型都没变时，不 UPSERT、不重写索引。几万张的库一轮从「遍历 + N 次写库」降到「遍历 + stat」。
+
+## 绿色离线包（不装环境直接用）
+
+不想装 Node、也不方便敲命令的话，可以用打好的压缩包：解压后双击 `启动.bat` 就能用，目标电脑不需要装任何东西。**详见 [`docs/绿色离线包使用说明.md`](docs/绿色离线包使用说明.md)**（打包时会把它作为 `使用说明.md` 放进压缩包根目录）。
+
+- 包里自带便携 `node.exe`、编译好的后端（`server/dist`）、只含正式依赖的 `node_modules`、前端产物，以及 FFmpeg / icloudpd 两份二进制。源码不在包里。
+- 数据默认放在 `%LOCALAPPDATA%\iCloudPhoto`，首次启动会弹窗让你选（记在程序目录的 `data-dir.txt` 里）；也可以放在程序目录之外，所以程序文件夹本身只读也行——但**建议解压到桌面、文档或 D 盘这类可写目录**，避免不必要的麻烦。
+- 打一个包（在已装好依赖、`server/vendor` 里已有两份二进制的机器上）：
+
+```powershell
+pwsh scripts/build-release.ps1
+```
+
+产出 `release\iCloudPhoto-v<版本>-win-x64.zip`（约 180MB）。想给包换个版本号就改根目录 `package.json` 的 `version`。使用、关闭、备份与常见问题见上面那份使用说明。
 
 ## 快速开始
 
@@ -386,6 +401,9 @@ npm run admin:reset -- --username 另一个账号名 --password 新口令   # �
 icloud-app/
 ├── docs/                    # 文档（架构设计、上下文快照、产品定位；archive/ 是历史过程文档）
 ├── scripts/check.sh         # 一键闸门（格式 / 守卫 / 后端 / 前端 / 构建）
+├── scripts/build-release.ps1 # 一键打绿色离线包（scripts/release/ 是放进包里的启动器与选择数据目录脚本）
+├── LICENSE                  # MIT
+├── THIRD-PARTY-NOTICES.md   # 随包分发的第三方组件与许可索引
 ├── PhotoLib/                # 照片库根（不入库）
 │   └── lib<id>/
 │       ├── icloud/          # 云端目录：icloudpd 下载目标，结构跟云端一致
@@ -553,4 +571,4 @@ icloud-app/
 
 ## 许可证
 
-<!-- 待定：仓库目前没有 LICENSE 文件。开源前需补充（MIT / Apache-2.0 都可）。 -->
+项目本身以 [MIT](LICENSE) 许可发布。绿色离线包里另外分发了 Node.js、FFmpeg、icloudpd、sharp、better-sqlite3、exiftool 等第三方组件，它们的许可与位置见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。

@@ -388,7 +388,9 @@
 - 第 1 步 **可写数据根**（已完成，`792d24a`）：`data-dir.txt` 整体决定 `cache` 与 `PhotoLib` 位置；默认开发模式仍是 `server/cache` 与 `PhotoLib`。决策理由：否决过的是「单项环境变量覆盖」（半迁移），这是整体根、全有或全无，不冲突。
 - 第 2 步 **一键出包**（已完成）：`scripts/build-release.ps1`（产出 `release\iCloudPhoto-v<版本>-win-x64.zip`，约 178MB）+ `scripts/release/启动.bat` + `scripts/release/pick-data-dir.ps1`（首次选择数据目录，默认 `%LOCALAPPDATA%\iCloudPhoto`，写 `data-dir.txt`）+ `server/tsconfig.build.json`（编译到 `server/dist`，不含测试）。实现要点：依赖从开发机 `node_modules` 拷过来再 `npm prune --omit=dev`（`npm ci` 会触发 better-sqlite3 现场 node-gyp 编译，本机无 VS 必挂）；zip 用 .NET ZipFile 写（bsdtar 打的 zip 中文文件名乱码）；便携 node 从 nodejs.org 下载并校验 SHA256。脚本产物 `release/`、`server/dist/` 已入 `.gitignore`。
 - 已冒烟验证：暂存目录用包内 `node.exe server\dist\index.js` 启动，`data-dir.txt` 指向临时目录时 `cache\meta.db` 落在那里，`/api/session` 返回 `setupRequired: true`。
-- 后续步骤：③ LICENSE + 第三方许可（FFmpeg lgpl-shared、icloudpd）+ 解压即用说明（README 面向使用者的部分）；④ 日志落盘。
+- 第 3 步 **许可与使用说明**（已完成）：根目录 `LICENSE`（MIT，Copyright 2026 isChen）、`THIRD-PARTY-NOTICES.md`（Node.js / FFmpeg lgpl-shared / icloudpd / sharp / better-sqlite3 / exiftool-vendored / Fastify / Vue 等许可索引）、`docs/绿色离线包使用说明.md`（面向不装环境的人：三步开始、日常开关、数据在哪与备份搬家、常见问题；打包时为包根 `使用说明.md`）。README 加了「绿色离线包」一节、目录结构与许可证小节。
+- 已知缺口（如实记）：绿色包 `node_modules` 已裁剪掉 `tsx`，所以 `npm run admin:reset` 在包里不可用（`使用说明.md` 里写了「暂时没带、用开发方式重置」）；若要做包里可用的离线重置，需另加一个不依赖 tsx 的入口（未排期）。
+- 后续步骤：④ 日志落盘（可选）。
 
 ## 附：去哪找什么
 
