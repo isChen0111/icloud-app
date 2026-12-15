@@ -149,6 +149,7 @@ async function scanLibrary(
   lib: LibraryPaths,
 ): Promise<void> {
   scanProgress.source = source
+  scanProgress.libraryId = lib.libraryId ?? 0
   scanProgress.runId++
   const db = getDb()
   scanProgress.status = 'scanning'

@@ -142,6 +142,7 @@ export interface Stats {
   ignoredThumbnails: number
   scan: {
     status: 'idle' | 'scanning' | 'done' | 'error'
+    libraryId: number
     runId: number
     source: 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 'import'
     totalFiles: number

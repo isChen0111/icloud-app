@@ -21,21 +21,26 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { config } from '../config.js'
-import { getDb } from '../db/index.js'
+import { closeDb, getDb } from '../db/index.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
-import { applyLibrary } from '../core/libraryRuntime.js'
+import { applyLibrary, runWithLibrary } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
 import { registerValidation } from '../core/validation.js'
 import { registerLibraryScope } from './library-scope.js'
 import { registerStatsRoutes } from '../routes/stats.js'
+import { importState, resetImportState } from '../import/state.js'
+import { scanProgress } from '../scanner/state.js'
+import { resetSyncState, syncState } from '../icloudpd/state.js'
 
 interface Harness {
   app: Awaited<ReturnType<typeof buildApp>>
   /** 有 1 个库（就是挂载库）的人 */
   ownerToken: string
+  /** 另一个 owner，名下有库 2 */
+  otherOwnerToken: string
   /** 账号存在但名下 0 个库的人 */
   lonerToken: string
   done: () => void
@@ -65,6 +70,7 @@ async function setup(): Promise<Harness> {
   config.metaDbPath = path.join(tmp, 'meta.db')
 
   const owner = bootstrapSuper().superUser
+  const otherOwner = createUser({ username: 'otherowner', password: 'test-pass' })
   const loner = createUser({ username: 'loner', password: 'test-pass' })
 
   // 一个库，属于 owner，且是**挂载库**（模拟「owner 刚点过切库」的全局状态）
@@ -91,6 +97,23 @@ async function setup(): Promise<Harness> {
   }
   applyLibrary(lib)
 
+  const otherCacheDir = path.join(tmp, 'lib2')
+  const otherPaths = {
+    libraryId: 2,
+    root: path.join(tmp, 'photos2'),
+    cacheDir: otherCacheDir,
+    dbPath: path.join(otherCacheDir, 'library.db'),
+    cookieDir: path.join(otherCacheDir, 'cookies'),
+  }
+  fs.mkdirSync(otherPaths.cookieDir, { recursive: true })
+  getMetaDb()
+    .prepare(
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
+       VALUES (2, '另一个人的库', ?, ?, ?, NULL, 'none', ?, 0, ?)`,
+    )
+    .run(otherPaths.root, otherPaths.cacheDir, otherPaths.cookieDir, new Date().toISOString(), otherOwner.id)
+  runWithLibrary(otherPaths, () => getDb().prepare('SELECT 1').get())
+
   // 在挂载库里写一行标记。必须走 enterLibraryScope，否则写的是「当前挂载库」——
   // 这里恰好是同一个，但显式进作用域能让意图清楚：这行属于库 1。
   const { enterLibraryScope } = await import('../core/libraryRuntime.js')
@@ -109,8 +132,10 @@ async function setup(): Promise<Harness> {
   return {
     app: await buildApp(),
     ownerToken: issueSession(owner.id, 'test').token,
+    otherOwnerToken: issueSession(otherOwner.id, 'test').token,
     lonerToken: issueSession(loner.id, 'test').token,
     done: () => {
+      closeDb()
       closeMetaDb()
       config.metaDbPath = original
       try {
@@ -194,6 +219,118 @@ test('有库的人不受影响：照旧 200，且读的是自己的库', async (
     // 有作用域时走正常分支，library 字段应指向自己的库（这是与零库分支的对照）
     assert.equal((stats.json() as { library: { id: number } }).library.id, 1)
   } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', async () => {
+  const h = await setup()
+  resetSyncState()
+  resetImportState()
+  scanProgress.status = 'idle'
+  scanProgress.libraryId = 0
+  scanProgress.source = 'idle'
+  scanProgress.runId = 0
+  scanProgress.totalFiles = 0
+  scanProgress.scannedFiles = 0
+  scanProgress.assetsFound = 0
+  scanProgress.assetsAdded = 0
+  scanProgress.livePairs = 0
+  scanProgress.message = ''
+
+  const privateLog = 'private-sync-log@example.test'
+  const privateFailure = 'private-import-path/IMG_0001.HEIC'
+  const privateScanMessage = 'private scan message'
+  try {
+    syncState.status = 'running'
+    syncState.libraryId = 1
+    syncState.message = privateLog
+    syncState.log = [privateLog]
+
+    importState.status = 'running'
+    importState.libraryId = 1
+    importState.phase = 'copying'
+    importState.message = 'private import message'
+    importState.failedCount = 1
+    importState.failures = [{ relPath: privateFailure, reason: 'private import failure' }]
+
+    scanProgress.status = 'scanning'
+    scanProgress.libraryId = 1
+    scanProgress.source = 'manual'
+    scanProgress.message = privateScanMessage
+
+    const other = await h.app.inject({
+      method: 'GET',
+      url: '/api/stats?lib=2',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.otherOwnerToken },
+    })
+    assert.equal(other.statusCode, 200)
+    const hidden = other.json() as {
+      scan: { status: string; libraryId: number; message: string }
+      sync: { status: string; libraryId: number; log: string[] }
+      import: { status: string; libraryId: number; failures: Array<{ relPath: string }> }
+      task: unknown
+    }
+    assert.deepEqual(hidden.scan, {
+      status: 'idle',
+      libraryId: 0,
+      runId: 0,
+      source: 'idle',
+      totalFiles: 0,
+      scannedFiles: 0,
+      assetsFound: 0,
+      assetsAdded: 0,
+      livePairs: 0,
+      message: '',
+    })
+    assert.equal(hidden.sync.status, 'idle')
+    assert.equal(hidden.sync.libraryId, 0)
+    assert.deepEqual(hidden.sync.log, [])
+    assert.equal(hidden.import.status, 'idle')
+    assert.equal(hidden.import.libraryId, 0)
+    assert.deepEqual(hidden.import.failures, [])
+    assert.equal(hidden.task, null)
+    assert.equal(
+      [privateLog, privateFailure, privateScanMessage, 'private import message'].some((value) =>
+        other.body.includes(value),
+      ),
+      false,
+    )
+
+    const owner = await h.app.inject({
+      method: 'GET',
+      url: '/api/stats?lib=1',
+      remoteAddress: '192.168.1.23',
+      cookies: { plib_sid: h.ownerToken },
+    })
+    assert.equal(owner.statusCode, 200)
+    const visible = owner.json() as {
+      scan: { status: string; libraryId: number; message: string }
+      sync: { status: string; libraryId: number; log: string[] }
+      import: { status: string; libraryId: number; failures: Array<{ relPath: string }> }
+      task: { libraryId: number; message: string } | null
+    }
+    assert.equal(visible.scan.libraryId, 1)
+    assert.equal(visible.scan.message, privateScanMessage)
+    assert.equal(visible.sync.log[0], privateLog)
+    assert.equal(visible.import.failures[0]?.relPath, privateFailure)
+    assert.equal(visible.task?.libraryId, 1)
+    assert.equal(visible.task?.message, 'private import message')
+  } finally {
+    resetSyncState()
+    resetImportState()
+    scanProgress.status = 'idle'
+    scanProgress.libraryId = 0
+    scanProgress.source = 'idle'
+    scanProgress.runId = 0
+    scanProgress.totalFiles = 0
+    scanProgress.scannedFiles = 0
+    scanProgress.assetsFound = 0
+    scanProgress.assetsAdded = 0
+    scanProgress.livePairs = 0
+    scanProgress.message = ''
     await h.app.close()
     h.done()
   }

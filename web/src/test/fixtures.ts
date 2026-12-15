@@ -44,6 +44,7 @@ export function makeStats(patch: StatsPatch = {}): Stats {
     ignoredThumbnails: 0,
     scan: {
       status: 'done',
+      libraryId: 1,
       runId: 1,
       source: 'idle',
       totalFiles: 0,

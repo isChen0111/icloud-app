@@ -4,7 +4,7 @@
  * 这个模块是纯适配层，容易「看着对、口径悄悄变了」。所以这里逐条钉住改造前的行为：
  *   - 五种任务各自的忙碌判定（含 import 收尾态、sync 等待重试态）
  *   - 同时为真时的优先级（导入 → 同步 → 对齐检查 → 迁移 → 扫描）
- *   - 导入/扫描不记库 id 时，libraryId 取「当前库」，与旧 currentTask() 一致
+ *   - 导入/扫描优先用任务状态记录的 libraryId；缺失时才回退到「当前库」
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -24,6 +24,7 @@ function resetAll(): void {
   migrateState.libraryId = 0
   migrateState.message = ''
   scanProgress.status = 'idle'
+  scanProgress.libraryId = 0
   scanProgress.message = ''
 }
 
@@ -113,16 +114,22 @@ test('jobs: 同步等待重试也算忙', () => {
   assert.equal(isJobBusy('sync'), false)
 })
 
-test('jobs: 导入与扫描按当前库上报 libraryId（自身不记库）', () => {
+test('jobs: 导入与扫描优先按任务归属上报 libraryId，缺失时回退当前库', () => {
   resetAll()
   importState.status = 'running'
-  const importJob = activeJob({ nameOf: (id) => (id === 5 ? '照片库五' : null), currentLibraryId: () => 5 })
-  assert.equal(importJob?.libraryId, 5, '导入不记库 id，应回退到当前库')
+  importState.libraryId = 5
+  const importJob = activeJob({ nameOf: (id) => (id === 5 ? '照片库五' : null), currentLibraryId: () => 9 })
+  assert.equal(importJob?.libraryId, 5, '导入状态里的目标库优先于当前挂载库')
   assert.equal(importJob?.libraryName, '照片库五', '库名也要用回退后的 id 解析')
 
   resetAll()
   scanProgress.status = 'scanning'
-  assert.equal(activeJob({ currentLibraryId: () => 9 })?.libraryId, 9)
+  scanProgress.libraryId = 9
+  assert.equal(activeJob({ currentLibraryId: () => 5 })?.libraryId, 9)
+
+  resetAll()
+  importState.status = 'running'
+  assert.equal(activeJob({ currentLibraryId: () => 5 })?.libraryId, 5, '缺少任务归属时仍兼容回退')
   // 没有解析器时不应抛错，只是拿不到库名
   assert.equal(activeJob()?.libraryName, null)
 })

@@ -31,7 +31,7 @@ import { runScan, scanProgress } from '../scanner/index.js'
 import { getThumbnailProgress, getQueueMetrics, queueSize } from '../pipeline/queue.js'
 import { getCurrentLibrary } from '../context.js'
 import { syncState } from '../icloudpd/state.js'
-import { publicImportState, isImportBusy } from '../import/state.js'
+import { importState, publicImportState, isImportBusy } from '../import/state.js'
 import { getLibraryById } from '../db/libraries.js'
 import { currentUserOf } from '../http/session.js'
 import { scopeOf } from '../http/library-scope.js'
@@ -120,11 +120,12 @@ export function countThumbFailures(db: ReturnType<typeof getDb>): {
  * 同一份优先级，两处不会再出现「顶栏说在同步、守卫说在扫描」这种自相矛盾。
  * 这里只负责把任务快照换成前端的响应形状。
  */
-function currentTask(): JobInfo | null {
+function currentTask(libraryId: number): JobInfo | null {
   // 解析器留在本文件：`busyLibraryName` 在 routes/libraries.ts，两处互不 import 才好读
   const nameOf = (id: number | null): string | null =>
     (id != null ? getLibraryById(id) : getCurrentLibrary())?.name ?? null
-  return activeJob({ nameOf, currentLibraryId: () => getCurrentLibrary()?.id ?? null })
+  const task = activeJob({ nameOf })
+  return task?.libraryId === libraryId ? task : null
 }
 
 export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
@@ -157,12 +158,14 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       ignoredThumbnails: 0,
       scan: {
         status: 'idle' as const,
+        libraryId: 0,
         runId: 0,
         source: 'idle' as const,
         totalFiles: 0,
         scannedFiles: 0,
         assetsFound: 0,
         assetsAdded: 0,
+        livePairs: 0,
         message: '',
       },
       library: null,
@@ -246,7 +249,10 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/stats', async (request, reply) => {
     // 没有任何库（还没建库，或这个账号名下没有库）→ 回零值，**不碰任何库**。
     // 理由见 emptyStats()：没有作用域时 db 会退回到挂载库，那是别人的。
-    if (!scopeOf(request)) return reply.send(emptyStats())
+    const scope = scopeOf(request)
+    if (!scope) return reply.send(emptyStats())
+    const libraryId = scope.library.id
+    const empty = emptyStats()
 
     // 展示口径排除已确认的重复项（3.5-15）：否则照片墙上少一张、顶栏却仍按两道算
     const byType = db
@@ -289,7 +295,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       thumbnails: adjustedThumbnailProgress,
       // 已忽略失败项计数（F-07 系列）：浮层入口三态展示用
       ignoredThumbnails: ignoredThumbnailFailures,
-      scan: { ...scanProgress },
+      scan: scanProgress.libraryId === libraryId ? { ...scanProgress } : empty.scan,
       // P0 新增：当前激活库与 icloudpd 同步任务状态（前端 status 组件轮询展示）
       library: (() => {
         const lib = getCurrentLibrary()
@@ -312,21 +318,24 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
           lastSyncAt: lib.last_sync_at,
         }
       })(),
-      sync: {
-        status: syncState.status,
-        libraryId: syncState.libraryId,
-        kind: syncState.kind,
-        message: syncState.message,
-        downloaded: syncState.downloaded,
-        startedAt: syncState.startedAt,
-        finishedAt: syncState.finishedAt,
-        // 日志截断返回最近 200 行（stats 5s 轮询，控制响应体积）
-        log: syncState.log.slice(-200),
-      },
+      sync:
+        syncState.libraryId === libraryId
+          ? {
+              status: syncState.status,
+              libraryId: syncState.libraryId,
+              kind: syncState.kind,
+              message: syncState.message,
+              downloaded: syncState.downloaded,
+              startedAt: syncState.startedAt,
+              finishedAt: syncState.finishedAt,
+              // 日志截断返回最近 200 行（stats 5s 轮询，控制响应体积）
+              log: syncState.log.slice(-200),
+            }
+          : empty.sync,
       // 导入本地目录任务状态（前端 ImportDialog 轮询展示进度/失败清单）
-      import: publicImportState(),
+      import: importState.libraryId === libraryId ? publicImportState() : empty.import,
       // 当前长任务（顶栏「正在同步 · 库名」用；null = 空闲）
-      task: currentTask(),
+      task: currentTask(libraryId),
     })
   })
 

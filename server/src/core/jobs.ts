@@ -47,11 +47,11 @@ export const JOB_LABEL: Record<JobKind, string> = {
 export type LibraryNameOf = (id: number | null) => string | null
 
 /**
- * 调用方要提供的两个上下文（都可省，省了就是「不知道哪个库」）。
+ * 调用方可提供的两个上下文（都可省，省了就是「不知道哪个库」）。
  *
- * `currentLibraryId` 单独存在的原因：导入与扫描**本身不记库 id**（改造前也是按
- * 「当前库」上报）。若这里自己去找当前库，core 就得 import `db/libraries.ts`，
- * 而那条链会连带 meta 迁移与配置文件，属于反向依赖。
+ * 任务状态优先提供自身的库 id；`currentLibraryId` 仅作为兼容未记录归属时的回退。
+ * 若这里自己查当前库，core 就得 import `db/libraries.ts`，而那条链会连带 meta
+ * 迁移与配置文件，属于反向依赖。
  */
 export interface JobContext {
   nameOf?: LibraryNameOf
@@ -61,7 +61,7 @@ export interface JobContext {
 /** 当前任务快照（`activeJob` 的返回） */
 export interface JobInfo {
   kind: JobKind
-  /** 任务归属库；null = 无从判断（扫描/对齐检查/迁移只认当前库） */
+  /** 任务归属库；null = 无法判定 */
   libraryId: number | null
   libraryName: string | null
   /** 该任务自己的进度文案（可能为空串，前端按 kind 兜底） */
@@ -82,8 +82,7 @@ const BUSY: Record<JobKind, { busy: () => boolean; libraryId: () => number | nul
       busy: () =>
         importState.status === 'running' ||
         (importState.status === 'cancelled' && importState.finishedAt == null),
-      // 导入只作用于「当前库」：它没有 libraryId 字段，改造前也按当前库算
-      libraryId: () => null,
+      libraryId: () => (importState.libraryId > 0 ? importState.libraryId : null),
       message: () => importState.message,
     },
     sync: {
@@ -103,7 +102,7 @@ const BUSY: Record<JobKind, { busy: () => boolean; libraryId: () => number | nul
     },
     scan: {
       busy: () => scanProgress.status === 'scanning',
-      libraryId: () => null,
+      libraryId: () => (scanProgress.libraryId > 0 ? scanProgress.libraryId : null),
       message: () => scanProgress.message,
     },
   }
@@ -128,8 +127,8 @@ export function isAnyJobBusy(): boolean {
 /**
  * 当前主导任务；空闲返回 null。
  *
- * 优先级见 `JOB_PRIORITY`。导入与扫描的 `libraryId` 取自 `ctx.currentLibraryId()`
- * （它们不记库 id），其余三种任务用自己状态里的 `libraryId`。
+ * 优先级见 `JOB_PRIORITY`。任务优先使用自身状态里记录的 `libraryId`；
+ * 只有状态尚未记录归属时，才使用调用方提供的当前库 id。
  */
 export function activeJob(ctx: JobContext = {}): JobInfo | null {
   for (const kind of JOB_PRIORITY) {

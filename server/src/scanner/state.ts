@@ -14,6 +14,8 @@ export type ScanSource = 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 
 /** 扫描进度（内存态，简单够用） */
 export const scanProgress = {
   status: 'idle' as 'idle' | 'scanning' | 'done' | 'error',
+  /** 本次扫描所属库（0 = 无法判定）；用于按库隔离运行态快照 */
+  libraryId: 0,
   /** 本次扫描触发来源：手动 / 热监听 / 启动 / 切库 / 导入 */
   source: 'idle' as ScanSource,
   runId: 0,
