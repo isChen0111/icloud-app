@@ -10,7 +10,7 @@
 # 包里有什么：
 #   iCloudPhoto\
 #   ├─ 使用说明.md / README.md / LICENSE / THIRD-PARTY-NOTICES.md ← 给人看的说明与许可
-#   ├─ 启动.bat / pick-data-dir.ps1   ← 双击入口 + 首次选数据目录
+#   ├─ 启动.bat / 重置管理员密码.bat / pick-data-dir.ps1 / run-server.ps1 ← 双击入口、离线重置密码、首次选数据目录、带日志落盘的启动器
 #   ├─ node.exe                        ← 便携版 Node（官方 zip 里的单文件）
 #   ├─ web\dist\                       ← 前端构建产物
 #   └─ server\
@@ -100,7 +100,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'server') | Out-Nul
 Copy-Item -LiteralPath $webDist -Destination (Join-Path $appDir 'web\dist') -Recurse
 Copy-Item -LiteralPath $serverDist -Destination (Join-Path $appDir 'server\dist') -Recurse
 Copy-Item -LiteralPath (Join-Path $serverDir 'package-lock.json') -Destination (Join-Path $appDir 'server\package-lock.json')
-foreach ($f in @('启动.bat', 'pick-data-dir.ps1')) {
+foreach ($f in @('启动.bat', 'pick-data-dir.ps1', 'run-server.ps1', '重置管理员密码.bat')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root "scripts\release\$f"))) { Fail "缺少 scripts\release\$f" }
     Copy-Item -LiteralPath (Join-Path $root "scripts\release\$f") -Destination (Join-Path $appDir $f)
 }
 if (Test-Path -LiteralPath (Join-Path $root 'README.md')) {

@@ -39,8 +39,14 @@ if not exist "%DATA_FILE%" (
   )
 )
 
+if not exist "%~dp0run-server.ps1" (
+  echo [错误] 找不到 run-server.ps1，请确认压缩包已完整解压到同一个文件夹。
+  pause
+  exit /b 1
+)
+
 echo 正在启动服务（会打开一个窗口显示日志，关闭该窗口即停止服务）...
-start "iCloud 本地库 · 服务" /D "%~dp0" "%NODE_EXE%" --env-file-if-exists=server\.env "%SERVER_JS%"
+start "iCloud 本地库 · 服务" /D "%~dp0" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run-server.ps1"
 
 rem 等端口监听上再打开浏览器（最多约 20 秒）
 powershell -NoProfile -Command "for($i=0;$i -lt 40;$i++){ $c=New-Object Net.Sockets.TcpClient; try{ $c.Connect('127.0.0.1',%PORT%); $c.Close(); break }catch{ Start-Sleep -Milliseconds 500 } }; Start-Process 'http://127.0.0.1:%PORT%/'"

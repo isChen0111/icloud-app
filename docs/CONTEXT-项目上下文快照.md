@@ -389,8 +389,8 @@
 - 第 2 步 **一键出包**（已完成）：`scripts/build-release.ps1`（产出 `release\iCloudPhoto-v<版本>-win-x64.zip`，约 178MB）+ `scripts/release/启动.bat` + `scripts/release/pick-data-dir.ps1`（首次选择数据目录，默认 `%LOCALAPPDATA%\iCloudPhoto`，写 `data-dir.txt`）+ `server/tsconfig.build.json`（编译到 `server/dist`，不含测试）。实现要点：依赖从开发机 `node_modules` 拷过来再 `npm prune --omit=dev`（`npm ci` 会触发 better-sqlite3 现场 node-gyp 编译，本机无 VS 必挂）；zip 用 .NET ZipFile 写（bsdtar 打的 zip 中文文件名乱码）；便携 node 从 nodejs.org 下载并校验 SHA256。脚本产物 `release/`、`server/dist/` 已入 `.gitignore`。
 - 已冒烟验证：暂存目录用包内 `node.exe server\dist\index.js` 启动，`data-dir.txt` 指向临时目录时 `cache\meta.db` 落在那里，`/api/session` 返回 `setupRequired: true`。
 - 第 3 步 **许可与使用说明**（已完成）：根目录 `LICENSE`（MIT，Copyright 2026 isChen）、`THIRD-PARTY-NOTICES.md`（Node.js / FFmpeg lgpl-shared / icloudpd / sharp / better-sqlite3 / exiftool-vendored / Fastify / Vue 等许可索引）、`docs/绿色离线包使用说明.md`（面向不装环境的人：三步开始、日常开关、数据在哪与备份搬家、常见问题；打包时为包根 `使用说明.md`）。README 加了「绿色离线包」一节、目录结构与许可证小节。
-- 已知缺口（如实记）：绿色包 `node_modules` 已裁剪掉 `tsx`，所以 `npm run admin:reset` 在包里不可用（`使用说明.md` 里写了「暂时没带、用开发方式重置」）；若要做包里可用的离线重置，需另加一个不依赖 tsx 的入口（未排期）。
-- 后续步骤：④ 日志落盘（可选）。
+- 第 4 步 **离线重置密码 + 日志落盘**（已完成）：包根新增 `重置管理员密码.bat`（用包内 `node.exe` 直接跑编译好的 `server/dist/scripts/resetAdminPassword.js`，走同一数据根，补上「包里没 tsx、忘密码没法重置」的缺口）；`启动.bat` 改由 `run-server.ps1`（powershell 5.1，UTF-8 BOM）拉起后端，把 stdout/stderr 逐行同时显示在窗口并追加到 `<数据根>\logs\server.log`，超过 5MB 滚成 `server.log.1`（只留一份旧文件）。后端日志代码零改动。已冒烟：暂存包用 `powershell.exe -File run-server.ps1` 启动，日志文件里有中文启动行与请求日志；重置脚本在临时数据根下能读到 `meta.db` 并提示无账号。
+- 绿色包到此收口（4 步全做完），`使用说明.md` 已写入重置密码与日志位置；下一步是用户实机双击验收 → 合并 `main` 并推送。
 
 ## 附：去哪找什么
 
