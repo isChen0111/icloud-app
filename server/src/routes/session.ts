@@ -22,9 +22,15 @@ import type { FastifyInstance } from 'fastify'
 import { z, type ZodTypeProvider } from '../core/validation.js'
 import { AppError, ErrorCodes, sendError } from '../core/errors.js'
 import { currentUserOf, clearSession, issueSessionFor } from '../http/session.js'
+import { config } from '../config.js'
+import { createInitialSuper, InitialSetupCompleteError } from '../core/registry/bootstrap.js'
 import {
   findUserByName,
   getUserById,
+  countUsers,
+  SuperAdminExistsError,
+  UserNameTakenError,
+  type UserRow,
   setPassword,
   toPublicUser,
   touchLogin,
@@ -50,6 +56,26 @@ const changePasswordBody = z.object({
   /** 旧密码要验一次：会话 cookie 可能留在没锁屏的机器上，不能让拿到 cookie 的人直接改走账号 */
   currentPassword: z.string({ message: '请输入当前密码' }).min(1, '请输入当前密码'),
   newPassword: z.string({ message: '请输入新密码' }).min(1, '请输入新密码').max(128, '新密码过长'),
+})
+
+const setupBody = z.object({
+  username: z
+    .string({ message: '请输入登录账号' })
+    .trim()
+    .min(2, '登录账号至少 2 位')
+    .max(20, '登录账号不能超过 20 位')
+    .regex(/^[A-Za-z0-9]+$/, '登录账号只能用字母或数字'),
+  nickname: z
+    .string({ message: '请输入用户名' })
+    .trim()
+    .min(1, '用户名不能为空')
+    .max(16, '用户名不能超过 16 个字')
+    .regex(/^[\u4e00-\u9fa5A-Za-z0-9]+$/, '用户名只能用中文、字母或数字'),
+  password: z
+    .string({ message: '请输入密码' })
+    .min(6, '密码至少 6 位')
+    .max(64, '密码不能超过 64 位')
+    .regex(/^\S+$/, '密码不能包含空格'),
 })
 
 /**
@@ -78,7 +104,46 @@ export async function registerSessionRoutes(app: FastifyInstance): Promise<void>
   typed.get('/api/session', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const user = currentUserOf(request)
-    return { user: user ? toPublicUser(user) : null }
+    const setupRequired = countUsers() === 0
+    return {
+      user: user ? toPublicUser(user) : null,
+      setupRequired,
+      ...(setupRequired ? { setupDefaults: config.initialAdmin } : {}),
+    }
+  })
+
+  typed.post('/api/session/setup', { schema: { body: setupBody } }, async (request, reply) => {
+    // 首次设置对未登录客户端开放，但阻止浏览器从其他站点代为提交创建账号。
+    const origin = request.headers.origin
+    if (origin) {
+      let parsedOrigin: URL
+      try {
+        parsedOrigin = new URL(origin)
+      } catch {
+        return sendError(reply, 403, '首次设置只允许从当前站点提交', 'SETUP_ORIGIN_DENIED')
+      }
+      const requestOrigin = new URL(`${request.protocol}://${request.headers.host}`).origin
+      if (parsedOrigin.origin !== requestOrigin) {
+        return sendError(reply, 403, '首次设置只允许从当前站点提交', 'SETUP_ORIGIN_DENIED')
+      }
+    }
+
+    let user: UserRow
+    try {
+      user = createInitialSuper(request.body)
+    } catch (err) {
+      if (err instanceof InitialSetupCompleteError || err instanceof SuperAdminExistsError) {
+        throw new AppError(409, 'SETUP_COMPLETED', '管理员已设置，请刷新页面后登录')
+      }
+      if (err instanceof UserNameTakenError) {
+        throw new AppError(409, 'USERNAME_TAKEN', `登录账号「${err.username}」已被占用`)
+      }
+      throw err
+    }
+
+    issueSessionFor(reply, user.id, request.headers['user-agent'])
+    touchLogin(user.id)
+    return { user: toPublicUser(user) }
   })
 
   typed.post('/api/session/login', { schema: { body: loginBody } }, async (request, reply) => {

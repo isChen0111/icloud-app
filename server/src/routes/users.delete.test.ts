@@ -23,9 +23,9 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
-import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { createUser, setPassword } from '../core/registry/users.js'
 import { issueSession, resolveSession } from '../core/registry/sessions.js'
+import { bootstrapTestSuper } from '../test-utils/users.js'
 import { registerSession } from '../http/session.js'
 import { registerLibraryScope } from '../http/library-scope.js'
 import { resetCountCache } from '../libraries/counts.js'
@@ -54,7 +54,7 @@ function setup(libraryNames: string[] = []): Harness & { roots: string[] } {
   resetCountCache()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   setPassword(owner.id, 'owner-del7-291')
   const member = createUser({
     username: 'ischen',

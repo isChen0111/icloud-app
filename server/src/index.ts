@@ -71,9 +71,13 @@ async function main(): Promise<void> {
   // 出事之后再备份等于备份了一份坏的。每天只备一份，已备过就跳过。
   backupMetaDbOncePerDay()
   getMetaDb()
-  // 首启建超管（幂等；必须在任何权限判断生效之前跑完）
+  // 修复无超管的存量状态；全新安装保留空用户表，由首次设置页创建管理员
   const bootstrap = bootstrapSuper()
-  log.info(`[users] 当前超管：${bootstrap.superUser.username}${bootstrap.created ? '（本次新建）' : ''}`)
+  if (bootstrap.superUser) {
+    log.info(`[users] 当前超管：${bootstrap.superUser.username}`)
+  } else {
+    log.info('[users] 首次设置待完成：请在浏览器中创建管理员账号并设置密码')
+  }
 
   const lib = ensureDefaultLibrary()
   if (lib) {

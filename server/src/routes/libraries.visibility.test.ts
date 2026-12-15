@@ -17,9 +17,9 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
-import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { createUser, setPassword } from '../core/registry/users.js'
 import { issueSession } from '../core/registry/sessions.js'
+import { bootstrapTestSuper } from '../test-utils/users.js'
 import { registerSession } from '../http/session.js'
 import { registerLibraryScope } from '../http/library-scope.js'
 import { resetCountCache } from '../libraries/counts.js'
@@ -77,7 +77,7 @@ async function setup(): Promise<Harness> {
   resetCountCache()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   // 固定一个写死的口令，不依赖 .env 的初始密码（这个文件测的是可见性，不是登录）
   setPassword(owner.id, 'owner-pass-123')
   const guest = createUser({ username: 'jiaren', password: 'test-pass', nickname: '家人' })

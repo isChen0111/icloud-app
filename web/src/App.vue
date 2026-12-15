@@ -39,13 +39,13 @@ import { Z } from './utils/layers'
 /**
  * 应用账号会话。
  *
- * 三种状态必须分清，它们的界面完全不同：
+ * 四种状态必须分清，它们的界面完全不同：
  *   ① `sessionChecked=false` → 还不知道，别渲染主界面（否则会先闪一下空照片墙）
- *   ② `user === null` → 未登录 → 登录页
- *   ③ 有 user → 正常主界面
+ *   ② `user === null` 且 `setupRequired` → 首次设置页
+ *   ③ `user === null` → 未登录 → 登录页
+ *   ④ 有 user → 正常主界面
  *
- * 没有「本机免登录」也没有「引导期」：账号密码由服务端配置在首启写入，
- * 所有设备一律登录（见 docs/CONTEXT §1.5）。
+ * 没有「本机免登录」：空白安装先由首次设置页创建管理员，其后所有设备一视同仁。
  */
 const session = ref<SessionInfo | null>(null)
 const sessionChecked = ref(false)
@@ -62,7 +62,7 @@ async function loadSession(): Promise<void> {
   }
 }
 
-/** 登录成功 / 改完密码：重拉会话，再启动主界面所需的一切 */
+/** 登录/首次设置成功、改完密码：重拉会话，再启动主界面所需的一切 */
 async function onLoginDone(): Promise<void> {
   await loadSession()
   if (!currentUser.value) return
@@ -459,7 +459,12 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 未登录：整页登录页。所有设备一视同仁，没有「本机免登录」 -->
-  <LoginView v-if="sessionChecked && !currentUser" @done="onLoginDone" />
+  <LoginView
+    v-if="sessionChecked && !currentUser"
+    :setup-required="session?.setupRequired === true"
+    :setup-defaults="session?.setupDefaults"
+    @done="onLoginDone"
+  />
 
   <!-- 认人过程中什么都不渲染：先画主界面会闪一下空照片墙，再被登录页替换，
        看起来像「后端出问题了」 -->
@@ -485,13 +490,13 @@ onBeforeUnmount(() => {
       @error="syncError = $event"
     />
 
-    <!-- 初始密码提示条：首启由配置写入的密码还算「初始密码」时显示。
+    <!-- 初始密码提示条：升级安装仍在使用旧版初始口令时显示。
          做法与 .top-error 一样是 fixed 浮层、不参与布局流——做成流内横幅会把
          .view-host 压矮，触发 GridScroller 的 ResizeObserver 重算行高，照片墙会抖。
          可关闭：本机家用场景下主人可能就是不打算改，一直挂着只会变成噪音 -->
     <Transition name="toast">
       <div v-if="showInitialPasswordHint" class="initial-pwd-bar" role="status">
-        <span class="initial-pwd-text"> 你正在使用初始密码。改一下更安全，别人拿着默认密码就能登进来。 </span>
+        <span class="initial-pwd-text"> 你仍在使用旧版初始口令，建议立即修改。 </span>
         <button class="initial-pwd-action" type="button" @click="passwordOpen = true">去修改</button>
         <button
           class="initial-pwd-close"

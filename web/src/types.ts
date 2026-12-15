@@ -616,13 +616,17 @@ export interface SessionUser {
   nickname: string | null
   /** 是否为那个唯一的超级管理员（数据库部分唯一索引保证只有一条 true） */
   isSuper: boolean
-  /** 仍在使用首启写入的初始密码：界面据此显示「建议修改密码」的提示条 */
+  /** 仍在使用旧版首启初始密码：界面据此显示修改提醒 */
   usesInitialPassword: boolean
 }
 
 export interface SessionInfo {
   /** null = 未登录。所有设备一视同仁，没有「本机免登录」 */
   user: SessionUser | null
+  /** 全新安装且管理员尚未创建时为 true */
+  setupRequired: boolean
+  /** 首次设置页的非敏感预填值 */
+  setupDefaults?: { username: string; nickname: string }
 }
 
 /** 管理台里的用户行：公开信息 + 聚合数 */

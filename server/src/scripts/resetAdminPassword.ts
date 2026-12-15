@@ -17,7 +17,6 @@
  * 不会看到这里刚写的密码，重启后才有确定行为。
  */
 import crypto from 'node:crypto'
-import { config } from '../config.js'
 import { getMetaDb, closeMetaDb } from '../db/libraries.js'
 import {
   findSuper,
@@ -59,7 +58,7 @@ function main(): void {
   const db = getMetaDb()
   const users = listUsers()
   if (users.length === 0) {
-    fail('这个库里还没有任何账号。先启动一次应用（它会按配置建出管理员），再来重置。')
+    fail('这个库里还没有任何账号。先启动应用并在首次设置页创建管理员，再来重置。')
   }
 
   const wanted = argValue('--username')
@@ -86,17 +85,13 @@ function main(): void {
   // 一个事务里做完：降旧超管 → 升新超管 → 改昵称 → 写密码。
   // 顺序不能反：`idx_users_single_super` 是部分唯一索引，先升后降中间态就会撞索引。
   //
-  // 「是不是初始密码」按**值**判，而不是一律写 false：人工重置成配置里那个公开的默认值
-  // （`npm run admin:reset -- --password 123456`）时，顶栏那条「建议修改」必须继续出现。
-  // 曾经写死 false，结果是把密码重置成默认值反而不提醒，正好漏在最该提醒的情况上。
-  const isDefault = password === config.initialAdmin.password
   db.transaction(() => {
     if (currentSuper && currentSuper.id !== target!.id) {
       db.prepare(`UPDATE users SET is_super = 0 WHERE id = ?`).run(currentSuper.id)
     }
     if (!currentSuper || currentSuper.id !== target!.id) promoteToSuper(target!.id)
     if (nickname) updateUser(target!.id, { nickname })
-    setPassword(target!.id, password, isDefault)
+    setPassword(target!.id, password)
   })()
 
   // 密码换了，旧会话必须一起作废：否则「重置」对已经登录着的设备毫无作用

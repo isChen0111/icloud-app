@@ -8,9 +8,8 @@
  * 没有「本机免登录」（2026-12-14 起，推翻旧 D-4）：
  *   这是 web 应用，浏览器不区分「主机」与「别的设备」——局域网里打开同一个地址，
  *   拿到的就是同一个页面。以前给回环自动签发会话，等于本机上密码永远不被验证，
- *   超管忘了密码都发现不了，而那套机制唯一的作用是让首启「不用输密码」，
- *   代价是引入「引导期」这一整套状态。现在首启就有密码（配置写入），
- *   所有设备一视同仁：cookie 有效就是登录状态，没有就去登录页。
+ *   超管忘了密码都发现不了。首次启动必须先在设置页创建管理员并设置密码，
+ *   完成后所有设备一视同仁：cookie 有效就是登录状态，没有就去登录页。
  *
  * 为什么 cookie 里是明文 token 而库里是哈希：见 `core/registry/sessions.ts` 文件头。
  */
@@ -70,17 +69,18 @@ export function clearSession(request: FastifyRequest, reply: FastifyReply): void
 /**
  * 不需要登录就能访问的 API 前缀。
  *
- * 只有会话自己的三个动作：问「我是谁」、登录、登出。
+ * 只有会话自己的动作：问「我是谁」、登录、登出、全新安装的首次设置。
  * 改密码（`/api/session/password`）**不在此列**——它必须要求已登录，
  * 所以下面用精确匹配而不是整体前缀放行。
  *
- * 为什么不做成「白名单 + 其余全拒」还要留一个函数：将来加「健康检查」「首启信息」
- * 这类接口时，唯一要改的就是这里，且改的时候一眼能看出「这等于对外开口」。
+ * 为什么不做成「白名单 + 其余全拒」还要留一个函数：首次设置接口只在空白安装时
+ * 开放，具体的一次性检查在 handler 内完成。
  */
 function isAuthExempt(method: string, pathOnly: string): boolean {
   if (pathOnly === '/api/session') return true // GET 问身份
   if (method === 'POST' && pathOnly === '/api/session/login') return true
   if (method === 'POST' && pathOnly === '/api/session/logout') return true
+  if (method === 'POST' && pathOnly === '/api/session/setup') return true
   return false
 }
 

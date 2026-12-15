@@ -23,9 +23,9 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { config } from '../config.js'
 import { closeDb, getDb } from '../db/index.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
-import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
+import { bootstrapTestSuper } from '../test-utils/users.js'
 import { applyLibrary, runWithLibrary } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
 import { registerValidation } from '../core/validation.js'
@@ -69,7 +69,7 @@ async function setup(): Promise<Harness> {
   closeMetaDb()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   const otherOwner = createUser({ username: 'otherowner', password: 'test-pass' })
   const loner = createUser({ username: 'loner', password: 'test-pass' })
 

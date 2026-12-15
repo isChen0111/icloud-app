@@ -5,20 +5,27 @@
  * 什么时候会看到它：任何设备（包括运行服务的那台）打开本应用，且没有有效会话。
  * 没有「主机免登录」——浏览器不区分主机与别的设备，所有设备一律走这里。
  *
- * 两个状态必须分开呈现，下一步动作完全不同：
- *   ① 普通失败（账号或密码错）→ 红条，留在表单里重试
- *   ② `SESSION_ACTIVE` → 这个号正在别处用着 → 换成「接管」确认，而不是一句红条：
+ * 三个状态必须分开呈现，下一步动作完全不同：
+ *   ① 空白安装 → 创建管理员并设置密码
+ *   ② 普通失败（账号或密码错）→ 红条，留在表单里重试
+ *   ③ `SESSION_ACTIVE` → 这个号正在别处用着 → 换成「接管」确认，而不是一句红条：
  *      用户需要知道会退出哪台设备，再决定要不要继续
  */
 import { computed, ref } from 'vue'
 import ErrorBox from '../components/base/ErrorBox.vue'
-import { deviceOfConflict, isSessionActive, login } from '../api/client'
+import { deviceOfConflict, isSessionActive, login, setupInitialAdmin } from '../api/client'
 import type { SessionUser } from '../types'
 
+const props = defineProps<{
+  setupRequired: boolean
+  setupDefaults?: { username: string; nickname: string }
+}>()
 const emit = defineEmits<{ done: [user: SessionUser] }>()
 
-const username = ref('')
+const username = ref(props.setupDefaults?.username ?? 'owner')
+const nickname = ref(props.setupDefaults?.nickname ?? '管理员')
 const password = ref('')
+const confirmPassword = ref('')
 const submitting = ref(false)
 const message = ref('')
 /** 非空 = 正在等用户确认「让那台设备退出」 */
@@ -57,6 +64,26 @@ async function submit(): Promise<void> {
     message.value = '请输入密码'
     return
   }
+  if (props.setupRequired) {
+    if (!nickname.value.trim()) {
+      message.value = '请输入用户名'
+      return
+    }
+    if (password.value !== confirmPassword.value) {
+      message.value = '两次输入的密码不一致'
+      return
+    }
+    submitting.value = true
+    try {
+      const { user } = await setupInitialAdmin(username.value.trim(), nickname.value.trim(), password.value)
+      emit('done', user)
+    } catch (err) {
+      message.value = err instanceof Error ? err.message : String(err)
+    } finally {
+      submitting.value = false
+    }
+    return
+  }
   await doLogin(false)
 }
 
@@ -84,7 +111,9 @@ async function takeover(): Promise<void> {
         <span>iCloud 本地库</span>
       </div>
 
-      <p class="login-hint">登录后即可查看照片库。</p>
+      <p class="login-hint">
+        {{ setupRequired ? '首次使用，请先创建管理员并设置登录密码。' : '登录后即可查看照片库。' }}
+      </p>
 
       <!-- 接管确认：占位与原表单同样大，避免用户点「继续」时表单跳一下 -->
       <template v-if="conflict">
@@ -107,6 +136,60 @@ async function takeover(): Promise<void> {
             </button>
           </div>
         </div>
+      </template>
+
+      <template v-else-if="setupRequired">
+        <label class="login-field">
+          <span>登录账号</span>
+          <input
+            v-model="username"
+            type="text"
+            autocomplete="username"
+            autocapitalize="off"
+            spellcheck="false"
+            :disabled="submitting"
+            placeholder="字母或数字"
+          />
+        </label>
+
+        <label class="login-field">
+          <span>用户名</span>
+          <input
+            v-model="nickname"
+            type="text"
+            autocomplete="nickname"
+            :disabled="submitting"
+            placeholder="用于界面显示"
+          />
+        </label>
+
+        <label class="login-field">
+          <span>设置密码</span>
+          <input
+            v-model="password"
+            type="password"
+            autocomplete="new-password"
+            :disabled="submitting"
+            placeholder="至少 6 位"
+          />
+        </label>
+
+        <label class="login-field">
+          <span>确认密码</span>
+          <input
+            v-model="confirmPassword"
+            type="password"
+            autocomplete="new-password"
+            :disabled="submitting"
+            placeholder="再次输入密码"
+          />
+        </label>
+
+        <ErrorBox :text="message" />
+
+        <button class="login-submit" type="submit" :disabled="submitting">
+          {{ submitting ? '正在创建…' : '创建管理员' }}
+        </button>
       </template>
 
       <template v-else>
@@ -141,7 +224,13 @@ async function takeover(): Promise<void> {
         </button>
       </template>
 
-      <p class="login-foot">登录状态保持 30 天。同一账号在别处登录时，会让你确认是否让之前的浏览器退出。</p>
+      <p class="login-foot">
+        {{
+          setupRequired
+            ? '首次设置后会自动登录。忘记密码时，可在服务端运行 npm run admin:reset 重置。'
+            : '登录状态保持 30 天。同一账号在别处登录时，会让你确认是否让之前的浏览器退出。'
+        }}
+      </p>
     </form>
   </div>
 </template>

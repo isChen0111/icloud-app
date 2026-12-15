@@ -6,7 +6,7 @@
  *
  * 没有「设备列表 / 踢下线」：一个账号同一时刻只有一条会话（后端 `UNIQUE(user_id)`），
  * 所以「踢下线」= 自己在别处登录，由 `login(force)` 表达。
- * 也没有「首启设置密码」：账号密码来自服务端配置，首启就存在（见 docs/CONTEXT §1.5）。
+ * 全新安装必须先通过首次设置创建管理员并设置密码。
  */
 import type { SessionInfo, SessionUser } from '../types'
 import { ApiError, get, post } from './http.js'
@@ -19,6 +19,15 @@ import { ApiError, get, post } from './http.js'
  */
 export function fetchSession(): Promise<SessionInfo> {
   return get<SessionInfo>('/session')
+}
+
+/** 全新安装时创建唯一管理员；后端在事务中确保该入口只成功一次 */
+export function setupInitialAdmin(
+  username: string,
+  nickname: string,
+  password: string,
+): Promise<{ user: SessionUser }> {
+  return post('/session/setup', { username, nickname, password })
 }
 
 /**

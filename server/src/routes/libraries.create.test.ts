@@ -23,9 +23,9 @@ import Fastify from 'fastify'
 import { config, projectRoot } from '../config.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
-import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { setPassword } from '../core/registry/users.js'
 import { issueSession } from '../core/registry/sessions.js'
+import { bootstrapTestSuper } from '../test-utils/users.js'
 import { registerSession } from '../http/session.js'
 import { registerLibraryScope } from '../http/library-scope.js'
 import { resetCountCache } from '../libraries/counts.js'
@@ -54,9 +54,8 @@ async function setup(): Promise<Harness> {
   resetCountCache()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const owner = bootstrapSuper().superUser
-  // bootstrap 已经按 config.initialAdmin 写了密码；这里再设一次，只是为了
-  // 让本文件用一个写死的口令（不依赖 .env 里的初始密码是什么）
+  const owner = bootstrapTestSuper()
+  // 使用固定测试口令，不依赖外部环境配置。
   setPassword(owner.id, 'owner-crt7-291')
 
   const cacheDir = path.join(tmp, 'lib1')

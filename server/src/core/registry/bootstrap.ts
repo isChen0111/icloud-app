@@ -1,29 +1,50 @@
 /**
- * 首启引导：保证有且仅有一个超管。
+ * 首启引导：保证有且仅有一个超管，空白安装等待用户完成首次设置。
  *
- * 只做一件事：users 表为空时按 `config.initialAdmin` 建出超管（**带密码**），
- * 或者「有用户但没有超管」时把最早那个升上来。
- *
- * 为什么首启就写死密码而不是让人在引导页设：本应用是 web 应用，没有「主机」这个
- * 特殊身份，所有设备一律账号密码登录。首启若没有任何能登录的账号，就没有人能进；
- * 上一版为此造了「本机回环免登录 + 远程 403 引导期」的双轨机制，等于自己给自己
- * 出了一个只有自己才需要解决的问题。配置里给一个能登录的账号是最短的路径，
- * 代价是默认密码是公开的——用 `password_is_default` 标记 + 顶栏提示条来对冲。
+ * 有用户但没有超管时把最早那个升上来。全新安装不创建任何可登录账号，
+ * 由首次设置接口在管理员选择密码后原子创建唯一超管。
  *
  * 不认领无主库：`owner_user_id` 是 NOT NULL（v5），那条路已经被堵死了。
  * 不自动建库：建库是用户的决定（库名、要不要连 iCloud），属于前端引导流程。
  */
-import { config } from '../../config.js'
 import { createLogger } from '../logger.js'
-import { countUsers, createUser, findSuper, listUsers, promoteToSuper, type UserRow } from './users.js'
+import { getMetaDb } from '../../db/libraries.js'
+import {
+  countUsers,
+  createUser,
+  findSuper,
+  listUsers,
+  promoteToSuper,
+  type CreateUserInput,
+  type UserRow,
+} from './users.js'
 
 const log = createLogger('users')
 
 export interface BootstrapResult {
-  /** 唯一超管 */
-  superUser: UserRow
-  /** 本次是否新建了超管（首启为 true，之后每次启动都是 false） */
-  created: boolean
+  /** 唯一超管；null 表示首次设置尚未完成 */
+  superUser: UserRow | null
+  /** 本次启动是否需要通过首次设置创建管理员 */
+  setupRequired: boolean
+}
+
+export class InitialSetupCompleteError extends Error {
+  constructor() {
+    super('管理员已设置，首次设置入口已关闭')
+    this.name = 'InitialSetupCompleteError'
+  }
+}
+
+/** 首次设置期间唯一开放的账号创建操作；事务内检查保证并发请求只有一个能成功。 */
+export function createInitialSuper(
+  input: Pick<CreateUserInput, 'username' | 'password' | 'nickname'>,
+): UserRow {
+  const db = getMetaDb()
+  const create = db.transaction(() => {
+    if (countUsers() !== 0) throw new InitialSetupCompleteError()
+    return createUser({ ...input, isSuper: true })
+  })
+  return create.immediate()
 }
 
 /**
@@ -37,27 +58,14 @@ export interface BootstrapResult {
  * `countSupers()`——判了反而要解释「为什么两个判断可能不一致」。
  */
 export function bootstrapSuper(): BootstrapResult {
-  const { username, password, nickname } = config.initialAdmin
-  let created = false
   let superUser = findSuper()
 
-  if (countUsers() === 0) {
-    superUser = createUser({
-      username,
-      password,
-      nickname,
-      passwordIsDefault: true,
-      isSuper: true,
-    })
-    created = true
-    log.info(`[users] 首次启动：已创建管理员账号「${superUser.username}」，初始密码取自配置`)
-    log.warn('[users] 初始密码是公开的默认值，局域网内谁都能猜开。登录后请立即修改（右上角头像 › 修改密码）')
-  } else if (!superUser) {
+  if (!superUser && countUsers() > 0) {
     const first = listUsers()[0]!
     promoteToSuper(first.id)
     superUser = findSuper()!
     log.warn(`[users] 用户表里没有超管，已把最早的账号「${superUser.username}」提升为超管`)
   }
 
-  return { superUser, created }
+  return { superUser, setupRequired: superUser === null }
 }

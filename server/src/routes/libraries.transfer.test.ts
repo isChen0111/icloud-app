@@ -26,9 +26,9 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
-import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { createUser, setPassword } from '../core/registry/users.js'
 import { issueSession } from '../core/registry/sessions.js'
+import { bootstrapTestSuper } from '../test-utils/users.js'
 import { registerSession } from '../http/session.js'
 import { registerLibraryScope } from '../http/library-scope.js'
 import { resetCountCache } from '../libraries/counts.js'
@@ -61,7 +61,7 @@ async function setup(): Promise<Harness> {
   resetCountCache()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const superUser = bootstrapSuper().superUser
+  const superUser = bootstrapTestSuper()
   setPassword(superUser.id, 'owner-xfer-771')
   const member = createUser({ username: 'ischen', nickname: '小陈', password: 'member-771' })
 

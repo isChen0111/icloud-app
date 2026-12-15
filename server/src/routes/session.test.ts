@@ -18,12 +18,12 @@ import { config } from '../config.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
 import { registerErrorHandler } from '../core/errors.js'
-import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { createUser, findUserByName } from '../core/registry/users.js'
 import { issueSession, hashToken, listUserSessions } from '../core/registry/sessions.js'
 import { registerSession } from '../http/session.js'
 import { registerSessionRoutes } from './session.js'
 import { registerUserRoutes } from './users.js'
+import { bootstrapTestSuper, TEST_ADMIN_PASSWORD } from '../test-utils/users.js'
 
 const REMOTE = '192.168.1.50'
 
@@ -69,38 +69,97 @@ function sidCookie(headers: Record<string, unknown>): string | null {
 const loginAs = (app: Awaited<ReturnType<typeof buildApp>>, payload: Record<string, unknown>) =>
   app.inject({ method: 'POST', url: '/api/session/login', remoteAddress: REMOTE, payload })
 
-test('未登录：GET /api/session 回 200 + user:null，不是 401', async () => {
+test('空白安装：GET /api/session 回 setupRequired，不是 401', async () => {
   const done = useTempMeta()
-  bootstrapSuper()
   const app = await buildApp()
   try {
-    // 200 而不是 401：前端要靠它区分「没登录」和「后端坏了」。
-    // 回 401 的话启动流程只会显示一个错误条，永远渲染不出登录页。
     const res = await app.inject({ method: 'GET', url: '/api/session', remoteAddress: REMOTE })
     assert.equal(res.statusCode, 200)
-    assert.deepEqual(res.json(), { user: null }, '会话接口只回 user，没有 local/needsSetup 这些历史字段')
+    assert.deepEqual(res.json(), {
+      user: null,
+      setupRequired: true,
+      setupDefaults: config.initialAdmin,
+    })
+    const defaultLogin = await loginAs(app, { username: config.initialAdmin.username, password: '123456' })
+    assert.equal(defaultLogin.statusCode, 401, '空白安装不能使用旧的公开默认口令登录')
   } finally {
     await app.close()
     done()
   }
 })
 
-test('首启就带密码：按配置的账号密码能直接登录（不需要任何「引导期」）', async () => {
+test('首次设置：创建管理员并登录；成功后再次设置被拒绝', async () => {
   const done = useTempMeta()
-  const owner = bootstrapSuper().superUser
   const app = await buildApp()
   try {
-    assert.equal(owner.username, config.initialAdmin.username)
-    assert.equal(owner.password_is_default, 1, '首启密码来自配置，标记为「初始密码」')
-
-    const res = await loginAs(app, {
-      username: config.initialAdmin.username,
-      password: config.initialAdmin.password,
+    const crossOrigin = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      remoteAddress: REMOTE,
+      headers: { origin: 'http://attacker.example' },
+      payload: {
+        username: 'attacker',
+        nickname: '攻击者',
+        password: TEST_ADMIN_PASSWORD,
+      },
     })
-    assert.equal(res.statusCode, 200, '首启后立刻能登录，这是「从配置写账号」的全部意义')
+    assert.equal(crossOrigin.statusCode, 403)
+    assert.equal(crossOrigin.json().code, 'SETUP_ORIGIN_DENIED')
+
+    const invalidPassword = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      remoteAddress: REMOTE,
+      payload: {
+        username: config.initialAdmin.username,
+        nickname: config.initialAdmin.nickname,
+        password: 'short',
+      },
+    })
+    assert.equal(invalidPassword.statusCode, 400)
+    assert.equal((await app.inject({ method: 'GET', url: '/api/session' })).json().setupRequired, true)
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      remoteAddress: REMOTE,
+      payload: {
+        username: config.initialAdmin.username,
+        nickname: config.initialAdmin.nickname,
+        password: TEST_ADMIN_PASSWORD,
+      },
+    })
+    assert.equal(res.statusCode, 200)
     const body = res.json() as { user: { username: string; usesInitialPassword: boolean } }
-    assert.equal(body.user.usesInitialPassword, true, '前端据此显示「建议修改密码」提示条')
-    assert.ok(sidCookie(res.headers), '登录成功必须下发 cookie')
+    assert.equal(body.user.username, config.initialAdmin.username)
+    assert.equal(body.user.usesInitialPassword, false)
+    const cookie = sidCookie(res.headers)
+    assert.ok(cookie, '首次设置必须自动登录')
+    assert.equal(
+      (await loginAs(app, { username: config.initialAdmin.username, password: '123456' })).statusCode,
+      401,
+      '新管理员只能用首次设置时自选的口令登录',
+    )
+
+    const secondSetup = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      remoteAddress: REMOTE,
+      payload: {
+        username: 'secondadmin',
+        nickname: '第二管理员',
+        password: 'another-test-password',
+      },
+    })
+    assert.equal(secondSetup.statusCode, 409)
+    assert.equal(secondSetup.json().code, 'SETUP_COMPLETED')
+
+    const session = await app.inject({
+      method: 'GET',
+      url: '/api/session',
+      headers: { cookie: cookie! },
+    })
+    assert.equal(session.json().setupRequired, false)
   } finally {
     await app.close()
     done()
@@ -109,7 +168,7 @@ test('首启就带密码：按配置的账号密码能直接登录（不需要�
 
 test('登录失败与账号不存在回同一句 401（不做账号枚举）', async () => {
   const done = useTempMeta()
-  bootstrapSuper()
+  bootstrapTestSuper()
   const app = await buildApp()
   try {
     const wrongPwd = await loginAs(app, { username: config.initialAdmin.username, password: 'nope-nope' })
@@ -129,12 +188,12 @@ test('登录失败与账号不存在回同一句 401（不做账号枚举）', a
 
 test('密码正确：下发 plib_sid，之后请求就认成这个人', async () => {
   const done = useTempMeta()
-  bootstrapSuper()
+  bootstrapTestSuper()
   const app = await buildApp()
   try {
     const login = await loginAs(app, {
       username: config.initialAdmin.username,
-      password: config.initialAdmin.password,
+      password: TEST_ADMIN_PASSWORD,
     })
     assert.equal(login.statusCode, 200)
     const cookie = sidCookie(login.headers)
@@ -156,14 +215,14 @@ test('密码正确：下发 plib_sid，之后请求就认成这个人', async ()
 
 test('接管需确认：已有会话时登录回 409，force 才挤掉，被挤的那条真的失效', async () => {
   const done = useTempMeta()
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   // 先造一条「手机」会话，模拟同一账号已经在别处登录
   const phone = issueSession(owner.id, 'iPhone Safari')
   const app = await buildApp()
   const login = (extra: Record<string, unknown> = {}) =>
     loginAs(app, {
       username: config.initialAdmin.username,
-      password: config.initialAdmin.password,
+      password: TEST_ADMIN_PASSWORD,
       ...extra,
     })
   try {
@@ -205,7 +264,7 @@ test('接管需确认：已有会话时登录回 409，force 才挤掉，被挤�
       url: '/api/session/login',
       remoteAddress: REMOTE,
       headers: { cookie },
-      payload: { username: config.initialAdmin.username, password: config.initialAdmin.password },
+      payload: { username: config.initialAdmin.username, password: TEST_ADMIN_PASSWORD },
     })
     assert.equal(relogin.statusCode, 200, '同一台设备刷新后重新登录不该收到接管确认')
   } finally {
@@ -216,7 +275,7 @@ test('接管需确认：已有会话时登录回 409，force 才挤掉，被挤�
 
 test('管理台：普通用户调 /api/users 回 403，超管 200 且能看到所有账号', async () => {
   const done = useTempMeta()
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   const member = createUser({ username: 'jiaren', password: 'member-pass', nickname: '家人' })
   const app = await buildApp()
   try {
@@ -232,7 +291,7 @@ test('管理台：普通用户调 /api/users 回 403，超管 200 且能看到�
 
     const login = await loginAs(app, {
       username: config.initialAdmin.username,
-      password: config.initialAdmin.password,
+      password: TEST_ADMIN_PASSWORD,
     })
     const ownerRes = await app.inject({
       method: 'GET',
@@ -266,12 +325,12 @@ test('管理台：普通用户调 /api/users 回 403，超管 200 且能看到�
 
 test('建号：造不出第二个超管，昵称留空用登录账号兜底，密码必填', async () => {
   const done = useTempMeta()
-  bootstrapSuper()
+  bootstrapTestSuper()
   const app = await buildApp()
   try {
     const login = await loginAs(app, {
       username: config.initialAdmin.username,
-      password: config.initialAdmin.password,
+      password: TEST_ADMIN_PASSWORD,
     })
     const cookie = sidCookie(login.headers)!
 
@@ -318,12 +377,12 @@ test('建号：造不出第二个超管，昵称留空用登录账号兜底，�
 
 test('改自己的密码：要验旧密码，当前会话保留，改完旧密码失效', async () => {
   const done = useTempMeta()
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   const app = await buildApp()
   try {
     const login = await loginAs(app, {
       username: config.initialAdmin.username,
-      password: config.initialAdmin.password,
+      password: TEST_ADMIN_PASSWORD,
     })
     const current = sidCookie(login.headers)!
 
@@ -344,7 +403,7 @@ test('改自己的密码：要验旧密码，当前会话保留，改完旧密�
       url: '/api/session/password',
       remoteAddress: REMOTE,
       headers: { cookie: current },
-      payload: { currentPassword: config.initialAdmin.password, newPassword: 'new-password' },
+      payload: { currentPassword: TEST_ADMIN_PASSWORD, newPassword: 'new-password' },
     })
     assert.equal(ok.statusCode, 200)
     const after = ok.json() as { user: { usesInitialPassword: boolean } }
@@ -362,7 +421,7 @@ test('改自己的密码：要验旧密码，当前会话保留，改完旧密�
 
     // 旧密码失效、新密码可用（当前会话还在，所以新密码这条要 force 接管）
     assert.equal(
-      (await loginAs(app, { username: owner.username, password: config.initialAdmin.password })).statusCode,
+      (await loginAs(app, { username: owner.username, password: TEST_ADMIN_PASSWORD })).statusCode,
       401,
     )
     assert.equal(
@@ -377,14 +436,14 @@ test('改自己的密码：要验旧密码，当前会话保留，改完旧密�
 
 test('超管改别人的密码：那个人被强制下线（单会话下「踢下线」的唯一形态）', async () => {
   const done = useTempMeta()
-  bootstrapSuper()
+  bootstrapTestSuper()
   const member = createUser({ username: 'jiaren', password: 'member-pass', nickname: '家人' })
   const memberSession = issueSession(member.id, 'iPad')
   const app = await buildApp()
   try {
     const login = await loginAs(app, {
       username: config.initialAdmin.username,
-      password: config.initialAdmin.password,
+      password: TEST_ADMIN_PASSWORD,
     })
     const cookie = sidCookie(login.headers)!
 
@@ -413,7 +472,7 @@ test('超管改别人的密码：那个人被强制下线（单会话下「踢�
 
 test('无密码的历史账号：登录回 403 PASSWORD_NOT_SET，不是「密码错」', async () => {
   const done = useTempMeta()
-  bootstrapSuper()
+  bootstrapTestSuper()
   // 现在所有写入路径都带密码，这条只能直接插 SQL 造出来——它覆盖的是防御分支
   getMetaDb()
     .prepare(`INSERT INTO users (username, nickname, password_hash, created_at) VALUES (?, ?, NULL, ?)`)
@@ -432,7 +491,7 @@ test('无密码的历史账号：登录回 403 PASSWORD_NOT_SET，不是「密�
 
 test('单会话：连续签发 14 次，表里始终只有最新一条', () => {
   const done = useTempMeta()
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   const issued = [] as string[]
   // 模拟「无 cookie 的脚本反复请求」：每次都会新签一条，并顶掉上一条
   for (let i = 0; i < 14; i += 1) {

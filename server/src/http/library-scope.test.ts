@@ -19,9 +19,9 @@ import Fastify from 'fastify'
 import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
-import { bootstrapSuper } from '../core/registry/bootstrap.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
+import { bootstrapTestSuper } from '../test-utils/users.js'
 import { enterLibraryScope, libraryPaths } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
 import { registerAuditLog } from './audit.js'
@@ -149,7 +149,7 @@ function setup(): Harness {
   closeMetaDb()
   config.metaDbPath = path.join(tmp, 'meta.db')
 
-  const owner = bootstrapSuper().superUser
+  const owner = bootstrapTestSuper()
   const guest = createUser({ username: 'guest', password: 'test-pass' })
   seedTwoLibraries(tmp, owner.id, guest.id)
 
