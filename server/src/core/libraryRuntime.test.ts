@@ -10,16 +10,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { applyLibrary, libraryPaths, overridePathsForTest, resetLibrary } from './libraryRuntime.js'
-import { projectRoot } from './projectRoot.js'
+import { dataRoot } from './dataRoot.js'
 import { config } from '../config.js'
 
 test('runtime: 无库时是改造前的默认路径', () => {
   resetLibrary()
   const p = libraryPaths()
   assert.equal(p.libraryId, null)
-  assert.equal(p.root, path.join(projectRoot, 'PhotoLib'))
-  assert.equal(p.cacheDir, path.join(projectRoot, 'server', 'cache'))
-  assert.equal(p.dbPath, path.join(projectRoot, 'server', 'cache', 'library.db'))
+  assert.equal(p.root, dataRoot.photoLibDir)
+  assert.equal(p.cacheDir, dataRoot.cacheDir)
+  assert.equal(p.dbPath, path.join(dataRoot.cacheDir, 'library.db'))
 })
 
 test('runtime: 切库后四个路径都由库行派生，dbPath 跟着 cache 目录走', () => {
@@ -62,5 +62,5 @@ test('runtime: resetLibrary 回到无库状态（删掉最后一个库的场景�
   assert.equal(libraryPaths().libraryId, 9)
   resetLibrary()
   assert.equal(libraryPaths().libraryId, null)
-  assert.equal(libraryPaths().root, path.join(projectRoot, 'PhotoLib'))
+  assert.equal(libraryPaths().root, dataRoot.photoLibDir)
 })

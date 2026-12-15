@@ -3,9 +3,9 @@
  *
  * 设计要点（对应架构文档 §3.2 单活跃库模型）：
  * 1. 每个照片库独立一组路径：library_root（icloudpd 下载目标，文件夹结构 %Y/%m/%d 锁定）、
- *    cache_dir（缩略图/视频封面/该库 DB，路径 = server/cache/lib<id>/）、cookie_dir（icloudpd 会话）。
+ *    cache_dir（缩略图/视频封面/该库 DB，路径 = 数据根/cache/lib<id>/）、cookie_dir（icloudpd 会话）。
  * 2. 目录与库名解耦：库名只是显示别名（meta.db），目录用稳定标识 lib<id>，
- *    照片统一放 <项目根>/PhotoLib/lib<id>，缓存统一放 server/cache/lib<id>。
+ *    照片统一放 <数据根>/PhotoLib/lib<id>，缓存统一放 <数据根>/cache/lib<id>（未配置数据根时就是项目根内）。
  * 3. 单活跃库：active 标记，一次只有一个库处于激活；切换 = 停旧任务 → 关旧 DB → 覆写全局
  *    config 指向新库 → 重扫（详见 context.ts / routes）。
  * 4. P0 启动流程：无库时不隐式建库，前端走首次引导（新建库 → 链接 iCloud → 拉取）。
@@ -13,7 +13,8 @@
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
-import { config, projectRoot } from '../config.js'
+import { config } from '../config.js'
+import { dataRoot } from '../core/dataRoot.js'
 import { DETAIL_CACHE_DAYS_DEFAULT, initializeMetaDb } from './metaMigrations.js'
 import { createLogger } from '../core/logger.js'
 
@@ -80,7 +81,7 @@ let _meta: Database.Database | null = null
  *
  * 守卫只在测试进程（node --test 会设 NODE_TEST_CONTEXT）里生效，生产路径零开销。
  */
-const REAL_META_PATH = path.join(projectRoot, 'server', 'cache', 'meta.db')
+const REAL_META_PATH = path.join(dataRoot.cacheDir, 'meta.db')
 
 function assertNotRealRegistryInTest(): void {
   if (!process.env.NODE_TEST_CONTEXT) return
@@ -205,9 +206,9 @@ export function findLibraryByName(
  * 建库（首次引导流程用）。目录自动派生，不开放手填。
  *
  * 目录规则（多库分离设计）：
- *   照片根  = <项目根>/PhotoLib/lib<id>     —— 库名只是显示别名，不参与路径；
- *   缓存    = server/cache/lib<id>             —— library.db / stats.json / thumbs / cookies 都在这；
- *   注册表  = server/cache/meta.db             —— 所有库共享（放 cache 根，不随库切换）。
+ *   照片根  = <数据根>/PhotoLib/lib<id>       —— 库名只是显示别名，不参与路径；
+ *   缓存    = <数据根>/cache/lib<id>           —— library.db / stats.json / thumbs / cookies 都在这；
+ *   注册表  = <数据根>/cache/meta.db           —— 所有库共享（放 cache 根，不随库切换）。
  * 先 INSERT 拿到自增 id，再回填目录路径。
  *
  * @param ownerUserId 归属用户，必填。`owner_user_id` 是 NOT NULL（meta.db v5），
@@ -239,8 +240,8 @@ export function createLibrary(name: string, ownerUserId: number): LibraryRow {
         )
         .run(trimmed, now, active, ownerUserId)
       const id = info.lastInsertRowid as number
-      // 照片根：<项目根>/PhotoLib/lib<id>
-      const photosRoot = path.join(projectRoot, 'PhotoLib', `lib${id}`)
+      // 照片根：<数据根>/PhotoLib/lib<id>
+      const photosRoot = path.join(dataRoot.photoLibDir, `lib${id}`)
       const cacheDir = path.join(path.dirname(config.metaDbPath), `lib${id}`)
       const cookieDir = path.join(cacheDir, 'cookies')
       meta

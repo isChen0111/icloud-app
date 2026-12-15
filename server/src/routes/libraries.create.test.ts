@@ -10,8 +10,9 @@
  * 所以这里从 HTTP 打进去，走完整链路：schema → 身份 → 归属 → createLibrary → 行与目录。
  * 断言的重点不是「库名回显对不对」，而是**库真的落库了、归属是这个请求的人**。
  *
- * 已知副作用：`createLibrary` 的照片根固定在 `<仓库根>/PhotoLib/lib<id>`（项目约定，
- * 库目录程序独占）。测试会真的在 PhotoLib 下建一个空目录，因此建库前先记下已有目录、
+ * 已知副作用：`createLibrary` 的照片根固定在 `<数据根>/PhotoLib/lib<id>`（项目约定，
+ * 库目录程序独占；未配置数据根时数据根 = 仓库根）。测试会真的在 PhotoLib 下建一个空目录，
+ * 因此建库前先记下已有目录、
  * 结束后**只删本次新增的那个**——`lib1/2/3` 是真实库目录，绝不能碰。
  */
 import test from 'node:test'
@@ -20,7 +21,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
-import { config, projectRoot } from '../config.js'
+import { config } from '../config.js'
+import { dataRoot } from '../core/dataRoot.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { registerValidation } from '../core/validation.js'
 import { setPassword } from '../core/registry/users.js'
@@ -80,7 +82,7 @@ async function setup(): Promise<Harness> {
   await registerLibraryRoutes(app)
   await app.ready()
 
-  const photoLib = path.join(projectRoot, 'PhotoLib')
+  const photoLib = dataRoot.photoLibDir
   const existingDirs = new Set(fs.existsSync(photoLib) ? fs.readdirSync(photoLib) : [])
 
   return {

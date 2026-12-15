@@ -9,11 +9,15 @@
  * - 多照片库后，每库的照片目录、cache、cookie、library.db、注册表 meta.db 通过绝对路径紧密绑定；
  * - 单独用 env 把其中一项指到别处，会造成「注册表在一处、库文件在另一处」的半迁移状态，
  *   建库时也无法可靠派生新库路径（激活库路径由 core/libraryRuntime.ts 统一持有）；
- * - 库路径统一由建库时按项目根派生并写入 meta.db，运行期再读回来（context.applyLibraryPaths）。
+ * - 库路径统一由建库时按数据根派生并写入 meta.db，运行期再读回来（context.applyLibraryPaths）。
  * 端口、vendor 二进制、调试开关等与库无关的参数仍支持环境变量覆盖。
+ *
+ * 2026-12-16 起「数据放哪」由 `core/dataRoot.ts` 统一决定：程序根下的 `data-dir.txt`
+ * 可以把 cache 与 PhotoLib 整体挪到可写目录（绿色离线包用），没配置就是仓库内默认。
  */
 import os from 'node:os'
 import path from 'node:path'
+import { dataRoot } from './core/dataRoot.js'
 import { projectRoot } from './core/projectRoot.js'
 
 /** 导出项目根（建库/路径派生等场景直接引用，避免按 metaDb 层级推导出错） */
@@ -56,11 +60,11 @@ export const config = {
   // 谁要库路径谁去那取，config 只保留真正的进程级配置。
 
   /**
-   * 库注册表 DB（应用级，多库共享一份；固定放 server/cache 根，不随激活库切换）。
+   * 库注册表 DB（应用级，多库共享一份；固定放数据根的 cache 根，不随激活库切换）。
    * 记录每个照片库的 名称/根目录/cache 目录/cookie 目录/账号/同步状态/激活标记。
    * 随 cache 清理重建 = 重新注册库，可接受。
    */
-  metaDbPath: path.join(projectRoot, 'server', 'cache', 'meta.db'),
+  metaDbPath: path.join(dataRoot.cacheDir, 'meta.db'),
 
   /**
    * icloudpd 可执行文件（黑盒调用，版本锁定）。

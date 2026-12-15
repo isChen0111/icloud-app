@@ -24,7 +24,7 @@
  */
 import path from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { projectRoot } from './projectRoot.js'
+import { dataRoot } from './dataRoot.js'
 
 /** 当前激活库的路径集合。`libraryId = null` 表示「没有激活库」（首次引导前的占位状态） */
 export interface LibraryPaths {
@@ -39,12 +39,12 @@ export interface LibraryPaths {
   cookieDir: string
 }
 
-/** 无库时的默认路径：保持改造前 `config` 的初值，任何依赖「默认值」的老行为都不变 */
+/** 无库时的默认路径：开发默认与改造前 `config` 的初值一致；配置了数据根时跟着数据根走 */
 function defaults(): LibraryPaths {
-  const cacheDir = path.join(projectRoot, 'server', 'cache')
+  const cacheDir = dataRoot.cacheDir
   return {
     libraryId: null,
-    root: path.join(projectRoot, 'PhotoLib'),
+    root: dataRoot.photoLibDir,
     cacheDir,
     dbPath: path.join(cacheDir, 'library.db'),
     cookieDir: '',
