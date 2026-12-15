@@ -32,6 +32,7 @@ import {
   canRead,
   canWrite,
   checkRead,
+  checkReadWithoutScope,
   checkWrite,
   registerLibraryScope,
   resolveLibraryScope,
@@ -431,7 +432,7 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
  * `enterLibraryScope` 只在 owner 分支发生，但即使将来有人在 managed 分支补了 enter，
  * 这道闸也必须先拦住 `GET /api/assets?lib=N`。
  */
-test('读内容：managed 一律 403，owner 放行，白名单外的读接口不拦', () => {
+test('读权限：managed 禁止库内容，owner 放行，未知 API 默认拒绝', () => {
   const h = setup()
   try {
     const libRow = (id: number): never =>
@@ -453,7 +454,7 @@ test('读内容：managed 一律 403，owner 放行，白名单外的读接口�
       }) as never
     const ownerScope = { library: libRow(3), paths: {} as never, role: 'owner' } as LibraryScope
     const managedScope = { library: libRow(3), paths: {} as never, role: 'managed' } as LibraryScope
-    const req = (url: string) => ({ url }) as never
+    const req = (url: string, method = 'GET') => ({ method, url }) as never
 
     // 会返回照片内容的接口：managed 全部 403，错误码统一是 MANAGED_ONLY
     const contentPaths = [
@@ -492,31 +493,35 @@ test('读内容：managed 一律 403，owner 放行，白名单外的读接口�
       assert.equal(checkRead(req(url), ownerScope), null, `${url} 对 owner 应放行`)
     }
 
-    // 白名单外的读接口不按库判（几十条读路由，默认拒绝会把正常浏览打死）
-    assert.equal(checkRead(req('/api/env'), managedScope), null)
-    assert.equal(checkRead(req('/api/session'), managedScope), null)
+    // 明确列出的非库接口仍不按库判
+    for (const url of ['/api/env', '/api/session', '/api/libraries', '/api/auth']) {
+      assert.equal(checkRead(req(url), managedScope), null, `${url} 应走明确豁免`)
+    }
 
-    // 无作用域时读一律放行：前端要先读 stats 才知道自己有没有库
-    assert.equal(checkRead(req('/api/assets'), null), null)
+    // 新增 API 读路由即使忘记登记，也默认按 owner 权限处理
+    const unknown = req('/api/new-content?lib=3')
+    assert.equal(resolveReadRule('/api/new-content?lib=3')?.action, '访问照片库内容')
+    assert.equal(checkRead(unknown, managedScope)?.code, 'LIBRARY_MANAGED_ONLY')
+    assert.equal(checkRead(unknown, ownerScope), null)
+    assert.equal(checkReadWithoutScope(req('/api/new-content'))?.code, 'NO_LIBRARY_SCOPE')
+
+    // 写请求不由读闸处理，继续交给 WRITE_RULES
+    assert.equal(checkRead(req('/api/new-content', 'POST'), managedScope), null)
   } finally {
     h.done()
   }
 })
 
 /**
- * 静态核对：所有 GET 路由都必须被明确分到「按库判」或「不按库判」两类里。
+ * 静态核对：只有明确列出的非库接口可以豁免读权限；其他 API 路由必须受 owner 闸保护。
  *
- * 为什么值得单独一条用例：`READ_RULES` 是**默认放行**的表，漏登记不会报错，
- * 只会静默放过去。而「漏一条」的代价是一个读越权通道——`/api/migrate/state`
- * 的 `current` 是文件名、`/api/clouddiff/state` 的 message 带 icloudpd 输出，
- * 这两个都是我在 S3 收尾时才发现没登记的。
+ * 新增未知 API 读接口会默认要求 owner；若把它加入不按库判的前缀（如 session/users），
+ * 则必须在下面说明理由，避免豁免范围被无意扩大。
  *
  * 做法：直接扫 `routes/*.ts` 源码里的 `app.get(` / `typed.get(` 字面量路径，
- * 与两张表（READ_RULES 命中，或显式列在下面的「不按库判」白名单里）对账。
- * 新增一条 GET 路由而不来这里登记，这条用例就会红——它逼着人做一次判断，
- * 而不是让「忘了」变成「没有」。
+ * 确认新路由不会意外命中 `READ_EXEMPTIONS`。
  */
-test('静态核对：每条 GET 路由都被明确登记（按库判 / 不按库判二选一）', async () => {
+test('静态核对：GET 路由只有显式豁免接口不按库判', async () => {
   const { readdirSync, readFileSync } = await import('node:fs')
   const { join } = await import('node:path')
   const routesDir = join(import.meta.dirname, '..', 'routes')
@@ -541,21 +546,20 @@ test('静态核对：每条 GET 路由都被明确登记（按库判 / 不按库
   }
   assert.ok(found.size >= 15, `扫到的 GET 路由太少（${found.size}），正则可能失效了`)
 
-  const reg = /^\/api\/librar(?:y|ies)\/\d+/ // 仅用于失败信息里提示「有 :id 的参数化路由」
-  const missing: string[] = []
+  const unexpectedExemptions: string[] = []
   for (const route of found) {
-    if (intentionallyUnscoped[route]) continue
-    // 参数化路径要换成具体值再喂给规则表（规则都写在 \d+ 上）
     const concrete = route.replace(/:[A-Za-z_]\w*/g, '3')
-    if (resolveReadRule(concrete)) continue
-    if (reg.test(route) && resolveReadRule(route.replace(/:[A-Za-z_]\w*/g, '3'))) continue
-    missing.push(route)
+    if (intentionallyUnscoped[route]) {
+      assert.equal(resolveReadRule(concrete), null, `${route} 应保持非库接口豁免`)
+      continue
+    }
+    if (!resolveReadRule(concrete)) unexpectedExemptions.push(route)
   }
   assert.deepEqual(
-    missing,
+    unexpectedExemptions,
     [],
-    `以下 GET 路由既不在 READ_RULES 里，也不在「不按库判」白名单里：\n${missing.join('\n')}\n` +
-      `要么登记进 READ_RULES（它会读库内数据/运行态），要么加进 intentionallyUnscoped 并写清理由`,
+    `以下 GET 路由意外命中了非库接口豁免：\n${unexpectedExemptions.join('\n')}\n` +
+      `若确属安全的非库接口，请在 intentionallyUnscoped 中登记并说明理由`,
   )
 })
 

@@ -302,8 +302,8 @@ interface WriteRule {
  * 判据是 `canRead`：只有 `owner` 放行。`managed` 读不到任何内容，
  * 元信息类接口走 `/api/users/:id/libraries`（不经库作用域，权限在 handler 里认 is_super）。
  *
- * 注意「无库」时的读一律放行：前端要先读 stats 才知道自己有没有库，
- * 把这条也拦掉会让还没建库的用户连引导页都打不开。
+ * 仅明确列出的非库接口免于读权限判断；其他 API 读请求默认要求 owner。
+ * `/api/stats` 在无库时由 handler 返回零值快照，作为唯一的无库安全读例外。
  */
 interface ReadRule {
   /** 403 文案里的动词（「不能**浏览照片**」） */
@@ -311,20 +311,9 @@ interface ReadRule {
 }
 
 /**
- * 读内容的路径表。**没匹配到的一律放行**——读接口有几十条，默认拒绝会把
- * 正常浏览打死（例如 `/api/session`、`/api/env`、静态资源）。
- *
- * 这个反向默认与写规则的方向不同，是刻意的：
- *   - 写默认拒绝：漏一条 = 越权改数据（不可逆）
- *   - 读默认放行：漏一条 = 该拦的没拦（但内容仍受 `enterLibraryScope` 保护，
- *     且真正读数据的那几条路径都在下面的表里）
- *
- * 表里列的是**真正会返回照片内容或该库运行态**的接口：资产列表/详情、缩略图、
- * 视频流/封面、搜索、月份骨架、信息面板，以及同步/对比/迁移/导入的进度。
- * 后一组不是「照片」，但它们是**全局单例**——managed 不切上下文，读到的就是那唯一的
- * 单例，而它此刻描述的可能是别人的库（`migrate/state` 的 `current` 直接是文件名）。
- *
- * 少一条就是一条越权读的通道，所以这张表只增不减。
+ * 按库授权的读路径。未命中具体规则的 `/api/*` 读请求也默认要求 owner，
+ * 避免新增接口忘记登记时悄悄落入放行分支。明确不属于库内容的少数接口由
+ * READ_EXEMPTIONS 单独列出；静态资源不在 `/api/` 下，不受此规则影响。
  */
 const READ_RULES: Array<{ test: RegExp; rule: ReadRule }> = [
   { test: /^\/api\/assets(?:\/|$)/, rule: { action: '浏览照片' } },
@@ -360,10 +349,23 @@ const READ_RULES: Array<{ test: RegExp; rule: ReadRule }> = [
   { test: /^\/api\/librar(?:y|ies)\/\d+\/import(?:\/|$)/, rule: { action: '查看导入进度' } },
 ]
 
-/** 解析一次读请求对应的规则；返回 null = 不按库判（白名单外的读接口） */
+/** 不属于库内容、且由接口自身权限/数据范围保护的读取路径 */
+const READ_EXEMPTIONS: RegExp[] = [
+  /^\/api\/(?:session|users)(?:\/|$)/,
+  /^\/api\/env$/,
+  /^\/api\/auth$/,
+  /^\/api\/libraries$/,
+]
+
+const DEFAULT_READ_RULE: ReadRule = { action: '访问照片库内容' }
+
+/** 解析读请求规则；null 仅表示明确豁免或非 API 路径 */
 export function resolveReadRule(url: string): ReadRule | null {
   const pathOnly = url.split('?')[0]!
-  return READ_RULES.find((r) => r.test.test(pathOnly))?.rule ?? null
+  const explicit = READ_RULES.find((r) => r.test.test(pathOnly))?.rule
+  if (explicit) return explicit
+  if (READ_EXEMPTIONS.some((test) => test.test(pathOnly))) return null
+  return pathOnly.startsWith('/api/') ? DEFAULT_READ_RULE : null
 }
 
 /**
@@ -391,6 +393,7 @@ const NO_SCOPE_SAFE_READ = /^\/api\/stats$/
 export function checkReadWithoutScope(
   request: FastifyRequest,
 ): { status: 409; code: string; message: string } | null {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null
   const pathOnly = request.url.split('?')[0]!
   if (NO_SCOPE_SAFE_READ.test(pathOnly)) return null
   const rule = resolveReadRule(request.url)
@@ -411,6 +414,7 @@ export function checkRead(
   request: FastifyRequest,
   scope: LibraryScope | null,
 ): { status: 403; code: string; message: string } | null {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null
   const rule = resolveReadRule(request.url)
   if (!rule) return null
   if (!scope) return null
