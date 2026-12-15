@@ -435,6 +435,14 @@ export function checkRead(
  *   （未登录 → 作用域 401 → 永远调不到登录接口）。
  * - `/api/users*`：管理台。它管的是账号与聚合，不属于任何单个库；
  *   权限校验（只认 `is_super = 1`）在 handler 里，比库作用域更严格。
+ *
+ * **这张表同时喂给两条链路**：写闸（`checkWrite`）与审计（`http/audit.ts` 在
+ * `onResponse` 里独立调 `resolveWriteRule`）。两处的「跳过」不是一回事——
+ * `/api/session*` 与 `/api/users*` 在写闸那边根本没被问到，因为它们先被
+ * `isScopeExempt` 整段跳过了；但审计不认豁免表，它只看这张表：
+ * **没登记 = 落进默认分支 = 日志里记成「修改照片库」。**
+ * 所以新增一条「不碰库的写」时，即使权限上不需要它，也要在这里登记一次，
+ * 否则只会在日志里看到一句假的「修改照片库」。
  */
 function exemptWriteAction(method: string, pathOnly: string): string | null {
   if (pathOnly === '/api/auth' || pathOnly.startsWith('/api/auth/')) return 'iCloud 登录'
@@ -446,6 +454,11 @@ function exemptWriteAction(method: string, pathOnly: string): string | null {
   // 不写 cookie，所以不存在「转完自己的界面落到别人库上」。
   if (method === 'POST' && /^\/api\/libraries\/\d+\/transfer$/.test(pathOnly)) return '转移照片库'
   if (pathOnly === '/api/session/login') return '登录'
+  // 首次设置页创建唯一超管（只在 `users` 表为空时可用，见 `createInitialSuper`）。
+  // 它和登录一样不读也不写任何照片库。登记在这里**不影响权限**——`/api/session/*`
+  // 早就被 `isScopeExempt` 整段放行了——只影响审计文案：不登记就会走默认分支，
+  // 日志里把「装好这个家的第一个管理员」记成「修改照片库」。
+  if (method === 'POST' && pathOnly === '/api/session/setup') return '首次设置管理员'
   if (pathOnly === '/api/session/logout') return '登出'
   if (pathOnly === '/api/session/password') return '修改密码'
   if (pathOnly.startsWith('/api/users')) return '管理账号'
@@ -458,6 +471,14 @@ function exemptWriteAction(method: string, pathOnly: string): string | null {
  * 与 `exemptWriteAction` 不同：那个只放行**写**，读操作该不该按库判是另一件事。
  * 会话与管理接口的读也必须跳过——否则一个带着过期 `plib_lib` cookie 的远程设备
  * 会在 `GET /api/session` 上收到 401，前端连「去登录」都渲染不出来。
+ *
+ * **它比 `exemptWriteAction` 先命中**：钩子第一行就是查这张表，命中即整段跳过，
+ * 读写都不解析、也不进作用域。所以对 `/api/session/*` 与 `/api/users/*` 来说，
+ * 写闸根本没被问到——`exemptWriteAction` 里那几条 session 分支只服务审计文案。
+ * 反过来说：**从这里移出任何一条路径，等于把它立刻交给写闸的默认分支**
+ * （`{ action: '修改照片库', requireMount: true }`），登录与首启会当场变成
+ * 「请先切换到该库」，全新安装直接走不下去。要动这张表，先看 `library-scope.test.ts`
+ * 里那组「首启设置 / 会话三件套在未登录时仍可用」的用例。
  */
 function isScopeExempt(pathOnly: string): boolean {
   if (pathOnly === '/api/session' || pathOnly.startsWith('/api/session/')) return true
@@ -571,6 +592,8 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
   app.addHook('onRequest', async (request, reply) => {
     // 会话与管理接口不属于任何照片库：跳过作用域解析（理由见 isScopeExempt）。
     // 放在钩子最前面，避免这些路径被 cookie 里的库带着一起判。
+    // 这里是**唯一**一道覆盖读写的豁免：下面的 checkWrite 对这批路径永远不会执行，
+    // 所以别再往这里加「只是不想被写闸拦」的路径——那会连库都不判了。
     if (isScopeExempt(request.url.split('?')[0]!)) {
       request.libraryScope = null
       return

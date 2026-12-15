@@ -13,6 +13,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
@@ -768,6 +769,111 @@ test('cookie 指向自己的库时正常采信（未带 ?lib= 的多库用户能
     assert.equal(res.statusCode, 200)
     assert.deepEqual(res.json(), { dbMarker: 'lib2', scopedId: 2, role: 'owner' })
   } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+/**
+ * 首启设置：全新安装创建第一个管理员。
+ *
+ * 两件事一起钉：① 一个账号都没有时 `POST /api/session/setup` 不带 cookie 也能用，
+ * 不需要任何库；② 审计里记的是「首次设置管理员」，不是默认分支的「修改照片库」。
+ *
+ * ②曾经真的记错过：这条路径只被 `isScopeExempt` 整段放行，从没在
+ * `exemptWriteAction` 里登记，于是一路落进 `resolveWriteRule` 的默认分支
+ * （`{ action: '修改照片库', requireMount: true }`）。权限上没出事（写闸根本没被问到），
+ * 但日志把「装好这个家的第一个管理员」写成「修改照片库」，事后翻记录会误判。
+ */
+test('首启设置：空库能创建唯一超管，审计记「首次设置管理员」', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'libscope-setup-'))
+  const original = config.metaDbPath
+  closeMetaDb()
+  config.metaDbPath = path.join(tmp, 'meta.db')
+  const app = await buildApp()
+  try {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/session/setup',
+      remoteAddress: '127.0.0.1',
+      payload: { username: 'owner', nickname: '管理员', password: 'test-pass' },
+    })
+    assert.equal(res.statusCode, 200, res.body)
+
+    const rows = listAudit({ limit: 10 })
+    assert.equal(rows.length, 1, '首启这条写操作要留痕')
+    assert.equal(rows[0]!.action, '首次设置管理员')
+    assert.equal(rows[0]!.path, '/api/session/setup')
+    assert.equal(rows[0]!.status, 200)
+    // 用户名是空的：审计在 onResponse 里取的是 `request.currentUser`，而那是
+    // `onRequest` 阶段解析的——首启这一刻「谁在操作」还没有答案，账号正是这次请求
+    // 造出来的。记 null 不算错，但这条日志只能说「有人建了管理员」，说不出是谁。
+    assert.equal(rows[0]!.username, null)
+    assert.equal(rows[0]!.library_id, null, '首启不涉及任何库')
+  } finally {
+    await app.close()
+    closeMetaDb()
+    config.metaDbPath = original
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    } catch {
+      // Windows 偶发占用
+    }
+  }
+})
+
+/**
+ * 同一个 TCP 连接上的第二个请求，不能沿用第一个请求的库。
+ *
+ * `app.inject()` 每条请求自带独立上下文，测不到这一层：真实浏览器走 keep-alive，
+ * 一条 socket 会连续跑几十个请求。作用域一旦被存到「连接」或「模块全局」上，
+ * 第二个请求就会带着第一个的库往下走——用户看到别人的照片。
+ *
+ * 这里用真 socket：guest 先读自己的库 3（200、lib3），紧接着读库 1（必须 404）。
+ * 末尾那条 `localPort` 断言是**这条用例的前提**：两次必须真的复用同一条连接，
+ * 否则它只是在重复上面的 inject 用例，看着绿却没有意义。
+ */
+test('keep-alive 同连接顺序请求：第二条不沿用上一条的库', async () => {
+  const h = await setupWithApp()
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 })
+  try {
+    const address = await h.app.listen({ port: 0, host: '127.0.0.1' })
+    const base = new URL(address)
+    const get = (p: string) =>
+      new Promise<{ status: number; body: string; localPort?: number }>((resolve, reject) => {
+        const req = http.request(
+          {
+            host: base.hostname,
+            port: base.port,
+            path: p,
+            agent,
+            headers: { cookie: `plib_sid=${h.guestToken}` },
+          },
+          (res) => {
+            let body = ''
+            res.setEncoding('utf8')
+            res.on('data', (chunk: string) => (body += chunk))
+            res.on('end', () =>
+              resolve({ status: res.statusCode ?? 0, body, localPort: res.socket?.localPort }),
+            )
+          },
+        )
+        req.on('error', reject)
+        req.end()
+      })
+
+    const first = await get('/api/assets?lib=3')
+    assert.equal(first.status, 200)
+    assert.match(first.body, /"dbMarker":"lib3"/)
+
+    const second = await get('/api/assets?lib=1')
+    assert.equal(second.status, 404, '同一连接上的第二条请求仍必须被拒')
+    assert.match(second.body, /LIBRARY_NOT_FOUND/)
+    assert.doesNotMatch(second.body, /lib1/, '不能把库 1 的数据带出来')
+
+    assert.equal(second.localPort, first.localPort, '两次必须是同一条连接，否则没测到复用')
+  } finally {
+    agent.destroy()
     await h.app.close()
     h.done()
   }
