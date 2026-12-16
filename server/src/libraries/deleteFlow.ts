@@ -76,6 +76,17 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
     if (next) {
       setActiveLibrary(next.id)
       applyLibraryPaths(next)
+      // 目录删除可能要数秒；提前把扫描进度归到 next 并标成 scanning，避免期间
+      // /api/stats 返回 idle 让前端退到 15 秒空闲轮询。真正扫描在目录删完后启动。
+      scanProgress.libraryId = next.id
+      scanProgress.source = 'switch'
+      scanProgress.status = 'scanning'
+      scanProgress.message = '正在检查照片库变化…'
+      scanProgress.totalFiles = 0
+      scanProgress.scannedFiles = 0
+      scanProgress.assetsFound = 0
+      scanProgress.assetsAdded = 0
+      scanProgress.livePairs = 0
     } else {
       resetLibraryPaths()
     }

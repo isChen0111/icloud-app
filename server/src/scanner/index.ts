@@ -113,8 +113,12 @@ export function runScan(
 function librarySwitchedAway(lib: LibraryPaths): boolean {
   const mounted = mountedLibraryPaths()
   if (mounted.dbPath === lib.dbPath) return false
-  scanProgress.status = 'done'
-  scanProgress.message = '扫描已放弃：期间切换了照片库（本轮未写库）'
+  // 切走之后新库可能已经登记了自己的扫描状态：只允许还属于旧库的进度被改掉，
+  // 否则旧扫描收尾会把新库的 scanning/done 覆盖成「已放弃」。
+  if (scanProgress.libraryId === (lib.libraryId ?? 0)) {
+    scanProgress.status = 'done'
+    scanProgress.message = '扫描已放弃：期间切换了照片库（本轮未写库）'
+  }
   log.warn(`[scan] 扫描期间切库（库 ${lib.libraryId ?? '无'} → ${mounted.libraryId ?? '无'}），本轮放弃写库`)
   return true
 }
@@ -153,11 +157,7 @@ async function doRunScan(
  * 切库快速通道：指纹一致 → 跳过完整扫描，只做缩略图对账/入队。
  * 返回 true 表示已处理完（调用方直接 return），false 表示需要走完整扫描。
  */
-async function trySkipUnchangedScan(
-  source: Exclude<ScanSource, 'idle'>,
-  options: RunScanOptions,
-  lib: LibraryPaths,
-): Promise<boolean> {
+async function trySkipUnchangedScan(options: RunScanOptions, lib: LibraryPaths): Promise<boolean> {
   // 排队期间已经被切走：这一轮没有谁在等它，直接结束，别去碰新库状态
   if (librarySwitchedAway(lib)) return true
   const db = getDb()
@@ -179,9 +179,6 @@ async function trySkipUnchangedScan(
     log.warn(`[scan] 无变化快路径的缩略图收尾失败，退回完整扫描: ${(err as Error).message}`)
     return false
   }
-  scanProgress.source = source
-  scanProgress.libraryId = lib.libraryId ?? 0
-  scanProgress.runId++
   scanProgress.status = 'done'
   scanProgress.totalFiles = quick.mediaFiles
   scanProgress.scannedFiles = quick.mediaFiles
@@ -199,17 +196,23 @@ async function scanLibrary(
   options: RunScanOptions,
   lib: LibraryPaths,
 ): Promise<void> {
-  if (options.skipIfUnchanged && (await trySkipUnchangedScan(source, options, lib))) return
+  // 在任何 await 之前先把进度归到本轮库上：切库后第一份 /api/stats 必须看到
+  // scanning（活跃轮询 1.5s），不能因为指纹检查期间 libraryId 还是旧库而返回 idle，
+  // 让前端退到 15s 空闲轮询。
   scanProgress.source = source
   scanProgress.libraryId = lib.libraryId ?? 0
   scanProgress.runId++
-  const db = getDb()
   scanProgress.status = 'scanning'
-  scanProgress.message = '正在遍历目录…'
+  scanProgress.message = options.skipIfUnchanged ? '正在检查照片库变化…' : '正在遍历目录…'
   scanProgress.totalFiles = 0
   scanProgress.scannedFiles = 0
   scanProgress.assetsFound = 0
   scanProgress.assetsAdded = 0
+  scanProgress.livePairs = 0
+
+  if (options.skipIfUnchanged && (await trySkipUnchangedScan(options, lib))) return
+  const db = getDb()
+  scanProgress.message = '正在遍历目录…'
   resetThumbnailProgress()
 
   try {
@@ -268,6 +271,12 @@ async function scanLibrary(
       : `扫描完成但目录遍历不完整：共 ${scanProgress.assetsFound} 个媒体资产${addedText}，${livePairs} 个实况照片；已跳过删除对账`
     log.info(scanProgress.message)
   } catch (err) {
+    // 切库会把旧库连接关掉；由此引发的异常属于「本轮已作废」，静默结束，
+    // 不覆盖新库的扫描进度，也不把错误抛给上层 catch 去改写顶栏状态。
+    if (mountedLibraryPaths().dbPath !== lib.dbPath) {
+      log.warn(`[scan] 扫描期间切库，本轮中止: ${(err as Error).message}`)
+      return
+    }
     // 容错：任何异常都收敛为可查询的 error 状态并上抛（/api/scan 的 catch 会接到）
     scanProgress.status = 'error'
     scanProgress.message = `扫描失败：${(err as Error).message}`

@@ -51,6 +51,19 @@ export function switchToLibrary(id: number): void {
   const lib = setActiveLibrary(id)
   applyLibraryPaths(lib)
 
+  // 在返回给前端之前同步把扫描进度归到新库并标成 scanning：否则切库后的第一份
+  // /api/stats 会因为 scanProgress.libraryId 还是旧库而返回 idle，前端 tasks 退到
+  // 15 秒空闲轮询，界面停在「等待照片库检查」。
+  scanProgress.libraryId = lib.id
+  scanProgress.source = 'switch'
+  scanProgress.status = 'scanning'
+  scanProgress.message = '正在检查照片库变化…'
+  scanProgress.totalFiles = 0
+  scanProgress.scannedFiles = 0
+  scanProgress.assetsFound = 0
+  scanProgress.assetsAdded = 0
+  scanProgress.livePairs = 0
+
   // 重开新库连接（建表/迁移），启动切库扫描：目录指纹没变时跳过全量，变化了才完整扫描
   getDb()
   void runScan('switch', { skipIfUnchanged: true }).catch((err) => {
