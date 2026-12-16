@@ -1,4 +1,4 @@
-# 一键打「绿色离线包」（2026-12-16，绿色包第 2 步）
+﻿# 一键打「绿色离线包」（2026-12-16，绿色包第 2 步）
 #
 # 用法（在仓库任意位置）：
 #   pwsh scripts/build-release.ps1
@@ -177,17 +177,28 @@ $line = Get-Content -LiteralPath $shaFile -Encoding UTF8 | Where-Object {
 } | Select-Object -First 1
 if (-not $line) { Fail 'SHASUMS256.txt 里找不到本机架构的条目' }
 $want = ($line -split '\s+')[0].ToLowerInvariant()
-$got = (Get-FileHash -LiteralPath $nodeZip -Algorithm SHA256).Hash.ToLowerInvariant()
+# 用 .NET 算 SHA256：实测 Windows PowerShell 5.1 在部分环境（从 npm 脚本启动时）找不到 Get-FileHash
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$hashStream = [IO.File]::OpenRead($nodeZip)
+try {
+    $got = ([BitConverter]::ToString($sha.ComputeHash($hashStream)) -replace '-', '').ToLowerInvariant()
+} finally {
+    $hashStream.Dispose()
+    $sha.Dispose()
+}
 if ($want -ne $got) { Fail "node 压缩包 SHA256 不匹配（期望 $want，实际 $got），删掉 $nodeZip 后重试" }
 Info 'node 压缩包 SHA256 校验通过'
 
-$extract = Join-Path $cacheDir 'node-extract'
-if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
-Expand-Archive -LiteralPath $nodeZip -DestinationPath $extract -Force
-$nodeExe = Join-Path $extract "$nodePkg\node.exe"
-if (-not (Test-Path -LiteralPath $nodeExe)) { Fail '解压后找不到 node.exe' }
-Copy-Item -LiteralPath $nodeExe -Destination (Join-Path $appDir 'node.exe')
-Remove-Item -LiteralPath $extract -Recurse -Force
+# 用 .NET 直接从 zip 里取出 node.exe（不依赖 Expand-Archive：它在 PS 5.1 + npm 环境下也可能加载不到）
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$nodeZipObj = [System.IO.Compression.ZipFile]::OpenRead($nodeZip)
+try {
+    $nodeEntry = $nodeZipObj.Entries | Where-Object { $_.FullName -eq "$nodePkg/node.exe" } | Select-Object -First 1
+    if (-not $nodeEntry) { Fail "node 压缩包里找不到 $nodePkg/node.exe" }
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($nodeEntry, (Join-Path $appDir 'node.exe'), $true)
+} finally {
+    $nodeZipObj.Dispose()
+}
 Info "node.exe 已放入（$([math]::Round((Get-Item (Join-Path $appDir 'node.exe')).Length / 1MB, 1)) MB）"
 
 # ---------------------------------------------------------------- 7. 压缩成 zip

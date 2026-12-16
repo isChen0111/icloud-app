@@ -118,10 +118,11 @@ iCloud 的免费额度装不下手机拍的视频，扩容是一笔长期的月�
 
 - 包里自带便携 `node.exe`、编译好的后端（`server/dist`）、只含正式依赖的 `node_modules`、前端产物，以及 FFmpeg / icloudpd 两份二进制。源码不在包里。
 - 数据默认放在 `%LOCALAPPDATA%\iCloudPhoto`，首次启动会弹窗让你选（记在程序目录的 `data-dir.txt` 里）；也可以放在程序目录之外，所以程序文件夹本身只读也行——但**建议解压到桌面、文档或 D 盘这类可写目录**，避免不必要的麻烦。
-- 打一个包（在已装好依赖、`server/vendor` 里已有两份二进制的机器上）：
+- 打一个包（在已装好依赖、`server/vendor` 里已有两份二进制的机器上；在仓库根执行，也可以用 VS Code 的 NPM 脚本面板直接点 `release`）：
 
 ```powershell
-pwsh scripts/build-release.ps1
+npm run release
+# 等价于 pwsh scripts/build-release.ps1（脚本内部用 Windows PowerShell 5.1 也能跑）
 ```
 
 产出 `release\iCloudPhoto-v<版本>-win-x64.zip`（约 180MB）。想给包换个版本号就改根目录 `package.json` 的 `version`。使用、关闭、备份与常见问题见上面那份使用说明。

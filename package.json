@@ -5,7 +5,8 @@
   "description": "本地 iCloud 照片浏览器 · 仓库根（只放跨端工具链：格式化）",
   "scripts": {
     "format": "prettier --write \"server/src/**/*.ts\" \"web/src/**/*.{ts,vue}\" \"web/index.html\" \"web/vite.config.ts\" \"web/vitest.config.ts\"",
-    "format:check": "prettier --check \"server/src/**/*.ts\" \"web/src/**/*.{ts,vue}\" \"web/index.html\" \"web/vite.config.ts\" \"web/vitest.config.ts\""
+    "format:check": "prettier --check \"server/src/**/*.ts\" \"web/src/**/*.{ts,vue}\" \"web/index.html\" \"web/vite.config.ts\" \"web/vitest.config.ts\"",
+    "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1"
   },
   "devDependencies": {
     "prettier": "^3.10.2"
