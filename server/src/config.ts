@@ -44,7 +44,7 @@ export const config = {
   /** 首次设置页预填的管理员账号和昵称；管理员密码必须由用户在首次启动时设置 */
   initialAdmin: {
     /** 登录账号：字母或数字，2–20 位。可用 INITIAL_ADMIN_USERNAME 覆盖 */
-    username: process.env.INITIAL_ADMIN_USERNAME ?? 'owner',
+    username: process.env.INITIAL_ADMIN_USERNAME ?? 'admin',
     /** 界面上的用户名（昵称）：中文/字母/数字，≤16 字。可用 INITIAL_ADMIN_NICKNAME 覆盖 */
     nickname: process.env.INITIAL_ADMIN_NICKNAME ?? '管理员',
   },

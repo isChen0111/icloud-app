@@ -22,7 +22,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ done: [user: SessionUser] }>()
 
-const username = ref(props.setupDefaults?.username ?? 'owner')
+const username = ref(props.setupDefaults?.username ?? 'admin')
 const nickname = ref(props.setupDefaults?.nickname ?? '管理员')
 const password = ref('')
 const confirmPassword = ref('')

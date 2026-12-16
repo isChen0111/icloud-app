@@ -254,7 +254,7 @@ test('转移：成功时只改归属，磁盘一个字节都不动', async () =>
 
     const res = await transfer(h, h.ids.member, 1)
     assert.equal(res.statusCode, 200, `应成功，实际 ${res.statusCode} ${JSON.stringify(res.body)}`)
-    assert.equal(res.body.library?.owner.username, 'owner')
+    assert.equal(res.body.library?.owner.username, config.initialAdmin.username)
 
     assert.equal(ownerOf(h.ids.member), 1, '归属应转到超管名下')
     // 关键：不删、不搬
