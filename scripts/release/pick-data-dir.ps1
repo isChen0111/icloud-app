@@ -11,6 +11,17 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 
+# 让系统「浏览文件夹」对话框显示中文（zh-CN = 0x0804）。
+# 原因：本脚本由 Windows PowerShell 5.1 启动，实测它在这台机器上的线程界面文化是 en-US，
+# 对话框就跟着出了英文；而系统本身是中文（InstalledUICulture=zh-CN、含 zh-CN MUI）。
+# SetThreadUILanguage 直接把当前线程的界面语言钉成简体中文，对话框标题/按钮/树节点都变中文。
+try {
+    Add-Type -Namespace IcloudPhotoNative -Name Kernel32 -MemberDefinition '[DllImport("kernel32.dll")] public static extern ushort SetThreadUILanguage(ushort LangId);'
+    [IcloudPhotoNative.Kernel32]::SetThreadUILanguage(0x0804) | Out-Null
+} catch {
+    # 设不了就按系统默认显示（不影响选目录功能）
+}
+
 if (-not (Test-Path -LiteralPath $DefaultDir)) {
     New-Item -ItemType Directory -Force -Path $DefaultDir | Out-Null
 }
