@@ -428,6 +428,10 @@ function onAssetsDeleted(): void {
 watch(
   () => route.name,
   (n) => {
+    // 未登录时绝不能拉 /api/stats：全新安装的路由在挂载后会从 undefined 变成 grid，
+    // 这一下会触发 401 → plib:unauthorized → onSessionLost 把 session 清成 null，
+    // 于是「首次设置」所需的 setupRequired 丢了，首启页被错误地渲染成普通登录页。
+    if (!currentUser.value) return
     // 不 force：路由来回切换时复用可能在飞的请求即可
     if (n === 'grid') void tasks.refresh()
   },
