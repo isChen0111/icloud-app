@@ -321,19 +321,16 @@ async function takeover(): Promise<void> {
   cursor: default;
 }
 
-/* 接管确认：用 accent 左边框区分「需要你决定」与「出错了」 */
+/* 接管确认：这是「需要你决定」的提示，不是报错；不再套灰底/左边框，避免卡片里再嵌一层卡片 */
 .login-conflict {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 10px;
-  background: var(--bg-field);
+  padding: 2px 0 0;
 }
 
 .login-conflict-title {
   margin: 0 0 6px;
   font-size: 13px;
   font-weight: 600;
+  color: var(--text-1);
 }
 
 .login-conflict-body {
@@ -349,22 +346,28 @@ async function takeover(): Promise<void> {
   margin-top: 12px;
 }
 
+/* 两个按钮等宽并排，视觉重量平衡（取消占半宽，不再被继续登录挤压） */
 .login-submit--inline {
   flex: 1;
   margin-top: 0;
 }
 
 .login-ghost {
-  flex: 0 0 auto;
+  flex: 1;
   height: 38px;
-  padding: 0 16px;
-  border: 1px solid var(--border);
+  padding: 0 12px;
+  border: none;
   border-radius: 9px;
-  background: transparent;
+  background: var(--bg-field);
   color: var(--text-2);
   font-size: 13px;
+  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
+}
+
+.login-ghost:hover:not(:disabled) {
+  background: var(--bg-field-hover);
 }
 
 .login-ghost:disabled {
