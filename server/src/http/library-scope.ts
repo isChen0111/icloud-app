@@ -590,11 +590,17 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
   app.decorateRequest('libraryScope', null)
 
   app.addHook('onRequest', async (request, reply) => {
+    const pathOnly = request.url.split('?')[0]!
+    // 只处理 /api/*：前端静态页面与资源（/、/index.html、/assets/*.js 等）不属于任何库。
+    // 少了这一行，浏览器在 127.0.0.1 上残留的 plib_lib cookie（cookie 按域名共享、不区分端口，
+    // 开发版 8899 与绿色包 8900 共用）会让 resolveLibraryScope 在「未登录 + 有库 cookie」时
+    // 直接 401，把 index.html 拦成一段 JSON——页面根本打不开。
+    if (!pathOnly.startsWith('/api/')) return
     // 会话与管理接口不属于任何照片库：跳过作用域解析（理由见 isScopeExempt）。
     // 放在钩子最前面，避免这些路径被 cookie 里的库带着一起判。
     // 这里是**唯一**一道覆盖读写的豁免：下面的 checkWrite 对这批路径永远不会执行，
     // 所以别再往这里加「只是不想被写闸拦」的路径——那会连库都不判了。
-    if (isScopeExempt(request.url.split('?')[0]!)) {
+    if (isScopeExempt(pathOnly)) {
       request.libraryScope = null
       return
     }

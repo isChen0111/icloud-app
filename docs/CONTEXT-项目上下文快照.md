@@ -392,6 +392,8 @@
 - 第 4 步 **离线重置密码 + 日志落盘**（已完成）：包根新增 `重置管理员密码.bat`（用包内 `node.exe` 直接跑编译好的 `server/dist/scripts/resetAdminPassword.js`，走同一数据根，补上「包里没 tsx、忘密码没法重置」的缺口）；`启动.bat` 改由 `run-server.ps1`（powershell 5.1，UTF-8 BOM）拉起后端，把 stdout/stderr 逐行同时显示在窗口并追加到 `<数据根>\logs\server.log`，超过 5MB 滚成 `server.log.1`（只留一份旧文件）。后端日志代码零改动。已冒烟：暂存包用 `powershell.exe -File run-server.ps1` 启动，日志文件里有中文启动行与请求日志；重置脚本在临时数据根下能读到 `meta.db` 并提示无账号。
 - 绿色包到此收口（4 步全做完），`使用说明.md` 已写入重置密码与日志位置。
 - 2026-12-16 修一处启动器 bug（用户实机验收发现）：用户机器上开发版 `tsx watch` 占着 8899，旧 `启动.bat` 先查端口、占用就直接开浏览器 → 误判成「服务已在运行」，打开的是**开发项目的库**，且首次选数据目录的弹窗被跳过。修法：① `启动.bat` 先做数据目录选择再做端口逻辑；② 端口判断移进 `run-server.ps1`，占用时用 WMI 看占用者命令行是不是本目录 `server\dist\index.js` 的 node——是才直接开浏览器，不是则自动改用 8900 起的空闲端口并在窗口与日志里写明；③ 浏览器由 `run-server.ps1` 里一个隐藏帮助进程在端口通了之后打开。
+- 2026-12-16 其后修复：`pick-data-dir.ps1` 加 `SetThreadUILanguage(0x0804)` 强制选目录弹窗简体中文（本机是 zh-CN，但 PS 5.1 自动化父进程下 `CurrentUICulture` 报 en-US）；根 `package.json` 加 `npm run release` 并让 `build-release.ps1` 兼容 PS 5.1（与 PS 7 无异的 .NET SHA256 + ZipFile，UTF-8 BOM）。
+- 2026-12-16 修静态页被库作用域闸拦成 401（用户实机验收发现）：cookie 按域名共享不区分端口，开发版 8899 留下的 `plib_lib` 被绿色包 8900 带上，`registerLibraryScope` 的 `onRequest` 钩子对非 `/api/` 路径也解析作用域 →「未登录 + 有库 cookie」直接回 401 JSON，`/` 打不开。修法：钩子只处理 `/api/*`，静态页与资源直接放行；测试探针改到 `/api/probe`、`/api/write` 并加回归用例。
 - 下一步：用户重新解压新版 zip 再双击验收 → 合并 `main` 并推送。
 
 ## 附：去哪找什么

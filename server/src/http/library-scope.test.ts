@@ -104,7 +104,7 @@ async function buildApp() {
   await registerSessionRoutes(app)
 
   // 探针：故意 await 一次，给并发用例制造交错窗口
-  app.get('/probe', async (req) => {
+  app.get('/api/probe', async (req) => {
     await new Promise((r) => setTimeout(r, 15))
     const probe = getDb().prepare(`SELECT v FROM probe LIMIT 1`).get() as { v: string } | undefined
     return {
@@ -115,7 +115,7 @@ async function buildApp() {
   })
 
   // 写操作探针：走 canWrite，回 403/409 与错误码
-  app.post('/write', async (req, reply) => {
+  app.post('/api/write', async (req, reply) => {
     const scope = req.libraryScope
     if (!scope) return reply.code(400).send({ error: 'no scope' })
     const verdict = canWrite(scope as LibraryScope, '删除照片')
@@ -186,7 +186,7 @@ test('指定 ?lib=3：作用域、libraryPaths() 与 getDb() 三者一致落在�
   try {
     const res = await h.app.inject({
       method: 'GET',
-      url: '/probe?lib=3',
+      url: '/api/probe?lib=3',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
@@ -203,7 +203,7 @@ test('不是成员：?lib=1 对 guest 回 404（与「库不存在」同一句�
   try {
     const res = await h.app.inject({
       method: 'GET',
-      url: '/probe?lib=1',
+      url: '/api/probe?lib=1',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
@@ -213,7 +213,7 @@ test('不是成员：?lib=1 对 guest 回 404（与「库不存在」同一句�
     // 顺带：不存在的库 id 得到完全相同的响应，无法据此判断「存在但无权」
     const missing = await h.app.inject({
       method: 'GET',
-      url: '/probe?lib=999',
+      url: '/api/probe?lib=999',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
@@ -231,7 +231,7 @@ test('未指定库：落到该用户可见的激活库；可见库为空则视�
     // owner 可见两个库，active=1 → 库 1
     const asOwner = await h.app.inject({
       method: 'GET',
-      url: '/probe',
+      url: '/api/probe',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.ownerToken },
     })
@@ -240,7 +240,7 @@ test('未指定库：落到该用户可见的激活库；可见库为空则视�
     // guest 只有库 3，激活库 1 不可见 → 落到他可见的那个库
     const asGuest = await h.app.inject({
       method: 'GET',
-      url: '/probe',
+      url: '/api/probe',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
@@ -259,13 +259,13 @@ test('并发隔离：两个请求同时在飞，各读各的库，不会读到�
     const [a, b] = await Promise.all([
       h.app.inject({
         method: 'GET',
-        url: '/probe?lib=1',
+        url: '/api/probe?lib=1',
         remoteAddress: '192.168.1.23',
         cookies: { plib_sid: h.ownerToken },
       }),
       h.app.inject({
         method: 'GET',
-        url: '/probe?lib=3',
+        url: '/api/probe?lib=3',
         remoteAddress: '192.168.1.23',
         cookies: { plib_sid: h.guestToken },
       }),
@@ -285,7 +285,7 @@ test('权限矩阵：别人的库一律 404，自己的库未挂载时写 409', 
     // 这是单 owner 模型的关键差别：没有「只读成员」这一档，看不见就是无权。
     const notMine = await h.app.inject({
       method: 'POST',
-      url: '/write?lib=1',
+      url: '/api/write?lib=1',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
@@ -295,7 +295,7 @@ test('权限矩阵：别人的库一律 404，自己的库未挂载时写 409', 
     // owner 对库 2 有写权限，但库 2 不是后台挂载库（挂载的是 active=1 的库 1）→ 409
     const notMounted = await h.app.inject({
       method: 'POST',
-      url: '/write?lib=2',
+      url: '/api/write?lib=2',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.ownerToken },
     })
@@ -576,7 +576,7 @@ test('审计：被拦下的越权写操作同样落库，带用户名与状态',
   try {
     const res = await h.app.inject({
       method: 'POST',
-      url: '/write?lib=1',
+      url: '/api/write?lib=1',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.guestToken },
     })
@@ -588,10 +588,10 @@ test('审计：被拦下的越权写操作同样落库，带用户名与状态',
     assert.equal(rows[0]!.username, 'guest')
     assert.equal(rows[0]!.library_name, null, '库没解析出来，库名只能为空')
     assert.equal(rows[0]!.method, 'POST')
-    assert.equal(rows[0]!.path, '/write')
+    assert.equal(rows[0]!.path, '/api/write')
 
     // 读操作不记（一天几万次，会把有用的几十行淹掉）
-    await h.app.inject({ method: 'GET', url: '/probe?lib=3', cookies: { plib_sid: h.guestToken } })
+    await h.app.inject({ method: 'GET', url: '/api/probe?lib=3', cookies: { plib_sid: h.guestToken } })
     assert.equal(listAudit({ limit: 10 }).length, 1, 'GET 不应产生审计行')
   } finally {
     await h.app.close()
@@ -646,7 +646,7 @@ test('超管对别人的库也不能写、不能切成激活库（managed 的权
     // 写别人的库：403 MANAGED_ONLY（不是「只读」——那是给已删掉的成员档留的码）
     const write = await h.app.inject({
       method: 'POST',
-      url: '/write?lib=3',
+      url: '/api/write?lib=3',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.ownerToken },
     })
@@ -685,6 +685,36 @@ test('匿名：不带 cookie 请求 /api/assets 一律 401（去本机化后补�
       remoteAddress: '192.168.1.23',
     })
     assert.equal(withLib.statusCode, 401)
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
+test('静态页面不受库作用域闸约束：未登录 + 残留 plib_lib cookie 请求 / 不能回 401', async () => {
+  const h = await setupWithApp()
+  try {
+    // 起因（2026-12-16 实测）：cookie 按域名共享、不区分端口，开发版（8899）留下的 plib_lib
+    // 会被绿色包（8900）带上；库作用域钩子若对非 /api/ 路径也解析，就会把 index.html 拦成
+    // 一段 JSON 401，页面根本打不开。静态资源不该经过库作用域，应落到路由层（这里没挂静态 → 404）。
+    for (const url of ['/', '/index.html', '/assets/app.js']) {
+      const res = await h.app.inject({
+        method: 'GET',
+        url,
+        cookies: { plib_lib: '1' },
+        remoteAddress: '127.0.0.1',
+      })
+      assert.notEqual(res.statusCode, 401, `${url} 不应被库作用域闸拦成 401`)
+      assert.notEqual((res.json() as { code?: string }).code, 'UNAUTHENTICATED')
+    }
+    // API 侧仍然照拦：同样的 cookie 下 /api/assets 还是 401
+    const api = await h.app.inject({
+      method: 'GET',
+      url: '/api/assets',
+      cookies: { plib_lib: '1' },
+      remoteAddress: '127.0.0.1',
+    })
+    assert.equal(api.statusCode, 401)
   } finally {
     await h.app.close()
     h.done()
