@@ -112,12 +112,6 @@ const stoppingAll = ref(false)
 
 /* ---------------- 用户菜单：只决定入口显不显示，权限在后端 ---------------- */
 
-/** 头像上的字：昵称首字。中文取第一个汉字，英文取首字母大写 */
-const userInitial = computed(() => {
-  const label = props.currentUser?.nickname || props.currentUser?.username || '?'
-  return label.slice(0, 1).toUpperCase()
-})
-
 /** 显示用的名字：昵称优先，没有就退回登录账号 */
 const userLabel = computed(() => props.currentUser?.nickname || props.currentUser?.username || '')
 
@@ -643,9 +637,14 @@ onBeforeUnmount(() => {
         :title="userLabel"
         @click="toggleUserMenu"
       >
-        <span class="user-avatar" aria-hidden="true">{{ userInitial }}</span>
-        <svg class="chev" :class="{ open: userMenuOpen }" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="m3 4.5 3 3 3-3" />
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="8.2" r="3.4" stroke="currentColor" stroke-width="1.8" />
+          <path
+            d="M4.8 19.5c.7-3.4 3.6-5.3 7.2-5.3s6.5 1.9 7.2 5.3"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
         </svg>
       </button>
       <div v-if="userMenuOpen" class="user-menu" role="menu">
@@ -1332,51 +1331,26 @@ onBeforeUnmount(() => {
   position: relative;
 }
 .user-trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  width: 30px;
   height: 30px;
-  padding: 0 6px 0 4px;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-1);
   font: inherit;
   cursor: pointer;
   transition:
     background 0.15s,
-    border-color 0.15s;
+    color 0.15s;
 }
 .user-trigger:hover,
 .user-trigger[aria-expanded='true'] {
-  background: var(--bg-active);
-  border-color: var(--border);
-}
-.user-avatar {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  place-items: center;
-}
-.user-trigger .chev {
-  width: 10px;
-  height: 10px;
-  flex: 0 0 auto;
-  fill: none;
-  stroke: var(--text-2);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform 0.15s;
-}
-.user-trigger .chev.open {
-  transform: rotate(180deg);
+  background: rgb(67 132 238 / 8%);
+  color: #4384ee;
 }
 .user-menu {
   position: absolute;
