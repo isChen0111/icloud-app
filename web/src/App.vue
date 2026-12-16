@@ -220,7 +220,11 @@ const libraryEpoch = ref(0)
 async function applyLibrarySwitch(activeId?: number): Promise<void> {
   // 缩略图 URL 的库作用域必须**先**同步：视图马上要重建并开始请求缩略图，
   // 若等 tasks.refresh 回来才更新，这批请求会带旧库 id → 后端按 lib 校验返回 404 → 图裂。
-  if (activeId !== undefined) setThumbLibrary(activeId)
+  if (activeId !== undefined) {
+    setThumbLibrary(activeId)
+    // 先把库列表的 active 标记对齐到后端返回的 activeId，避免「统计已是新库、菜单 ✓ 还在旧库」
+    libraries.value = libraries.value.map((l) => ({ ...l, active: l.id === activeId }))
+  }
   if (route.name === 'detail') {
     await router.replace({ name: 'grid' }).catch(() => {
       // 已在该路由 / 导航被打断：忽略，后续重建照常进行
@@ -235,6 +239,9 @@ async function applyLibrarySwitch(activeId?: number): Promise<void> {
   await Promise.all([refreshLibraries(), tasks.refresh({ force: true })])
 }
 
+/** 切库请求在飞时锁住第二次点击：连续快速切库会让两轮重建互相覆盖，界面临时拼出新旧两个库 */
+const switchingLibraryId = ref<number | null>(null)
+
 /**
  * 切换激活库（顶栏下拉）：成功后就地重建，不再整页刷新。
  *
@@ -243,13 +250,18 @@ async function applyLibrarySwitch(activeId?: number): Promise<void> {
  * 确认「我在哪」的，点它只该关菜单。
  */
 async function pickLibrary(id: number): Promise<void> {
+  if (switchingLibraryId.value !== null) return
   if (libraries.value.find((l) => l.id === id)?.active) return
+  switchingLibraryId.value = id
   try {
     const res = await switchLibrary(id)
     await applyLibrarySwitch(res.activeId)
   } catch (err) {
     syncError.value = err instanceof Error ? err.message : String(err)
+    void refreshLibraries()
     void tasks.refresh({ force: true })
+  } finally {
+    switchingLibraryId.value = null
   }
 }
 
@@ -481,6 +493,7 @@ onBeforeUnmount(() => {
          管理台并进设置页之后，这里不再需要为 /admin 让位（S4）。 -->
     <Topbar
       :libraries="libraries"
+      :switching-library-id="switchingLibraryId"
       :current-user="currentUser"
       @pick-library="pickLibrary"
       @refresh-libraries="refreshLibraries"

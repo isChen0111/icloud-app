@@ -30,6 +30,8 @@ import SyncButton from './SyncButton.vue'
 const props = defineProps<{
   /** 库切换下拉的数据源（App 持有，切库/删库后由 App 更新） */
   libraries: LibraryInfo[]
+  /** 正在切换的目标库 id（null = 没在切）：切换期间禁用下拉，防连续点击互相覆盖 */
+  switchingLibraryId: number | null
   /** 当前账号：只用来决定用户菜单里显示什么、「管理账号」显不显示（真正的权限在后端） */
   currentUser: SessionUser | null
 }>()
@@ -135,13 +137,21 @@ function closeUserMenuOnOutsideClick(): void {
 
 /* ---------------- 入口动作：本地关 UI，真正的活交给 App ---------------- */
 
+/** 当前库名与菜单 ✓ 同源（libraries），避免切库过程中「下拉名已是新库、✓ 还在旧库」 */
+const currentLibraryName = computed(
+  () => props.libraries.find((l) => l.active)?.name ?? stats.value?.library?.name ?? '照片库',
+)
+const switchingLibrary = computed(() => props.switchingLibraryId !== null)
+
 function toggleLibMenu(): void {
+  if (switchingLibrary.value) return
   libMenuOpen.value = !libMenuOpen.value
   // 每次展开都重拉：别处（设置中心导入、另一台设备切库）可能已经改过库列表
   if (libMenuOpen.value) emit('refresh-libraries')
 }
 
 function chooseLibrary(id: number): void {
+  if (switchingLibrary.value) return
   libMenuOpen.value = false
   emit('pick-library', id)
 }
@@ -599,8 +609,15 @@ onBeforeUnmount(() => {
 
     <!-- P0 设计稿 §3：右上角库切换下拉（当前库名 ▾；切库 = 就地重建视图，不刷新整页） -->
     <div class="lib-menu-wrap">
-      <button class="lib-trigger" type="button" :aria-expanded="libMenuOpen" @click="toggleLibMenu">
-        <span class="lib-trigger-name">{{ stats?.library?.name ?? '照片库' }}</span>
+      <button
+        class="lib-trigger"
+        type="button"
+        :aria-expanded="libMenuOpen"
+        :disabled="switchingLibrary"
+        :title="switchingLibrary ? '正在切换照片库…' : currentLibraryName"
+        @click="toggleLibMenu"
+      >
+        <span class="lib-trigger-name">{{ switchingLibrary ? '切换中…' : currentLibraryName }}</span>
         <svg class="chev" :class="{ open: libMenuOpen }" viewBox="0 0 12 12" aria-hidden="true">
           <path d="m3 4.5 3 3 3-3" />
         </svg>
@@ -611,13 +628,14 @@ onBeforeUnmount(() => {
           v-for="lib in libraries"
           :key="lib.id"
           class="lib-item"
-          :class="{ current: lib.active }"
+          :class="{ current: lib.active, switching: switchingLibraryId === lib.id }"
           type="button"
           role="menuitem"
+          :disabled="switchingLibrary"
           @click="chooseLibrary(lib.id)"
         >
           <span v-if="lib.active" class="lib-check" aria-hidden="true">✓</span>
-          <span class="lib-item-name">{{ lib.name }}</span>
+          <span class="lib-item-name">{{ switchingLibraryId === lib.id ? '切换中…' : lib.name }}</span>
         </button>
         <div class="lib-menu-sep" aria-hidden="true" />
         <button class="lib-item new" type="button" role="menuitem" @click="startNewLibrary">
@@ -1437,6 +1455,15 @@ onBeforeUnmount(() => {
   border-color: #4384ee;
   color: #4384ee;
 }
+.lib-trigger:disabled {
+  opacity: 0.75;
+  cursor: default;
+}
+.lib-trigger:disabled:hover {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-1);
+}
 .lib-trigger-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1493,6 +1520,16 @@ onBeforeUnmount(() => {
     color 0.15s;
 }
 .lib-item:hover {
+  color: #4384ee;
+}
+.lib-item:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.lib-item:disabled:hover {
+  color: var(--text-1);
+}
+.lib-item.switching {
   color: #4384ee;
 }
 /* 当前库：蓝色浅底 + 蓝色 ✓（唯一带底色的项，避免双底色） */
