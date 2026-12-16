@@ -198,6 +198,14 @@
 | 2026-12-15 | **不做媒体备份闭环**（不做独立副本检测、不加迁移前强制勾选），只保留「唯一副本谨慎删除」一句提醒 | 用户原话：「现在的照片库就是备份了，给备份再备份有点奇怪」。判断成立：`PhotoLib` 本身就是从 iCloud 落下来的副本，再要求它自己证明「另有备份」是把责任错位——真正的外部副本只能用户自己拷到别的盘，程序既查不准也替不了。提醒保留在删除确认与迁移结果两处，不再加检查 |
 | 2026-12-15 | **开源分享准备排到后续**（LICENSE、CI、二进制 SHA256、他人安装文档、`tsx` 运行方式、日志落盘），本轮不做 | 用户想分享给别人用，但这几项是「一次做完更省事」的一类：LICENSE 与 CI 要一起想清楚许可证兼容（FFmpeg 用 lgpl-shared、icloudpd 当独立进程调用）、CI 要调通 Linux 侧路径。顺序上排在功能整改之后，动手前单独评估 |
 | 2026-12-16 | 切库扫描加**目录指纹快速通道**（`skipIfUnchanged`）：媒体相对路径集合排序后 SHA-256，与 `app_meta.scan_fingerprint_v1` 一致就跳过全量扫描，只做 `finishThumbnails` 收尾 | watcher 只盯激活库且事件到了仍全量 `runScan('watcher')`，切库时 `stopWatcher` 又会丢掉防抖中的事件，所以切库必须有一层兜底；但「什么都没变」时全量遍历万级目录只是白等。指纹只 readdir 不 stat，覆盖增删改名/移目录；**同名文件原地覆盖**指纹不变，由启动扫描与手动重扫兜底。指纹缺失、解析失败、目录读失败、上一轮不完整一律回退完整扫描；启动/手动重扫不传 `skipIfUnchanged`，始终完整扫。指纹写库前先比对，未变化不写（守住稳态扫描零写入契约） |
+| 2026-12-16 | Windows/macOS 热监听改用**原生递归 `fs.watch`**，chokidar 仅作 Linux 与原生创建失败的兜底 | chokidar 5 在 Windows 上给每个文件/目录建监听，`我的相册`（约 1.9 万媒体文件）切库后后台建监听阻塞 20 秒以上、CPU 占满；原生递归 `fs.watch` 建监听只要几毫秒（Windows `ReadDirectoryChangesW` / macOS `FSEvents`）。原生回调没有 `awaitWriteFinish`，改由 watcher 自己维护待稳定文件集合（大小/mtime 连续约 2 秒不变才触发防抖扫描）；忽略规则按相对路径每一段过滤隐藏/缓存/.part；自删白名单只在文件确实不存在时吞删除事件；空文件名/监听错误保守触发扫描；chokidar 异步关闭通过代际失效 + 关闭 Promise 串行化，避免快速切库新旧监听重叠。 |
+
+**跨平台热监听注意（Linux/macOS，2026-12-16 记录，后续适配前必读）**：
+
+- 已实现：**Windows + macOS 走 Node 原生递归 `fs.watch(root, { recursive: true })`**；Linux 及原生监听创建失败保留 `chokidar` 兜底。chokidar 5 会为每个文件和目录分别建系统监听，万级照片库初始化监听会长时间占满 CPU（实测 `我的相册` 约 1.9 万媒体文件，监听后台建索引阻塞 20 秒以上）；macOS 原生递归走 `FSEvents`，无此问题。
+- **Linux 要按 Node 版本区分，不能直接照搬 Windows 的递归 `fs.watch`**：本项目当前使用的 Node 22/24 不支持 `fs.watch(root, { recursive: true })`（会抛 `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`），因为底层 `inotify` 本身没有递归监听。Node **v26.1.0 起官方已新增 Linux/AIX/IBM i 的递归支持**（实际仍是目录级监听封装）；如果后续把运行时升级到 Node 26+，可以重新评估能否统一走原生递归，但不能假设 Node 22/24 可用。在 Node 22/24 的 Linux 上，业内成熟做法是**每个目录一个 inotify watch**（不是每个文件一个），新建目录动态补 watch、删除目录移除；事件队列溢出 `IN_Q_OVERFLOW` 时不要尝试精确重放，直接触发一次全量对账。注意 `fs.inotify.max_user_watches` 上限与 `ENOSPC`，超限要降级为轮询/指纹对账；NFS/SMB 等网络挂载和部分容器挂载不保证 inotify 事件，必须靠启动扫描、切库指纹或定时对账兜底。
+- **macOS**：`FSEvents` 原生支持递归监听，Node 的 `fs.watch(root, { recursive: true })` 可用；若要求跨平台统一，可评估 `@parcel/watcher`（Windows `ReadDirectoryChangesW` / macOS `FSEvents` / Linux 目录级 `inotify`，但需验证原生预编译包、Node ABI 与离线包体积）。
+- 后续如果正式支持 Linux/macOS：不要默认 `chokidar` 在万级照片库上的性能可以接受；优先评估 ① 引入 `@parcel/watcher`，或 ② 自写轻量「目录级 `fs.watch` 适配器」（动态增删目录监听），两条路都要复用现有的 1.5 秒防抖、写入稳定检查、自删白名单、代数失效，以及「watch 出错/溢出时请求一次扫描」的兜底语义。
 
 **修正 2026-12-14 第 175 行那条**：本机现在**也给退出登录**，「本机登出是假按钮」只在引导期成立（那时下一个请求确实会被重新签成超管）。`AdminView` 的 `v-if="!isLocal"` 保留，但语义从「本机永远免登录」变成「引导期本机不给这个假按钮」。同理 `SessionInfo.local` 的用途已经从「这台是主机所以免检」缩成「这台是主机，引导期该渲染设置页」。**S2' 之后这两个字段与整个 AdminView 都不存在了**：管理台并入设置中心的 `settings/UsersTab.vue`，`SessionInfo` 只回 `{ user }`——读这段时按历史理解，别去代码里找。**2026-12-15 补**：现在 `GET /api/session` 回 `{ user, setupRequired, setupDefaults }`（首启设置页要用后两个），别按上面那句去断言旧形状。
 

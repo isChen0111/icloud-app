@@ -16,11 +16,13 @@ import {
   consumeSelfUnlink,
   currentWatcherGeneration,
   isIgnored,
+  isIgnoredRelativePath,
   markSelfUnlinks,
   normalizeWatchPath,
   selfUnlinkCount,
   startWatcher,
   stopWatcher,
+  supportsNativeRecursiveWatch,
   throttleWait,
 } from './watcher.js'
 
@@ -106,6 +108,21 @@ test('isIgnored：原子写的 .part 中间文件不触发扫描，正常媒体�
   // 目录不能被误杀：否则目录内事件全部丢失
   assert.equal(isIgnored(path.join('lib', 'import')), false)
   assert.equal(isIgnored(path.join('lib', '.DS_Store')), true)
+})
+
+test('isIgnoredRelativePath：原生递归监听事件按路径每一段过滤隐藏目录与缓存目录', () => {
+  assert.equal(isIgnoredRelativePath('icloud/2026/01/02/IMG_1.jpg'), false)
+  assert.equal(isIgnoredRelativePath('import/2026/01/02/IMG_1.HEIC'), false)
+  assert.equal(isIgnoredRelativePath('.hidden/2026/IMG_1.jpg'), true, '隐藏目录整棵子树都应忽略')
+  assert.equal(isIgnoredRelativePath('icloud/thumbs/1.webp'), true, '缓存目录事件应忽略')
+  assert.equal(isIgnoredRelativePath('import/IMG_1.jpg.12345-a1b2c3.part'), true, '原子写中间文件应忽略')
+  assert.equal(isIgnoredRelativePath('./icloud/2026/IMG_1.jpg'), false, '路径前缀 ./ 不应误判为隐藏')
+})
+
+test('supportsNativeRecursiveWatch：Windows 与 macOS 走原生递归，Linux 交给 chokidar 兜底', () => {
+  assert.equal(supportsNativeRecursiveWatch('win32'), true)
+  assert.equal(supportsNativeRecursiveWatch('darwin'), true)
+  assert.equal(supportsNativeRecursiveWatch('linux'), false)
 })
 
 /**
