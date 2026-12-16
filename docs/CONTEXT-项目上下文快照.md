@@ -390,7 +390,9 @@
 - 已冒烟验证：暂存目录用包内 `node.exe server\dist\index.js` 启动，`data-dir.txt` 指向临时目录时 `cache\meta.db` 落在那里，`/api/session` 返回 `setupRequired: true`。
 - 第 3 步 **许可与使用说明**（已完成）：根目录 `LICENSE`（MIT，Copyright 2026 isChen）、`THIRD-PARTY-NOTICES.md`（Node.js / FFmpeg lgpl-shared / icloudpd / sharp / better-sqlite3 / exiftool-vendored / Fastify / Vue 等许可索引）、`docs/绿色离线包使用说明.md`（面向不装环境的人：三步开始、日常开关、数据在哪与备份搬家、常见问题；打包时为包根 `使用说明.md`）。README 加了「绿色离线包」一节、目录结构与许可证小节。
 - 第 4 步 **离线重置密码 + 日志落盘**（已完成）：包根新增 `重置管理员密码.bat`（用包内 `node.exe` 直接跑编译好的 `server/dist/scripts/resetAdminPassword.js`，走同一数据根，补上「包里没 tsx、忘密码没法重置」的缺口）；`启动.bat` 改由 `run-server.ps1`（powershell 5.1，UTF-8 BOM）拉起后端，把 stdout/stderr 逐行同时显示在窗口并追加到 `<数据根>\logs\server.log`，超过 5MB 滚成 `server.log.1`（只留一份旧文件）。后端日志代码零改动。已冒烟：暂存包用 `powershell.exe -File run-server.ps1` 启动，日志文件里有中文启动行与请求日志；重置脚本在临时数据根下能读到 `meta.db` 并提示无账号。
-- 绿色包到此收口（4 步全做完），`使用说明.md` 已写入重置密码与日志位置；下一步是用户实机双击验收 → 合并 `main` 并推送。
+- 绿色包到此收口（4 步全做完），`使用说明.md` 已写入重置密码与日志位置。
+- 2026-12-16 修一处启动器 bug（用户实机验收发现）：用户机器上开发版 `tsx watch` 占着 8899，旧 `启动.bat` 先查端口、占用就直接开浏览器 → 误判成「服务已在运行」，打开的是**开发项目的库**，且首次选数据目录的弹窗被跳过。修法：① `启动.bat` 先做数据目录选择再做端口逻辑；② 端口判断移进 `run-server.ps1`，占用时用 WMI 看占用者命令行是不是本目录 `server\dist\index.js` 的 node——是才直接开浏览器，不是则自动改用 8900 起的空闲端口并在窗口与日志里写明；③ 浏览器由 `run-server.ps1` 里一个隐藏帮助进程在端口通了之后打开。
+- 下一步：用户重新解压新版 zip 再双击验收 → 合并 `main` 并推送。
 
 ## 附：去哪找什么
 

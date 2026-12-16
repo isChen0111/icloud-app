@@ -1,9 +1,15 @@
-﻿# 启动后端并把日志同时显示在窗口、追加写入 <数据根>\logs\server.log（由 启动.bat 调用）
+﻿# 启动后端：选端口 → 拉起服务 → 等端口通了打开浏览器 → 日志同时进窗口和 <数据根>\logs\server.log
+# （由 启动.bat 调用，在独立窗口里运行；关掉这个窗口即停止服务）
 #
-# 为什么单独一个脚本而不是在 bat 里重定向：bat 重定向只能二选一——要么窗口里看不到，
-# 要么不落盘。这里用 PowerShell 逐行转写，既保留黑窗口看日志，又留一份文件给排查用。
+# 端口规则（2026-12-16 加，起因：用户开发用的后端占着 8899，双击绿色包时被误判成
+# 「已经在运行，直接开浏览器」，结果打开的是开发项目的库）：
+#   1. 默认 8899（或 .env / 环境变量里的 PORT）；空闲就用它；
+#   2. 被占用时先看占用者是不是「本目录 server\dist\index.js」的 node 进程——
+#      是 → 说明本来就开着一个，直接开浏览器；
+#   3. 是别的程序（比如开发用的 tsx watch）→ 往后找 8900 起的第一个空闲端口，
+#      在窗口里说明「改用了几号端口」。
+#
 # 日志只保留一份滚动文件：超过 5MB 就把旧文件改名成 server.log.1（再超丢掉更旧的）。
-#
 # 注意：本文件必须保存为 UTF-8 with BOM，否则 Windows PowerShell 5.1 会按系统 ANSI 代码页读中文。
 
 $ErrorActionPreference = 'Continue'
@@ -19,6 +25,20 @@ $serverJs = Join-Path $appDir 'server\dist\index.js'
 try {
     $Host.UI.RawUI.WindowTitle = 'iCloud 本地库 · 服务（关闭此窗口即停止服务）'
 } catch { }
+
+function Pause-Exit([int]$code) {
+    try { Write-Host ''; Write-Host '按回车键关闭窗口...'; Read-Host | Out-Null } catch { }
+    exit $code
+}
+
+if (-not (Test-Path -LiteralPath $nodeExe)) {
+    Write-Host "[错误] 找不到 $nodeExe"
+    Pause-Exit 1
+}
+if (-not (Test-Path -LiteralPath $serverJs)) {
+    Write-Host "[错误] 找不到 $serverJs"
+    Pause-Exit 1
+}
 
 # 解析数据根：与 server/dist/core/dataRoot.js 同一规则（data-dir.txt 首个非空非 # 行，相对路径按程序目录解析）
 $dataDir = $null
@@ -59,26 +79,99 @@ if ($logDir) {
 }
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+function Write-Log([string]$text) {
+    if ($logFile) {
+        try { [IO.File]::AppendAllText($logFile, $text + "`r`n", $utf8) } catch { }
+    }
+}
+
+# ---------------------------------------------------------------- 端口
+function Test-PortFree([int]$p) {
+    # 有东西在 127.0.0.1:p 上应答 = 已占用（实际验证过：Windows 上别人绑了 0.0.0.0:p，
+    # 再单独绑 127.0.0.1:p 居然会成功，所以光靠 TcpListener 会误判成空闲）
+    $client = $null
+    try {
+        $client = New-Object System.Net.Sockets.TcpClient
+        $iar = $client.BeginConnect('127.0.0.1', $p, $null, $null)
+        if ($iar.AsyncWaitHandle.WaitOne(200) -and $client.Connected) { return $false }
+    } catch {
+        # 连接失败 = 没人在听，继续往下用绑定复核
+    } finally {
+        if ($client) { try { $client.Close() } catch { } }
+    }
+    $listener = $null
+    try {
+        $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Any, $p)
+        $listener.Start()
+        return $true
+    } catch {
+        return $false
+    } finally {
+        if ($listener) { try { $listener.Stop() } catch { } }
+    }
+}
+
+function Test-IsOwnServer([int]$p) {
+    try {
+        $conns = @(Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction Stop)
+        foreach ($conn in $conns) {
+            $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($conn.OwningProcess)" -ErrorAction SilentlyContinue
+            if ($proc -and $proc.Name -eq 'node.exe' -and $proc.CommandLine -and
+                $proc.CommandLine.IndexOf($serverJs, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                return $true
+            }
+        }
+    } catch { }
+    return $false
+}
+
+$wanted = 8899
+if ($env:PORT -and ($env:PORT -match '^\d+$')) { $wanted = [int]$env:PORT }
+
+$chosen = 0
+$alreadyRunning = $false
+for ($p = $wanted; $p -lt $wanted + 20; $p++) {
+    if (Test-PortFree $p) { $chosen = $p; break }
+    if (Test-IsOwnServer $p) { $chosen = $p; $alreadyRunning = $true; break }
+}
+
+if ($alreadyRunning) {
+    $url = "http://127.0.0.1:$chosen/"
+    Write-Host "服务已经在运行（端口 $chosen），直接打开浏览器：$url"
+    Start-Process $url
+    Start-Sleep -Seconds 2
+    exit 0
+}
+if ($chosen -eq 0) {
+    Write-Host "[错误] 端口 $wanted ~ $($wanted + 19) 都被占用了，无法启动。请关掉一些程序后重试。"
+    Pause-Exit 1
+}
+if ($chosen -ne $wanted) {
+    Write-Host "端口 $wanted 已被其他程序占用，改用 $chosen。以后访问请用 http://127.0.0.1:$chosen/"
+}
+$env:PORT = "$chosen"
+$url = "http://127.0.0.1:$chosen/"
+
+# ---------------------------------------------------------------- 启动
 $argsList = @('--env-file-if-exists=server\.env', $serverJs)
 $startTime = Get-Date
-$banner = "===== $($startTime.ToString('yyyy-MM-dd HH:mm:ss')) 启动 ====="
+$banner = "===== $($startTime.ToString('yyyy-MM-dd HH:mm:ss')) 启动（端口 $chosen，数据根：$(if ($dataDir) { $dataDir } else { '程序目录内默认' })）====="
 Write-Host $banner
-if ($logFile) {
-    try { [IO.File]::AppendAllText($logFile, $banner + "`r`n", $utf8) } catch { }
-}
+Write-Log $banner
+
+# 起一个隐藏的小帮助进程：等端口通了就打开浏览器（不阻塞这里的日志管道）
+$helper = "for(`$i=0;`$i -lt 90;`$i++){ `$c=New-Object Net.Sockets.TcpClient; try{ `$c.Connect('127.0.0.1',$chosen); `$c.Close(); break }catch{ Start-Sleep -Milliseconds 500 } }; Start-Process '$url'"
+Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', $helper) -WindowStyle Hidden
 
 # 合并 stdout/stderr 逐行输出：屏幕上照常显示，同时追加进日志文件
 & $nodeExe @argsList 2>&1 | ForEach-Object {
     $line = "$_"
     Write-Host $line
-    if ($logFile) {
-        try { [IO.File]::AppendAllText($logFile, $line + "`r`n", $utf8) } catch { }
-    }
+    Write-Log $line
 }
 
 $code = $LASTEXITCODE
-Write-Host "`n服务已退出（退出码 $code）。按回车键关闭窗口..."
-if ($logFile) {
-    try { [IO.File]::AppendAllText($logFile, "===== 服务退出（退出码 $code）=====`r`n", $utf8) } catch { }
-}
-try { Read-Host | Out-Null } catch { }
+Write-Host ''
+Write-Host "服务已退出（退出码 $code）。"
+Write-Log "===== 服务退出（退出码 $code）====="
+Pause-Exit $code
