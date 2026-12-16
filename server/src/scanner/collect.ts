@@ -17,6 +17,7 @@ import { yieldEvery } from '../core/async.js'
 import { parseDateFromDir } from '../metadata/index.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import { scanProgress } from './state.js'
+import { fingerprintMediaPaths } from './fingerprint.js'
 import type { RawFile } from './types.js'
 
 const log = createLogger('scanner')
@@ -39,6 +40,8 @@ export interface CollectResult {
   traversalComplete: boolean
   /** 磁盘上真实见到的媒体文件总数（截断前，用于日志/诊断） */
   seenMediaFiles: number
+  /** 本次见到的媒体相对路径指纹（完整扫描成功后写入 app_meta，供切库快速判断是否变化） */
+  fingerprint: string
 }
 
 /**
@@ -101,10 +104,12 @@ export async function collectMediaFiles(lib: LibraryPaths, limit: number): Promi
     })
     .map(({ file }) => file)
 
+  const fingerprint = fingerprintMediaPaths(allFiles.map((f) => f.relPath))
+
   // 测试/调试用：限制扫描数量（SCAN_LIMIT 环境变量），验证管线时避免全量等待
   const files = limit > 0 ? prioritizedFiles.slice(0, limit) : prioritizedFiles
   scanProgress.totalFiles = files.length
   scanProgress.scannedFiles = 0
 
-  return { files, statFailed, traversal, traversalComplete, seenMediaFiles: allFiles.length }
+  return { files, statFailed, traversal, traversalComplete, seenMediaFiles: allFiles.length, fingerprint }
 }

@@ -122,7 +122,7 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
     if (next) {
       // 上下文已在删除前切好，这里只需打开连接并启动扫描/监听
       getDb()
-      void runScan('switch').catch((err) => {
+      void runScan('switch', { skipIfUnchanged: true }).catch((err) => {
         scanProgress.status = 'error'
         scanProgress.message = (err as Error).message
         log.error(`[libraries] 删除后切换扫描失败: ${(err as Error).message}`)

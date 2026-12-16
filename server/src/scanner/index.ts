@@ -34,6 +34,7 @@ import { ingestAssets, loadExistingMeta } from './ingest.js'
 import { pruneEmptyDirs, reconcileMissingAssets } from './reconcile.js'
 import { cleanOrphanThumbs } from './orphanThumbs.js'
 import { finishThumbnails } from './finalize.js'
+import { computeMediaPathFingerprint, readStoredFingerprint, saveStoredFingerprint } from './fingerprint.js'
 
 const log = createLogger('scanner')
 
@@ -55,6 +56,12 @@ export interface RunScanOptions {
    * 预热任务会被立即切断，不如直接不排队。
    */
   enqueueThumbnails?: boolean
+  /**
+   * 切库专用：先做一次轻量目录指纹检查，与上次完整扫描记录的指纹一致就跳过整轮扫描
+   * （只补做缩略图入队）。不一致、没有指纹或无法快判时自动退回完整扫描。
+   * 启动 / 手动重扫不传，保持全量对账兜底。
+   */
+  skipIfUnchanged?: boolean
 }
 
 /** 扫描串行链尾（见 runScan） */
@@ -142,12 +149,57 @@ async function doRunScan(
   return runWithLibrary(lib, () => scanLibrary(source, options, lib))
 }
 
+/**
+ * 切库快速通道：指纹一致 → 跳过完整扫描，只做缩略图对账/入队。
+ * 返回 true 表示已处理完（调用方直接 return），false 表示需要走完整扫描。
+ */
+async function trySkipUnchangedScan(
+  source: Exclude<ScanSource, 'idle'>,
+  options: RunScanOptions,
+  lib: LibraryPaths,
+): Promise<boolean> {
+  // 排队期间已经被切走：这一轮没有谁在等它，直接结束，别去碰新库状态
+  if (librarySwitchedAway(lib)) return true
+  const db = getDb()
+  const stored = readStoredFingerprint(db)
+  if (!stored) return false
+  const quick = await computeMediaPathFingerprint(lib.root)
+  if (!quick.ok) {
+    log.info(`[scan] 目录指纹无法快判（${quick.reason}），改走完整扫描`)
+    return false
+  }
+  // 算指纹期间用户可能又切了库
+  if (librarySwitchedAway(lib)) return true
+  if (quick.hash !== stored.hash || quick.mediaFiles !== stored.mediaFiles) return false
+
+  // 未变化：切库时 clearThumbnailQueue() 清过队列，这里把缺缩略图的重新入队
+  try {
+    finishThumbnails(db, lib.cacheDir, options.enqueueThumbnails !== false)
+  } catch (err) {
+    log.warn(`[scan] 无变化快路径的缩略图收尾失败，退回完整扫描: ${(err as Error).message}`)
+    return false
+  }
+  scanProgress.source = source
+  scanProgress.libraryId = lib.libraryId ?? 0
+  scanProgress.runId++
+  scanProgress.status = 'done'
+  scanProgress.totalFiles = quick.mediaFiles
+  scanProgress.scannedFiles = quick.mediaFiles
+  scanProgress.assetsFound = quick.mediaFiles
+  scanProgress.assetsAdded = 0
+  scanProgress.livePairs = 0
+  scanProgress.message = '照片库无变化，跳过扫描'
+  log.info(`[scan] ${scanProgress.message}（${quick.mediaFiles} 个媒体文件）`)
+  return true
+}
+
 /** 真正的一轮扫描（在 lib 的作用域内执行，只由 doRunScan 调用） */
 async function scanLibrary(
   source: Exclude<ScanSource, 'idle'>,
   options: RunScanOptions,
   lib: LibraryPaths,
 ): Promise<void> {
+  if (options.skipIfUnchanged && (await trySkipUnchangedScan(source, options, lib))) return
   scanProgress.source = source
   scanProgress.libraryId = lib.libraryId ?? 0
   scanProgress.runId++
@@ -202,6 +254,11 @@ async function scanLibrary(
 
     // ⑦ 缩略图状态对账 + 入队
     finishThumbnails(db, lib.cacheDir, options.enqueueThumbnails !== false)
+
+    // 完整扫描（且遍历完整、无 stat 失败）才更新指纹：下次切库时若媒体路径集合没变可直接跳过
+    if (reconcileSafe && statFailed.size === 0) {
+      saveStoredFingerprint(db, collected.fingerprint, collected.seenMediaFiles)
+    }
 
     scanProgress.status = 'done'
     const added = scanProgress.assetsAdded
