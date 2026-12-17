@@ -1,12 +1,11 @@
 /**
- * 视频迁移：内存任务状态
+ * 视频迁移：按库隔离的内存任务状态
  *
- * 与 clouddiff/state.ts 同构，单独成文件的原因也一样：`routes/libraries.ts`
- * 的切库守卫要判断「有没有迁移任务在跑」，而它不该被拖进 scanner / icloudpd 那条重依赖链。
- *
- * 模块级单例：物理上同一时刻只有激活库能跑任务，`libraryId` 用于前端判断「这个状态是不是本库的」。
+ * 2026-12-17 多库运行时：每个库独立维护迁移状态；同库互斥，不同库在资源预算内排队。
+ * 业务代码仍通过上下文感知的 `migrateState` 读写。
  */
 import type { MigratePhase, MigrateStatus } from './types.js'
+import { createScopedState, currentStateKey } from '../core/scopedState.js'
 
 export interface MigrateState {
   status: MigrateStatus
@@ -24,9 +23,8 @@ export interface MigrateState {
   /**
    * 用户是否点了停止。
    *
-   * 不能像 clouddiff 那样直接拿 `status === 'cancelled'` 当标志位：
-   * 迁移在「已删云端、还没搬完」的阶段绝不能停手，status 一旦提前变成 cancelled，
-   * `isMigrateBusy()` 就会返回 false，用户可以再发一单，两单同时动同一批文件。
+   * 不能直接拿 `status === 'cancelled'` 当标志位：迁移在「已删云端、还没搬完」的阶段
+   * 绝不能停手，status 提前变 cancelled 会让 isMigrateBusy() 变 false，用户可以再发一单。
    */
   cancelRequested: boolean
   startedAt: string | null
@@ -34,46 +32,50 @@ export interface MigrateState {
   pid: number | null
 }
 
-export const migrateState: MigrateState = {
-  status: 'idle',
-  phase: 'idle',
-  libraryId: 0,
-  runId: null,
-  message: '',
-  total: 0,
-  done: 0,
-  current: null,
-  cancelRequested: false,
-  startedAt: null,
-  finishedAt: null,
-  pid: null,
+function emptyMigrateState(libraryId: number): MigrateState {
+  return {
+    status: 'idle',
+    phase: 'idle',
+    libraryId,
+    runId: null,
+    message: '',
+    total: 0,
+    done: 0,
+    current: null,
+    cancelRequested: false,
+    startedAt: null,
+    finishedAt: null,
+    pid: null,
+  }
 }
 
-/** 是否有任务在执行（只有 running 算；done / error 可随时重跑） */
+const migrateStates = createScopedState<MigrateState>(emptyMigrateState)
+
+/** 当前作用域库的迁移状态（上下文感知 Proxy） */
+export const migrateState: MigrateState = migrateStates.proxy
+
+/** 显式取某库的迁移状态（跨库查询用） */
+export function migrateStateOf(libraryId: number): MigrateState {
+  return migrateStates.get(libraryId)
+}
+
+/** 当前库是否有迁移任务在执行（只有 running 算） */
 export function isMigrateBusy(): boolean {
-  return migrateState.status === 'running'
+  return migrateStates.get(currentStateKey()).status === 'running'
 }
 
-/**
- * 是否已被取消。
- * 写成函数的原因同 clouddiff：`await` 前后各查一次时，直接读字段会被 TS 控制流分析判成类型无交集。
- */
+/** 当前库任务是否已请求取消 */
 export function isMigrateCancelled(): boolean {
-  return migrateState.cancelRequested
+  return migrateStates.get(currentStateKey()).cancelRequested
 }
 
-/** 复位（新任务开始 / 取消后） */
+/** 复位当前作用域库的迁移状态 */
 export function resetMigrateState(): void {
-  migrateState.status = 'idle'
-  migrateState.phase = 'idle'
-  migrateState.libraryId = 0
-  migrateState.runId = null
-  migrateState.message = ''
-  migrateState.total = 0
-  migrateState.done = 0
-  migrateState.current = null
-  migrateState.cancelRequested = false
-  migrateState.startedAt = null
-  migrateState.finishedAt = null
-  migrateState.pid = null
+  const key = currentStateKey()
+  Object.assign(migrateStates.get(key), emptyMigrateState(key))
+}
+
+/** 删除库时释放其状态对象 */
+export function disposeMigrateState(libraryId: number): void {
+  migrateStates.clear(libraryId)
 }

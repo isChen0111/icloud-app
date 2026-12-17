@@ -18,6 +18,7 @@ import { formatBytes } from '../utils/format'
 import VideoMigrateDialog from './VideoMigrateDialog.vue'
 import ErrorBox from './base/ErrorBox.vue'
 import { usePolling } from '../composables/usePolling'
+import { selectedLibraryId } from '../stores/librarySelection'
 import type { LibraryInfo, MigrateStatusResult } from '../types'
 
 const props = defineProps<{
@@ -79,7 +80,7 @@ async function loadStatus(): Promise<void> {
   try {
     const [s, libs] = await Promise.all([fetchMigrateState(), fetchLibraries()])
     status.value = s
-    lib.value = libs.libraries.find((l) => l.active) ?? null
+    lib.value = libs.libraries.find((l) => l.id === selectedLibraryId.value) ?? null
     error.value = ''
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)

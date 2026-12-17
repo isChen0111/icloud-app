@@ -1,50 +1,41 @@
 /**
- * 任务队列（单一调度器，F-01 修复 2026-10-06；事件让位改造 2026-10-07）
+ * 缩略图任务队列（多库 + 硬件自适应版，2026-12-17 重构）
  *
- * 后台和交互任务共享一个总并发预算：
- * - 单一 PQueue 的 concurrency 固定 = thumbConcurrency，总运行数严格 ≤ 预算
- *   （旧实现用双队列互推并发值，8 后台运行中 + 1 交互会产生 9 个并发，见审查报告 F-01）。
- * - 交互优先由调度器 priority 表达（交互 10 / 后台 0，排队时插队）；后台任务始终入队，
- *   交互任务不足时用后台填满剩余槽位（事件让位：零时间参数、零槽位浪费，见 thumbnailScheduler）。
- * - 同一资产重复入队：用 Set 去重（懒生成 + 滚动浏览时同一张图可能被反复请求）。
- *
- * 对外接口（enqueueAsset / runInteractiveThumbnail / beginThumbnailBatch /
- * resetThumbnailProgress / getThumbnailProgress / queueSize）保持不变，
- * 调用方（thumb.ts / scanner / stats.ts / thumbnail-errors.ts）无需改动。
- * 调度核心见 thumbnailScheduler.ts（纯逻辑、可单测）。
+ * 与旧版的区别：
+ *   - **不再有「切库世代作废」**：切库只是前端视图切换，后端不再清队列/关库/停 watcher。
+ *     每个任务入队时捕获所属库的 LibraryPaths，执行时用 `runWithLibrary` 绑定该库，
+ *     因此任务无论何时被调度都不会串库或被别的库操作作废；
+ *   - 全局调度器读取 `resourceProfile`：总槽位 = profile.thumb.total，交互保留槽位
+ *     = profile.thumb.interactive；后台槽位初始 = total - interactive，并由
+ *     AdaptiveBackgroundController 根据事件循环延迟与可用内存动态调低/恢复；
+ *   - 缩略图账本继续按 libraryId 分片。
  */
-import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { ensureThumbnail } from './thumbnails.js'
 import { ThumbnailScheduler, type ThumbnailQueueMetrics } from './thumbnailScheduler.js'
 import { createLogger } from '../core/logger.js'
-import { libraryPaths } from '../core/libraryRuntime.js'
+import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
+import { AdaptiveBackgroundController, resourceProfile } from '../core/resources.js'
 
 const log = createLogger('queue')
 
-/** 交互与后台共享的调度器：总并发 = config.thumbConcurrency */
 const scheduler = new ThumbnailScheduler({
-  concurrency: config.thumbConcurrency,
+  concurrency: resourceProfile.thumb.total,
+  interactiveReserved: resourceProfile.thumb.interactive,
+  backgroundConcurrency: resourceProfile.thumb.backgroundInitial,
 })
 
-/** 一条排队记录：属于哪个库的账本 + 要回填进度的批次号集合 */
-interface QueuedEntry {
-  ledger: LibraryLedger
-  batches: Set<number>
-}
-
-/** 去重键（带库标识，见下方 enqueueAsset）→ 排队记录 */
-const queued = new Map<string, QueuedEntry>()
-
-/**
- * 队列世代（R-06 修复，2026-10-28）。
- *
- * 切库时不再清空 p-queue 的排队任务（`clear()` 会丢弃任务并让它们的 Promise 永不 settle，
- * 表现为 /api/thumb 请求挂死、占满浏览器同域连接）。改为把世代 +1：
- * 旧任务仍留在队列里，但轮到执行时发现世代不符就直接返回，Promise 正常结束。
- * 代价是这些任务会「空转」一遍，单个只花几微秒。
- */
-let queueGeneration = 0
+/** 后台缩略图并发自适应：只降后台槽位，交互保留槽位固定不动 */
+const adaptiveBackground = new AdaptiveBackgroundController({
+  initial: resourceProfile.thumb.backgroundInitial,
+  min: resourceProfile.thumb.backgroundMin,
+  max: resourceProfile.thumb.backgroundMax,
+  onAdjust: (value) => {
+    scheduler.setBackgroundConcurrency(value)
+    log.info(`[queue] 后台缩略图并发调整为 ${value}/${resourceProfile.thumb.total - resourceProfile.thumb.interactive}`)
+  },
+})
+adaptiveBackground.start()
 
 export interface ThumbnailProgress {
   status: 'idle' | 'preparing' | 'done'
@@ -55,16 +46,6 @@ export interface ThumbnailProgress {
   failed: number
 }
 
-/**
- * 缩略图账本（阶段 3-6：按库分片）
- *
- * 改造前 progress 与 batchId 是模块级单例：切库后新库接着用旧库的数字，
- * 表现为「照片墙已经全出图了，进度条还停在 62%」，或者反过来「新库刚进就显示 99%」。
- * 预算（并发数）仍然全局 —— 那属于这台电脑，不属于某个库；分片的只是**计数**。
- *
- * 分片之后切回去还能看到那个库原来的进度；`beginThumbnailBatch()` 会按该库的 DB 重算，
- * 所以即便账本里没有记录（首次进入该库），也不会显示错数字。
- */
 interface LibraryLedger {
   batchId: number
   progress: ThumbnailProgress
@@ -74,10 +55,9 @@ function emptyProgress(): ThumbnailProgress {
   return { status: 'idle', total: 0, processed: 0, completed: 0, pending: 0, failed: 0 }
 }
 
-/** libraryId → 账本；`null` 键代表「无激活库」 */
+/** libraryId → 账本；`null` 键代表无作用域的 CLI/单测默认环境 */
 const ledgers = new Map<number | null, LibraryLedger>()
 
-/** 当前激活库的账本键（切库即换键，各库互不影响） */
 function currentLedgerKey(): number | null {
   return libraryPaths().libraryId
 }
@@ -95,21 +75,74 @@ function currentLedger(): LibraryLedger {
   return ledgerOf(currentLedgerKey())
 }
 
-/** 入队参数 */
+interface QueuedEntry {
+  ledgerKey: number | null
+  ledger: LibraryLedger
+  batches: Set<number>
+  lib: LibraryPaths
+  cancelled: boolean
+}
+
+/** 去重键（库标识 + 资产 id + 档位）→ 排队记录 */
+const queued = new Map<string, QueuedEntry>()
+
+/** 交互请求（/api/thumb）排队记录：删库/关闭进程时需让它们尽快空转结束，避免悬挂或操作已删除的库 */
+interface PendingInteractive {
+  ledgerKey: number | null
+  cancelled: boolean
+}
+const pendingInteractive = new Set<PendingInteractive>()
+
+/**
+ * 各库真正在执行中的缩略图任务数（不含还在排队、尚未进入任务体的任务）。
+ *
+ * 为什么删库不能只靠 clearThumbnailQueue：
+ *   clearThumbnailQueue 只能让「还没开始」的任务跳过，已经进入 ensureThumbnail 的任务
+ *   无法中途打断，它仍会读数据库、写 thumbs 目录。删库若不等这些在途任务结束就关库删目录，
+ *   可能撞上 Windows 文件占用导致删除失败，或任务在目录删除后又把缓存目录建回来。
+ *   因此单独记在途数，删库在 clearThumbnailQueue 之后等待目标库归零（只等该库，不拖累其他库）。
+ */
+const activeThumbCounts = new Map<number | null, number>()
+const activeThumbWaiters = new Map<number | null, Array<() => void>>()
+
+function beginActiveThumb(libraryId: number | null): void {
+  activeThumbCounts.set(libraryId, (activeThumbCounts.get(libraryId) ?? 0) + 1)
+}
+
+function endActiveThumb(libraryId: number | null): void {
+  const next = Math.max(0, (activeThumbCounts.get(libraryId) ?? 1) - 1)
+  if (next > 0) {
+    activeThumbCounts.set(libraryId, next)
+    return
+  }
+  activeThumbCounts.delete(libraryId)
+  const waiters = activeThumbWaiters.get(libraryId)
+  if (waiters) {
+    activeThumbWaiters.delete(libraryId)
+    for (const resolve of waiters) resolve()
+  }
+}
+
+/** 等待指定库当前正在执行的缩略图任务全部结束（排队任务不阻塞；没有在途时立即完成） */
+export function waitForLibraryThumbnailIdle(libraryId: number | null): Promise<void> {
+  if ((activeThumbCounts.get(libraryId) ?? 0) === 0) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const list = activeThumbWaiters.get(libraryId) ?? []
+    list.push(resolve)
+    activeThumbWaiters.set(libraryId, list)
+  })
+}
+
 export interface EnqueueItem {
   id: number
   type: 'photo' | 'video' | 'live'
 }
 
-/** 从持久化资产状态初始化累计进度；重启服务不会丢失已生成数量。 */
+/** 从持久化资产状态初始化累计进度；重启服务不会丢失已生成数量 */
 export function beginThumbnailBatch(): void {
   const ledger = currentLedger()
   ledger.batchId++
-  // 关键（2026-10-07 体检修复）：把当前在途任务「过继」到新批次。
-  // 任务入队时关联的是当时的批次号，重建账本后它们手里还是旧号，完成时
-  // recordThumbnailResult 对不上新 batchId 会被整批丢弃 → 新批次 pending
-  // 永不减少、进度条卡死（卡死数 = 重建账本时的在途任务数，不会自愈）。
-  // 场景：后台任务在跑时用户对失败项点「忽略/重试」（本函数被调用）。
+  // 把当前在途任务过继到新批次（否则它们完成时对不上新 batchId，新批次 pending 永不减少）
   for (const entry of queued.values()) {
     if (entry.ledger === ledger) entry.batches.add(ledger.batchId)
   }
@@ -141,83 +174,89 @@ export function beginThumbnailBatch(): void {
   }
 }
 
-/** 新一轮扫描开始时隐藏上一轮的任务进度，直到本轮待处理总量确定。 */
+/** 新一轮扫描开始时隐藏上一轮的任务进度，直到本轮待处理总量确定 */
 export function resetThumbnailProgress(): void {
   const ledger = currentLedger()
   ledger.batchId++
   ledger.progress = emptyProgress()
 }
 
-/** 当前库的进度快照（切库后自然会读到另一个库的账本） */
+/** 当前库的进度快照 */
 export function getThumbnailProgress(): ThumbnailProgress {
   return { ...currentLedger().progress }
 }
 
-/** 将直接由浏览页面触发的任务放入共享队列，并优先于剩余后台任务执行。 */
+/** 将浏览页面触发的交互任务放入共享队列，优先级高于后台 */
 export function runInteractiveThumbnail<T>(task: () => Promise<T>): Promise<T | null> {
-  const gen = queueGeneration
+  // 在入队时捕获库作用域：任务真正执行时即使已切到别的库视图，也仍在原库上运行。
+  // 切库不再作废任务；只有显式 clearThumbnailQueue(库)（删库/收尾）才让它空转返回 null，
+  // 保证排队中的 HTTP 请求不会永久 pending。
+  const lib = libraryPaths()
+  const pending: PendingInteractive = { ledgerKey: lib.libraryId, cancelled: false }
+  pendingInteractive.add(pending)
   let result: T | null = null
   return scheduler
     .submit(async () => {
-      // R-06：切库换代后，旧库排队中的交互任务直接空转（不再拿旧 id 去查新库），
-      // Promise 正常 resolve 成 null，请求不会挂死。调用方（thumb.ts）已按 falsy 处理。
-      if (gen !== queueGeneration) return
-      result = await task()
+      if (pending.cancelled) return
+      beginActiveThumb(lib.libraryId)
+      try {
+        result = await runWithLibrary(lib, task)
+      } finally {
+        endActiveThumb(lib.libraryId)
+      }
     }, 'interactive')
-    .then(() => result)
+    .then(() => (pending.cancelled ? null : result))
+    .finally(() => pendingInteractive.delete(pending))
 }
 
-/**
- * 提交一个资产的网格缩略图任务。
- * 调用方可并发触发多次，内部自动去重（同一 key 只入队一次）。
- */
+/** 提交一个资产的网格缩略图任务（同一库同一资产自动去重） */
 export function enqueueAsset(item: EnqueueItem, priority: 'background' | 'user' = 'background'): void {
+  const lib = libraryPaths()
   const size = 'grid'
-  // 去重键带库标识：资产 id 是每库自增的，lib1 的 42 与 lib6 的 42 是两张照片。
-  // 改造前只用 `42:grid` 做键，切库后新库那条会被旧库在途任务「顶掉」而不生成。
-  const ledger = currentLedger()
-  const key = `${currentLedgerKey() ?? 'none'}|${item.id}:${size}`
+  const ledgerKey = lib.libraryId
+  const ledger = ledgerOf(ledgerKey)
+  const key = `${ledgerKey ?? 'none'}|${item.id}:${size}`
   const batchId = ledger.batchId
   const existing = queued.get(key)
-  if (existing) {
+  if (existing && !existing.cancelled) {
     if (ledger.progress.status === 'preparing') existing.batches.add(batchId)
     return
   }
   const batches = new Set<number>()
   if (ledger.progress.status === 'preparing') batches.add(batchId)
-  queued.set(key, { ledger, batches })
+  const entry: QueuedEntry = { ledgerKey, ledger, batches, lib, cancelled: false }
+  queued.set(key, entry)
 
-  const gen = queueGeneration
-  const job = () => {
-    // R-06：切库换代后，旧库的排队任务不再真正生成（否则会用旧 id 去新库里找图）
-    if (gen !== queueGeneration) return Promise.resolve()
-    return ensureThumbnail(item.id, size, priority === 'background' ? 'background' : 'interactive')
-      .then((result) => {
-        for (const id of batches) recordThumbnailResult(ledger, id, result !== null)
-      })
-      .catch((error: unknown) => {
-        // R-05 修复（2026-10-28）：这里不再 `throw`。
-        // 结果已经记录，再抛出去只会变成「无人处理的 Promise 拒绝」——
-        // Node 15+ 默认把 unhandledRejection 当作未捕获异常直接终止进程，
-        // 即一张缩略图生成失败就足以让整个后端退出。错误就此打住，只写日志。
+  const job = async () => {
+    // 关键：排队期间被 clearThumbnailQueue 取消的条目不能再进入 ensureThumbnail。
+    // 之前取消标记只在 .then 里判断（阻止记账），任务体本身照样读库、写缩略图目录，
+    // 删库/退出后会出现「已取消任务仍在操作已删除的库」。
+    if (entry.cancelled) return
+    beginActiveThumb(ledgerKey)
+    try {
+      const result = await runWithLibrary(lib, () =>
+        ensureThumbnail(item.id, size, priority === 'background' ? 'background' : 'interactive'),
+      )
+      if (entry.cancelled) return
+      for (const id of batches) recordThumbnailResult(ledger, id, result !== null)
+    } catch (error: unknown) {
+      if (!entry.cancelled) {
         for (const id of batches) recordThumbnailResult(ledger, id, false)
         log.error(`[thumb] 生成失败 asset=${item.id} size=${size}:`, error)
-      })
-      .finally(() => queued.delete(key))
+      }
+    } finally {
+      endActiveThumb(ledgerKey)
+      if (queued.get(key) === entry) queued.delete(key)
+    }
   }
-  // 不 await：任务完成通过 batch 记录/缓存就绪反馈，调用方不需要本任务的 Promise。
-  // 末尾的 catch 是双保险：即使 job 内部还有未预料到的抛出，也不会升级成 unhandledRejection。
+
   void scheduler.submit(job, priority === 'user' ? 'interactive' : 'background').catch((error: unknown) => {
     log.error(`[thumb] 队列任务异常 asset=${item.id} size=${size}:`, error)
   })
 }
 
 function recordThumbnailResult(ledger: LibraryLedger, batchId: number, succeeded: boolean): void {
-  // 账本可能是「切库前那一本」：任务完成时已经到了另一个库，就按它自己那本记
   if (batchId !== ledger.batchId || ledger.progress.status !== 'preparing') return
-  // P2-3：账本边界保护。重试失败项（error→pending 重新统计）与在途任务过继
-  // 等边界下，pending 计数可能短暂与在途任务数不对齐，clamp 保证 pending 不为负、
-  // processed 不超 total（前端百分比不会 >100%、进度条不会卡在 preparing）。
   ledger.progress.pending = Math.max(0, ledger.progress.pending - 1)
   ledger.progress.processed = Math.min(ledger.progress.total, ledger.progress.processed + 1)
   if (succeeded) ledger.progress.completed++
@@ -225,41 +264,55 @@ function recordThumbnailResult(ledger: LibraryLedger, batchId: number, succeeded
   if (ledger.progress.pending === 0) ledger.progress.status = 'done'
 }
 
-/** 队列当前积压数量（供 /api/stats 展示）：排队 + 运行 + 浏览挂起 */
+/** 队列当前积压数量（排队 + 运行） */
 export function queueSize(): number {
   return scheduler.queuedCount()
 }
 
-/**
- * 等待缩略图队列彻底空闲（R-20）。
- * 命令行扫描跑完若直接 process.exit，正在写的任务会被切断；
- * cli-scan 在退出前 await 本函数（--no-thumbs 时不入队，也就无需等待）。
- */
+/** 等待缩略图队列彻底空闲 */
 export function waitForThumbnailIdle(): Promise<void> {
   return scheduler.onIdle()
 }
 
-/** 队列指标快照（运行中 / 交互运行中 / 交互等待 / 已跳过），供 /api/stats 展示 */
+/** 队列指标快照 */
 export function getQueueMetrics(): ThumbnailQueueMetrics {
   return scheduler.metrics()
 }
 
-/** F-02 轻量版：记录一次因客户端断开被跳过（未开始生成）的缩略图请求 */
+/** 当前后台并发上限（自适应后的实际值，供 /api/stats 展示） */
+export function currentBackgroundConcurrency(): number {
+  return scheduler.backgroundLimit
+}
+
+/** 记录一次因客户端断开被跳过的缩略图请求 */
 export function registerThumbnailCancelled(): void {
   scheduler.registerCancelled()
 }
 
 /**
- * 切库时作废旧库的缩略图任务（R-06 修复，2026-10-28）：
- * 世代 +1 → 排队中的旧库任务轮到执行时直接空转退出，Promise 正常 settle（不再悬挂）；
- * 正在运行的旧库任务继续跑完，但它在写库前会校验库归属（thumbnails.ts 的 ownerDbPath，
- * 审查 C-02），切库后整段放弃、一条 UPDATE 都不执行 —— 不会写到新库的同 id 行。
- * 进度账本只复位**当前（即将离开的）库**那一本：账本已按库分片，
- * 清掉别人的进度既没道理，也会让切回去时数字凭空消失。
+ * 取消当前（或指定）库尚未执行的缩略图任务并复位进度。
+ *
+ * 只作用于目标库：排到队时发现 `entry.cancelled` 直接空转退出（Promise 正常结束，
+ * 不会让 /api/thumb 请求挂死）。删除库/关闭进程/测试清理时使用；切库不再调用它。
  */
-export function clearThumbnailQueue(): void {
-  queueGeneration++
-  queued.clear()
+export function clearThumbnailQueue(libraryId?: number | null): void {
+  const target = libraryId === undefined ? currentLedgerKey() : libraryId
+  for (const [key, entry] of queued) {
+    if (entry.ledgerKey === target) {
+      entry.cancelled = true
+      queued.delete(key)
+    }
+  }
+  for (const pending of pendingInteractive) {
+    if (pending.ledgerKey === target) pending.cancelled = true
+  }
   scheduler.resetCounters()
-  resetThumbnailProgress()
+  const ledger = ledgerOf(target)
+  ledger.batchId++
+  ledger.progress = emptyProgress()
+}
+
+/** 删除库时释放该库账本 */
+export function disposeThumbnailLedger(libraryId: number): void {
+  ledgers.delete(libraryId)
 }

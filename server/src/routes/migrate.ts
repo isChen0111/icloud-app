@@ -14,7 +14,7 @@
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
 import { isSyncBusy } from '../icloudpd/sync.js'
-import { authStatus } from '../icloudpd/auth.js'
+import { isAuthBusyForLibrary } from '../icloudpd/auth.js'
 import { isImportBusy } from '../import/state.js'
 import { scanProgress } from '../scanner/index.js'
 import { isCloudDiffBusy } from '../clouddiff/state.js'
@@ -51,8 +51,7 @@ function canMigrateNow(): boolean {
 }
 
 function authBusy(): boolean {
-  const s = authStatus()
-  return s != null && ['starting', 'waiting_password', 'waiting_code'].includes(s.stage)
+  return isAuthBusyForLibrary(getCurrentLibrary()?.id ?? null)
 }
 
 /** 与 clouddiff 同一套互斥口径（共用 cookie 目录，且都会动同一批文件） */

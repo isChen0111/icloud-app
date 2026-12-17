@@ -335,10 +335,26 @@ describe('扫描基线与库切换', () => {
     expect(mockFetchAssets).toHaveBeenCalled()
   })
 
-  it('缩略图并发上限以后端为准（快照未到时退回 8）', async () => {
-    expect(store.thumbConcurrency).toBe(8)
+  it('缩略图并发上限以后端交互预算为准（默认 2；浏览器同源上限 6 封顶）', async () => {
+    expect(store.thumbConcurrency).toBe(2)
     await load(makeStats({ thumbConcurrency: 3 }))
     expect(store.thumbConcurrency).toBe(3)
+    await load(
+      makeStats({
+        resources: {
+          client: { thumbConcurrency: 10 },
+        } as never,
+      }),
+    )
+    expect(store.thumbConcurrency).toBe(6)
+    await load(
+      makeStats({
+        resources: {
+          client: { thumbConcurrency: 1 },
+        } as never,
+      }),
+    )
+    expect(store.thumbConcurrency).toBe(1)
   })
 })
 

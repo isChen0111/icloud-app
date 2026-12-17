@@ -26,10 +26,24 @@ import { resolveInsideRoot } from '../utils/path.js'
 import { ffprobeJson, runFfmpeg, runFfmpegToBuffer } from '../ffmpeg.js'
 import { isHdrTransfer, probeMp4 } from '../metadata/mp4Probe.js'
 import { createLogger } from '../core/logger.js'
+import { resourceProfile, Semaphore } from '../core/resources.js'
 
 const log = createLogger('thumbs')
 
-sharp.concurrency(2)
+/** 重型解码（HEIC/视频抽帧）全局信号量：受内存/CPU 预算约束，交互/后台一视同仁排队，不拒绝 */
+const heavySlots = new Semaphore(resourceProfile.heavy.concurrency)
+
+// 单张图内部线程数由资源画像推导（libvips 线程 × 外层并发受 CPU 预算约束）
+sharp.concurrency(resourceProfile.thumb.perJobThreads)
+
+/** ffmpeg 解码/抽帧线程数：交互优先级更高，后台更省 CPU（供自适应降载） */
+function ffmpegThreads(priority: 'interactive' | 'background'): string {
+  return String(
+    priority === 'background'
+      ? resourceProfile.heavy.ffmpegThreadsBackground
+      : resourceProfile.heavy.ffmpegThreadsInteractive,
+  )
+}
 
 /** 缩略图档位 */
 export type ThumbSize = keyof typeof config.thumbSizes
@@ -258,7 +272,13 @@ async function generate(
 
     if (row.type === 'video') {
       // —— 视频：ffmpeg 抽帧 → sharp 缩放（帧走 PAM 无损管道，不落临时文件）——
-      const frame = await videoFrameSource(abs, target, row.duration, priority, lib.cacheDir)
+      const releaseHeavy = await heavySlots.acquire()
+      let frame: FrameSource
+      try {
+        frame = await videoFrameSource(abs, target, row.duration, priority, lib.cacheDir)
+      } finally {
+        releaseHeavy()
+      }
       try {
         await writeAtomicWebp(
           frame.image
@@ -273,7 +293,13 @@ async function generate(
       }
     } else if (isHeic(row.file_path)) {
       // —— HEIC：sharp 官方预编译无 HEVC 解码器 → 用 ffmpeg(libheif) 解码，PAM 无损管道直送 sharp ——
-      const frame = await heicFrameSource(abs, priority, lib.cacheDir)
+      const releaseHeavy = await heavySlots.acquire()
+      let frame: FrameSource
+      try {
+        frame = await heicFrameSource(abs, priority, lib.cacheDir)
+      } finally {
+        releaseHeavy()
+      }
       try {
         // #7-A：HEIC 全尺寸解码帧顺手写回显示方向尺寸
         if ((row.width == null || row.height == null) && libraryPaths().dbPath === ownerDbPath) {
@@ -447,7 +473,7 @@ async function heicToPng(
       'error',
       '-y',
       '-threads',
-      priority === 'background' ? '1' : '2',
+      ffmpegThreads(priority),
       '-i',
       absPath,
       '-frames:v',
@@ -486,7 +512,7 @@ async function heicToPamBuffer(
         '-loglevel',
         'error',
         '-threads',
-        priority === 'background' ? '1' : '2',
+        ffmpegThreads(priority),
         '-i',
         absPath,
         '-frames:v',
@@ -552,7 +578,7 @@ async function extractVideoFrame(
       '-ss',
       String(seconds), // -ss 在 -i 前：快搜
       '-threads',
-      priority === 'background' ? '1' : '2',
+      ffmpegThreads(priority),
       '-i',
       absPath,
       '-vf',
@@ -639,7 +665,7 @@ async function extractVideoFramePam(
       '-ss',
       String(seconds), // -ss 在 -i 前：快搜
       '-threads',
-      priority === 'background' ? '1' : '2',
+      ffmpegThreads(priority),
       '-i',
       absPath,
       '-vf',

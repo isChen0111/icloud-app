@@ -19,6 +19,7 @@ export interface StatsPatch {
   library?: Stats['library']
   assets?: number
   thumbConcurrency?: number
+  resources?: Stats['resources']
 }
 
 export function makeStats(patch: StatsPatch = {}): Stats {
@@ -31,6 +32,7 @@ export function makeStats(patch: StatsPatch = {}): Stats {
     totalSizeGB: null,
     thumbQueue: 0,
     thumbConcurrency: patch.thumbConcurrency ?? 4,
+    ...(patch.resources ? { resources: patch.resources } : {}),
     thumbQueueMetrics: { running: 0, interactiveRunning: 0, interactiveWaiting: 0, cancelled: 0 },
     thumbnails: {
       status: 'done',

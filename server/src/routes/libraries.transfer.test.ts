@@ -33,6 +33,7 @@ import { registerSession } from '../http/session.js'
 import { registerLibraryScope } from '../http/library-scope.js'
 import { resetCountCache } from '../libraries/counts.js'
 import { registerLibraryRoutes } from './libraries.js'
+import { scanProgressOf, resetScanState } from '../scanner/state.js'
 
 const REMOTE = '192.168.1.79'
 
@@ -40,8 +41,8 @@ interface Harness {
   app: ReturnType<typeof Fastify>
   superToken: string
   memberToken: string
-  /** 1 = 超管的激活库，2 = 超管的闲置库，3 = 普通成员的库 */
-  ids: { active: number; idle: number; member: number }
+  /** 1 = 超管的库（用于忙碌拒绝测试），2 = 超管的另一库，3 = 普通成员的库 */
+  ids: { busy: number; idle: number; member: number }
   tmp: string
   done: () => void
 }
@@ -65,7 +66,7 @@ async function setup(): Promise<Harness> {
   setPassword(superUser.id, 'owner-xfer-771')
   const member = createUser({ username: 'ischen', nickname: '小陈', password: 'member-771' })
 
-  const makeLibrary = (id: number, name: string, ownerId: number, active: 0 | 1) => {
+  const makeLibrary = (id: number, name: string, ownerId: number) => {
     const libraryRoot = path.join(tmp, `photos${id}`)
     const cacheDir = path.join(tmp, `lib${id}`)
     fs.mkdirSync(path.join(libraryRoot, 'icloud', '2026', '01', '01'), { recursive: true })
@@ -76,8 +77,8 @@ async function setup(): Promise<Harness> {
     db.close()
     getMetaDb()
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?, ?)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?)`,
       )
       .run(
         id,
@@ -86,15 +87,14 @@ async function setup(): Promise<Harness> {
         cacheDir,
         path.join(cacheDir, 'cookies'),
         new Date().toISOString(),
-        active,
         ownerId,
       )
     return { libraryRoot, cacheDir }
   }
 
-  makeLibrary(1, '我的相册', superUser.id, 1)
-  makeLibrary(2, '旧相册', superUser.id, 0)
-  makeLibrary(3, '小陈的相册', member.id, 0)
+  makeLibrary(1, '我的相册', superUser.id)
+  makeLibrary(2, '旧相册', superUser.id)
+  makeLibrary(3, '小陈的相册', member.id)
 
   const app = Fastify({ logger: false })
   registerValidation(app)
@@ -107,7 +107,7 @@ async function setup(): Promise<Harness> {
     app,
     superToken: issueSession(superUser.id, 'test').token,
     memberToken: issueSession(member.id, 'test').token,
-    ids: { active: 1, idle: 2, member: 3 },
+    ids: { busy: 1, idle: 2, member: 3 },
     tmp,
     done: () => {
       closeMetaDb()
@@ -212,16 +212,21 @@ test('转移：已经归目标所有时 409，不做静默成功', async () => {
   }
 })
 
-test('转移：当前激活库拒绝（挂载点还指着它），并指路「先切库」', async () => {
+test('转移：目标库有任务在跑时拒绝，并提示等待完成或取消', async () => {
   const h = await setup()
   await h.app.ready()
   try {
-    const res = await transfer(h, h.ids.active, 2)
-    assert.equal(res.statusCode, 409)
-    assert.equal(res.body.code, 'LIBRARY_IS_MOUNTED')
-    assert.match(res.body.error ?? '', /切换/)
-    assert.equal(ownerOf(h.ids.active), 1, '被拒之后归属不能变')
+    // 忙碌判断按目标库作用域进行：其他库忙不影响转移，目标库忙才拒绝
+    scanProgressOf(h.ids.busy).status = 'scanning'
+    scanProgressOf(h.ids.busy).libraryId = h.ids.busy
+    scanProgressOf(h.ids.busy).message = '正在扫描'
+    const res = await transfer(h, h.ids.busy, 2)
+    assert.equal(res.statusCode, 409, `应被守卫拒绝，实际 ${res.statusCode} ${JSON.stringify(res.body)}`)
+    assert.equal(res.body.code, 'LIBRARY_BUSY')
+    assert.match(res.body.error ?? '', /再转移/)
+    assert.equal(ownerOf(h.ids.busy), 1, '被拒之后归属不能变')
   } finally {
+    resetScanState(h.ids.busy)
     await h.app.close()
     h.done()
   }

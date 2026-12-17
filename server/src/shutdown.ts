@@ -19,16 +19,20 @@
  *   （下次认证前清掉占着 8080 的旧 icloudpd）。
  */
 import type { FastifyInstance } from 'fastify'
-import { stopWatcher } from './scanner/watcher.js'
+import { stopAllWatchers } from './scanner/watcher.js'
 import { cancelImport } from './import/index.js'
 import { isImportBusy } from './import/state.js'
 import { cancelSync } from './icloudpd/sync.js'
 import { cancelCloudDiff } from './clouddiff/index.js'
+import { cancelMigrate } from './migrate/index.js'
 import { stopAuth } from './icloudpd/auth.js'
 import { closeExifTool } from './metadata/exifWrite.js'
 import { clearThumbnailQueue } from './pipeline/queue.js'
 import { stopDetailCacheScheduler } from './pipeline/detailCache.js'
 import { closeDb } from './db/index.js'
+import { getLibraryById } from './db/libraries.js'
+import { libraryPathsOf, runWithLibrary } from './core/libraryRuntime.js'
+import { activatedLibraryIds } from './core/libraryLifecycle.js'
 import { createLogger } from './core/logger.js'
 
 const log = createLogger('shutdown')
@@ -68,20 +72,31 @@ export async function shutdown(app: ClosableApp, reason: string): Promise<boolea
   }
 
   // ① 先停监听：否则收尾动作（删临时文件、清队列）会反过来触发新事件与新扫描
-  await step('停止目录监听', () => stopWatcher())
-  // ② 中止在跑的任务：导入会继续写库、同步会继续写 cookie
-  await step('取消导入', () => {
-    if (isImportBusy()) cancelImport()
-  })
-  await step('取消同步', () => cancelSync())
-  // 云端对齐检查也跑 icloudpd，且可能正在移文件；先杀进程再关服务，避免留下半批回收区
-  await step('取消云端对齐检查', () => cancelCloudDiff())
+  await step('停止目录监听', () => stopAllWatchers())
+  // ② 中止在跑的任务：导入会继续写库、同步会继续写 cookie。
+  // 多库模型下任务状态/进程按库隔离，必须逐个已激活的库在其作用域内取消，
+  // 否则无作用域调用只会落到默认槽位，其他库的子进程会变成孤儿。
+  for (const id of activatedLibraryIds()) {
+    const lib = getLibraryById(id)
+    if (!lib) continue
+    const paths = libraryPathsOf(lib)
+    await step(`取消照片库「${lib.name}」的在跑任务`, () =>
+      runWithLibrary(paths, () => {
+        if (isImportBusy()) cancelImport()
+        cancelSync()
+        // 云端对齐检查与视频迁移都会跑 icloudpd，且可能正在移文件；先杀进程再关服务
+        cancelCloudDiff()
+        cancelMigrate()
+        clearThumbnailQueue(id)
+      }),
+    )
+  }
+  // 兼容无库作用域的 CLI/单测环境：清理默认槽位
+  await step('清空默认缩略图队列', () => clearThumbnailQueue())
   // ③ 杀外部常驻进程：icloudpd 要整棵进程树，exiftool 要走协议退出
   await step('停止认证进程', () => stopAuth())
   await step('关闭 exiftool', () => closeExifTool())
-  // ④ 丢弃内存里的缩略图队列（缓存文件是 .tmp + rename 原子写的，不会留半张图）
-  await step('清空缩略图队列', () => clearThumbnailQueue())
-  // ⑤ 停掉缓存治理定时器：tsx watch 重启时不该留下空转的 setInterval
+    // ⑤ 停掉缓存治理定时器：tsx watch 重启时不该留下空转的 setInterval
   await step('停止缓存清理定时器', () => stopDetailCacheScheduler())
   // ⑤ 关 HTTP 与数据库（closeDb 会 checkpoint WAL）
   await step('关闭 HTTP 服务', () => app.close())

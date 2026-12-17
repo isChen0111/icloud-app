@@ -354,6 +354,22 @@ function passwordIsDefaultFlag(db: Database.Database): void {
   addColumnIfMissing(db, 'users', 'password_is_default', 'password_is_default INTEGER NOT NULL DEFAULT 0')
 }
 
+/**
+ * v9：移除 `libraries.active`（多库运行时架构）。
+ *
+ * 旧模型只有一个全局激活库，active 是运行语义的一部分；新模型每个库都能被各自 owner
+ * 同时访问，活跃库完全由浏览器本地状态决定，不再有机器级「当前库」。保留一列没人读的
+ * active 只会误导后来的人以为它仍有语义，所以直接删列（SQLite 3.35+ 支持 DROP COLUMN，
+ * 该列上没有索引/触发器引用）。幂等：列不存在时跳过。
+ */
+function dropLibraryActiveColumn(db: Database.Database): void {
+  const columns = (
+    db.prepare(`SELECT name FROM pragma_table_info('libraries')`).all() as { name: string }[]
+  ).map((c) => c.name)
+  if (!columns.includes('active')) return
+  db.exec(`ALTER TABLE libraries DROP COLUMN active`)
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
@@ -363,6 +379,7 @@ export const META_MIGRATIONS: Migration[] = [
   { version: 6, name: 'super-unique-index', up: superUniqueIndex },
   { version: 7, name: 'rename-display-name-to-nickname', up: renameDisplayNameToNickname },
   { version: 8, name: 'password-is-default-flag', up: passwordIsDefaultFlag },
+  { version: 9, name: 'drop-library-active-column', up: dropLibraryActiveColumn },
 ]
 
 /** 打开 meta.db 时初始化 schema */

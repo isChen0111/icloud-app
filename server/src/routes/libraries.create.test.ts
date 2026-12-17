@@ -64,8 +64,8 @@ async function setup(): Promise<Harness> {
   fs.mkdirSync(path.join(cacheDir, 'cookies'), { recursive: true })
   getMetaDb()
     .prepare(
-      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-       VALUES (1, '已有的库', ?, ?, ?, NULL, 'none', ?, 1, ?)`,
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+       VALUES (1, '已有的库', ?, ?, ?, NULL, 'none', ?, ?)`,
     )
     .run(
       path.join(tmp, 'photos1'),
@@ -121,10 +121,10 @@ test('建库成功：201、归属是发起人、路径按 lib<id> 派生', async
     // 这一条就是 P0 的正面证明：v5 之后建库能成功（不再写已删除的 library_members）
     assert.equal(res.statusCode, 201, `建库应成功，实际回：${res.statusCode} ${res.body}`)
     const { library } = res.json() as {
-      library: { id: number; name: string; active: boolean }
+      library: { id: number; name: string }
     }
     assert.equal(library.name, '第二个库')
-    assert.equal(library.active, false, '已有激活库时不抢激活')
+    assert.equal('active' in library, false, '响应不应再有全局 active 字段')
 
     const row = getMetaDb()
       .prepare(`SELECT owner_user_id, library_root, cache_dir FROM libraries WHERE id = ?`)

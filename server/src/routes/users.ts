@@ -126,7 +126,6 @@ function libraryView(lib: LibraryRow, token: string) {
     account: lib.account,
     authStatus: lib.auth_status,
     lastSyncAt: lib.last_sync_at,
-    active: lib.active === 1,
     ...counts,
   }
 }

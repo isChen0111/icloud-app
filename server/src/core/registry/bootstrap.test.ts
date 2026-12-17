@@ -38,8 +38,8 @@ function useTempMeta(): () => void {
 function insertLibrary(name: string, ownerUserId: number): number {
   const info = getMetaDb()
     .prepare(
-      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
-       VALUES (?, ?, ?, ?, ?, 0, ?)`,
+      `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     )
     .run(name, `/p/${name}`, `/c/${name}`, `/c/${name}/cookies`, new Date().toISOString(), ownerUserId)
   return info.lastInsertRowid as number
@@ -146,8 +146,8 @@ test('库归属必填：owner_user_id 不能再空着', () => {
       () =>
         getMetaDb()
           .prepare(
-            `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
-             VALUES ('无主库', '/p/x', '/c/x', '/c/x/cookies', ?, 0, NULL)`,
+            `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+             VALUES ('无主库', '/p/x', '/c/x', '/c/x/cookies', ?, NULL)`,
           )
           .run(new Date().toISOString()),
       /NOT NULL/,

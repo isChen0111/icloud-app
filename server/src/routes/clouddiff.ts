@@ -14,7 +14,7 @@
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
 import { isSyncBusy } from '../icloudpd/sync.js'
-import { authStatus } from '../icloudpd/auth.js'
+import { isAuthBusyForLibrary } from '../icloudpd/auth.js'
 import { isImportBusy } from '../import/state.js'
 import { scanProgress } from '../scanner/index.js'
 import { applyCleanup, cancelCloudDiff, startCloudDiff } from '../clouddiff/index.js'
@@ -26,10 +26,9 @@ import { assertIdle } from '../core/jobs.js'
 
 const GROUPS: DiffGroup[] = ['cloudOnly', 'localOnly', 'review']
 
-/** 认证会话是否在跑（与 diff 共用 cookie 目录，必须互斥） */
+/** 当前库认证会话是否在跑（认证只与所属库共用 cookie 目录，其他库互不影响） */
 function authBusy(): boolean {
-  const s = authStatus()
-  return s != null && ['starting', 'waiting_password', 'waiting_code'].includes(s.stage)
+  return isAuthBusyForLibrary(getCurrentLibrary()?.id ?? null)
 }
 
 /** 对外状态（去掉 pid 这类内部字段） */

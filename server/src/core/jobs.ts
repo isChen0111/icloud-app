@@ -21,7 +21,7 @@ import { importState } from '../import/state.js'
 import { syncState } from '../icloudpd/state.js'
 import { cloudDiffState } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
-import { scanProgress } from '../scanner/state.js'
+import { scanProgress, pendingScanCountOf } from '../scanner/state.js'
 
 /** 五种长任务。同一时刻最多一个「主导」任务（见下方优先级） */
 export type JobKind = 'import' | 'sync' | 'clouddiff' | 'migrate' | 'scan'
@@ -101,7 +101,9 @@ const BUSY: Record<JobKind, { busy: () => boolean; libraryId: () => number | nul
       message: () => migrateState.message,
     },
     scan: {
-      busy: () => scanProgress.status === 'scanning',
+      // pending 计数覆盖「上一轮刚结束、下一轮还排在扫描链里没来得及把 status 改成
+      // scanning」的瞬间；只看 status 会让删库/转移在排队扫描开始前误放行。
+      busy: () => scanProgress.status === 'scanning' || pendingScanCountOf() > 0,
       libraryId: () => (scanProgress.libraryId > 0 ? scanProgress.libraryId : null),
       message: () => scanProgress.message,
     },
@@ -145,14 +147,26 @@ export function activeJob(ctx: JobContext = {}): JobInfo | null {
   return null
 }
 
-/** 守卫要拦的动作：切库 / 删库 / 删照片 */
-export type GuardedAction = 'switch' | 'delete' | 'delete-asset'
+/**
+ * 守卫要拦的动作：删库 / 删照片。
+ *
+ * 2026-12-17 多库改造后「切库」已不是后端动作（纯前端视图切换），
+ * 因此删除 `'switch'` 分支；忙碌判定只看当前请求所绑定库的作用域状态。
+ */
+export type GuardedAction = 'delete' | 'delete-asset' | 'transfer'
 
 /** 动作在文案里的说法（「再 + 做什么」） */
 function actionTail(action: GuardedAction): string {
-  if (action === 'switch') return '再切换照片库'
   if (action === 'delete-asset') return '再删除照片'
+  if (action === 'transfer') return '再转移照片库'
   return '再删除照片库'
+}
+
+/** 各类任务拒绝文案的后半句（删照片 / 删库 / 转移库的措辞不同） */
+function denyTail(kind: 'sync' | 'clouddiff' | 'migrate', action: GuardedAction): string {
+  if (action === 'delete-asset') return kind === 'migrate' ? '再删除照片' : '再删除照片'
+  if (action === 'transfer') return '再转移照片库'
+  return kind === 'migrate' ? '再删除照片库' : '再删除照片库'
 }
 
 /** 文案前缀：有库名就带上，没有就退回旧文案（测试与无库场景） */
@@ -189,37 +203,24 @@ export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameO
   }
   if (isJobBusy('sync')) {
     const prefix = tag(nameOf(syncState.libraryId > 0 ? syncState.libraryId : null))
-    if (action === 'switch') return `${prefix}同步任务执行中，请先等待完成或取消后再切换照片库`
-    // 删库/删照片共用旧文案里「再删除照片（库）」的区分
-    return action === 'delete-asset'
-      ? `${prefix}同步任务执行中，请先等待完成或取消后再删除照片`
-      : `${prefix}同步任务执行中，请先等待完成或取消后再删除照片库`
+    return `${prefix}同步任务执行中，请先等待完成或取消后${denyTail('sync', action)}`
   }
-  // 云端对齐检查会跑 icloudpd（共用 cookie 目录）并增删本地文件，切库/删库/删照片都必须等它结束
+  // 云端对齐检查会跑 icloudpd（共用该库 cookie 目录）并增删本地文件，删库/删照片都必须等它结束
   if (isJobBusy('clouddiff')) {
     const prefix = tag(nameOf(cloudDiffState.libraryId > 0 ? cloudDiffState.libraryId : null))
-    if (action === 'switch') return `${prefix}云端对齐检查执行中，请先等待完成或取消后再切换照片库`
-    return action === 'delete-asset'
-      ? `${prefix}云端对齐检查执行中，请先等待完成或取消后再删除照片`
-      : `${prefix}云端对齐检查执行中，请先等待完成或取消后再删除照片库`
+    return `${prefix}云端对齐检查执行中，请先等待完成或取消后${denyTail('clouddiff', action)}`
   }
-  // 迁移会 spawn icloudpd 删云端并 rename 本地文件：切库会让 spawn 用错 cookie 目录、
-  // rename 跨库移动，比对齐检查更危险，必须等它结束。
+  // 迁移会 spawn icloudpd 删云端并 rename 本地文件，删库/删照片必须等它结束
   if (isJobBusy('migrate')) {
     const prefix = tag(nameOf(migrateState.libraryId > 0 ? migrateState.libraryId : null))
-    if (action === 'switch') return `${prefix}视频迁移执行中，请先等待完成或停止后再切换照片库`
-    return action === 'delete-asset'
-      ? `${prefix}视频迁移执行中，请先等待完成或停止后再删除照片`
-      : `${prefix}视频迁移执行中，请先等待完成或停止后再删除照片库`
+    return `${prefix}视频迁移执行中，请先等待完成或停止后${denyTail('migrate', action)}`
   }
-  // 在途扫描未完成时拒绝切换/删除（审查 P1）：旧扫描会在切库后继续经 getDb() 代理写入新库，
-  // 其删除对账会把新库资产判为孤儿批量删除 → 数据记录被清空/污染
+  // 在途扫描未完成时拒绝删库/删照片：删库会释放库目录与连接，删照片会和扫描对账竞争
   if (isJobBusy('scan')) {
     const libName = nameOf(scanProgress.libraryId > 0 ? scanProgress.libraryId : null)
-    // 旧文案本身已带「照片库」：有库名时不能再套 tag()，否则出现「照片库「X」照片库扫描」
     const prefix = libName ? `照片库「${libName}」` : '照片库'
-    if (action === 'switch') return `${prefix}扫描进行中，请稍候再切换`
     if (action === 'delete-asset') return `${prefix}扫描进行中，请稍候再删除照片`
+    if (action === 'transfer') return `${prefix}扫描进行中，请稍候再转移`
     return `${prefix}扫描进行中，请稍候再删除`
   }
   return null

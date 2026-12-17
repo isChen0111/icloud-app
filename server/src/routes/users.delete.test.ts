@@ -75,8 +75,8 @@ function setup(libraryNames: string[] = []): Harness & { roots: string[] } {
 
     getMetaDb()
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, 0, ?)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?)`,
       )
       .run(
         id,
@@ -244,8 +244,8 @@ test('删账号：转库撞名时 409 说清撞的是哪个库，且账号还在
     // 超管名下先有一个同名库 —— 转移会撞 (owner_user_id, name) 唯一索引
     getMetaDb()
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-         VALUES (99, '家庭照片', '/tmp/x99', '/tmp/c99', '/tmp/c99/cookies', NULL, 'none', ?, 0, ?)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+         VALUES (99, '家庭照片', '/tmp/x99', '/tmp/c99', '/tmp/c99/cookies', NULL, 'none', ?, ?)`,
       )
       .run(new Date().toISOString(), h.superId)
 

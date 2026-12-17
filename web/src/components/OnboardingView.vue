@@ -20,7 +20,8 @@
  *   - 只有用户真正点「开始导入 / 开始上传 / 开始全量拉取」时才切，并且先弹确认说明后果。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { createLibrary, switchLibrary } from '../api/client'
+import { createLibrary } from '../api/client'
+import { selectedLibraryId, setSelectedLibrary } from '../stores/librarySelection'
 import { useTaskStore } from '../stores/tasks'
 import AuthDialog from './AuthDialog.vue'
 import ImportDialog from './ImportDialog.vue'
@@ -44,8 +45,8 @@ const creating = ref(false)
 /** 照片库创建成功（先展示成功提示，再手动进入下一步） */
 const created = ref(false)
 const libraryId = ref<number | null>(null)
-/** 该库创建后是否就是激活库（已有其他库时后端不激活新库，R-22） */
-const libActive = ref(true)
+/** 该库是否就是本浏览器当前选中的库（切库为纯前端状态） */
+const libActive = computed(() => libraryId.value != null && selectedLibraryId.value === libraryId.value)
 
 /* ===== 卡片一：iCloud ===== */
 const authOpen = ref(false)
@@ -137,10 +138,14 @@ async function submitName(): Promise<void> {
   creating.value = true
   nameError.value = ''
   try {
+    const wasEmpty = tasks.stats?.library == null
     const res = await createLibrary(trimmed)
     libraryId.value = res.library.id
-    // 已有其他库时后端只建库不激活（不打断当前照片墙），真正切库推迟到用户点动作按钮那一刻
-    libActive.value = res.library.active
+    // 首次建库（之前一个库都没有）直接选中它；已有库时保持当前选择，真正切库推迟到用户点动作按钮那一刻
+    if (wasEmpty) {
+      setSelectedLibrary(res.library.id)
+      emit('switched')
+    }
     created.value = true
   } catch (err) {
     nameError.value = err instanceof Error ? err.message : String(err)
@@ -188,16 +193,16 @@ async function ensureActive(action: string): Promise<boolean> {
   if (libActive.value) return true
   const ok = await confirmAsk(
     `切换到「${name.value}」并${action}？`,
-    `「${name.value}」还不是当前照片库。继续会立即把它切换为当前库，主界面的照片墙也会换成它` +
-      `（之后随时可以在顶部库名菜单或设置中心切回）。`,
+    `「${name.value}」还不是当前选中的照片库。继续会把本浏览器的当前照片墙换成它` +
+      `（其他照片库的后台任务不受影响；之后随时可以在顶部库名菜单或设置中心切回）。`,
     `切换并${action}`,
   )
   if (!ok) return false
   try {
-    await switchLibrary(libraryId.value)
-    libActive.value = true
+    // 纯前端视图切换：写入本浏览器选择与 plib_lib cookie；不调用后端切库接口
+    setSelectedLibrary(libraryId.value)
     emit('switched')
-    // 切库会顺带起一轮扫描，不等它结束就发导入必被 409 拦住
+    // 首次 owner 请求会触发该库懒初始化与一次增量扫描；不等扫描结束就发导入可能被 409 拦住
     await waitScanIdle()
     return true
   } catch (err) {

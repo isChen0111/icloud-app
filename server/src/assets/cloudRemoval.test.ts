@@ -15,7 +15,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { removeCloudCopies, cloudReady, type RemovalAsset } from './cloudRemoval.js'
 import { config } from '../config.js'
-import { closeMetaDb, getMetaDb } from '../db/libraries.js'
+import { closeMetaDb, getLibraryById, getMetaDb } from '../db/libraries.js'
+import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
 import type { CloudDeleteResult } from '../migrate/cloudDelete.js'
 
 /** 构造一条资产；默认是云端目录的普通照片 */
@@ -317,8 +318,8 @@ test('cloudReady：无库 / 未链接 / 已过期 / 缺 cookie 四种拒绝原�
   closeMetaDb()
   config.metaDbPath = path.join(dir, 'meta.db')
   try {
-    // ① 没有激活库
-    assert.deepEqual(cloudReady(), { ok: false, reason: '当前没有激活的照片库', needAuth: false })
+    // ① 没有指定照片库（无请求作用域且无库）
+    assert.deepEqual(cloudReady(), { ok: false, reason: '当前没有指定照片库', needAuth: false })
 
     const meta = getMetaDb()
     const cacheDir = path.join(dir, 'cache')
@@ -329,31 +330,35 @@ test('cloudReady：无库 / 未链接 / 已过期 / 缺 cookie 四种拒绝原�
     meta.prepare(`INSERT INTO users (id, username, is_super, created_at) VALUES (1, 'u', 1, ?)`).run(now)
     meta
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-         VALUES (1, '库A', ?, ?, ?, 'a@example.com', 'none', ?, 1, 1)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+         VALUES (1, '库A', ?, ?, ?, 'a@example.com', 'none', ?, 1)`,
       )
       .run(path.join(dir, 'photos'), cacheDir, cookieDir, now)
 
-    // ② 已填账号但还没链接成功
-    const notLinked = cloudReady()
-    assert.equal(notLinked.ok, false)
-    assert.match((notLinked as { reason: string }).reason, /尚未完成 iCloud 链接/)
+    // ②~⑤ 都在库 1 的请求作用域内执行（多库模型下库由显式上下文决定，不再有全局激活库）
+    const lib1 = getLibraryById(1)!
+    runWithLibrary(libraryPathsOf(lib1), () => {
+      // ② 已填账号但还没链接成功
+      const notLinked = cloudReady()
+      assert.equal(notLinked.ok, false)
+      assert.match((notLinked as { reason: string }).reason, /尚未完成 iCloud 链接/)
 
-    // ③ 链接已过期
-    meta.prepare(`UPDATE libraries SET auth_status = 'expired'`).run()
-    const expired = cloudReady()
-    assert.match((expired as { reason: string }).reason, /已过期/)
+      // ③ 链接已过期
+      meta.prepare(`UPDATE libraries SET auth_status = 'expired'`).run()
+      const expired = cloudReady()
+      assert.match((expired as { reason: string }).reason, /已过期/)
 
-    // ④ 标记已认证但 cookie 文件不在（换机重装、手动清理都会遇到）
-    meta.prepare(`UPDATE libraries SET auth_status = 'authed'`).run()
-    const noCookie = cloudReady()
-    assert.match((noCookie as { reason: string }).reason, /cookie 文件缺失/)
-    assert.equal((noCookie as { needAuth: boolean }).needAuth, true)
+      // ④ 标记已认证但 cookie 文件不在（换机重装、手动清理都会遇到）
+      meta.prepare(`UPDATE libraries SET auth_status = 'authed'`).run()
+      const noCookie = cloudReady()
+      assert.match((noCookie as { reason: string }).reason, /cookie 文件缺失/)
+      assert.equal((noCookie as { needAuth: boolean }).needAuth, true)
 
-    // ⑤ cookie 有了 → 放行
-    // 注意：cookieExists 明确排除 `*.session`（那是账号标记，不是主 cookie），所以这里写主文件
-    fs.writeFileSync(path.join(cookieDir, 'photos.cookie'), '{}')
-    assert.deepEqual(cloudReady(), { ok: true })
+      // ⑤ cookie 有了 → 放行
+      // 注意：cookieExists 明确排除 `*.session`（那是账号标记，不是主 cookie），所以这里写主文件
+      fs.writeFileSync(path.join(cookieDir, 'photos.cookie'), '{}')
+      assert.deepEqual(cloudReady(), { ok: true })
+    })
   } finally {
     closeMetaDb()
     config.metaDbPath = original

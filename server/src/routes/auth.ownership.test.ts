@@ -68,8 +68,8 @@ async function setup(): Promise<Harness> {
     fs.mkdirSync(path.join(cacheDir, 'cookies'), { recursive: true })
     getMetaDb()
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?, ?)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?)`,
       )
       .run(
         id,
@@ -78,7 +78,6 @@ async function setup(): Promise<Harness> {
         cacheDir,
         path.join(cacheDir, 'cookies'),
         now,
-        id === 1 ? 1 : 0,
         ownerId,
       )
   }

@@ -118,7 +118,7 @@ async function submitInput(): Promise<void> {
  */
 async function poll(): Promise<boolean> {
   try {
-    const { auth } = await fetchAuth()
+    const { auth } = await fetchAuth(props.libraryId)
     if (!auth) {
       message.value = '认证会话已结束，请重新开始'
       started.value = false

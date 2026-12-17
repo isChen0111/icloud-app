@@ -42,12 +42,12 @@ function writeJsonAtomic(file: string, data: unknown): void {
 }
 
 /**
- * `getMovedIds()` / `getFixups()` 的缓存（见对应函数）。放在这里是为了让 `writeBatch()` 能就近失效。
- * 键里带 `dir`：切库后台账目录换了，缓存必须跟着失效。
- * 键里还带 `stamp`：台账目录的 mtime —— 见 `ledgerStamp()`。
+ * `getMovedIds()` / `getFixups()` 的缓存（见对应函数）。
+ * 按 cacheDir 分库缓存：多库同时浏览时不能互相覆盖；stamp 是台账目录指纹，
+ * 手工改台账 / 进程重启等绕过 writeBatch 的变化也能被识别并刷新。
  */
-let movedCache: { dir: string; stamp: number; ids: Set<number> } | null = null
-let fixupCache: { dir: string; stamp: number; map: Map<number, MigrateLedgerEntry> } | null = null
+const movedCaches = new Map<string, { stamp: number; ids: Set<number> }>()
+const fixupCaches = new Map<string, { stamp: number; map: Map<number, MigrateLedgerEntry> }>()
 
 /**
  * 台账目录的「指纹」：目录 mtime + 文件个数。
@@ -70,9 +70,9 @@ function ledgerStamp(): number {
 export function writeBatch(batch: MigrateBatch): void {
   if (!isValidBatchId(batch.batchId)) throw new Error(`非法批次 id：${batch.batchId}`)
   writeJsonAtomic(path.join(batchDir(), `${batch.batchId}.json`), batch)
-  // 有新条目落盘 → 「已迁出云端」与「待补搬」的集合都变了，让缓存下一次重新读
-  movedCache = null
-  fixupCache = null
+  // 有新条目落盘 → 「已迁出云端」与「待补搬」的集合都变了，让各库缓存下一次重新读
+  movedCaches.clear()
+  fixupCaches.clear()
 }
 
 export function readBatch(batchId: string): MigrateBatch | null {
@@ -190,10 +190,13 @@ export function collectMovedIds(): Set<number> {
 export function getMovedIds(): Set<number> {
   const stamp = ledgerStamp()
   const cacheDir = libraryPaths().cacheDir
-  if (!movedCache || movedCache.dir !== cacheDir || movedCache.stamp !== stamp) {
-    movedCache = { dir: cacheDir, stamp, ids: collectMovedIds() }
+  const cached = movedCaches.get(cacheDir)
+  if (!cached || cached.stamp !== stamp) {
+    const ids = collectMovedIds()
+    movedCaches.set(cacheDir, { stamp, ids })
+    return ids
   }
-  return movedCache.ids
+  return cached.ids
 }
 
 /**
@@ -205,10 +208,13 @@ export function getMovedIds(): Set<number> {
 export function getFixups(): Map<number, MigrateLedgerEntry> {
   const stamp = ledgerStamp()
   const cacheDir = libraryPaths().cacheDir
-  if (!fixupCache || fixupCache.dir !== cacheDir || fixupCache.stamp !== stamp) {
-    fixupCache = { dir: cacheDir, stamp, map: collectMoveFixups() }
+  const cached = fixupCaches.get(cacheDir)
+  if (!cached || cached.stamp !== stamp) {
+    const map = collectMoveFixups()
+    fixupCaches.set(cacheDir, { stamp, map })
+    return map
   }
-  return fixupCache.map
+  return cached.map
 }
 
 /** 待补搬条目的精简视图（给前端展示「哪几条卡住了」，不含路径细节） */

@@ -5,13 +5,10 @@
  * GET    /api/library/:id/sync                     ：任务状态（前端轮询）
  * DELETE /api/library/:id/sync                     ：取消任务
  *
- * 约束（P0 单活跃库 + 全局单任务）：
- *   - 只允许对当前激活库发起同步（避免进程写非激活库目录）；
- *   - 同一时间只有一个同步任务（其他库发起返回 409，前端显示「排队中」由 UI 层处理）。
+ * 多库运行时（2026-12-17 改造）：按库独立执行，同库互斥、跨库互不影响。
  */
 import type { FastifyInstance } from 'fastify'
 import { getLibraryById } from '../db/libraries.js'
-import { getCurrentLibrary } from '../context.js'
 import { startSync, cancelSync } from '../icloudpd/sync.js'
 import { syncState, type SyncTaskState } from '../icloudpd/state.js'
 import { isImportBusy } from '../import/state.js'
@@ -38,13 +35,8 @@ export async function registerSyncRoutes(app: FastifyInstance): Promise<void> {
 
     const lib = getLibraryById(id)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
-    const current = getCurrentLibrary()
-    if (current?.id !== id) {
-      return reply.code(409).send({ error: '只能对当前激活库执行同步，请先切换到该库' })
-    }
 
-    // P2-12：与导入互斥对称——导入进行中拒绝同步（导入侧 inFlightGuard 已挡同步，
-    // 同步侧此前漏了反向挡，两个任务会同时向激活库写文件）。
+    // 同库导入与同步共用库目录，不能并发；其他库导入不影响本库
     if (isImportBusy()) return reply.code(409).send({ error: '照片导入进行中，请等待完成或取消后再同步' })
 
     const result = startSync(lib, kind)

@@ -39,6 +39,7 @@ import { createSizeCache } from '../stats/sizeCache.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 import { activeJob, type JobInfo } from '../core/jobs.js'
+import { publicResourceSnapshot } from '../core/resources.js'
 
 const log = createLogger('stats')
 
@@ -121,9 +122,8 @@ export function countThumbFailures(db: ReturnType<typeof getDb>): {
  * 这里只负责把任务快照换成前端的响应形状。
  */
 function currentTask(libraryId: number): JobInfo | null {
-  // 解析器留在本文件：`busyLibraryName` 在 routes/libraries.ts，两处互不 import 才好读
   const nameOf = (id: number | null): string | null =>
-    (id != null ? getLibraryById(id) : getCurrentLibrary())?.name ?? null
+    id != null ? (getLibraryById(id)?.name ?? null) : null
   const task = activeJob({ nameOf })
   return task?.libraryId === libraryId ? task : null
 }
@@ -153,6 +153,8 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       thumbQueue: 0,
       // 并发上限是配置常量、与库无关，照常给（前端调度器要用它）
       thumbConcurrency: config.thumbConcurrency,
+      // 资源画像与自适应槽位快照：前端缩略图调度器用 resources.client.thumbConcurrency
+      resources: publicResourceSnapshot(),
       thumbQueueMetrics: { running: 0, interactiveRunning: 0, interactiveWaiting: 0, cancelled: 0 },
       thumbnails: { status: 'idle' as const, total: 0, processed: 0, completed: 0, pending: 0, failed: 0 },
       ignoredThumbnails: 0,
@@ -289,9 +291,10 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       totalBytes: bytes, // null = 后台计算中（前端尚未消费该字段，可安全为 null）
       totalSizeGB: bytes === null ? null : Number((bytes / 1024 ** 3).toFixed(1)),
       thumbQueue: queueSize(),
-      // 前端缩略图调度器的并发上限以此值为准（前端通过 /api/stats 读取，
-      // 避免前后端两个"8"各自硬编码、漂移后排队/浪费吞吐）
+      // 前端缩略图调度器的并发上限以 resources.client.thumbConcurrency 为准（min(后端交互预算, 浏览器同源连接上限)）；
+      // 保留 thumbConcurrency 字段兼容旧前端 = 总槽位上限
       thumbConcurrency: config.thumbConcurrency,
+      resources: publicResourceSnapshot(),
       // F-02 诊断指标：运行中 / 交互运行中 / 交互等待 / 已跳过（客户端断开被拦下的请求）
       thumbQueueMetrics: getQueueMetrics(),
       thumbnails: adjustedThumbnailProgress,

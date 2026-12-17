@@ -29,8 +29,9 @@ import { config } from '../config.js'
 import { libraryImportDir, type LibraryRow } from '../db/libraries.js'
 import type { ImportFailure, ImportMode, ImportOptions } from './types.js'
 import { cleanImportTempDir } from './upload.js'
-import { getCurrentLibrary } from '../context.js'
 import { createLogger } from '../core/logger.js'
+import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { taskSlots, withTaskSlot } from '../core/resources.js'
 
 const log = createLogger('import')
 
@@ -185,24 +186,33 @@ export function startLocalImport(
   sourceDir: string,
   mode: ImportMode,
 ): { ok: boolean; message: string } {
-  if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
-  resetImportState()
-  const token = beginImportRun()
-  importState.status = 'running'
-  importState.libraryId = lib.id
-  importState.source = 'local'
-  importState.mode = mode
-  void runImportPipeline(
-    {
-      libraryId: lib.id,
-      sourceDir,
-      targetRoot: targetRootOf(lib),
-      mode,
-      source: 'local',
-    },
-    token,
-  )
-  return { ok: true, message: '已启动导入' }
+  // 显式绑定到目标库作用域：兼容直接调用（测试）与路由请求；同一库互斥、跨库互不影响
+  return runWithLibrary(libraryPathsOf(lib), () => {
+    if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
+    resetImportState()
+    const token = beginImportRun()
+    importState.status = 'running'
+    importState.libraryId = lib.id
+    importState.source = 'local'
+    importState.mode = mode
+    if (taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit) {
+      importState.message = '排队等待后台任务槽位…'
+    }
+    // 全局长任务槽位：槽位满时排队而不是拒绝；库作用域已在入队前绑定
+    void withTaskSlot(() =>
+      runImportPipeline(
+        {
+          libraryId: lib.id,
+          sourceDir,
+          targetRoot: targetRootOf(lib),
+          mode,
+          source: 'local',
+        },
+        token,
+      ),
+    )
+    return { ok: true, message: '已启动导入' }
+  })
 }
 
 /**
@@ -221,35 +231,36 @@ export function startUploadImport(
   seedFailures: ImportFailure[] = [],
   mtimeInfo?: { restored: string[]; failed: { rel: string; reason: string }[] },
 ): { ok: boolean; message: string } {
-  if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
-  const current = getCurrentLibrary()
-  if (!current || current.id !== lib.id) {
-    return { ok: false, message: '上传期间切换了照片库，请回到该库重新上传' }
-  }
-  resetImportState()
-  const token = beginImportRun()
-  importState.status = 'running'
-  importState.libraryId = lib.id
-  importState.source = 'upload'
-  importState.mode = 'move'
-  void (async () => {
-    try {
-      await runImportPipeline(
-        {
-          libraryId: lib.id,
-          sourceDir: tmpDir,
-          targetRoot: targetRootOf(lib),
-          mode: 'move',
-          source: 'upload',
-          seedFailures,
-          trustedMtimePaths: mtimeInfo?.restored ?? [],
-        },
-        token,
-      )
-    } finally {
-      // 无论成功/失败/取消，临时目录都要清理（文件已 move 走，残留用 force 删）
-      await cleanImportTempDir(tmpDir)
-    }
-  })()
-  return { ok: true, message: '已启动导入' }
+  return runWithLibrary(libraryPathsOf(lib), () => {
+    if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
+    resetImportState()
+    const token = beginImportRun()
+    importState.status = 'running'
+    importState.libraryId = lib.id
+    importState.source = 'upload'
+    importState.mode = 'move'
+    // 上传可能持续较久，但多库运行时下不存在「切库作废」：任务固定绑定在 lib 作用域内，
+    // 其余浏览/扫描/其他库操作互不影响。
+    void (async () => {
+      try {
+        await withTaskSlot(() =>
+          runImportPipeline(
+            {
+              libraryId: lib.id,
+              sourceDir: tmpDir,
+              targetRoot: targetRootOf(lib),
+              mode: 'move',
+              source: 'upload',
+              seedFailures,
+              trustedMtimePaths: mtimeInfo?.restored ?? [],
+            },
+            token,
+          ),
+        )
+      } finally {
+        await cleanImportTempDir(tmpDir)
+      }
+    })()
+    return { ok: true, message: '已启动导入' }
+  })
 }

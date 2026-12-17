@@ -12,6 +12,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { config } from '../config.js'
 import { assertSafeDeleteArgs, buildDeleteArgs, type DeleteArgsInput } from './args.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 
 /** 删除超时：100 条在 CN 区实测秒级到分钟级，10 分钟足够；超时视为失败，不做「部分成功」推断 */
 const DELETE_TIMEOUT_MS = 10 * 60_000
@@ -28,11 +29,16 @@ export interface CloudDeleteResult {
   timedOut: boolean
 }
 
-let activeProc: ChildProcess | null = null
+/** libraryId → 正在运行的删除进程（迁移按库独立） */
+const activeProcs = new Map<number, ChildProcess>()
+
+function scopeKey(): number {
+  return libraryPaths().libraryId ?? 0
+}
 
 /** 当前进程 pid（前端不需要，仅日志/诊断） */
-export function currentDeletePid(): number | null {
-  return activeProc?.pid ?? null
+export function currentDeletePid(libraryId: number = scopeKey()): number | null {
+  return activeProcs.get(libraryId)?.pid ?? null
 }
 
 function killTree(child: ChildProcess): void {
@@ -49,10 +55,10 @@ function killTree(child: ChildProcess): void {
   }
 }
 
-/** 取消（用户点停止 / 服务收尾）。没有任务时是空操作。 */
-export function cancelCloudDelete(): void {
-  const child = activeProc
-  activeProc = null
+/** 取消（当前库或指定库）；没有任务时是空操作。 */
+export function cancelCloudDelete(libraryId: number = scopeKey()): void {
+  const child = activeProcs.get(libraryId)
+  activeProcs.delete(libraryId)
   if (child && !child.killed) killTree(child)
 }
 
@@ -84,7 +90,8 @@ export function runCloudDelete(opts: DeleteArgsInput): Promise<CloudDeleteResult
       reject(new Error(`无法启动 icloudpd：${(err as Error).message}`))
       return
     }
-    activeProc = child
+    const ownerKey = scopeKey()
+    activeProcs.set(ownerKey, child)
 
     const lines: string[] = []
     const stderrTail: string[] = []
@@ -122,13 +129,13 @@ export function runCloudDelete(opts: DeleteArgsInput): Promise<CloudDeleteResult
 
     child.on('error', (err) => {
       clearTimeout(timer)
-      if (activeProc === child) activeProc = null
+      if (activeProcs.get(ownerKey) === child) activeProcs.delete(ownerKey)
       reject(new Error(`icloudpd 启动失败：${err.message}`))
     })
 
     child.on('close', (code) => {
       clearTimeout(timer)
-      if (activeProc === child) activeProc = null
+      if (activeProcs.get(ownerKey) === child) activeProcs.delete(ownerKey)
       if (stdoutBuf.trim()) lines.push(stdoutBuf.trim())
       resolve({ exitCode: code, lines, stderrTail, timedOut })
     })

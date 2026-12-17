@@ -18,9 +18,9 @@ export function fetchEnv(): Promise<EnvInfo> {
 }
 /* ============ 详情大图缓存治理 ============ */
 
-/** 统计（张数 / 字节 / 保留天数）。随库变化，所以调用方要在切库后重新拉。 */
-export function fetchDetailCacheStats(): Promise<DetailCacheStats> {
-  return get('/thumb-cache/detail')
+/** 统计（张数 / 字节 / 保留天数）。显式传 libId 走 ?lib= 库上下文，避免依赖浏览器 cookie 时序。 */
+export function fetchDetailCacheStats(libId?: number): Promise<DetailCacheStats> {
+  return get(libId != null ? `/thumb-cache/detail?lib=${libId}` : '/thumb-cache/detail')
 }
 
 /**
@@ -29,7 +29,7 @@ export function fetchDetailCacheStats(): Promise<DetailCacheStats> {
  * `all: true` 用于「永不自动清理」档位：那时按保留期没有可删对象，
  * 后端会把窗口收到 1 天（今天打开过的仍保留），等价于「清掉其余所有」。
  */
-export function cleanupDetailCache(opts: { all?: boolean } = {}): Promise<{
+export function cleanupDetailCache(opts: { all?: boolean } = {}, libId?: number): Promise<{
   removed: number
   freedBytes: number
   failed: number
@@ -37,5 +37,6 @@ export function cleanupDetailCache(opts: { all?: boolean } = {}): Promise<{
   all: boolean
   after: DetailCacheStats
 }> {
-  return post('/thumb-cache/detail/cleanup', { all: opts.all === true })
+  const qs = libId != null ? `?lib=${libId}` : ''
+  return post(`/thumb-cache/detail/cleanup${qs}`, { all: opts.all === true })
 }

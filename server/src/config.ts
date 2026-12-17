@@ -15,27 +15,13 @@
  * 2026-12-16 起「数据放哪」由 `core/dataRoot.ts` 统一决定：程序根下的 `data-dir.txt`
  * 可以把 cache 与 PhotoLib 整体挪到可写目录（绿色离线包用），没配置就是仓库内默认。
  */
-import os from 'node:os'
 import path from 'node:path'
 import { dataRoot } from './core/dataRoot.js'
 import { projectRoot } from './core/projectRoot.js'
+import { resourceProfile } from './core/resources.js'
 
 /** 导出项目根（建库/路径派生等场景直接引用，避免按 metaDb 层级推导出错） */
 export { projectRoot }
-
-/**
- * 缩略图并发的默认值：核数的一半，夹在 2~6。
- * 为什么不是「等于核数」：sharp/libvips 内部已经按 CPU 并行，外面再开满核数等于超订，
- * 表现为整机响应变慢而吞吐并不提高。
- */
-const defaultThumbConcurrency = Math.min(6, Math.max(2, Math.floor(os.cpus().length / 2)))
-
-/** 允许 THUMB_CONCURRENCY 覆盖；非法值（0 / 负数 / NaN）回落默认，不把队列卡死 */
-const thumbConcurrency = (() => {
-  const raw = Number(process.env.THUMB_CONCURRENCY ?? '')
-  if (!Number.isFinite(raw) || raw < 1) return defaultThumbConcurrency
-  return Math.min(16, Math.floor(raw))
-})()
 
 export const config = {
   /** 后端监听端口 */
@@ -55,13 +41,11 @@ export const config = {
    */
   host: process.env.HOST ?? '0.0.0.0',
 
-  // 阶段 3-5：「当前库的路径」不再有 config 上的投影。
-  // 唯一入口是 `core/libraryRuntime.ts`（libraryPaths / applyLibrary / resetLibrary），
-  // 谁要库路径谁去那取，config 只保留真正的进程级配置。
+  // 多库架构：没有「当前库路径」的全局投影，唯一入口是请求/任务作用域内的 libraryPaths()。
 
   /**
    * 库注册表 DB（应用级，多库共享一份；固定放数据根的 cache 根，不随激活库切换）。
-   * 记录每个照片库的 名称/根目录/cache 目录/cookie 目录/账号/同步状态/激活标记。
+   * 记录每个照片库的 名称/根目录/cache 目录/cookie 目录/账号/同步状态。
    * 随 cache 清理重建 = 重新注册库，可接受。
    */
   metaDbPath: path.join(dataRoot.cacheDir, 'meta.db'),
@@ -102,16 +86,13 @@ export const config = {
   thumbQuality: { grid: 90, detail: 92 } as const,
 
   /**
-   * 后台补图与用户请求共享的预览图最大并发数。
+   * 缩略图总并发槽位（进程级硬上限）。
    *
-   * 8 是硬编码老值，对家用机偏激进：libvips 自己还有一层多线程，8 个 sharp 任务同时上，
-   * 批量补图时风扇明显、界面发涩。改成「核数的一半」并夹在 2~6：
-   * 老笔记本（4 核→2）与台式机（16 核→6）差一个档次，这个值必须能调，
-   * 所以留 `THUMB_CONCURRENCY` 覆盖（改了要重启，调度器在模块加载时定型）。
-   *
-   * 注意这个预算是**全局**的，不按库分：单机应用的瓶颈是这台电脑，不是哪个库。
+   * 2026-12-17 起不再在这里自己算核数：统一由 `core/resources.ts` 的 `resourceProfile`
+   * 根据本机 CPU/内存推导，并支持 THUMB_CONCURRENCY 覆盖；交互保留槽位与后台槽位
+   * （可运行中自适应调整）都在资源画像里描述，这里保留字段是为了让 stats/测试读取总槽位。
    */
-  thumbConcurrency,
+  thumbConcurrency: resourceProfile.thumb.total,
 
   /** 视频封面抽取时间点（秒） */
   videoPosterSeek: 1,

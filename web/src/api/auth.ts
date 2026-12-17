@@ -14,9 +14,9 @@ export function sendAuthInput(value: string): Promise<{ ok: boolean; auth: AuthS
   return post('/auth/input', { value })
 }
 
-/** 查询认证会话状态（轮询） */
-export function fetchAuth(): Promise<{ auth: AuthSession | null }> {
-  return get('/auth')
+/** 查询认证会话状态（轮询；传 libraryId 只取属于该库的会话） */
+export function fetchAuth(libraryId?: number): Promise<{ auth: AuthSession | null }> {
+  return get(libraryId != null ? `/auth?libraryId=${libraryId}` : '/auth')
 }
 
 /** 取消认证 */
