@@ -152,12 +152,55 @@ if ($chosen -ne $wanted) {
 $env:PORT = "$chosen"
 $url = "http://127.0.0.1:$chosen/"
 
+# ---------------------------------------------------------------- 资源预算：UV_THREADPOOL_SIZE
+# 与 server/scripts/run.mjs 保持同一优先级：外部环境变量 > server\.env > 按可用核数推导。
+# 必须在拉起 node.exe 之前写入环境变量，进程启动后再改已经太晚（libuv 线程池已初始化）。
+function Resolve-UvThreadpoolSize {
+    $fromEnv = 0
+    $envText = "$env:UV_THREADPOOL_SIZE".Trim()
+    if ($envText -and [int]::TryParse($envText, [ref]$fromEnv) -and $fromEnv -ge 1) {
+        return @{ Value = $fromEnv; Source = '环境变量' }
+    }
+
+    $envFile = Join-Path $appDir 'server\.env'
+    if (Test-Path -LiteralPath $envFile) {
+        try {
+            $raw = [IO.File]::ReadAllText($envFile, [Text.Encoding]::UTF8) -replace '^\uFEFF', ''
+            foreach ($line in ($raw -split "`r?`n")) {
+                $m = [regex]::Match($line.Trim(), '^UV_THREADPOOL_SIZE\s*=\s*(\d+)')
+                if ($m.Success) {
+                    $n = 0
+                    if ([int]::TryParse($m.Groups[1].Value, [ref]$n) -and $n -ge 1) {
+                        return @{ Value = $n; Source = 'server\.env' }
+                    }
+                }
+            }
+        } catch { }
+    }
+
+    $cores = 0
+    try {
+        $out = (& $nodeExe -e "const os=require('node:os');process.stdout.write(String(os.availableParallelism?os.availableParallelism():os.cpus().length))" 2>$null)
+        [void][int]::TryParse(("$out").Trim(), [ref]$cores)
+    } catch { }
+    if ($cores -lt 1) { $cores = [Environment]::ProcessorCount }
+    if ($cores -lt 1) { $cores = 1 }
+    $value = [Math]::Max(4, $cores * 2)
+    if ($value -gt 16) { $value = 16 }
+    return @{ Value = $value; Source = "按可用核数推导（$cores 核）" }
+}
+$uv = Resolve-UvThreadpoolSize
+$env:UV_THREADPOOL_SIZE = "$($uv.Value)"
+
 # ---------------------------------------------------------------- 启动
 $argsList = @('--env-file-if-exists=server\.env', $serverJs)
 $startTime = Get-Date
 $banner = "===== $($startTime.ToString('yyyy-MM-dd HH:mm:ss')) 启动（端口 $chosen，数据根：$(if ($dataDir) { $dataDir } else { '程序目录内默认' })）====="
 Write-Host $banner
 Write-Log $banner
+$uvLine = "[启动] UV_THREADPOOL_SIZE=$($uv.Value)（来源：$($uv.Source)）"
+Write-Host $uvLine
+Write-Log $uvLine
 
 # 起一个隐藏的小帮助进程：等端口通了就打开浏览器（不阻塞这里的日志管道）
 $helper = "for(`$i=0;`$i -lt 90;`$i++){ `$c=New-Object Net.Sockets.TcpClient; try{ `$c.Connect('127.0.0.1',$chosen); `$c.Close(); break }catch{ Start-Sleep -Milliseconds 500 } }; Start-Process '$url'"
