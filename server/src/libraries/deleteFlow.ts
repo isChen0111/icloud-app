@@ -86,6 +86,7 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       scanProgress.scannedFiles = 0
       scanProgress.assetsFound = 0
       scanProgress.assetsAdded = 0
+      scanProgress.assetsChanged = false
       scanProgress.livePairs = 0
     } else {
       resetLibraryPaths()

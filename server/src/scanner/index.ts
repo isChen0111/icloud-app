@@ -209,6 +209,7 @@ async function scanLibrary(
   scanProgress.scannedFiles = 0
   scanProgress.assetsFound = 0
   scanProgress.assetsAdded = 0
+  scanProgress.assetsChanged = false
   scanProgress.livePairs = 0
 
   try {
@@ -250,6 +251,7 @@ async function scanLibrary(
         scanProgress.scannedFiles = files.length
         scanProgress.assetsFound = files.length
         scanProgress.assetsAdded = 0
+        scanProgress.assetsChanged = false
         scanProgress.livePairs = 0
         scanProgress.message = '照片库无变化，跳过扫描'
         log.info(`[scan] ${scanProgress.message}（${files.length} 个媒体文件，触发源 ${source}，清单无差异）`)
@@ -313,13 +315,16 @@ async function scanLibrary(
     // 入库（每 200 行一个事务）之后仍可能已经切库；对账是删除动作，
     // 更要确认「我这一轮确实还是这个库的人」，不让它去删新库的行
     if (librarySwitchedAway(lib)) return
-    const { validIds } = reconcileMissingAssets({
+    const { validIds, orphanCount } = reconcileMissingAssets({
       db,
       assets,
       statFailed,
       enabled: reconcileSafe,
       cacheDir: lib.cacheDir,
     })
+    // 本轮是否改过资产数据：新增/修正写入过行，或删除对账清掉了孤儿。
+    // 前端扫描完成后只在确实改过数据时重建照片墙，无变化（尤其切库后的快速检查）不再二次刷新。
+    scanProgress.assetsChanged = ingestResult.writtenCount > 0 || orphanCount > 0
     pruneEmptyDirs(lib, traversal, reconcileSafe)
 
     // ⑥ 清孤儿缩略图（以⑤之后的有效 id 为准）

@@ -264,23 +264,70 @@ describe('请求合并与写回', () => {
 })
 
 describe('扫描基线与库切换', () => {
-  it('同一库同一 runId 不重复重建照片墙；换库后首个终态快照要重建', async () => {
-    await load(
-      makeStats({ library: { id: 1, name: 'A', account: null, authStatus: 'authed', lastSyncAt: null } }),
-    )
+  const libA = { id: 1, name: 'A', account: null, authStatus: 'authed' as const, lastSyncAt: null }
+  const libB = { id: 2, name: 'B', account: null, authStatus: 'authed' as const, lastSyncAt: null }
+
+  it('冷启动首份终态快照 → 建一屏；同一库同一 runId 不重复重建照片墙', async () => {
+    await load(makeStats({ library: libA }))
     const afterFirst = mockFetchAssets.mock.calls.length
     expect(afterFirst).toBeGreaterThan(0) // 冷启动首份终态快照 → 建一屏
 
-    await load(
-      makeStats({ library: { id: 1, name: 'A', account: null, authStatus: 'authed', lastSyncAt: null } }),
-    )
+    await load(makeStats({ library: libA }))
     expect(mockFetchAssets.mock.calls.length).toBe(afterFirst) // runId 没变，不重建
+  })
 
-    // 热切换库：runId 可能恰好相同（新库第一次扫描就是从 1 起），基线必须作废
+  it('切库后扫描无变化：终态不再二次刷新照片墙', async () => {
+    await load(makeStats({ library: libA }))
+    const before = mockFetchAssets.mock.calls.length
+
+    // 热切换库：新库先处于 scanning；无变化快速检查结束仍为 done，assetsChanged=false
+    await load(makeStats({ library: libB, scan: { status: 'scanning', runId: 2, libraryId: 2 } }))
     await load(
-      makeStats({ library: { id: 2, name: 'B', account: null, authStatus: 'authed', lastSyncAt: null } }),
+      makeStats({
+        library: libB,
+        assets: 2,
+        scan: { status: 'done', runId: 2, libraryId: 2, assetsChanged: false },
+      }),
     )
-    expect(mockFetchAssets.mock.calls.length).toBe(afterFirst + 1)
+    expect(mockFetchAssets.mock.calls.length).toBe(before)
+  })
+
+  it('切库后第一份快照就是无变化终态，也不当成冷启动再刷新', async () => {
+    await load(makeStats({ library: libA }))
+    const before = mockFetchAssets.mock.calls.length
+
+    // runId 可能恰好相同（新库第一次扫描就是从 1 起），但前端已经通过切库流程重建过照片墙
+    await load(
+      makeStats({
+        library: libB,
+        scan: { status: 'done', runId: 1, libraryId: 2, assetsChanged: false },
+      }),
+    )
+    expect(mockFetchAssets.mock.calls.length).toBe(before)
+  })
+
+  it('扫描确实改了资产（assetsChanged=true）→ 刷新照片墙；后续无变化扫描不再刷新', async () => {
+    await load(makeStats({ library: libA }))
+    const before = mockFetchAssets.mock.calls.length
+
+    await load(makeStats({ scan: { status: 'scanning', runId: 2, libraryId: 1 } }))
+    await load(
+      makeStats({
+        assets: 3,
+        scan: { status: 'done', runId: 2, libraryId: 1, assetsChanged: true },
+      }),
+    )
+    expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
+
+    const afterChanged = mockFetchAssets.mock.calls.length
+    await load(makeStats({ scan: { status: 'scanning', runId: 3, libraryId: 1 } }))
+    await load(
+      makeStats({
+        assets: 3,
+        scan: { status: 'done', runId: 3, libraryId: 1, assetsChanged: false },
+      }),
+    )
+    expect(mockFetchAssets.mock.calls.length).toBe(afterChanged)
   })
 
   it('扫描进行中已入库一批、照片墙还空着 → 先出一屏', async () => {

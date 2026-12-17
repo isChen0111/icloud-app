@@ -60,12 +60,14 @@ test('manifest 集成：第二次自动扫描无变化直接跳过，不写库',
     assert.equal(readManifestHeader(getDb())?.complete, true)
     assert.equal(readMediaManifest(getDb()).size, 1)
     assert.equal(scanProgress.status, 'done')
+    assert.equal(scanProgress.assetsChanged, true, '首轮入库有变化')
 
     const before = (getDb().prepare(`SELECT total_changes() AS c`).get() as { c: number }).c
     await runScan('startup', { allowSkipUnchanged: true, enqueueThumbnails: false })
     const after = (getDb().prepare(`SELECT total_changes() AS c`).get() as { c: number }).c
     assert.equal(after, before, '无变化跳过不应写库')
     assert.equal(scanProgress.message, '照片库无变化，跳过扫描')
+    assert.equal(scanProgress.assetsChanged, false, '无变化快速通道必须标记无改动，前端不重建照片墙')
   } finally {
     teardown(env)
   }

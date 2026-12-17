@@ -30,6 +30,12 @@ export const scanProgress = {
    * 删除对账清掉，净数量正确）。
    */
   assetsAdded: 0,
+  /**
+   * 本轮是否真的改动了资产数据（写入/修正资产行，或删除对账删了孤儿）。
+   * 与 assetsAdded 不同：同名覆盖修正、配对修正、删除都不算新增，但照片墙需要跟着刷新。
+   * 无变化快速通道恒为 false，前端据此避免切库后扫描无变化时重复清空重拉照片墙。
+   */
+  assetsChanged: false,
   livePairs: 0,
   message: '',
 }

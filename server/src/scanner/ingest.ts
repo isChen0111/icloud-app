@@ -12,10 +12,7 @@
  */
 import fs from 'node:fs'
 import type Database from 'better-sqlite3'
-import {
-  readImageMeta,
-  readVideoMeta,
-} from '../metadata/index.js'
+import { readImageMeta, readVideoMeta } from '../metadata/index.js'
 import {
   mergeDateResolution,
   resolutionToColumns,
@@ -131,6 +128,8 @@ export interface IngestResult {
   metaFallbackCount: number
   /** 本轮因不可读且无目录日期兜底而跳过的资产数（>0 时不得把清单标记为完整） */
   skippedUnreadable: number
+  /** 本轮实际写入资产表的行数（新增/签名变化/配对或来源修正；稳态跳过写库时为 0） */
+  writtenCount: number
 }
 
 /** 一行待写入的 17 个位置参数（顺序与下方 INSERT 列表严格对应） */
@@ -248,7 +247,10 @@ async function buildRow(
   // 或该格式本来就没有 EXIF），不能把库里已有的一整套值抹成 null —— 回退旧值并计数。
   let fellBack = false
   const freshMetaUsable = isVideo
-    ? duration != null || width != null || videoMeta?.creationTime != null || videoMeta?.appleCreationDate != null
+    ? duration != null ||
+      width != null ||
+      videoMeta?.creationTime != null ||
+      videoMeta?.appleCreationDate != null
     : imageMeta?.dateTaken != null || width != null || height != null || orientation != null || gpsLat != null
   if (exist && !freshMetaUsable) {
     width = exist.width
@@ -352,6 +354,7 @@ export async function ingestAssets({
   const changedIds: number[] = []
   let metaFallbackCount = 0
   let skippedUnreadable = 0
+  let writtenCount = 0
 
   const scanAll = db.transaction((rows: unknown[][]) => {
     for (const r of rows) {
@@ -364,6 +367,7 @@ export async function ingestAssets({
         changedIds.push(id)
       }
     }
+    writtenCount += rows.length
   })
 
   const batch: unknown[][] = []
@@ -478,5 +482,5 @@ export async function ingestAssets({
     log.warn(`[scan] ${metaFallbackCount} 个签名变化的文件元数据提取为空，已保留库中原值`)
   }
 
-  return { changedIds, metaFallbackCount, skippedUnreadable }
+  return { changedIds, metaFallbackCount, skippedUnreadable, writtenCount }
 }

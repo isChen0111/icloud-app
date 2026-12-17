@@ -165,6 +165,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
         scannedFiles: 0,
         assetsFound: 0,
         assetsAdded: 0,
+        assetsChanged: false,
         livePairs: 0,
         message: '',
       },

@@ -236,6 +236,7 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
   scanProgress.scannedFiles = 0
   scanProgress.assetsFound = 0
   scanProgress.assetsAdded = 0
+  scanProgress.assetsChanged = false
   scanProgress.livePairs = 0
   scanProgress.message = ''
 
@@ -282,6 +283,7 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
       scannedFiles: 0,
       assetsFound: 0,
       assetsAdded: 0,
+      assetsChanged: false,
       livePairs: 0,
       message: '',
     })
@@ -329,6 +331,7 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
     scanProgress.scannedFiles = 0
     scanProgress.assetsFound = 0
     scanProgress.assetsAdded = 0
+    scanProgress.assetsChanged = false
     scanProgress.livePairs = 0
     scanProgress.message = ''
     await h.app.close()

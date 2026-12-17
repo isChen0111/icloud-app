@@ -62,6 +62,7 @@ export function switchToLibrary(id: number): void {
   scanProgress.scannedFiles = 0
   scanProgress.assetsFound = 0
   scanProgress.assetsAdded = 0
+  scanProgress.assetsChanged = false
   scanProgress.livePairs = 0
 
   // 重开新库连接（建表/迁移），启动切库扫描：目录指纹没变时跳过全量，变化了才完整扫描

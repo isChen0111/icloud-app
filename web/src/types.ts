@@ -164,6 +164,8 @@ export interface Stats {
     assetsFound: number
     /** 本轮**新增**入库的资产数；与 assetsFound 口径不同，别混用 */
     assetsAdded: number
+    /** 本轮是否真的改动过资产数据（写入/修正或删除）；无变化扫描为 false */
+    assetsChanged: boolean
     message: string
   }
   /** P0：当前激活库（status 组件展示库名/认证状态） */

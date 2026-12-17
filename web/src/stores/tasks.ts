@@ -216,7 +216,7 @@ export const useTaskStore = defineStore('tasks', () => {
     // 否则新库的第一个快照会被误判成「扫描完成」而触发一次无谓的照片墙重建
     if (prev && prev.library?.id !== next.library?.id) baselineRunId = null
 
-    detectScanCompletion(next)
+    detectScanCompletion(next, prev === null)
     // 这一份快照可能刚显示出「有任务了」，把空闲档立刻提到活跃档
     ensureWithin(pollInterval.value)
   }
@@ -225,21 +225,33 @@ export const useTaskStore = defineStore('tasks', () => {
    * 扫描完成 → 刷新照片墙。
    * 这是原先耦合在 App 的 pollStats 里的副作用，移到「状态变化」处：
    * 它不该由「轮询到这个动作」触发，失败也不该像旧实现那样 return 掉基线推进。
+   *
+   * 2026-12-17：终态不再无条件重建照片墙。稳态检查/切库后的无变化快速检查
+   * （`assetsChanged=false`）数据库内容没变，照片墙已经由切库重建/当前缓存正确展示，
+   * 再 refresh 会白白清空骨架和页缓存、造成肉眼可见的二次刷新。
+   * 仅当扫描确实改过资产（新增/修正/删除）才刷新；首次打开的空墙和扫描中途首批入库仍照旧兜底。
    */
-  function detectScanCompletion(next: Stats): void {
-    const { runId, status } = next.scan
+  function detectScanCompletion(next: Stats, isFirstSnapshot: boolean): void {
+    const { runId, status, assetsChanged } = next.scan
     const galleryEmpty = assetStore.totalCount === 0
     /** 本次扫描刚结束（runId 变了，或上一轮还在 scanning） */
     const justFinished =
       (status === 'done' || status === 'error') && (runId !== baselineRunId || baselineStatus === 'scanning')
     /** 扫描进行中已入库一批、照片墙还是空的 → 先出一屏，不必等扫描结束 */
     const needFirstScreen = status === 'scanning' && next.assets > 0 && galleryEmpty
-    /** 冷启动首份快照就是终态（后端先跑完扫描，前端才打开） */
-    const firstBaseline = baselineRunId === null && galleryEmpty && (status === 'done' || status === 'error')
+    /**
+     * 冷启动首份快照就是终态（后端先跑完扫描，前端才打开）。
+     * 必须限定「首次快照」：热切换库后的首个终态快照虽然也等于空基线，但前端已经
+     * 通过 applyLibrarySwitch 重建过照片墙，不能把它当冷启动再刷一次。
+     */
+    const firstBaseline =
+      isFirstSnapshot && baselineRunId === null && galleryEmpty && (status === 'done' || status === 'error')
 
     baselineRunId = runId
     baselineStatus = status
-    if (!justFinished && !needFirstScreen && !firstBaseline) return
+    // 扫描失败前可能已经写入一部分数据，保守刷新；正常终态只认 assetsChanged
+    const finishedWithChange = justFinished && (assetsChanged || status === 'error')
+    if (!needFirstScreen && !firstBaseline && !finishedWithChange) return
 
     void assetStore.refresh().catch((err: unknown) => {
       console.error('[tasks] 扫描后刷新照片墙失败:', err)

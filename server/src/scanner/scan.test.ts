@@ -164,6 +164,7 @@ test('runScan：首次入库 + 目录日期兜底 + 实况配对，二次扫描�
     const first = readAssets()
 
     assert.equal(first.length, 3, '两张普通照片 + 一张实况照片')
+    assert.equal(scanProgress.assetsChanged, true, '首次入库确实改动了资产数据')
     const live = first.find((r) => r.file_path.endsWith('IMG_3.jpg'))!
     assert.equal(live.type, 'live')
     assert.ok(live.live_video?.endsWith('IMG_3.mov'), '实况视频应挂在主资产上')
@@ -178,6 +179,7 @@ test('runScan：首次入库 + 目录日期兜底 + 实况配对，二次扫描�
     // 幂等：再扫一次不应新增、不应改 id、不应改内容
     await runScan('manual', { enqueueThumbnails: false })
     assert.deepEqual(readAssets(), first, '二次扫描必须完全幂等')
+    assert.equal(scanProgress.assetsChanged, false, '稳态扫描无任何改库时不得标记为有变化')
   } finally {
     teardown(env)
   }
@@ -200,6 +202,7 @@ test('runScan：稳态（签名与配对都没变）不产生任何写库', asyn
     await runScan('manual', { enqueueThumbnails: false })
     assert.equal(readAssets().length, 2)
     assert.equal(scanProgress.assetsAdded, 2, '首轮两个都是新增')
+    assert.equal(scanProgress.assetsChanged, true, '首轮写入资产行 → 标记有变化')
     assert.equal(scanProgress.assetsFound, 2)
 
     // 哨兵：只有真的执行了 UPSERT，filename 才会被覆盖回磁盘上的名字
@@ -215,6 +218,7 @@ test('runScan：稳态（签名与配对都没变）不产生任何写库', asyn
     }
     assert.equal(sentinel.filename, 'SENTINEL', '稳态下不应重写已有行')
     assert.equal(scanProgress.assetsAdded, 0, '稳态没有新增')
+    assert.equal(scanProgress.assetsChanged, false, '稳态未写库 → 无变化')
     assert.equal(scanProgress.assetsFound, 2, 'assetsFound 语义不变：本轮处理过的资产数（含跳过）')
   } finally {
     teardown(env)
@@ -250,6 +254,7 @@ test('runScan：库里配对结果与磁盘不一致时必须修正（稳态跳�
     assert.ok(live.live_video?.endsWith('LIVE.mov'), `live_video 应指回真实配对视频，实际 ${live.live_video}`)
     assert.equal(plain.type, 'photo', '只有视频少了配对时要能改回 photo')
     assert.equal(scanProgress.assetsAdded, 0, '修正已有行不算新增')
+    assert.equal(scanProgress.assetsChanged, true, '修正已有行也算改动了资产数据')
   } finally {
     teardown(env)
   }
@@ -315,7 +320,11 @@ test('runScan：无 EXIF 时目录与 mtime 印证（同日取 mtime、异日取
       'mtime 与目录同日 → 取 mtime（秒级）',
     )
     // 不同天：mtime 被污染，退回目录零点
-    assert.equal(diffRow.taken_at_local, toLocalIso(new Date(2024, 8, 13)), 'mtime 与目录异日 → 保守取目录零点')
+    assert.equal(
+      diffRow.taken_at_local,
+      toLocalIso(new Date(2024, 8, 13)),
+      'mtime 与目录异日 → 保守取目录零点',
+    )
   } finally {
     teardown(env)
   }
@@ -348,6 +357,7 @@ test('runScan：磁盘文件消失 → 删除对账清理该行，其余保留',
     await writeJpeg(path.join(env.root, '2024', '09', '13', 'GONE.jpg'), 5)
     await runScan('manual', { enqueueThumbnails: false })
     assert.equal(readAssets().length, 2)
+    assert.equal(scanProgress.assetsChanged, true)
 
     fs.rmSync(path.join(env.root, '2024', '09', '13', 'GONE.jpg'))
     await runScan('manual', { enqueueThumbnails: false })
@@ -355,6 +365,7 @@ test('runScan：磁盘文件消失 → 删除对账清理该行，其余保留',
     const rows = readAssets()
     assert.equal(rows.length, 1)
     assert.ok(rows[0].file_path.endsWith('KEEP.jpg'))
+    assert.equal(scanProgress.assetsChanged, true, '删除对账清掉孤儿 → 标记有变化')
   } finally {
     teardown(env)
   }

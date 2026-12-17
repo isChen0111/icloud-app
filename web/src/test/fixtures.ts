@@ -51,6 +51,7 @@ export function makeStats(patch: StatsPatch = {}): Stats {
       scannedFiles: 0,
       assetsFound: 0,
       assetsAdded: 0,
+      assetsChanged: false,
       message: '',
       ...patch.scan,
     },
