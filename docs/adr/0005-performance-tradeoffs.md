@@ -2,7 +2,7 @@
 
 - 状态：已采纳（2026-12-17 校验；审查报告见 `docs/性能审查与优化方案.md`）
 - 相关代码：`server/src/scanner/collect.ts`、`server/src/core/fsWalk.ts`、`server/src/routes/thumb.ts`、`web/src/stores/tasks.ts`
-- 相关文档：`docs/性能审查与优化方案.md`、`docs/扫描机制重构设计.md`
+- 相关文档：`docs/性能审查与优化方案.md`；历史设计记录见 `docs/archive/扫描机制重构设计-2026-12-17.md`
 
 ## 背景
 

@@ -2,7 +2,7 @@
 
 - 状态：已采纳（2026-12-17 校验；扫描清单重构与收集优化已合入 main）
 - 相关代码：`server/src/scanner/`、`server/src/db/libraryMigrations.ts`（v7 `media_manifest`）、`web/src/stores/tasks.ts`
-- 相关文档：`docs/扫描机制重构设计.md`、`docs/性能审查与优化方案.md`
+- 相关文档：`docs/架构/01-后端与数据.md`、`docs/性能审查与优化方案.md`；历史设计记录见 `docs/archive/扫描机制重构设计-2026-12-17.md`
 
 ## 背景
 

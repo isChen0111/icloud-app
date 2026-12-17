@@ -9,6 +9,7 @@
     "docs:dev": "vitepress dev docs/架构",
     "docs:build": "vitepress build docs/架构",
     "docs:preview": "vitepress preview docs/架构",
+    "docs:check": "node scripts/check-docs.mjs",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1"
   },
   "devDependencies": {

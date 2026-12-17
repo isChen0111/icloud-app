@@ -14,10 +14,10 @@
 - 前端校验：`cd web && npm run build`（含 `vue-tsc`）、`npm test`
 - 全量闸门：`bash scripts/check.sh`；Windows 用 `& "C:\Program Files\Git\bin\bash.exe" scripts/check.sh`
 - 格式化：根目录 `npm run format` / `npm run format:check`（只覆盖代码，不含 `docs/` 与 `*.md`）
-- 架构文档站：根目录 `npm run docs:dev`（本地预览）、`npm run docs:build`（构建到 `docs/架构/.vitepress/dist/`）
+- 架构文档站：根目录 `npm run docs:dev`（本地预览）、`npm run docs:build`（构建到 `docs/架构/.vitepress/dist/`）、`npm run docs:check`（文档链接/配置/API 一致性校验）
 - 绿色离线包：根目录 `npm run release`
 - 管理员重置：`cd server && npm run admin:reset`
-- 提交前按 `scripts/check.sh` 五步全绿（prettier → 守卫 → 后端 typecheck/test → 前端 vue-tsc/vitest → 前端 build）
+- 提交前按 `scripts/check.sh` 全绿（prettier → 文档校验 → 守卫 → 后端 typecheck/test → 前端 vue-tsc/vitest → 前端 build）
 
 ## 硬规则
 
@@ -33,16 +33,16 @@
 
 | 要做的事 | 先读 | 唯一事实源 / 备注 |
 |---|---|---|
-| 了解现在系统怎么工作 | `docs/架构/index.md`（5 篇架构文档） | 架构原理唯一事实源；旧 `docs/架构设计文档.html` 待验收后归档 |
+| 了解现在系统怎么工作 | `docs/架构/index.md`（5 篇架构文档） | 架构原理唯一事实源；旧版 HTML 已归档 `docs/archive/架构设计文档.html`（只读） |
 | 新手/用户怎么操作 | `docs/使用指南.md`、根 `README.md` | README 只保留快速开始与文档地图 |
 | 判断功能要不要做 | `docs/产品定位.md`、`docs/参考/不做清单与产品边界.md` | 定位问答; 已拍板不做项不再重复讨论 |
-| 改扫描/监听/进度/刷新 | `docs/扫描机制重构设计.md`、`docs/adr/0002-*`、`docs/参考/踩坑与实测.md` | 扫描实现记录与决策 |
-| 改日期/导入/上传 | `docs/日期解析调研与改进方案.md`、`docs/adr/0001-*` | 日期口径与 icloudpd 参数 |
+| 改扫描/监听/进度/刷新 | `docs/架构/01-后端与数据.md`、`docs/adr/0002-*`、`docs/参考/踩坑与实测.md` | 历史设计记录见 `docs/archive/扫描机制重构设计-2026-12-17.md` |
+| 改日期/导入/上传 | `docs/架构/02-媒体处理.md`、`docs/adr/0001-*` | 历史调研见 `docs/archive/日期解析调研与改进方案-2026-12-17.md` |
 | 改云端对齐/迁移/删除 | `docs/adr/0003-*`、相关 archived 方案 | 删除安全边界 |
-| 改权限/会话/库 | `docs/adr/0004-*`、`docs/架构设计文档.html` §0 | 权限边界 |
+| 改权限/会话/库 | `docs/架构/03-同步与多云.md`、`docs/adr/0004-*` | 权限边界 |
 | 做性能优化 | `docs/性能审查与优化方案.md`、`docs/adr/0005-*` | 先基线后优化，阶段 A/B/C |
 | 查环境/命令/数据根/离线包 | `docs/参考/技术栈与运行环境.md`、`docs/adr/0006-*` | 运行环境与打包 |
-| 查环境变量 / HTTP API | `docs/参考/配置与环境变量.md`、`docs/参考/API.md` | 手动快照；默认值/路由以代码为准 |
+| 查环境变量 / HTTP API | `docs/参考/配置与环境变量.md`、`docs/参考/API.md` | 由 `npm run docs:check` 校验；默认值/路由以代码为准 |
 | 接手当前任务/看下一步 | `docs/CONTEXT-项目上下文快照.md` | 唯一允许写「进行中状态」的地方 |
 | 查历史来龙去脉 | `docs/README.md` 索引、`docs/archive/` | archive 只读，不改原文 |
 

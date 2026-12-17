@@ -2,7 +2,7 @@
 
 - 状态：已采纳（2026-12-17 校验；日期模型 v10 已合入 main）
 - 相关代码：`server/src/db/libraryMigrations.ts`、`server/src/metadata/dateResolver.ts`、`server/src/scanner/ingest.ts`、`server/src/import/resolveDate.ts`、`server/src/icloudpd/sync.ts`
-- 相关文档：`docs/日期解析调研与改进方案.md`、`docs/参考/踩坑与实测.md`
+- 相关文档：`docs/架构/02-媒体处理.md`、`docs/参考/踩坑与实测.md`；历史调研见 `docs/archive/日期解析调研与改进方案-2026-12-17.md`
 
 ## 背景
 

@@ -4,11 +4,13 @@
 #
 #   bash scripts/check.sh
 #
-# 它做四件事，顺序按「越便宜越先」排：
-#   1. 三条 grep 守卫——这三种退化用测试抓不到，但代码里一眼能看出来
-#   2. 后端 typecheck + 全量测试
-#   3. 前端 typecheck（vue-tsc）+ vitest
-#   4. 前端 build（打包能过，才算依赖图与样式都完整）
+# 它做这些事，顺序按「越便宜越先」排：
+#   1. Prettier 格式检查
+#   2. 文档校验（相对链接、行数上限、环境变量与路由清单漂移）
+#   3. 三条 grep 守卫——这三种退化用测试抓不到，但代码里一眼能看出来
+#   4. 后端 typecheck + 全量测试
+#   5. 前端 typecheck（vue-tsc）+ vitest
+#   6. 前端 build（打包能过，才算依赖图与样式都完整）
 #
 # 为什么不用 GitHub Actions：server 的 postinstall 要 PowerShell 下载 Windows 版
 # ffmpeg / icloudpd（HEIC 解码与同步的硬依赖），Linux runner 上 `npm ci` 直接失败；
@@ -40,7 +42,16 @@ else
   grep -E '^\[warn\] ' /tmp/plib-check-format.log | head -10 | sed 's/^/      /'
 fi
 
-# ---------------------------------------------------------------- 1. grep 守卫
+# ---------------------------------------------------------------- 1. 文档
+step "文档：SSOT 校验"
+if (npm run docs:check --silent >/tmp/plib-check-docs.log 2>&1); then
+  ok "$(tail -1 /tmp/plib-check-docs.log)"
+else
+  bad "文档校验失败（修复后重跑 npm run docs:check）："
+  sed 's/^/      /' /tmp/plib-check-docs.log | head -20
+fi
+
+# ---------------------------------------------------------------- 2. grep 守卫
 step "守卫：出站口与门面"
 
 # R1 所有 HTTP 必须走 api/http.ts。手写 fetch 会同时丢掉 20s 超时与 401 兜底，
@@ -84,7 +95,7 @@ else
   ok "删资产行只经 deleteAssetById"
 fi
 
-# ---------------------------------------------------------------- 2. 后端
+# ---------------------------------------------------------------- 3. 后端
 step "后端"
 if (cd server && npm run typecheck --silent >/tmp/plib-check-server-tsc.log 2>&1); then
   ok "typecheck"
@@ -101,7 +112,7 @@ else
   grep -E '^# (pass|fail)' /tmp/plib-check-server-test.log | sed 's/^/      /'
 fi
 
-# ---------------------------------------------------------------- 3. 前端
+# ---------------------------------------------------------------- 4. 前端
 step "前端"
 if (cd web && npx vue-tsc -b --force >/tmp/plib-check-web-tsc.log 2>&1); then
   ok "typecheck（vue-tsc -b）"
@@ -117,7 +128,7 @@ else
   ansi < /tmp/plib-check-web-test.log | grep -E 'FAIL|AssertionError|Expected|Received' | head -12 | sed 's/^/      /'
 fi
 
-# ---------------------------------------------------------------- 4. 构建
+# ---------------------------------------------------------------- 5. 构建
 step "构建"
 if (cd web && npm run build >/tmp/plib-check-web-build.log 2>&1); then
   ok "$(ansi < /tmp/plib-check-web-build.log | grep -E 'dist/assets/index-.*\.js' | tail -1 | sed 's/^ *//')"
