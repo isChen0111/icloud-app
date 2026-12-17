@@ -21,7 +21,7 @@
 
 ## 硬规则
 
-1. **改动流程**：先给评估方案与影响 → 用户明确确认 → 新建 git 分支改动 → 测试 + 用户验收 → 用户明确说可提交后再 commit / 合并 `main` / `git push origin main` / 清理旧分支。改完不主动提交。
+1. **改动流程**：先给评估方案与影响 → 用户明确确认 → 从最新 `main` 新建 git 分支改动；开发过程中可在功能分支上小步本地 commit 作为检查点（**不 push、不合并 `main`**）→ 测试 + 用户验收 → 用户明确说验收通过、可以提交后再合并 `main` / `git push origin main` / 清理旧分支。未经授权不 push、不合并 `main`。
 2. **数据安全**：真实照片库与 `server/cache` 禁止一切写入型实验/扫描/清理；schema 改动前先停后端并备份；测试用临时库。不得基于真实库数据跑破坏性命令。
 3. **删除入口**：删资产行只能经 `deleteAssetById`（`server/src/scanner/reconcile.ts`），禁止裸写 `DELETE FROM assets`（会被守卫拦截）。
 4. **数据库迁移只追加**：已落账的 `schema_migrations` 版本不得修改；新库与升级库 schema 必须一致；`SCHEMA_SQL` 是 v1 历史基线，新列索引在追加列之后无条件建。
