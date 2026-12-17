@@ -91,7 +91,7 @@
 - **时间口径统一**：排序用 `taken_at_utc`，显示与按月分组用 `taken_at_local` + `tz_offset_minutes`；旧 `date_taken` 兼容已移除（`docs/adr/0001`）。
 - **状态与刷新**：轮询是唯一状态源；前端轮询当前选中的库（`?lib=`），扫描只有真正改动资产（`assetsChanged`）或出错才让前端刷新照片墙，切库后的无变化检查不二次刷新。
 - **全局资源调度**：`core/resources.ts` 启动时按 CPU/内存自动生成资源画像，统一推导缩略图总槽位/交互保留槽位/后台初始槽位、sharp 单图线程、ffmpeg 线程、重型解码并发、扫描并发与全局后台长任务槽位；过载时只降后台（AIMD 防抖恢复），交互保留槽位不参与降载，任务排队而非拒绝；自适应结果经 `/api/stats.resources` 暴露。
-- **删库独占**：删库先校验目标库当前无在跑任务（否则 409），再置删除中标记（该库后续请求 409 `LIBRARY_DELETING`），停 watcher、取消该库任务、关连接、清该库内存态后删除；不影响其他库。
+- **删库独占与新增资源纪律**：删库先校验目标库当前无在跑任务（否则 409），再置删除中标记（该库后续请求 409 `LIBRARY_DELETING`），停 watcher、取消该库任务、等在途缩略图结束、关连接、清该库内存态后删除；不影响其他库。新增按库状态/队列/外部进程时，清理函数必须以 `dispose<X>(libraryId)` 导出并接入 `libraries/deleteFlow.ts`，忙碌判断同步登记到 `core/jobs.ts` 的 `BUSY` 表；`libraries/deleteFlow.guard.test.ts` 会扫描全部 `dispose*(libraryId)` 导出，漏接测试直接失败。
 
 ## 多库运行时与资源调度的已知边界和风险
 
@@ -104,7 +104,7 @@
 - **连接池与多库资源成本**：`core/runtime-pool.ts` 最多保留 6 个 SQLite 连接（LRU 淘汰），每个已初始化库还持有 watcher、状态对象与文件句柄；家庭少量库没问题，但不是无限扩展。`prepare()` 的 statement 不能跨请求缓存，因为连接淘汰后会关闭。
 - **作用域纪律与严格模式**：`libraryPaths()` 只读 AsyncLocalStorage 作用域；非测试运行时无作用域直接抛 `LIBRARY_SCOPE_MISSING`（2026-12-18 起），不会回退默认路径。仅 `node --test` 子进程（`NODE_TEST_CONTEXT` 存在）允许读 `fallback` 默认路径，`overridePathsForTest` 在非测试环境调用也会直接报错。CLI 等无请求入口必须显式 `libraryPathsOf(lib)` 加 `runWithLibrary`；新增后台任务/定时器仍需绑定所属库，否则会立即报错而非静默写默认库。
 - **全局公平性与排队**：扫描槽位和 `taskSlots` 等全局槽位是 FIFO，不按用户或库做配额；一个大导入或同步可以长期占用唯一槽位，其他库任务排队。设计目标是「慢但不拒绝」，不是严格公平调度。
-- **删库清理是持续维护项**：新增按库状态、队列或外部进程时，必须同步接入 `libraries/deleteFlow.ts`（取消、等待在途任务、dispose）及 `core/jobs.ts` 的忙碌守卫，否则会留下状态残留或删目录竞态。
+- **删库清理是持续维护项**：新增按库状态、队列或外部进程时，必须按 `dispose<X>(libraryId)` 命名并同步接入 `libraries/deleteFlow.ts`（取消、等待在途任务、dispose）及 `core/jobs.ts` 的忙碌守卫，否则会留下状态残留或删目录竞态；`libraries/deleteFlow.guard.test.ts` 对 `dispose*(libraryId)` 导出和关键步骤做了静态守卫。
 - **启动方式与线程池**：`UV_THREADPOOL_SIZE` 必须在 Node 启动前设置；`server/scripts/run.mjs` 与离线包 `scripts/release/run-server.ps1` 都已按「外部环境变量 > `server/.env` > 按可用核数推导 `clamp(max(4, 核数 × 2), 4, 16)`」注入并在日志中输出实际值。自定义部署（Docker/systemd/自建脚本）若直接执行入口文件，仍需显式设置该变量或经 `run.mjs` 启动，否则会退回默认值 4，导致资源画像与实际 libuv 线程池不一致。
 - **认证仍是全局单例**：iCloud 认证固定占用本机 8080 端口，同一时刻全局只允许一条认证会话（记录所属库）；这是外部进程的真实资源冲突，不能按库并行化。
 
