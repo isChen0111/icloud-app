@@ -15,14 +15,22 @@ import Database from 'better-sqlite3'
 import { countAssetsCached, countCacheToken, resetCountCache } from '../libraries/counts.js'
 import { prepareLibrarySwitch } from '../libraries/switchFlow.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
+import { cloudDiffState, resetCloudDiffState } from '../clouddiff/state.js'
+import { migrateState } from '../migrate/state.js'
 import { assertIdle } from '../core/jobs.js'
-import { importState } from '../import/state.js'
+import { importState, resetImportState } from '../import/state.js'
 import { scanProgress } from '../scanner/state.js'
 import { newSession, authStatus, stopAuth } from '../icloudpd/auth.js'
 
 function resetBusyState(): void {
   resetSyncState()
+  resetCloudDiffState()
+  resetImportState()
+  migrateState.status = 'idle'
+  migrateState.libraryId = 0
+  migrateState.message = ''
   scanProgress.status = 'idle'
+  scanProgress.libraryId = 0
   scanProgress.message = ''
 }
 
@@ -94,6 +102,45 @@ test('assertIdle：注入库名 → 文案带库名；不注入 → 保持旧文
   const unnamed = assertIdle('delete', { nameOf: () => null })
   assert.equal(unnamed, '同步任务执行中，请先等待完成或取消后再删除照片库')
 
+  resetBusyState()
+})
+
+test('assertIdle：各任务按自身 libraryId 取库名，扫描带库名时不重复「照片库」', () => {
+  resetBusyState()
+  const nameOf = (id: number | null): string | null => (id === 1 ? '我的相册' : id === 6 ? 'w d zp' : null)
+
+  importState.status = 'running'
+  importState.libraryId = 1
+  assert.equal(
+    assertIdle('switch', { nameOf }),
+    '照片库「我的相册」正在导入照片，请等待完成或取消再切换照片库',
+  )
+
+  resetBusyState()
+  cloudDiffState.status = 'running'
+  cloudDiffState.libraryId = 1
+  assert.equal(
+    assertIdle('switch', { nameOf }),
+    '照片库「我的相册」云端对齐检查执行中，请先等待完成或取消后再切换照片库',
+  )
+  assert.equal(
+    assertIdle('delete', { nameOf }),
+    '照片库「我的相册」云端对齐检查执行中，请先等待完成或取消后再删除照片库',
+  )
+
+  resetBusyState()
+  migrateState.status = 'running'
+  migrateState.libraryId = 1
+  assert.equal(
+    assertIdle('switch', { nameOf }),
+    '照片库「我的相册」视频迁移执行中，请先等待完成或停止后再切换照片库',
+  )
+
+  resetBusyState()
+  scanProgress.status = 'scanning'
+  scanProgress.libraryId = 1
+  assert.equal(assertIdle('switch', { nameOf }), '照片库「我的相册」扫描进行中，请稍候再切换')
+  assert.equal(assertIdle('delete-asset', { nameOf }), '照片库「我的相册」扫描进行中，请稍候再删除照片')
   resetBusyState()
 })
 

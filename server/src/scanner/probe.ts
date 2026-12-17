@@ -15,6 +15,7 @@ import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
 import { createLogger } from '../core/logger.js'
 import { yieldToEventLoop } from '../core/async.js'
 import { scanProgress } from './state.js'
+import { manifestKey } from './manifest.js'
 import type { ExistingMeta, ProbeCache, RawFile } from './types.js'
 
 const log = createLogger('scanner')
@@ -34,6 +35,7 @@ const EMPTY_VIDEO_META: VideoMeta = {
   width: null,
   height: null,
   creationTime: null,
+  appleCreationDate: null,
   contentIdentifier: null,
 }
 
@@ -116,15 +118,51 @@ export function signatureUnchanged(exist: ExistingMeta | undefined, f: RawFile):
   return exist != null && exist.size !== null && exist.size === f.size && exist.mtimeMs === f.mtimeMs
 }
 
+export interface ProbeOptions {
+  /** 忽略所有签名复用，全部重新探测（手动强制重扫） */
+  forceReprobe?: boolean
+  /**
+   * 未变化的实况伴生视频 → 库内已记录的 UUID（manifestKey → cid）。
+   * 命中时跳过 ffprobe/exifr，避免每次扫描重复探测数千个伴生 MOV。
+   */
+  liveVideoCidHints?: ReadonlyMap<string, string | null>
+}
+
+interface ReusableCid {
+  reusable: boolean
+  cid: string | null
+}
+
+/** 某个文件的实况标识能否复用库内缓存（主资产按签名，伴生视频按清单签名 + UUID 提示）。 */
+function reusableCidOf(
+  f: RawFile,
+  existingMeta: Map<string, ExistingMeta>,
+  options: ProbeOptions,
+): ReusableCid {
+  if (options.forceReprobe) return { reusable: false, cid: null }
+  const exist = existingMeta.get(f.relPath)
+  if (signatureUnchanged(exist, f)) {
+    return { reusable: true, cid: exist!.contentIdentifier }
+  }
+  const hints = options.liveVideoCidHints
+  if (hints) {
+    const key = manifestKey(f.relPath)
+    if (hints.has(key)) return { reusable: true, cid: hints.get(key) ?? null }
+  }
+  return { reusable: false, cid: null }
+}
+
 /**
  * 跑完所有文件的探测，返回共用缓存。
  *
  * @param files        本轮待入库文件（已按目录日期排好）
  * @param existingMeta 已入库资产的元数据快照（签名未变则跳过 IO）
+ * @param options      清单复用/强制重探选项
  */
 export async function probeAll(
   files: RawFile[],
   existingMeta: Map<string, ExistingMeta>,
+  options: ProbeOptions = {},
 ): Promise<ProbeCache> {
   /** 图片元数据缓存（仅探测过的文件有值；入库段优先用它） */
   const imageMeta = new Map<string, import('../metadata/index.js').ImageMeta>()
@@ -146,7 +184,7 @@ export async function probeAll(
    * 解析器，风险归零；增量只有几百个文件，ffprobe 本来就不慢。
    */
   const pendingVideoCount = files.filter(
-    (f) => f.kind === 'video' && !signatureUnchanged(existingMeta.get(f.relPath), f),
+    (f) => f.kind === 'video' && !reusableCidOf(f, existingMeta, options).reusable,
   ).length
   const useFastPath = pendingVideoCount >= FAST_PATH_MIN_VIDEOS
 
@@ -280,9 +318,9 @@ export async function probeAll(
       if (index >= files.length) return
       const f = files[index]
       if (!f) return
-      const exist = existingMeta.get(f.relPath)
-      if (signatureUnchanged(exist, f)) {
-        cache.cidOf.set(f.relPath, exist!.contentIdentifier)
+      const reuse = reusableCidOf(f, existingMeta, options)
+      if (reuse.reusable) {
+        cache.cidOf.set(f.relPath, reuse.cid)
       } else {
         await probeOne(f)
       }

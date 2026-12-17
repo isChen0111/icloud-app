@@ -19,7 +19,7 @@ import path from 'node:path'
 import { walkDir } from '../core/fsWalk.js'
 import { mediaKindOf } from '../core/mediaTypes.js'
 import { yieldEvery, yieldToEventLoop } from '../core/async.js'
-import { resolveDate, type ResolvedDate } from './resolveDate.js'
+import { resolveDate, readVideoMetaForImport, type ResolvedDate } from './resolveDate.js'
 import { dateToDir, pickTargetName } from './conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
 import { groupByPair, type RawImportFile } from './pair.js'
@@ -267,6 +267,8 @@ export async function importDirectory(
   importState.skipped = 0
   importState.exifPatched = 0
   importState.exifFailed = 0
+  importState.dateFallbackCount = 0
+  importState.exifSkippedNoMtime = 0
   importState.failedCount = 0
   importState.failures = []
   // 归置前就失败的条目（上传阶段写盘失败）并进同一份清单（C-11）
@@ -277,17 +279,45 @@ export async function importDirectory(
   importState.startedAt = new Date().toISOString()
   importState.message = '正在导入…'
 
+  const trustedMtimeSet = new Set(
+    (opts.trustedMtimePaths ?? []).map((p) => p.replace(/\\/g, '/')),
+  )
+  /** 该文件的上传 lastModified 是否可信（本机迁移恒可信；上传按回设结果逐文件判断） */
+  const isMtimeTrusted = (relPath: string): boolean =>
+    opts.source !== 'upload' || trustedMtimeSet.has(relPath.replace(/\\/g, '/'))
+
   let processed = 0
   for (const asset of assets) {
     if (stopped()) break
     const parts = [asset.image, asset.liveVideo].filter((f): f is RawImportFile => f !== null)
+    // 实况配对视频：主图缺 EXIF 时用 MOV 的 Apple/容器创建时间回填
+    let pairedVideoMeta = null
+    if (asset.liveVideo) {
+      try {
+        pairedVideoMeta = await readVideoMetaForImport(asset.liveVideo.absPath)
+      } catch {
+        pairedVideoMeta = null
+      }
+    }
     // 以主资产（图片/独立视频）的日期为准，实况视频跟随进同一日期目录（保证同目录不拆散）
-    const date = await resolveDate(asset.image.absPath, asset.image.kind)
+    const mainTrusted = isMtimeTrusted(asset.image.relPath)
+    const date = await resolveDate(asset.image.absPath, asset.image.kind, {
+      uploadMtimeTrusted: mainTrusted,
+      pairedVideoMeta,
+    })
     if (!date) {
       for (const f of parts) recordFailure(f.relPath, '无法确定拍摄日期（元数据与文件信息均不可读）')
       processed += parts.length
       if (owns()) importState.processedFiles = processed
       continue
+    }
+    if (
+      date.source === 'mtime' ||
+      date.source === 'mtime-upload-fallback' ||
+      date.source === 'icloudpd-asset-date' ||
+      date.source === 'directory-mtime'
+    ) {
+      if (owns()) importState.dateFallbackCount = (importState.dateFallbackCount ?? 0) + 1
     }
     const ymd = dateToDir(date.iso)
     const dayDir = path.join(opts.targetRoot, ymd)
@@ -318,9 +348,14 @@ export async function importDirectory(
           await moveFileCrossSafe(f.absPath, targetPath)
           landed = true
         }
-        // 补写在落位之后：此时文件已归位，写失败也不会污染源文件；skipped 的不补（上次已补过）
-        if (!skipped && isPatchableImage(f.fileName) && date.source !== 'exif-datetime') {
-          await patchExif(targetPath, date)
+        // 补写在落位之后：此时文件已归位，写失败也不会污染源文件；skipped 的不补（上次已补过）。
+        // canPatchExif=false（上传时刻兜底）禁止把上传时间固化进 EXIF。
+        if (!skipped && isPatchableImage(f.fileName)) {
+          if (date.canPatchExif) {
+            await patchExif(targetPath, date)
+          } else if (date.source === 'mtime-upload-fallback' && owns()) {
+            importState.exifSkippedNoMtime = (importState.exifSkippedNoMtime ?? 0) + 1
+          }
         }
       } catch (err) {
         recordFailure(f.relPath, (err as Error).message)
@@ -355,6 +390,12 @@ export function importDoneMessage(): string {
   // 单独一条：后果不同（判重键损坏 → 重复导入会多出副本），不能和「补写失败」混为一谈
   if (importState.exifMtimeFailed > 0) {
     parts.push(`mtime 还原失败 ${importState.exifMtimeFailed} 个（重复导入可能多出副本）`)
+  }
+  if ((importState.dateFallbackCount ?? 0) > 0) {
+    parts.push(`按文件时间兜底定日期 ${importState.dateFallbackCount} 个（置信度较低）`)
+  }
+  if ((importState.exifSkippedNoMtime ?? 0) > 0) {
+    parts.push(`缺少原始修改时间未补写 EXIF ${importState.exifSkippedNoMtime} 个`)
   }
   return parts.length > 0 ? `导入完成（${parts.join('，')}）` : '导入完成'
 }

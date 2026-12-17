@@ -18,6 +18,7 @@ import { createLogger } from '../core/logger.js'
 import {
   listLibraries,
   getLibraryById,
+  getActiveLibrary,
   createLibrary,
   findLibraryByName,
   setActiveLibrary,
@@ -35,6 +36,7 @@ import { deleteLibraryFlow } from '../libraries/deleteFlow.js'
 import { assertIdle } from '../core/jobs.js'
 import { listLibraryIdsOf, listLibrariesOf } from '../db/libraries.js'
 import { requireSuper } from '../http/session.js'
+import { setLibraryCookie } from '../http/library-scope.js'
 import { getUserById } from '../core/registry/users.js'
 
 const log = createLogger('libraries')
@@ -67,7 +69,10 @@ export type LibraryNameOf = (id: number | null) => string | null
 
 /** 生产环境用的解析器：按 id 查库名，id 为 null 取当前激活库 */
 export function busyLibraryName(id: number | null): string | null {
-  const lib = id != null ? getLibraryById(id) : getCurrentLibrary()
+  // 不要用 getCurrentLibrary()：它会读请求作用域，而 PATCH /api/libraries/:id/active
+  // 的作用域正是「要切过去的目标库」。守卫报错时任务其实跑在激活库上，用作用域会把
+  // 目标库名字安到正在执行的任务头上（实际是 A 在扫描，却提示 B 正在扫描）。
+  const lib = id != null ? getLibraryById(id) : getActiveLibrary()
   return lib?.name ?? null
 }
 
@@ -94,6 +99,11 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     // 这个接口的语义是「我的照片库」：超管也只看自己的。别人的库在
     // `/api/users/:id/libraries` 的管理视图里，两者不混（管理权 ≠ 浏览权）。
     const visible = new Set(listLibraryIdsOf(user.id))
+    // 自愈：旧版失败切库可能把 plib_lib 写成了非激活库；列表是前端刷新库状态的
+    // 权威入口，若真正的激活库属于本人，就顺手把 cookie 钉回去，避免 /api/stats
+    // 继续按脏 cookie 读另一个库。
+    const active = getActiveLibrary()
+    if (active && visible.has(active.id)) setLibraryCookie(reply, active.id)
     return {
       libraries: listLibraries()
         .filter((l) => visible.has(l.id))
@@ -159,11 +169,22 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       const { id } = request.params
       const target = getLibraryById(id)
       if (!target) return reply.code(404).send({ error: '库不存在' })
-      if (target.active === 1) return reply.send({ ok: true, activeId: id, unchanged: true })
+      if (target.active === 1) {
+        setLibraryCookie(reply, id)
+        return reply.send({ ok: true, activeId: id, unchanged: true })
+      }
 
       const busy = assertIdle('switch', { nameOf: busyLibraryName })
-      if (busy) return reply.code(409).send({ error: busy })
+      if (busy) {
+        // 切库被守卫拒绝时一定要把「上次看的库」钉回真正激活的库：否则浏览器里
+        // 残留的旧 cookie（或之前失败切库写进去的目标库）会让 /api/stats 继续读目标库，
+        // 界面出现「顶栏 A、统计 B、照片墙 B」的混合状态。
+        const active = getActiveLibrary()
+        if (active) setLibraryCookie(reply, active.id)
+        return reply.code(409).send({ error: busy })
+      }
       switchToLibrary(id)
+      setLibraryCookie(reply, id)
       return reply.send({ ok: true, activeId: id })
     },
   )

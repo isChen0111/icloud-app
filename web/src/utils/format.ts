@@ -7,20 +7,55 @@
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六']
 
+/**
+ * 解析「壁钟时间」数字（不经过查看者时区换算）。
+ * 日期解析口径已统一为运行机器本地时区，展示时应直接显示字符串里的年月日时分，
+ * 而不是再用 new Date(iso) 转成浏览器所在时区（跨时区查看会整体偏移）。
+ */
+function parseWallClock(iso: string): {
+  y: number
+  mo: number
+  d: number
+  h: number
+  mi: number
+  weekday: number
+} | null {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
+  if (m) {
+    const y = Number(m[1])
+    const mo = Number(m[2])
+    const d = Number(m[3])
+    const h = Number(m[4])
+    const mi = Number(m[5])
+    const weekday = new Date(Date.UTC(y, mo - 1, d)).getUTCDay()
+    return { y, mo, d, h, mi, weekday }
+  }
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  return {
+    y: d.getFullYear(),
+    mo: d.getMonth() + 1,
+    d: d.getDate(),
+    h: d.getHours(),
+    mi: d.getMinutes(),
+    weekday: d.getDay(),
+  }
+}
+
 /** 顶栏短格式："2026年8月31日 15:45"（对齐 iCloud 顶栏） */
 export function formatTakenShort(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
+  const d = parseWallClock(iso)
+  if (!d) return iso
   const p = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${p(d.getHours())}:${p(d.getMinutes())}`
+  return `${d.y}年${d.mo}月${d.d}日 ${p(d.h)}:${p(d.mi)}`
 }
 
 /** 信息面板完整格式："2026年8月31日 星期一 15:45"（对齐 iCloud 信息面板） */
 export function formatTakenFull(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
+  const d = parseWallClock(iso)
+  if (!d) return iso
   const p = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 星期${WEEK[d.getDay()]} ${p(d.getHours())}:${p(d.getMinutes())}`
+  return `${d.y}年${d.mo}月${d.d}日 星期${WEEK[d.weekday]} ${p(d.h)}:${p(d.mi)}`
 }
 
 /**
@@ -34,15 +69,15 @@ export function formatTakenFull(iso: string): string {
  * 解析失败时原样返回 isoA（前端兜底，不抛错）。
  */
 export function formatDateRange(isoA: string, isoB: string): string {
-  const a = new Date(isoA)
-  const b = new Date(isoB)
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return isoA
-  const y1 = a.getFullYear()
-  const m1 = a.getMonth() + 1
-  const d1 = a.getDate()
-  const y2 = b.getFullYear()
-  const m2 = b.getMonth() + 1
-  const d2 = b.getDate()
+  const a = parseWallClock(isoA)
+  const b = parseWallClock(isoB)
+  if (!a || !b) return isoA
+  const y1 = a.y
+  const m1 = a.mo
+  const d1 = a.d
+  const y2 = b.y
+  const m2 = b.mo
+  const d2 = b.d
   if (y1 === y2 && m1 === m2 && d1 === d2) return `${y1}年${m1}月${d1}日`
   if (y1 === y2) return `${y1}年${m1}月${d1}日 - ${m2}月${d2}日`
   return `${y1}年${m1}月${d1}日 - ${y2}年${m2}月${d2}日`

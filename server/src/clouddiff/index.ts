@@ -101,7 +101,7 @@ async function runJob(lib: LibraryRow, runId: string): Promise<void> {
   const probeDir = probeDirOf(lib.cache_dir, runId)
   try {
     // ① 先对账：DB 与磁盘不一致时，任何对比结论都不可信
-    await runScan('manual')
+    await runScan('manual', { allowSkipUnchanged: false, reuseManifest: true })
     if (isCloudDiffCancelled()) return
 
     // ② 云端清单（空探针目录）

@@ -219,6 +219,7 @@ export function startUploadImport(
   lib: LibraryRow,
   tmpDir: string,
   seedFailures: ImportFailure[] = [],
+  mtimeInfo?: { restored: string[]; failed: { rel: string; reason: string }[] },
 ): { ok: boolean; message: string } {
   if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
   const current = getCurrentLibrary()
@@ -241,6 +242,7 @@ export function startUploadImport(
           mode: 'move',
           source: 'upload',
           seedFailures,
+          trustedMtimePaths: mtimeInfo?.restored ?? [],
         },
         token,
       )

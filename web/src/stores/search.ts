@@ -185,7 +185,7 @@ export const useSearchStore = defineStore('search', () => {
     for (const arr of pages.values()) {
       for (const a of arr) {
         if (idSet.has(a.id)) {
-          const ym = a.dateTaken.slice(0, 7)
+          const ym = (a.takenAtLocal ?? a.dateTaken).slice(0, 7)
           ymDelta.set(ym, (ymDelta.get(ym) ?? 0) + 1)
         }
       }

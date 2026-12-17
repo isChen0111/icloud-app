@@ -13,7 +13,18 @@ export interface AssetDto {
   id: number
   type: 'photo' | 'video' | 'live'
   filename: string
+  /** 兼容字段：本地壁钟时间 + 偏移（与 takenAtLocal 相同，旧前端继续可用） */
   dateTaken: string
+  /** 新日期模型：UTC 绝对时刻（排序语义） */
+  takenAtUtc: string
+  /** 新日期模型：库/运行机器本地时区壁钟时间 + 偏移（展示/分组） */
+  takenAtLocal: string
+  /** 日期来源：exif-datetime / mtime / icloudpd-asset-date / legacy ... */
+  dateSource: string
+  /** 日期置信度：high | medium | low */
+  dateConfidence: string
+  /** 展示口径时区偏移（分钟，东八区 480） */
+  tzOffsetMinutes: number | null
   /** 来源子树：icloud | import（前端据此打标/校验筛选口径） */
   source: AssetSource
   /**
@@ -67,6 +78,13 @@ export interface AssetRow {
   gps_lat: number | null
   gps_lon: number | null
   file_mtime: number | null
+  taken_at_utc?: string | null
+  taken_at_local?: string | null
+  tz_offset_minutes?: number | null
+  date_source?: string | null
+  date_confidence?: string | null
+  date_precision?: string | null
+  date_raw?: string | null
 }
 
 /** 详情查询行：列表字段 + 实况视频路径（详情接口 SELECT *，全字段） */
@@ -78,11 +96,23 @@ export interface AssetDetailRow extends AssetRow {
 export function toDto(row: AssetRow): AssetDto {
   // 历史行在启动回填完成前可能还是 NULL；按路径兜底，语义与回填口径一致
   const source: AssetSource = row.source === 'import' ? 'import' : 'icloud'
+  const takenAtLocal = row.taken_at_local ?? row.date_taken
+  const takenAtUtc =
+    row.taken_at_utc ??
+    (() => {
+      const d = new Date(row.date_taken)
+      return Number.isNaN(d.getTime()) ? row.date_taken : d.toISOString()
+    })()
   return {
     id: row.id,
     type: row.type as AssetDto['type'],
     filename: row.filename,
-    dateTaken: row.date_taken,
+    dateTaken: takenAtLocal,
+    takenAtUtc,
+    takenAtLocal,
+    dateSource: row.date_source ?? 'legacy',
+    dateConfidence: row.date_confidence ?? 'medium',
+    tzOffsetMinutes: row.tz_offset_minutes ?? null,
     source,
     // 台账读取走缓存（getMovedIds），每行只是一次 Set.has，不读盘
     provenance: resolveProvenance(source, row.id, getMovedIds()),

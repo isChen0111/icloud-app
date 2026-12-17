@@ -15,16 +15,20 @@ import type Database from 'better-sqlite3'
 import {
   readImageMeta,
   readVideoMeta,
-  normalizeDate,
-  parseDateFromDir,
-  isTrustedDateDir,
 } from '../metadata/index.js'
+import {
+  mergeDateResolution,
+  resolutionToColumns,
+  resolveMediaDate,
+  type DateResolution,
+} from '../metadata/dateResolver.js'
 import { thumbCachePath } from '../pipeline/thumbnails.js'
-import { toDateCompact, toLocalIso } from '../utils/date.js'
+import { toDateCompact } from '../utils/date.js'
 import { sourceOfRelPath } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 import type { PairGroup } from './pair.js'
 import { scanProgress } from './state.js'
+import { manifestKey } from './manifest.js'
 import { cidOfFile, type ExistingMeta, type ProbeCache, type RawFile } from './types.js'
 
 const log = createLogger('scanner')
@@ -37,7 +41,8 @@ export function loadExistingMeta(db: Database.Database): Map<string, ExistingMet
   const existingMeta = new Map<string, ExistingMeta>()
   const rows = db
     .prepare(
-      `SELECT file_path, date_taken, width, height, duration, orientation, gps_lat, gps_lon, type, live_video, content_identifier, live_video_cid, file_size, file_mtime, meta_source, source FROM assets`,
+      `SELECT file_path, date_taken, width, height, duration, orientation, gps_lat, gps_lon, type, live_video, content_identifier, live_video_cid, file_size, file_mtime, meta_source, source,
+        taken_at_utc, taken_at_local, tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw FROM assets`,
     )
     .all() as {
     file_path: string
@@ -56,6 +61,14 @@ export function loadExistingMeta(db: Database.Database): Map<string, ExistingMet
     file_mtime: number | null
     meta_source: string | null
     source: string | null
+    taken_at_utc: string | null
+    taken_at_local: string | null
+    tz_offset_minutes: number | null
+    tz_source: string | null
+    date_source: string | null
+    date_confidence: string | null
+    date_precision: string | null
+    date_raw: string | null
   }[]
   for (const r of rows) {
     existingMeta.set(r.file_path, {
@@ -74,9 +87,30 @@ export function loadExistingMeta(db: Database.Database): Map<string, ExistingMet
       mtimeMs: r.file_mtime,
       metaSource: r.meta_source,
       source: r.source,
+      takenAtUtc: r.taken_at_utc,
+      takenAtLocal: r.taken_at_local,
+      tzOffsetMinutes: r.tz_offset_minutes,
+      tzSource: r.tz_source,
+      dateSource: r.date_source,
+      dateConfidence: r.date_confidence,
+      datePrecision: r.date_precision,
+      dateRaw: r.date_raw,
     })
   }
   return existingMeta
+}
+
+/**
+ * 从现有资产行构建「实况伴生视频 → 已记录 UUID」提示表。
+ * 键统一成清单路径（正斜杠），由扫描入口按清单差异过滤出未变化的伴生视频后再传给 probeAll。
+ */
+export function loadLiveVideoCidHints(db: Database.Database): Map<string, string | null> {
+  const rows = db
+    .prepare(`SELECT live_video, live_video_cid FROM assets WHERE live_video IS NOT NULL`)
+    .all() as { live_video: string; live_video_cid: string | null }[]
+  const out = new Map<string, string | null>()
+  for (const r of rows) out.set(manifestKey(r.live_video), r.live_video_cid)
+  return out
 }
 
 export interface IngestArgs {
@@ -88,6 +122,8 @@ export interface IngestArgs {
   probe: ProbeCache
   /** 本轮扫描所属库的缓存目录快照（签名变化的旧缩略图按它删） */
   cacheDir: string
+  /** 强制重探：即使签名未变也用本轮探测结果重建该行（修复异常元数据） */
+  forceReprobe?: boolean
 }
 
 export interface IngestResult {
@@ -95,6 +131,8 @@ export interface IngestResult {
   changedIds: number[]
   /** R-04：签名变了但元数据重新提取不到任何值（文件损坏/写入中）而回退旧值的数量 */
   metaFallbackCount: number
+  /** 本轮因不可读且无目录日期兜底而跳过的资产数（>0 时不得把清单标记为完整） */
+  skippedUnreadable: number
 }
 
 /** 一行待写入的 17 个位置参数（顺序与下方 INSERT 列表严格对应） */
@@ -129,8 +167,27 @@ interface BuiltRow {
   fellBack: boolean
 }
 
+/** 从库中原值还原 DateResolution（稳定性合并用） */
+function existingResolution(exist: ExistingMeta | undefined): DateResolution | null {
+  if (!exist || !exist.takenAtUtc || !exist.takenAtLocal || exist.tzOffsetMinutes == null) return null
+  return {
+    takenAtUtc: exist.takenAtUtc,
+    takenAtLocal: exist.takenAtLocal,
+    tzOffsetMinutes: exist.tzOffsetMinutes,
+    tzSource: (exist.tzSource ?? 'legacy') as DateResolution['tzSource'],
+    dateSource: (exist.dateSource ?? 'legacy') as DateResolution['dateSource'],
+    dateConfidence: (exist.dateConfidence ?? 'medium') as DateResolution['dateConfidence'],
+    datePrecision: (exist.datePrecision ?? 'second') as DateResolution['datePrecision'],
+    dateRaw: exist.dateRaw,
+    canPatchExif: false,
+  }
+}
+
 /**
  * 重新提取路径：为新文件 / 签名变化的文件拼一行待写入数据。
+ *
+ * 日期统一走 metadata/dateResolver（元数据 → 可信目录+mtime → mtime 兜底），
+ * 并按文件变更稳定性规则合并旧值（mtime-only / 元数据剥离不覆盖高置信度旧日期）。
  *
  * 返回 `null` 表示「本资产本轮跳过」（文件瞬时不可读且没有目录日期兜底），
  * 调用方据此只推进进度、不写库。
@@ -141,24 +198,26 @@ async function buildRow(
   probe: ProbeCache,
   isVideo: boolean,
   type: string,
+  forceReprobe: boolean,
 ): Promise<BuiltRow | null> {
   const absPath = a.image.absPath
-  let dateTaken: string | null = null
   let width: number | null = null
   let height: number | null = null
   let duration: number | null = null
   let orientation: number | null = null
   let gpsLat: number | null = null
   let gpsLon: number | null = null
+  let imageMeta = null as Awaited<ReturnType<typeof readImageMeta>> | null
+  let videoMeta = null as Awaited<ReturnType<typeof readVideoMeta>> | null
 
   if (isVideo) {
-    // ②′ 已 ffprobe 过这个视频（新增/签名变化的都在那轮读过），直接复用；
+    // ②′ 已探测过这个视频（新增/签名变化的都在那轮读过），直接复用；
     // 缓存未命中是兜底（理论上不会发生，留作防御）。
     const vm = probe.videoMeta.get(a.image.relPath) ?? (await readVideoMeta(absPath))
+    videoMeta = vm
     duration = vm.duration
     width = vm.width
     height = vm.height
-    dateTaken = normalizeDate(vm.creationTime)
     // 探测阶段 ffprobe 没拿到 UUID 时这里还有一次机会：ffprobe 的输出本来就带
     // com.apple.quicktime.content.identifier，白拿。
     if (!cidOfFile(probe, a.image) && vm.contentIdentifier) {
@@ -168,7 +227,7 @@ async function buildRow(
     // ②′ 探测阶段已经解析过这个文件（新增/签名变化的图片都在那轮读过），直接复用；
     // 缓存未命中才是真的一次额外解析（理论上不会发生，留作兜底）
     const im = probe.imageMeta.get(a.image.relPath) ?? (await readImageMeta(absPath))
-    dateTaken = normalizeDate(im.dateTaken)
+    imageMeta = im
     orientation = im.orientation
     gpsLat = im.gps?.lat ?? null
     gpsLon = im.gps?.lon ?? null
@@ -177,59 +236,45 @@ async function buildRow(
     // EXIF 拿不到尺寸时用 sharp 兜底（见 pipeline/thumbnails.ts 的 ensureSize）
   }
 
+  const pairedVideoMeta = a.liveVideo ? (probe.videoMeta.get(a.liveVideo.relPath) ?? null) : null
+  let freshDate = resolveMediaDate({
+    kind: isVideo ? 'video' : 'image',
+    imageMeta,
+    videoMeta,
+    pairedVideoMeta,
+    relPath: a.image.relPath,
+    mtimeMs: a.image.mtimeMs,
+  })
+
   // R-04：签名变化的文件重新提取。若提取结果「全空」（文件损坏、只写了一半、
   // 或该格式本来就没有 EXIF），不能把库里已有的一整套值抹成 null —— 回退旧值并计数。
-  // 签名仍按新文件写入，避免下次扫描又把它当变化重提一次；
-  // 真正写完后 watcher 会带新 mtime 再来一轮，那时就能正常提取。
   let fellBack = false
-  if (exist) {
-    const freshUsable = isVideo
-      ? duration != null || width != null || dateTaken != null
-      : dateTaken != null || width != null || height != null || orientation != null || gpsLat != null
-    if (!freshUsable) {
-      dateTaken = exist.dateTaken
-      width = exist.width
-      height = exist.height
-      duration = exist.duration
-      orientation = exist.orientation
-      gpsLat = exist.gpsLat
-      gpsLon = exist.gpsLon
-      fellBack = true
-    }
+  const freshMetaUsable = isVideo
+    ? duration != null || width != null || videoMeta?.creationTime != null || videoMeta?.appleCreationDate != null
+    : imageMeta?.dateTaken != null || width != null || height != null || orientation != null || gpsLat != null
+  if (exist && !freshMetaUsable) {
+    width = exist.width
+    height = exist.height
+    duration = exist.duration
+    orientation = exist.orientation
+    gpsLat = exist.gpsLat
+    gpsLon = exist.gpsLon
+    fellBack = true
   }
 
-  // 时间兜底链：EXIF/ffprobe → 目录 YYYY/MM/DD 与 mtime 印证 → 文件修改时间。
-  // 目录兜底只对程序自己写出的子树生效（icloud/ 由 icloudpd 按 assetDate 建目录，
-  // import/ 由导入按 resolveDate 结果建目录），见 metadata 的 isTrustedDateDir。
-  // 「导入本地目录」不走这一环——用户目录结构多样不可信，由 import/resolveDate.ts
-  // 用「EXIF/ffprobe → mtime」两环链单独处理。
-  // 审查 2026-11-01：目录与 mtime 同源于 iCloud assetDate，两者同一天时优先用 mtime，
-  // 恢复秒级精度（旧逻辑先目录后 mtime，会把无 EXIF 文件的时分秒丢成当天 00:00）；
-  // 若不同天，说明 mtime 已被复制/编辑污染，退回「目录零点」保守处理。
-  // 同次审查补充：白名单外的路径不采信目录。用户手动复制的目录树若恰好形如
-  // YYYY/MM/DD（如备份日期），会把真实拍摄时间覆盖成目录日期。
-  if (!dateTaken) {
-    const dirDate = isTrustedDateDir(a.image.relPath) ? parseDateFromDir(a.image.relPath) : null
-    try {
-      const st = fs.statSync(absPath)
-      const mtimeIso = toLocalIso(st.mtime)
-      if (dirDate && mtimeIso && mtimeIso.slice(0, 10) === dirDate.slice(0, 10)) {
-        dateTaken = mtimeIso
-      } else if (dirDate) {
-        dateTaken = dirDate
-      } else if (mtimeIso) {
-        dateTaken = mtimeIso
-      }
-    } catch {
-      // 文件瞬时不可读（刚被移动/删除）：有目录日期就用目录；否则跳过本资产，下次重扫再试
-      if (dirDate) {
-        dateTaken = dirDate
-      } else {
-        log.warn(`[scan] 跳过不可读文件: ${a.image.relPath}`)
-        return null
-      }
-    }
+  const oldDate = existingResolution(exist)
+  let dateRes = freshDate
+  if (dateRes && oldDate) {
+    const sizeChanged = exist ? exist.size !== null && exist.size !== a.image.size : true
+    dateRes = mergeDateResolution(oldDate, dateRes, { sizeChanged, forceReprobe })
+  } else if (!dateRes && oldDate) {
+    dateRes = oldDate
   }
+  if (!dateRes) {
+    log.warn(`[scan] 跳过不可读/无日期的文件: ${a.image.relPath}`)
+    return null
+  }
+  const dc = resolutionToColumns(dateRes)
 
   return {
     fellBack,
@@ -237,7 +282,7 @@ async function buildRow(
       a.image.relPath,
       type,
       a.image.fileName,
-      dateTaken,
+      dc.taken_at_local,
       width,
       height,
       duration,
@@ -251,6 +296,14 @@ async function buildRow(
       a.liveVideo ? cidOfFile(probe, a.liveVideo) : null,
       isVideo ? (probe.metaSource.get(a.image.relPath) ?? 'ffprobe') : null,
       sourceOfRelPath(a.image.relPath),
+      dc.taken_at_utc,
+      dc.taken_at_local,
+      dc.tz_offset_minutes,
+      dc.tz_source,
+      dc.date_source,
+      dc.date_confidence,
+      dc.date_precision,
+      dc.date_raw,
     ],
   }
 }
@@ -262,12 +315,14 @@ export async function ingestAssets({
   existingMeta,
   probe,
   cacheDir,
+  forceReprobe = false,
 }: IngestArgs): Promise<IngestResult> {
   // RETURNING id：UPSERT 后直接拿到主键，同步 FTS 索引（见下方 upsertFts）
   // F-03 修复：DO UPDATE 同时写入 file_size/file_mtime（签名列）。
   const insert = db.prepare(`
-    INSERT INTO assets (file_path, type, filename, date_taken, width, height, duration, orientation, gps_lat, gps_lon, live_video, file_size, file_mtime, content_identifier, live_video_cid, meta_source, source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO assets (file_path, type, filename, date_taken, width, height, duration, orientation, gps_lat, gps_lon, live_video, file_size, file_mtime, content_identifier, live_video_cid, meta_source, source,
+      taken_at_utc, taken_at_local, tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(file_path) DO UPDATE SET
       type=excluded.type, filename=excluded.filename, date_taken=excluded.date_taken,
       width=excluded.width, height=excluded.height, duration=excluded.duration,
@@ -275,7 +330,11 @@ export async function ingestAssets({
       live_video=excluded.live_video,
       file_size=excluded.file_size, file_mtime=excluded.file_mtime,
       content_identifier=excluded.content_identifier, live_video_cid=excluded.live_video_cid,
-      meta_source=excluded.meta_source, source=excluded.source
+      meta_source=excluded.meta_source, source=excluded.source,
+      taken_at_utc=excluded.taken_at_utc, taken_at_local=excluded.taken_at_local,
+      tz_offset_minutes=excluded.tz_offset_minutes, tz_source=excluded.tz_source,
+      date_source=excluded.date_source, date_confidence=excluded.date_confidence,
+      date_precision=excluded.date_precision, date_raw=excluded.date_raw
     RETURNING id
   `)
 
@@ -295,6 +354,7 @@ export async function ingestAssets({
   const changedRelPaths = new Set<string>()
   const changedIds: number[] = []
   let metaFallbackCount = 0
+  let skippedUnreadable = 0
 
   const scanAll = db.transaction((rows: unknown[][]) => {
     for (const r of rows) {
@@ -333,7 +393,7 @@ export async function ingestAssets({
     // 来源由路径派生（库内只有 icloud/ 与 import/ 两棵子树），每轮重算成本可忽略
     const source = sourceOfRelPath(a.image.relPath)
 
-    if (exist && !changed) {
+    if (exist && !changed && !forceReprobe) {
       /**
        * 稳态跳过写库（2026-11-03）：签名与磁盘一致、配对结果也和库里一致时，
        * 下面那 15 列写回去全是幂等空操作（元数据取自 exist 本身，size/mtime 相同），
@@ -358,7 +418,11 @@ export async function ingestAssets({
         (exist.liveVideoCid ?? null) === (a.liveVideo ? cidOfFile(probe, a.liveVideo) : null) &&
         // 来源列为 NULL 的历史行也要走一次写库（与 file_size 同理）：它是筛选的索引列，
         // 留着 NULL 会让这行在「只看 iCloud」下消失。
-        exist.source === source
+        exist.source === source &&
+        // 旧行尚未带新日期列（迁移后理论上都有，防止手工改库/测试夹具漏写）
+        exist.takenAtUtc != null &&
+        exist.takenAtLocal != null &&
+        exist.dateSource != null
       if (!skipWrite) {
         batch.push([
           a.image.relPath,
@@ -378,6 +442,14 @@ export async function ingestAssets({
           a.liveVideo ? cidOfFile(probe, a.liveVideo) : null,
           exist.metaSource,
           source,
+          exist.takenAtUtc,
+          exist.takenAtLocal,
+          exist.tzOffsetMinutes,
+          exist.tzSource,
+          exist.dateSource,
+          exist.dateConfidence,
+          exist.datePrecision,
+          exist.dateRaw,
         ])
         if (batch.length >= BATCH_SIZE) scanAll(batch.splice(0))
       }
@@ -387,9 +459,10 @@ export async function ingestAssets({
     }
     if (changed) changedRelPaths.add(a.image.relPath)
 
-    const built = await buildRow(a, exist, probe, isVideo, type)
+    const built = await buildRow(a, exist, probe, isVideo, type, forceReprobe)
     if (!built) {
       // 不可读且无目录兜底：本轮跳过本资产（进度照进，否则总数永远差一截）
+      skippedUnreadable++
       scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
       continue
     }
@@ -413,5 +486,5 @@ export async function ingestAssets({
     log.warn(`[scan] ${metaFallbackCount} 个签名变化的文件元数据提取为空，已保留库中原值`)
   }
 
-  return { changedIds, metaFallbackCount }
+  return { changedIds, metaFallbackCount, skippedUnreadable }
 }

@@ -4,7 +4,7 @@
 >
 > **更新方式**：只记「现在是什么样」和「为什么这么做」。新完成的工作直接补进本文件相应小节，有架构含义的决策补进第二节。**不要在这里按时间堆流水账**——2026-11-02 之前的历史已切到 `docs/archive/CONTEXT-时间线归档-2026-11-02.md`（编号 1→33 的阶段流水，约 130 行）；2026-12-10~14 那轮系统重构的过程文档在 `docs/archive/整体审查与重构评估-2026-12-10.md`（阶段已完成归档，只作依据追溯）。`.workbuddy/memory` 只留指路页，不再写日报。
 
-最后更新：2026-12-16（绿色离线包准备：可写数据根；切库指纹快速通道）
+最后更新：2026-12-16（扫描清单增量对账 + watcher 调度状态机；绿色离线包准备）
 
 ---
 
@@ -50,7 +50,7 @@
 - 工作区根的 `TestPhotoLib\` 是可弃测试数据，可随便造 / 删。**仓库内的 `PhotoLib\` 与 `server\cache\` 现在装着正式数据，不再可弃**（2026-11-04 那句「都可弃」已过期，别再照着删）。
 - **整库迁入的做法（已完成过一次，留作再迁时参考）**：先停后端 → 复制进 `icloud/` → 再启动，让 `runScan('startup')` 一次对账。否则 chokidar 会为每个新文件排 2 秒 `awaitWriteFinish`，几万文件就是事件洪峰。
 - **后端是 `tsx watch` 起的**：改后端代码即热重启，启动迁移会**立刻对真实库生效**。凡「要先备份再迁移」的改动，先请用户停后端。
-- 测试与闸门：后端 `npm test` **569 例**（566 通过 / 3 skip / 0 失败，`node --import tsx --test --test-concurrency=3 "src/**/*.test.ts"`：默认 6 路并发会把导入时序类用例挤到时好时坏，降到 3 路多花约 15 秒换稳定）；前端 **127 例**（vitest 9 个文件：`useTopbarStatus` 28 / `format` 20 / `stores/tasks` 15 / `libAuth` 13 / `gridThumbnailScheduler` 11 / `transferLibraryCopy` 11 / `deleteAccountCopy` 10 / `deleteDialogCopy` 10 / `useSuspectedDuplicates` 9）；提交前跑 **`bash scripts/check.sh`**，五步全绿（prettier --check → 3 条 grep 守卫 → 后端 typecheck+test → 前端 vue-tsc+vitest → 前端 build）。格式由仓库根的 Prettier 统一（`npm run format` / `format:check`），`docs/` 与 `*.md` 不在格式化范围内。仓库根 `.gitattributes` 固定 `eol=lf`，本机 `core.autocrlf` 已关（否则 Prettier 的 `endOfLine: lf` 会对全仓误报）。
+- 测试与闸门：后端 `npm test` **612 例**（609 通过 / 3 skip / 0 失败，`node --import tsx --test --test-concurrency=3 "src/**/*.test.ts"`：默认 6 路并发会把导入时序类用例挤到时好时坏，降到 3 路多花约 15 秒换稳定）；前端 **143 例**（vitest，组件测试自 2026-12-15 起步）；提交前跑 **`bash scripts/check.sh`**，五步全绿（prettier --check → 3 条 grep 守卫 → 后端 typecheck+test → 前端 vue-tsc+vitest → 前端 build）。格式由仓库根的 Prettier 统一（`npm run format` / `format:check`），`docs/` 与 `*.md` 不在格式化范围内。仓库根 `.gitattributes` 固定 `eol=lf`，本机 `core.autocrlf` 已关（否则 Prettier 的 `endOfLine: lf` 会对全仓误报）。
 - **日志口径（阶段 2-4）**：后端不再用 `console.*`，统一走 `core/logger.ts`（`2026-…Z INFO  [scope] 消息`），级别由 `LOG_LEVEL` 控制（默认 info）。日志是给本机用户看的，不用 JSON 行；Fastify 自身的请求日志仍是 pino JSON。
 
 ### 1.4 关键口径
@@ -67,7 +67,7 @@
 - **认人与放行分两层**：`http/session.ts` 只回答「这次请求是谁」（cookie → 会话 → 用户，并对 `/api/*` 做**全局登录闸**：除会话三个动作外一律要求已登录），`http/library-scope.ts` 回答「哪个库 + 能不能读写」。**读 = 是该库归属人**（没有「成员」这一档了，`library_members` 已在 meta.db v5 删除）；**写** = 必须是该库 owner **且该库就是当前挂载库**，否则 409 让前端先切过去。写操作守卫写在 `onRequest` 的**路径规则表**里默认拒绝，不在各 handler 开头加一句（新增路由自动受保护）。删云端另有一层：`media/localVerify.ts` 校验本机副本「存在 + size + mtime」。
 - **首启引导（`core/registry/bootstrap.ts`）**：users 为空时不创建可登录账号；`GET /api/session` 返回 `setupRequired`，前端首次设置页要求创建管理员并自设密码，`POST /api/session/setup` 在事务中只允许成功一次，创建后自动登录；若浏览器提交了 `Origin`，只接受与当前站点一致的来源。首次设置页本身对未登录客户端开放，因此初始设置前必须只在可信网络开放服务。`config.initialAdmin` 只提供账号/昵称预填值（默认 `admin` / `管理员`）；没有公开的默认口令。「有用户但没有超管」时仍把 id 最小的升上来并记 warn。
 - **会话与审计**：cookie 存明文 token、库里存哈希；**一个账号只有一条会话**（`UNIQUE(user_id)`，签发新会话即顶替旧的）；登录发现已有活跃会话时回 409 `SESSION_ACTIVE`，`force: true` 才接管。**没有「设备列表 / 踢下线」**——单会话下那两块没有意义，要让某人下线就改他的口令（会作废他唯一那条会话）。超管忘口令走 `npm run admin:reset`（离线后路，也可 `--username` 换人当超管）。审计挂 `onResponse`（只有响应真发出去才算发生过），用户名/库名存快照、不建外键。
-- **迁移账本**：`schema_migrations(version, name, applied_at)`，两库各一本（meta.db **v8** / library.db v6），执行器 `db/migrations/runner.ts` 在事务里「改结构 + 记账」。**版本号写完不再改**（改了已落账的迁移不会重跑，只会让新库与升级库 schema 分叉）；FTS 结构不进账本，仍由 `PRAGMA user_version` + 启动核对。守卫用例要求「升级路径与全新库产出同一套 schema」（`KNOWN_DEFAULT_ONLY_DRIFT` 只放行 `assets.orientation` 这个历史默认值差异）。
+- **迁移账本**：`schema_migrations(version, name, applied_at)`，两库各一本（meta.db **v8** / library.db **v7**），执行器 `db/migrations/runner.ts` 在事务里「改结构 + 记账」。**版本号写完不再改**（改了已落账的迁移不会重跑，只会让新库与升级库 schema 分叉）；FTS 结构不进账本，仍由 `PRAGMA user_version` + 启动核对。守卫用例要求「升级路径与全新库产出同一套 schema」（`KNOWN_DEFAULT_ONLY_DRIFT` 只放行 `assets.orientation` 这个历史默认值差异）。
 - **任务总线（`core/jobs.ts`）**：五种长任务固定优先级 `import > sync > clouddiff > migrate > scan`，只 import 各领域的 `state.ts`（叶子模块，避免 core 反向依赖 db/metadata/pipeline 与环）。一键叫停只叫同步/导入/对齐/迁移四项，扫描与认证不叫（原因见决策记录）。
 - **统一错误契约**：失败响应永远是 `{ error: 人话, code: 机器码 }`，`code` 由 `onSend` 兜底补（不去改一百多处调用点）；500 对外只说「服务器内部错误」，原始异常只进日志。
 - **重复检测**：`library.db` 的 `dup_of`（指向保留项 = 本条隐藏）与 `dup_ignored`（判为不是同一张）两列分离。展示口径统一 `dup_of IS NULL`（列表/邻居、`/api/stats` 计数、`/api/dates`、`/api/search`、库卡片计数），体积缓存仍按全表算。**删资产行只能经 `deleteAssetById`**（删行 + FTS + 缩略图缓存 + 清指向该行的 `dup_of`），裸写 `DELETE FROM assets` 会被 `check.sh` 拦。
@@ -197,8 +197,9 @@
 | 2026-12-15 | **单会话按现状定稿**：一个账号同时只有一个会话，换设备登录走「接管需确认」，不做多会话 | 用户明确「单设备单会话就行，不用手机看这个」。现在的行为已经不会静默踢人（409 带设备名与最近活动时间，点确认才接管），缺的只是文档没说清，所以只补 README 一条。多会话要重做「谁能看到谁的库、谁先被踢」的权限模型，属独立功能 |
 | 2026-12-15 | **不做媒体备份闭环**（不做独立副本检测、不加迁移前强制勾选），只保留「唯一副本谨慎删除」一句提醒 | 用户原话：「现在的照片库就是备份了，给备份再备份有点奇怪」。判断成立：`PhotoLib` 本身就是从 iCloud 落下来的副本，再要求它自己证明「另有备份」是把责任错位——真正的外部副本只能用户自己拷到别的盘，程序既查不准也替不了。提醒保留在删除确认与迁移结果两处，不再加检查 |
 | 2026-12-15 | **开源分享准备排到后续**（LICENSE、CI、二进制 SHA256、他人安装文档、`tsx` 运行方式、日志落盘），本轮不做 | 用户想分享给别人用，但这几项是「一次做完更省事」的一类：LICENSE 与 CI 要一起想清楚许可证兼容（FFmpeg 用 lgpl-shared、icloudpd 当独立进程调用）、CI 要调通 Linux 侧路径。顺序上排在功能整改之后，动手前单独评估 |
-| 2026-12-16 | 切库扫描加**目录指纹快速通道**（`skipIfUnchanged`）：媒体相对路径集合排序后 SHA-256，与 `app_meta.scan_fingerprint_v1` 一致就跳过全量扫描，只做 `finishThumbnails` 收尾 | watcher 只盯激活库且事件到了仍全量 `runScan('watcher')`，切库时 `stopWatcher` 又会丢掉防抖中的事件，所以切库必须有一层兜底；但「什么都没变」时全量遍历万级目录只是白等。指纹只 readdir 不 stat，覆盖增删改名/移目录；**同名文件原地覆盖**指纹不变，由启动扫描与手动重扫兜底。指纹缺失、解析失败、目录读失败、上一轮不完整一律回退完整扫描；启动/手动重扫不传 `skipIfUnchanged`，始终完整扫。指纹写库前先比对，未变化不写（守住稳态扫描零写入契约） |
+| 2026-12-16 | 切库扫描加**目录指纹快速通道**（`skipIfUnchanged`）：媒体相对路径集合排序后 SHA-256，与 `app_meta.scan_fingerprint_v1` 一致就跳过全量扫描，只做 `finishThumbnails` 收尾 | watcher 只盯激活库且事件到了仍全量 `runScan('watcher')`，切库时 `stopWatcher` 又会丢掉防抖中的事件，所以切库必须有一层兜底；但「什么都没变」时全量遍历万级目录只是白等。指纹只 readdir 不 stat，覆盖增删改名/移目录；**同名文件原地覆盖**指纹不变，由启动扫描与手动重扫兜底。指纹缺失、解析失败、目录读失败、上一轮不完整一律回退完整扫描；启动/手动重扫不传 `skipIfUnchanged`，始终完整扫。指纹写库前先比对，未变化不写（守住稳态扫描零写入契约）。**同日随后被下一条清单增量对账方案取代**：`scan_fingerprint_v1` 仍在扫描末尾兼容写入，但不再参与跳过判断 |
 | 2026-12-16 | Windows/macOS 热监听改用**原生递归 `fs.watch`**，chokidar 仅作 Linux 与原生创建失败的兜底 | chokidar 5 在 Windows 上给每个文件/目录建监听，`我的相册`（约 1.9 万媒体文件）切库后后台建监听阻塞 20 秒以上、CPU 占满；原生递归 `fs.watch` 建监听只要几毫秒（Windows `ReadDirectoryChangesW` / macOS `FSEvents`）。原生回调没有 `awaitWriteFinish`，改由 watcher 自己维护待稳定文件集合（大小/mtime 连续约 2 秒不变才触发防抖扫描）；忽略规则按相对路径每一段过滤隐藏/缓存/.part；自删白名单只在文件确实不存在时吞删除事件；空文件名/监听错误保守触发扫描；chokidar 异步关闭通过代际失效 + 关闭 Promise 串行化，避免快速切库新旧监听重叠。 |
+| 2026-12-16 | 扫描机制重构（`feat/scan-manifest-watcher`）：`library.db` v7 新增 **`media_manifest`** 清单表（每个媒体文件一行 `rel_path` / `kind` / `size` / `mtime_ms`），用**清单增量对账**替代全量重探；启动/切库/watcher/导入等自动扫描在清单可信且无差异时跳过探测、入库、删除对账（仍 `finishThumbnails`）；有差异只探测新增/变化文件并复用未变化实况 MOV 的 UUID；手动重扫 `forceReprobe` 强制全量，云端对齐校准 `allowSkipUnchanged=false, reuseManifest=true`。watch 调度抽成 `watcherScheduler.ts` 纯状态机：**1500ms 防抖 / 5000ms 最大等待 / 单飞 / 扫描中 dirty 最多补一轮 / 等 `waitForScanIdle()` 不轮询重试** | 旧指纹只记路径集合，不能按文件跳过探测，还挡不住「文件内容变了」；全量扫描主要成本是每轮对数千个未变化实况 MOV 重新 `ffprobe` 和全量 UPSERT。清单把文件签名和实况 UUID 记录下来：无变化时只做目录遍历 + stat，有变化时只处理差异。**信任条件**：上次完整成功、遍历完整、无 stat 失败、无 `SCAN_LIMIT`、清单与 `assets` 覆盖一致、无空签名、无跳过不可读；任一不满足就完整重探（失败方向是多扫不是漏扫）。**写回时机**：旧清单保留为上次成功快照，扫描成功末尾事务替换并置 `complete=true`，失败/中断不提前改写；跳过不可读资产时显式标 `complete=false`。**直接改数据**：`deleteAssetById` 同事务删清单行（主文件 + `live_video`），`markAsImported` 同事务迁移清单键。**限制**：同名同 size 同 mtime 原地覆盖由运行中 watcher 或手动强制重扫兜底。开发库实测首次建清单约 83 秒一次性，之后完整对账约 13 秒（此前 `validateManifest` 用 SQL `replace()` JOIN 退化成平方级曾慢到约 113 秒，改为 JS 集合比对修复）。旧 `scan_fingerprint_v1` 仅兼容写库，不再读取；本分支尚未提交，待用户验收 |
 
 **跨平台热监听注意（Linux/macOS，2026-12-16 记录，后续适配前必读）**：
 
@@ -229,6 +230,7 @@
 
 这些是「下次一定会再踩」的，写细一点。
 
+- **SQLite 表达式 JOIN 大表会退化成平方级**（2026-12-16，扫描清单校验）：`LEFT JOIN media_manifest m ON m.rel_path = replace(a.file_path, '\\', '/')` 让主键索引失效，万级清单 × 万级资产变成嵌套循环，单次校验从毫秒级拖到约 100 秒，整个扫描看起来像卡住；改成把两边读进 JS 用 `Set` 比对后只需几十毫秒。教训：路径归一要么写库时统一存列并建索引，要么应用层做集合比对，别在 JOIN 条件里套函数。
 - **`vue-tsc` 不解析模板表达式**（2026-12-14，真实构建故障）：模板里的语法错误在 `typecheck` 阶段是**绿的**，只有 `vite build` 会报（`Unexpected token, expected ","`）。所以 `check.sh` 的构建步骤不是形式主义，改模板属性后别只看 typecheck 就收工。
 - **`semi: false` 下别写内联多语句事件处理器**：`@click="a(); b()"` 会被 Prettier 拆成多行并**丢掉分号**，Vue 编译直接失败。一律抽成具名函数（`@click="aThenB"`）。同理 Prettier 对个别内联标签（`<code>{{x}}</code><span>` 这类）不是一次收敛的，`--write` 跑两遍再 `--check`。
 - **判断审查做完了要逐项回代码验证**，不能按「有几批修复记录」推定。10-27 那轮六批 8+6+3+6+1+2 = 26 ≠ 30，缺的 4 项一度被写成「全部落地」。
@@ -296,7 +298,7 @@
 - **本轮系统重构（8 个阶段）已完成，过程文档归档在 `docs/archive/整体审查与重构评估-2026-12-10.md`**：阶段 0（口径）、1（安全底线）、1.5（本地库身份）、2（迁移/错误码/zod/日志）、3（LibraryRuntime 到零全局库状态、扫描拆段、一键叫停）、3.5（用户·会话·权限·审计·管理台 + 3.5-15 补绑去重）、4（前端结构）、5（vitest / 一键闸门 / Prettier / 文档回填）。分支 `refactor/stages-0-1-1p5` 已合入 main 并推送。
 - **仍明确未做**：4-5 OpenAPI 生成类型（复核后暂缓：全库 0 个 response schema，补 schema 会让 Fastify 按 schema 序列化并静默裁剪未声明字段，风险大于收益）；`VideoMigrateDialog` 的窄屏适配（`mv-body` 是 `minmax(0,1fr) 320px`，560px 以下右栏吃掉主区，`mv-row` 的表格列同样没断点；这是桌面为主的重型功能，等真要在手机上迁移再改）；库级共享（见决策记录 U-4）。
 - **3-5 判定线已过**：`core/noGlobalLibraryPaths.test.ts` 三条件进 `npm test`，非测试代码零命中 `config.libraryRoot/cacheDir/dbPath`。
-- 动 schema 前必须先停后端 + 备份 `server/cache`（`server/cache/_bak/2026-12-13-2115/` 有完整备份；meta.db 另有每日自动备份到 `server/cache/_bak/meta/`，保留 7 份；真实库已到 meta.db **v8** / library.db v6）。
+- 动 schema 前必须先停后端 + 备份 `server/cache`（`server/cache/_bak/2026-12-13-2115/` 有完整备份；meta.db 另有每日自动备份到 `server/cache/_bak/meta/`，保留 7 份；真实库已到 meta.db **v8** / library.db **v7**，v7 为扫描清单 `media_manifest`）。
 - **删资产行只有 `deleteAssetById` 一个入口**（`server/src/scanner/reconcile.ts`）：它除了删行还要删 FTS / 缩略图缓存 / 清指向这一行的 `dup_of`；裸写 `DELETE FROM assets` 会被 `check.sh` 第三条守卫拦下。少清那一步，被标记的照片会变成「照片墙看不到、已处理页也查不到」的隐形行（2026-12-14 实测复现并修复）。
 - **每阶段结束跑 `bash scripts/check.sh` 全绿再提交**（五步：prettier --check → 3 条 grep 守卫 → 后端 typecheck/test → 前端 vue-tsc/vitest → 前端 build）。
 - **后端热重载看启动方式**：`npm run dev` 是 `tsx watch`（改文件自动重启），`npm start` 是裸 `tsx`（必须手停再起）。迁移日志 `[db] library.db 迁移 vN ... 已执行` 只在**真的有待执行迁移**时打印，重启看到空的不等于没迁移——查 `schema_migrations` 表。
@@ -325,7 +327,7 @@
 - 视频迁移**不限制访问来源**（2026-12-07 用户定调）：这台机器就是服务器，局域网其它设备访问是正当场景。曾一度加过 `isLocalRequest()` 403，随后撤回——那个判定只适用于「本机迁移」，因为它要填主机磁盘路径，远程访客看不到。视频迁移的 id 与相对路径都由服务端解析，没有这层依赖。因此它和其它写操作（删除照片、对齐清理、切库、扫描）一样，**局域网下暂无身份校验**，等统一权限方案。
 - 视频迁移的 **`apply` 已真实跑通**（2026-12-07，单条人工操作）：删除云端 + 搬迁 + 台账 + 定向校验全链路在真实数据上验证过（资产 id 保留、`source` 变 `import`、缩略图沿用未重抽、原 `icloud/` 路径已不存在）。
   **仍未验证的两条路**：① **批量**（多条目一次执行时，摊销效果、部分失败与结果页「需继续处理」的配合、一次删几十条会不会触发 iCloud 限流——未知）；② **「停止」按钮**（逻辑是「云端已删的必须搬完才停」，只有单测覆盖）。按用户 2026-12-07 的决定，这两条**都用正式库之外的机会再验**，不拿现有数据试。
-- 前端测试 **127 例**（9 个文件：`useTopbarStatus` 28 / `format` 20 / `stores/tasks` 15 / `libAuth` 13 / `gridThumbnailScheduler` 11 / `transferLibraryCopy` 11 / `deleteAccountCopy` 10 / `deleteDialogCopy` 10 / `useSuspectedDuplicates` 9；只测踩过的坑与会被逐字对比的输出，不追覆盖率）。新增用例跟 `gridThumbnailScheduler.test.ts` 的范式写：先造可观测的假依赖，再断言「谁在什么时候被调用」。后端端到端脚手架仍是 `scanner/scan.test.ts`（临时目录 + sharp 造真 JPEG + ffmpeg 造真 MP4）。
+- 前端测试 **143 例**（只测踩过的坑与会被逐字对比的输出，不追覆盖率）；新增用例跟 `gridThumbnailScheduler.test.ts` 的范式写：先造可观测的假依赖，再断言「谁在什么时候被调用」。后端端到端脚手架仍是 `scanner/scan.test.ts`（临时目录 + sharp 造真 JPEG + ffmpeg 造真 MP4），扫描清单与调度状态机另有 `scanner/*.manifest*.test.ts`、`scanner/watcherScheduler.test.ts`。
 - 对齐检查的**「云端独有」组不能预览**（本地没有原图，只能看文件名/日期/大小）。要预览得按需单张下载，会消耗云端流量与时间，V1 明确不做。
 - 对齐检查的报告**只保留最近 10 份**，超期的 `runId` 失效、无法再 apply。这是有意的：报告的作用是「刚对比完就清理」，不是长期档案。
 - 对齐检查的状态是**模块级单例**（`cloudDiffState`），与 `scanProgress` 等同类。当前单活跃库 + 单任务互斥下够用；若将来要做「多库同时对比」必须先把它绑定库作用域（参见第四节「全局单例状态不绑定库」）。
@@ -405,6 +407,18 @@
 - 2026-12-16 修静态页被库作用域闸拦成 401（用户实机验收发现）：cookie 按域名共享不区分端口，开发版 8899 留下的 `plib_lib` 被绿色包 8900 带上，`registerLibraryScope` 的 `onRequest` 钩子对非 `/api/` 路径也解析作用域 →「未登录 + 有库 cookie」直接回 401 JSON，`/` 打不开。修法：钩子只处理 `/api/*`，静态页与资源直接放行；测试探针改到 `/api/probe`、`/api/write` 并加回归用例。
 - 2026-12-16 修首启页被误渲染成登录页（用户实机验收继续发现）：`App.vue` 监听 `route.name` 的 watcher 在挂载后首次变成 `grid` 时无条件拉 `/api/stats`；全新安装未登录 → 401 → `plib:unauthorized` → `onSessionLost` 把 `session` 清空 → `setupRequired` 丢失 → 登录页（无初始密码）。修法：watcher 里未登录直接 return。
 - 下一步：用户重新解压新版 zip 再双击验收 → 合并 `main` 并推送。
+
+## 扫描机制重构（2026-12-16）
+
+分支 `feat/scan-manifest-watcher`（基于 `feat/native-watcher` 的 `71d73bb`），已实现待用户验收，**未提交、未合并**。
+
+- **数据**：`library.db` v7 新增 `media_manifest(rel_path PK, kind, size, mtime_ms)` 与 kind 索引；`app_meta.scan_manifest_v2` 存清单头 `{v:2, complete, savedAt}`。设计文档见 `docs/扫描机制重构设计.md`。
+- **扫描模式**：`RunScanOptions` 三个开关——`allowSkipUnchanged`（自动扫描默认 `source !== 'manual'`；清单可信且无差异时跳过探测/入库/对账，仍做缩略图收尾）、`reuseManifest`（默认 true；未变化主资产复用签名、未变化实况 MOV 复用已有 UUID 提示）、`forceReprobe`（手动 `POST /api/scan` 强制重探；`reuseManifest` 随之为 false）。云端对齐校准与迁移校验回退显式传 `allowSkipUnchanged: false, reuseManifest: true`。
+- **清单校验**：`scanner/manifest.ts` 检查头信息/版本/`complete`/`SCAN_LIMIT`/遍历完整性/`statFailed`/资产覆盖（JS 集合比对）/资产签名非空；清单无效时完整重探并重建。只有本轮成功、`reconcileSafe`、无 stat 失败、`skippedUnreadable=0` 才事务写回；否则保留旧清单，跳过不可读时标 `complete=false`。
+- **数据同步**：`deleteAssetById` 删除资产行同事务删主文件/`live_video` 清单行；`migrate/candidates.ts` 的 `markAsImported` 同事务 `moveManifestEntry`（旧行缺失时标 incomplete）。
+- **watcher 调度**：`scanner/watcherScheduler.ts` 纯状态机 + `watcher.ts` 接入；1500ms 防抖、5000ms 最大等待、单飞、扫描期间 dirty 合并最多补一轮、等待全局扫描空闲用 `waitForScanIdle()` 不轮询、最小派发间隔 `scanMinIntervalMs` 单个 wakeTimer；每次派发/完成记录事件数、原因、followUp、耗时。Windows/macOS 仍用原生递归 `fs.watch`，Linux/chokidar 兜底及写入稳定等待、自删白名单、代际失效保留。
+- **验证**：`scripts/check.sh` 全绿（后端 612 项 / 609 通过 / 3 skip / 0 失败，前端 143 通过，构建通过）；开发库实测首次建清单约 83 秒一次性，后续完整对账约 13 秒（修掉 `validateManifest` SQL `replace()` JOIN 平方级问题前约 113 秒）。验收时又套用了 `stash@{0}` 中上一轮切库守卫/Cookie 修复：扫描守卫按 `scanProgress.libraryId` 取实际库名、导入/对齐/迁移按各自状态库 id 取名，切库失败提示不再把目标库名字安到扫描任务头上且不重复「照片库」；只对无显式库请求自动写 `plib_lib`，成功切库显式写 cookie，切库 409 时回滚到激活库，`GET /api/libraries` 自愈旧脏 cookie（`core/jobs.ts`、`http/library-scope.ts`、`routes/libraries.ts` 及测试）。
+- **未完成/注意**：未做浏览器端到端体验验收；验收时发现的「扫描 A 切 B 时提示 B 正在扫描 / 切库失败 Cookie 串库」问题已把 `stash@{0}` 中上一轮切库守卫/Cookie 修复套用到当前分支（`stash@{0}` 仍保留作备份，待确认提交后再清理）；开发库 `server/cache/lib1/library.db` 已迁移到 v7 并写入清单。等用户验收后再按流程提交/合并，不要主动提交。
 
 ## 附：去哪找什么
 

@@ -30,11 +30,23 @@ import { libraryPaths, mountedLibraryPaths, runWithLibrary } from '../core/libra
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import { collectMediaFiles } from './collect.js'
 import { probeAll } from './probe.js'
-import { ingestAssets, loadExistingMeta } from './ingest.js'
+import { ingestAssets, loadExistingMeta, loadLiveVideoCidHints } from './ingest.js'
 import { pruneEmptyDirs, reconcileMissingAssets } from './reconcile.js'
 import { cleanOrphanThumbs } from './orphanThumbs.js'
 import { finishThumbnails } from './finalize.js'
-import { computeMediaPathFingerprint, readStoredFingerprint, saveStoredFingerprint } from './fingerprint.js'
+import { saveStoredFingerprint } from './fingerprint.js'
+import {
+  diffManifest,
+  hasManifestChanges,
+  markManifestIncomplete,
+  readManifestHeader,
+  readMediaManifest,
+  saveMediaManifest,
+  unchangedKeysOf,
+  validateManifest,
+  type ManifestDiff,
+  type MediaManifestEntry,
+} from './manifest.js'
 
 const log = createLogger('scanner')
 
@@ -57,15 +69,32 @@ export interface RunScanOptions {
    */
   enqueueThumbnails?: boolean
   /**
-   * 切库专用：先做一次轻量目录指纹检查，与上次完整扫描记录的指纹一致就跳过整轮扫描
-   * （只补做缩略图入队）。不一致、没有指纹或无法快判时自动退回完整扫描。
-   * 启动 / 手动重扫不传，保持全量对账兜底。
+   * 清单有效且差异为空时，是否允许跳过探测/入库/删除对账（只补缩略图）。
+   * 自动扫描（启动/切库/watcher/导入/迁移）默认 true；手动/云端对齐默认 false。
    */
+  allowSkipUnchanged?: boolean
+  /** 兼容旧调用：等价于 allowSkipUnchanged（新代码用 allowSkipUnchanged） */
   skipIfUnchanged?: boolean
+  /** 是否复用清单/库内签名跳过未变化文件的元数据探测（默认 true） */
+  reuseManifest?: boolean
+  /** 忽略所有签名复用，强制全量重探（手动重新扫描兜底） */
+  forceReprobe?: boolean
 }
 
 /** 扫描串行链尾（见 runScan） */
 let scanChain: Promise<void> = Promise.resolve()
+/** 已排入 scanChain 尚未结束的扫描数（含正在执行与排队） */
+let pendingScanCount = 0
+
+/** 是否有扫描正在执行或已排队（watcher 调度用） */
+export function isScanBusy(): boolean {
+  return pendingScanCount > 0 || scanProgress.status === 'scanning'
+}
+
+/** 等待当前扫描链全部结束（watcher 在扫描忙时挂起一次，空闲后重新判断，不做轮询重试） */
+export function waitForScanIdle(): Promise<void> {
+  return scanChain
+}
 
 /**
  * 全量同步入口（串行化包装，审查 C-05）。
@@ -87,6 +116,7 @@ export function runScan(
   source: Exclude<ScanSource, 'idle'> = 'manual',
   options: RunScanOptions = {},
 ): Promise<void> {
+  pendingScanCount++
   const next = scanChain.then(
     () => doRunScan(source, options),
     // 上一轮失败也要继续跑这一轮（否则一次 error 会把后续扫描永久卡死）
@@ -94,8 +124,12 @@ export function runScan(
   )
   // 链尾吞掉错误：只影响「排在它后面的」能否继续，本轮的拒绝仍通过 next 返回给调用方
   scanChain = next.then(
-    () => undefined,
-    () => undefined,
+    () => {
+      pendingScanCount--
+    },
+    () => {
+      pendingScanCount--
+    },
   )
   return next
 }
@@ -153,76 +187,102 @@ async function doRunScan(
   return runWithLibrary(lib, () => scanLibrary(source, options, lib))
 }
 
-/**
- * 切库快速通道：指纹一致 → 跳过完整扫描，只做缩略图对账/入队。
- * 返回 true 表示已处理完（调用方直接 return），false 表示需要走完整扫描。
- */
-async function trySkipUnchangedScan(options: RunScanOptions, lib: LibraryPaths): Promise<boolean> {
-  // 排队期间已经被切走：这一轮没有谁在等它，直接结束，别去碰新库状态
-  if (librarySwitchedAway(lib)) return true
-  const db = getDb()
-  const stored = readStoredFingerprint(db)
-  if (!stored) return false
-  const quick = await computeMediaPathFingerprint(lib.root)
-  if (!quick.ok) {
-    log.info(`[scan] 目录指纹无法快判（${quick.reason}），改走完整扫描`)
-    return false
-  }
-  // 算指纹期间用户可能又切了库
-  if (librarySwitchedAway(lib)) return true
-  if (quick.hash !== stored.hash || quick.mediaFiles !== stored.mediaFiles) return false
-
-  // 未变化：切库时 clearThumbnailQueue() 清过队列，这里把缺缩略图的重新入队
-  try {
-    finishThumbnails(db, lib.cacheDir, options.enqueueThumbnails !== false)
-  } catch (err) {
-    log.warn(`[scan] 无变化快路径的缩略图收尾失败，退回完整扫描: ${(err as Error).message}`)
-    return false
-  }
-  scanProgress.status = 'done'
-  scanProgress.totalFiles = quick.mediaFiles
-  scanProgress.scannedFiles = quick.mediaFiles
-  scanProgress.assetsFound = quick.mediaFiles
-  scanProgress.assetsAdded = 0
-  scanProgress.livePairs = 0
-  scanProgress.message = '照片库无变化，跳过扫描'
-  log.info(`[scan] ${scanProgress.message}（${quick.mediaFiles} 个媒体文件）`)
-  return true
-}
-
 /** 真正的一轮扫描（在 lib 的作用域内执行，只由 doRunScan 调用） */
 async function scanLibrary(
   source: Exclude<ScanSource, 'idle'>,
   options: RunScanOptions,
   lib: LibraryPaths,
 ): Promise<void> {
+  const allowSkipUnchanged = options.allowSkipUnchanged ?? options.skipIfUnchanged ?? source !== 'manual'
+  const forceReprobe = options.forceReprobe === true
+  const reuseManifest = forceReprobe ? false : (options.reuseManifest ?? true)
+
   // 在任何 await 之前先把进度归到本轮库上：切库后第一份 /api/stats 必须看到
-  // scanning（活跃轮询 1.5s），不能因为指纹检查期间 libraryId 还是旧库而返回 idle，
+  // scanning（活跃轮询 1.5s），不能因为清单检查期间 libraryId 还是旧库而返回 idle，
   // 让前端退到 15s 空闲轮询。
   scanProgress.source = source
   scanProgress.libraryId = lib.libraryId ?? 0
   scanProgress.runId++
   scanProgress.status = 'scanning'
-  scanProgress.message = options.skipIfUnchanged ? '正在检查照片库变化…' : '正在遍历目录…'
+  scanProgress.message = allowSkipUnchanged ? '正在检查照片库变化…' : '正在遍历目录…'
   scanProgress.totalFiles = 0
   scanProgress.scannedFiles = 0
   scanProgress.assetsFound = 0
   scanProgress.assetsAdded = 0
   scanProgress.livePairs = 0
 
-  if (options.skipIfUnchanged && (await trySkipUnchangedScan(options, lib))) return
-  const db = getDb()
-  scanProgress.message = '正在遍历目录…'
-  resetThumbnailProgress()
-
   try {
     // ① 收集：磁盘上有什么（截断前/后都记在进度里）
     const collected = await collectMediaFiles(lib, config.scanLimit)
     const { files, statFailed, traversal, traversalComplete } = collected
+    if (librarySwitchedAway(lib)) return
 
-    // ②′ 探测：签名未变的资产零 IO，变化的读一次（标识 + 元数据一起拿）
+    const db = getDb()
     const existingMeta = loadExistingMeta(db)
-    const probe = await probeAll(files, existingMeta)
+
+    // 清单校验：只有上次完整成功、遍历完整、无 stat 失败、且与 assets 覆盖一致才可信任
+    const manifestHeader = readManifestHeader(db)
+    const manifestEntries =
+      manifestHeader?.complete === true ? readMediaManifest(db) : new Map<string, MediaManifestEntry>()
+    const manifestValidation = validateManifest(
+      db,
+      {
+        traversalComplete,
+        statFailedCount: statFailed.size,
+        scanLimit: config.scanLimit,
+      },
+      manifestEntries,
+    )
+    const manifestUsable = manifestValidation.ok
+    let diff: ManifestDiff | null = null
+    if (manifestUsable) {
+      diff = diffManifest(files, manifestEntries)
+    } else {
+      log.info(`[scan] 清单不可用（${manifestValidation.reason}），本轮完整重探并重建`)
+    }
+
+    // 无变化快速通道：只补缩略图，不探测/不入库/不对账。缩略图收尾失败则退回完整流水线。
+    if (manifestUsable && diff && allowSkipUnchanged && !forceReprobe && !hasManifestChanges(diff)) {
+      try {
+        finishThumbnails(db, lib.cacheDir, options.enqueueThumbnails !== false)
+        scanProgress.status = 'done'
+        scanProgress.totalFiles = files.length
+        scanProgress.scannedFiles = files.length
+        scanProgress.assetsFound = files.length
+        scanProgress.assetsAdded = 0
+        scanProgress.livePairs = 0
+        scanProgress.message = '照片库无变化，跳过扫描'
+        log.info(`[scan] ${scanProgress.message}（${files.length} 个媒体文件，触发源 ${source}，清单无差异）`)
+        return
+      } catch (err) {
+        log.warn(`[scan] 无变化快路径的缩略图收尾失败，退回完整扫描: ${(err as Error).message}`)
+      }
+    }
+
+    if (manifestUsable && diff) {
+      log.info(
+        `[scan] 清单差异：新增 ${diff.added.length}、变化 ${diff.changed.length}、删除 ${diff.deleted.length}` +
+          `（触发源 ${source}${forceReprobe ? '，强制重探' : ''}）`,
+      )
+    }
+    if (forceReprobe) log.info(`[scan] 手动强制重探：忽略所有签名复用（${files.length} 个媒体文件）`)
+
+    scanProgress.message = '正在遍历目录…'
+    resetThumbnailProgress()
+
+    // ②′ 探测：未变化的主资产按签名复用；未变化的实况伴生视频按清单 + 已记录 UUID 复用。
+    // 清单不可信、强制重探或没有提示的伴生视频一律重新探测。
+    const liveVideoCidHints = new Map<string, string | null>()
+    if (manifestUsable && reuseManifest && !forceReprobe && diff) {
+      const unchanged = unchangedKeysOf(files, diff)
+      for (const [key, cid] of loadLiveVideoCidHints(db)) {
+        if (unchanged.has(key)) liveVideoCidHints.set(key, cid)
+      }
+    }
+    const probe = await probeAll(files, existingMeta, {
+      forceReprobe,
+      liveVideoCidHints: reuseManifest && manifestUsable ? liveVideoCidHints : undefined,
+    })
 
     // ② 配对：UUID 优先、文件名兜底（判据与取舍见 scanner/pair.ts）
     const { assets, livePairs } = pairLiveAssets(files, (f) => probe.cidOf.get(f.relPath) ?? null)
@@ -236,7 +296,14 @@ async function scanLibrary(
     if (librarySwitchedAway(lib)) return
 
     // ③④ 提取元数据 + 入库（每 200 行一个事务）
-    await ingestAssets({ db, assets, existingMeta, probe, cacheDir: lib.cacheDir })
+    const ingestResult = await ingestAssets({
+      db,
+      assets,
+      existingMeta,
+      probe,
+      cacheDir: lib.cacheDir,
+      forceReprobe,
+    })
 
     // ⑤ 删除对账 + ⑤.5 空目录清理：SCAN_LIMIT 或遍历不完整时一律不动手
     const reconcileSafe = config.scanLimit <= 0 && traversalComplete
@@ -258,9 +325,22 @@ async function scanLibrary(
     // ⑦ 缩略图状态对账 + 入队
     finishThumbnails(db, lib.cacheDir, options.enqueueThumbnails !== false)
 
-    // 完整扫描（且遍历完整、无 stat 失败）才更新指纹：下次切库时若媒体路径集合没变可直接跳过
+    // 完整扫描（且遍历完整、无 stat 失败）才更新旧指纹（保留给现有兼容逻辑）
     if (reconcileSafe && statFailed.size === 0) {
       saveStoredFingerprint(db, collected.fingerprint, collected.seenMediaFiles)
+    }
+
+    // 扫描清单写回：
+    //   - 清单原本有效且差异为空（强制重探/手动对账但磁盘未变）→ 不写，保持稳态零写入；
+    //   - 清单原本不可信或磁盘有差异 → 事务内整体替换并置 complete；
+    //   - 有跳过不可读资产 → 标 incomplete，下次重探，避免把没入库的文件当成「已对账」。
+    const manifestCanSave = reconcileSafe && statFailed.size === 0 && ingestResult.skippedUnreadable === 0
+    if (manifestCanSave) {
+      if (!manifestUsable || (diff !== null && hasManifestChanges(diff))) {
+        saveMediaManifest(db, files)
+      }
+    } else if (ingestResult.skippedUnreadable > 0) {
+      markManifestIncomplete(db)
     }
 
     scanProgress.status = 'done'

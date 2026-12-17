@@ -14,6 +14,7 @@ import { libraryImportDir } from '../db/libraries.js'
 import { dateToDir } from '../import/conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
 import { collectMovedIds, getFixups, summarizeLedger } from './store.js'
+import { moveManifestEntry } from '../scanner/manifest.js'
 import type { CandidatePage, MigrateCandidate, MigrateProgress } from './types.js'
 
 /** 单批硬上限（用户定：100） */
@@ -195,5 +196,13 @@ export function loadAssetsForMigrate(ids: number[]): { found: AssetForMigrate[];
 
 /** 把资产行写回为 import 来源（保留 id：缩略图 / FTS / 忽略状态全部沿用） */
 export function markAsImported(id: number, relTarget: string): void {
-  getDb().prepare(`UPDATE assets SET file_path = ?, source = 'import' WHERE id = ?`).run(relTarget, id)
+  const db = getDb()
+  const tx = db.transaction(() => {
+    const old = db.prepare(`SELECT file_path FROM assets WHERE id = ?`).get(id) as
+      { file_path: string } | undefined
+    db.prepare(`UPDATE assets SET file_path = ?, source = 'import' WHERE id = ?`).run(relTarget, id)
+    // 文件已 rename 到新路径：清单键同步迁移，否则下一次自动扫描会把这次迁移误判为文件变化
+    if (old) moveManifestEntry(db, old.file_path, relTarget)
+  })
+  tx()
 }

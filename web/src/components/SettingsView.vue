@@ -42,6 +42,10 @@ import { Z } from '../utils/layers'
  */
 const tasks = useTaskStore()
 const stats = computed(() => tasks.stats)
+/** 侧栏任务图标：当前激活库正在跑的长任务种类（null = 空闲） */
+const busyTaskKind = computed(() => stats.value?.task?.kind ?? null)
+const cloudDiffBusy = computed(() => busyTaskKind.value === 'clouddiff')
+const migrateBusy = computed(() => busyTaskKind.value === 'migrate')
 
 const props = withDefaults(
   defineProps<{
@@ -209,7 +213,14 @@ onBeforeUnmount(() => {
       <div class="settings-body">
         <!-- 左侧导航 -->
         <nav class="settings-nav">
-          <div class="settings-nav-label">照片库</div>
+          <div class="settings-nav-label">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2.2" y="3" width="11.6" height="10" rx="1.8" />
+              <circle cx="6" cy="6.4" r="1" />
+              <path d="m3.4 11.4 3.1-3 2.2 2.1 1.6-1.5 2.4 2.4" />
+            </svg>
+            <span>照片库</span>
+          </div>
           <button
             class="settings-nav-item"
             :class="{ selected: tab === 'libs' }"
@@ -220,24 +231,36 @@ onBeforeUnmount(() => {
           </button>
           <button
             class="settings-nav-item"
-            :class="{ selected: tab === 'clouddiff' }"
+            :class="{ selected: tab === 'clouddiff', busy: cloudDiffBusy }"
             type="button"
+            :aria-busy="cloudDiffBusy"
+            :title="cloudDiffBusy ? '云端对齐检查正在执行' : undefined"
             @click="selectTab('clouddiff')"
           >
-            云端对齐检查
+            <span>云端对齐检查</span>
+            <span v-if="cloudDiffBusy" class="settings-nav-busy" aria-hidden="true"></span>
           </button>
           <button
             class="settings-nav-item"
-            :class="{ selected: tab === 'storage' }"
+            :class="{ selected: tab === 'storage', busy: migrateBusy }"
             type="button"
+            :aria-busy="migrateBusy"
+            :title="migrateBusy ? '云端空间释放任务正在执行' : undefined"
             @click="selectTab('storage')"
           >
-            云端空间释放
+            <span>云端空间释放</span>
+            <span v-if="migrateBusy" class="settings-nav-busy" aria-hidden="true"></span>
           </button>
-          <!-- 管理项只在超管这里出现一次。分组标题写「这台机器」而不是「应用」：
-               它管的是账号，不是这台电脑的偏好设置。 -->
+          <!-- 管理项只在超管这里出现一次。分组标题写「管理员配置」：
+               它管的是账号与权限，不是这台电脑的偏好设置。 -->
           <template v-if="currentUser?.isSuper">
-            <div class="settings-nav-label gap">这台机器</div>
+            <div class="settings-nav-label gap">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.2 13 4v3.8c0 3-2 5-5 6-3-1-5-3-5-6V4z" />
+                <path d="m5.8 8 1.5 1.5 2.9-2.9" />
+              </svg>
+              <span>管理员配置</span>
+            </div>
             <button
               class="settings-nav-item"
               :class="{ selected: tab === 'users' }"
@@ -247,7 +270,15 @@ onBeforeUnmount(() => {
               用户与照片库
             </button>
           </template>
-          <div class="settings-nav-label gap">应用</div>
+          <div class="settings-nav-label gap">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.2" />
+              <rect x="9" y="2.2" width="4.8" height="4.8" rx="1.2" />
+              <rect x="2.2" y="9" width="4.8" height="4.8" rx="1.2" />
+              <rect x="9" y="9" width="4.8" height="4.8" rx="1.2" />
+            </svg>
+            <span>应用</span>
+          </div>
           <button
             class="settings-nav-item"
             :class="{ selected: tab === 'about' }"
@@ -371,19 +402,38 @@ onBeforeUnmount(() => {
 }
 /* 分组标签：弱化为纯标题（与菜单项明显区分：小字、无按钮感） */
 .settings-nav-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   padding: 0 10px;
   margin-bottom: 6px;
-  color: var(--text-3);
+  /* 分组标题用低饱和青灰：和灰色导航项、蓝色选中态都有区隔，又不会显得跳 */
+  color: #64748b;
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.6px;
+}
+.settings-nav-label svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:global(:root[data-theme='dark']) .settings-nav-label {
+  color: #94a3b8;
 }
 .settings-nav-label.gap {
   margin-top: 20px;
 }
 .settings-nav-item {
   position: relative;
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   /* 上下留 1px 缝：相邻两项的 hover 底色不会连成一整块 */
   margin-bottom: 1px;
@@ -399,6 +449,30 @@ onBeforeUnmount(() => {
   transition:
     background 0.15s,
     color 0.15s;
+}
+/* 任务执行中的动态小图标：靠右显示，不改变导航项宽度和点击区域 */
+.settings-nav-busy {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  box-sizing: border-box;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: settings-nav-spin 0.75s linear infinite;
+}
+@keyframes settings-nav-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-nav-busy {
+    animation: none;
+    border-color: var(--accent);
+    opacity: 0.65;
+  }
 }
 /* hover 用中性底、选中用「左侧竖线 + 蓝字」：
    原来两者都是淡蓝色块（8% 与 12%），几乎分不清，两项挨着时还会连成一大块蓝色。 */

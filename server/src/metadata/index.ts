@@ -11,6 +11,7 @@ import exifr from 'exifr'
 import path from 'node:path'
 import { ffprobeJson } from '../ffmpeg.js'
 import { toLocalIso } from '../utils/date.js'
+import type { ExifRawDates } from './dateResolver.js'
 
 /** 从目录 YYYY/MM/DD 解析日期（iCloudPD 默认结构），失败返回 null */
 export function parseDateFromDir(filePath: string): string | null {
@@ -59,6 +60,8 @@ export interface ImageMeta {
   dateTimeOriginal: string | null
   /** EXIF 0x9004 CreateDate / DateTimeDigitized（已归一化），null 表示没有该标签 */
   createDate: string | null
+  /** 原始 EXIF 日期字段（未复活/未翻译），供统一 Resolver 解析偏移、亚秒与 icloudpd 补写特征 */
+  dateRaw?: ExifRawDates
   /** EXIF 方向 1~8 */
   orientation: number | null
   /** 像素尺寸（可能为 null，此时需 sharp 兜底） */
@@ -186,6 +189,11 @@ export async function readImageMeta(absPath: string): Promise<ImageMeta> {
       pick: [
         'DateTimeOriginal',
         'CreateDate',
+        'ModifyDate',
+        'OffsetTimeOriginal',
+        'OffsetTimeDigitized',
+        'SubSecTimeOriginal',
+        'SubSecTimeDigitized',
         'Orientation',
         'ImageWidth',
         'ImageHeight',
@@ -194,6 +202,8 @@ export async function readImageMeta(absPath: string): Promise<ImageMeta> {
       ],
       // 不翻译值：Orientation 返回数字 1~8（默认会转成 "Rotate 90 CW" 这种字符串，前端用不了）
       translateValues: false,
+      // 不把日期字符串自动转成 Date：Date 会吞掉 EXIF 原始偏移与亚秒，偏移解析交由统一 Resolver
+      reviveValues: false,
       /**
        * 实况 UUID 藏在 Apple MakerNote 里，必须显式打开（exifr 默认不读 MakerNote）。
        * 代价实测为零：MakerNote 就在 EXIF 段内，开与不开的解析耗时都在噪声范围内，
@@ -203,13 +213,28 @@ export async function readImageMeta(absPath: string): Promise<ImageMeta> {
     })
     const lat = dmsToDecimal(exif?.GPSLatitude)
     const lon = dmsToDecimal(exif?.GPSLongitude)
+    const rawStr = (v: unknown): string | null => {
+      if (v == null) return null
+      const s = String(v).trim()
+      return s ? s : null
+    }
+    const dateRaw: ExifRawDates = {
+      dateTimeOriginal: rawStr(exif?.DateTimeOriginal),
+      createDate: rawStr(exif?.CreateDate),
+      modifyDate: rawStr(exif?.ModifyDate),
+      offsetTimeOriginal: rawStr(exif?.OffsetTimeOriginal),
+      offsetTimeDigitized: rawStr(exif?.OffsetTimeDigitized),
+      subSecTimeOriginal: rawStr(exif?.SubSecTimeOriginal),
+      subSecTimeDigitized: rawStr(exif?.SubSecTimeDigitized),
+    }
     // 分别归一化再合并：dateTaken 供扫描/展示用，另外两个供补写判据用
-    const dateTimeOriginal = normalizeDate(exif?.DateTimeOriginal)
-    const createDate = normalizeDate(exif?.CreateDate)
+    const dateTimeOriginal = normalizeDate(dateRaw.dateTimeOriginal)
+    const createDate = normalizeDate(dateRaw.createDate)
     return {
       dateTaken: dateTimeOriginal ?? createDate,
       dateTimeOriginal,
       createDate,
+      dateRaw,
       orientation: exif?.Orientation ?? null,
       width: exif?.ImageWidth ?? null,
       height: exif?.ImageHeight ?? null,
@@ -222,6 +247,15 @@ export async function readImageMeta(absPath: string): Promise<ImageMeta> {
       dateTaken: null,
       dateTimeOriginal: null,
       createDate: null,
+      dateRaw: {
+        dateTimeOriginal: null,
+        createDate: null,
+        modifyDate: null,
+        offsetTimeOriginal: null,
+        offsetTimeDigitized: null,
+        subSecTimeOriginal: null,
+        subSecTimeDigitized: null,
+      },
       orientation: null,
       width: null,
       height: null,
@@ -238,6 +272,8 @@ export interface VideoMeta {
   height: number | null
   /** 元数据里的创建时间（ISO8601）或 null */
   creationTime: string | null
+  /** Apple QuickTime com.apple.quicktime.creationdate（通常带拍摄地偏移） */
+  appleCreationDate?: string | null
   /**
    * 实况内容标识（`com.apple.quicktime.content.identifier`）。
    * 与静止帧的 MakerNote UUID 相同即同一张实况；独立视频/非 Apple 来源为 null。
@@ -367,6 +403,7 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
         width: null,
         height: null,
         creationTime: null,
+        appleCreationDate: null,
         contentIdentifier: null,
         codec: null,
         bitRate: null,
@@ -374,6 +411,8 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
     }
     const stream = data.streams?.find((s) => s.codec_type === 'video')
     const creation = data.format.tags?.creation_time
+    const appleCreation =
+      data.format.tags?.['com.apple.quicktime.creationdate'] ?? data.format.tags?.creationDate
     // 实况 MOV 的 UUID：ffprobe 把它放在容器级 tags 里（-show_format 已含全部 tags）
     const cid = data.format.tags?.['com.apple.quicktime.content.identifier']
     return {
@@ -382,6 +421,7 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
       width: stream?.width ?? null,
       height: stream?.height ?? null,
       creationTime: typeof creation === 'string' ? creation : null,
+      appleCreationDate: typeof appleCreation === 'string' && appleCreation.trim() ? appleCreation.trim() : null,
       contentIdentifier: typeof cid === 'string' && cid.trim() ? cid.trim() : null,
       codec: stream?.codec_name ?? null,
       bitRate: numOrNull(stream?.bit_rate) ?? numOrNull(data.format.bit_rate),
@@ -393,6 +433,7 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
       width: null,
       height: null,
       creationTime: null,
+      appleCreationDate: null,
       contentIdentifier: null,
       codec: null,
       bitRate: null,
@@ -408,6 +449,7 @@ export async function readVideoMeta(absPath: string): Promise<VideoMeta> {
     width: full.width,
     height: full.height,
     creationTime: full.creationTime,
+    appleCreationDate: full.appleCreationDate,
     contentIdentifier: full.contentIdentifier,
   }
 }

@@ -70,6 +70,10 @@ export interface ImportProgress {
    * 而是判重键当场损坏——再导一次同一目录会凭空多出 (n) 副本。
    */
   exifMtimeFailed: number
+  /** 兜底日期（mtime/目录/上传时刻）数量，用于完成文案提示 */
+  dateFallbackCount?: number
+  /** 上传缺少原始 lastModified（或回设失败）而未补写 EXIF 的文件数 */
+  exifSkippedNoMtime?: number
   failedCount: number
   /** 失败清单（环形缓冲，最多保留最近 200 条） */
   failures: ImportFailure[]
@@ -100,4 +104,9 @@ export interface ImportOptions {
    * 这些项要并进同一份失败清单，否则用户只看到「已处理 N / N」而永远不知道少了几个文件。
    */
   seedFailures?: ImportFailure[]
+  /**
+   * 上传链路：已成功回设 lastModified 的相对路径集合（仅 source='upload' 时使用）。
+   * 不在集合内的上传文件视为 mtime 不可信（上传时刻兜底），禁止补写 EXIF。
+   */
+  trustedMtimePaths?: string[]
 }

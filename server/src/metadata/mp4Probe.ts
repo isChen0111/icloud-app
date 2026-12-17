@@ -29,6 +29,8 @@ export interface Mp4Probe {
   height: number | null
   /** ISO8601（UTC），与 ffprobe 的 creation_time 同语义 */
   creationTime: string | null
+  /** Apple QuickTime com.apple.quicktime.creationdate（通常带拍摄地时区偏移） */
+  appleCreationDate?: string | null
   /** 视频轨道旋转角（0/90/180/270），来自 tkhd matrix。ffprobe 不给这个值 */
   rotation: number
   /** nclx 的 transfer 特性（16=PQ、18=HLG 属 HDR）；没有 colr 或写的是 ICC 剖面则为 null */
@@ -42,6 +44,8 @@ export function isHdrTransfer(code: number | null): boolean {
 
 /** 实况内容标识在 keys 表里的键名（Apple 私有约定） */
 const CID_KEY = 'com.apple.quicktime.content.identifier'
+/** Apple 拍摄时间在 keys 表里的键名（带拍摄地时区偏移） */
+const APPLE_CREATION_KEY = 'com.apple.quicktime.creationdate'
 
 /** moov 读取上限：正常 mov 的 moov 只有几百 KB，超这个量级多半是 size 字段损坏 */
 const MAX_MOOV_BYTES = 64 * 1024 * 1024
@@ -295,6 +299,7 @@ function parseMoov(buf: Buffer, moov: Box): Mp4Probe {
   }
 
   let contentIdentifier: string | null = null
+  let appleCreationDate: string | null = null
   // meta 走签名定位而不是 findBox：iPhone 的 meta 常省略 ISO 要求的 version/flags，
   // 用严格遍历会在错位处直接返回 null，后面的 keys/ilst 永远够不着（2026-11-05 实测
   // 就是这一点导致万级实况视频全部退回 ffprobe）。
@@ -302,11 +307,11 @@ function parseMoov(buf: Buffer, moov: Box): Mp4Probe {
   if (meta) {
     const keys = findBySignature(buf, meta.start, meta.end, 'keys')
     const keyNames = keys ? parseKeys(buf, keys) : []
-    const keyIndex = keyNames.indexOf(CID_KEY)
-    if (keyIndex >= 0) {
-      const ilst = findBySignature(buf, meta.start, meta.end, 'ilst')
-      if (ilst) contentIdentifier = parseIlstValue(buf, ilst, keyIndex + 1)
-    }
+    const ilst = findBySignature(buf, meta.start, meta.end, 'ilst')
+    const cidIndex = keyNames.indexOf(CID_KEY)
+    if (ilst && cidIndex >= 0) contentIdentifier = parseIlstValue(buf, ilst, cidIndex + 1)
+    const creationIndex = keyNames.indexOf(APPLE_CREATION_KEY)
+    if (ilst && creationIndex >= 0) appleCreationDate = parseIlstValue(buf, ilst, creationIndex + 1)
   }
 
   return {
@@ -315,6 +320,7 @@ function parseMoov(buf: Buffer, moov: Box): Mp4Probe {
     width,
     height,
     creationTime,
+    appleCreationDate,
     rotation,
     colorTransfer: readColorTransfer(buf, moov.bodyStart, moov.end),
   }
@@ -408,5 +414,21 @@ export function validateProbe(p: Mp4Probe): VideoMeta | null {
     }
   }
 
-  return { duration, width, height, creationTime, contentIdentifier: p.contentIdentifier }
+  let appleCreationDate = p.appleCreationDate ?? null
+  if (appleCreationDate != null) {
+    const d = new Date(appleCreationDate.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'))
+    const year = d.getUTCFullYear()
+    if (Number.isNaN(d.getTime()) || year < 1980 || year > new Date().getFullYear() + 1) {
+      appleCreationDate = null
+    }
+  }
+
+  return {
+    duration,
+    width,
+    height,
+    creationTime,
+    appleCreationDate,
+    contentIdentifier: p.contentIdentifier,
+  }
 }

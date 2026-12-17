@@ -31,7 +31,25 @@ test('resolveDate：无 EXIF 图片 → 文件 mtime 兜底（本地时间+偏�
     const expected = toLocalIso(fs.statSync(jpg).mtime)
     assert.equal(resolved?.iso, expected)
     assert.equal(resolved?.source, 'mtime')
+    assert.equal(resolved?.confidence, 'low')
+    assert.equal(resolved?.canPatchExif, true)
     assert.match(resolved!.iso, /[+-]\d{2}:\d{2}$/, '必须带时区偏移')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('resolveDate：上传缺少原始 lastModified → mtime-upload-fallback 且禁止补写 EXIF', async () => {
+  const dir = tempDir('import-date-upload-')
+  try {
+    const jpg = path.join(dir, 'IMG_no_meta.jpg')
+    await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } })
+      .jpeg()
+      .toFile(jpg)
+    const resolved = await resolveDate(jpg, 'image', { uploadMtimeTrusted: false })
+    assert.equal(resolved?.source, 'mtime-upload-fallback')
+    assert.equal(resolved?.confidence, 'low')
+    assert.equal(resolved?.canPatchExif, false, '上传时刻兜底不得固化进 EXIF')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

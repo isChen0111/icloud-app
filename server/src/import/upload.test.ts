@@ -136,6 +136,56 @@ test('applyUploadMtimes：把 lastModified 回设到落盘文件', async () => {
   }
 })
 
+test('applyUploadMtimes：单个文件回设失败不中断后续文件，并返回恢复集合/失败清单', async () => {
+  const dir = tempDir('import-mtime-fail-')
+  try {
+    const ok1 = path.join(dir, 'ok1.jpg')
+    const ok2 = path.join(dir, 'sub', 'ok2.jpg')
+    fs.mkdirSync(path.dirname(ok2), { recursive: true })
+    fs.writeFileSync(ok1, 'x')
+    fs.writeFileSync(ok2, 'x')
+    const missingDest = path.join(dir, 'not-written.jpg')
+    const t1 = new Date(2016, 2, 12, 12, 59, 5)
+    const t2 = new Date(2018, 5, 1, 8, 0, 0)
+    const t3 = new Date(2019, 0, 1, 0, 0, 0)
+
+    const result = await applyUploadMtimes(
+      [
+        { dest: missingDest, rel: 'missing.jpg' },
+        { dest: ok1, rel: 'ok1.jpg' },
+        { dest: ok2, rel: 'sub/ok2.jpg' },
+      ],
+      JSON.stringify({
+        'missing.jpg': t3.getTime(),
+        'ok1.jpg': t1.getTime(),
+        'sub/ok2.jpg': t2.getTime(),
+      }),
+    )
+
+    assert.deepEqual(result.failed.map((f) => f.rel), ['missing.jpg'], '失败文件被单独记录')
+    assert.deepEqual(result.restored.sort(), ['ok1.jpg', 'sub/ok2.jpg'], '后续文件仍继续回设')
+    assert.equal(Math.trunc(fs.statSync(ok1).mtimeMs), Math.trunc(t1.getTime()))
+    assert.equal(Math.trunc(fs.statSync(ok2).mtimeMs), Math.trunc(t2.getTime()))
+    assert.deepEqual(result.missing, [])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('applyUploadMtimes：缺少 mtime 的文件进入 missing 而非 restored', async () => {
+  const dir = tempDir('import-mtime-missing-')
+  try {
+    const dest = path.join(dir, 'a.jpg')
+    fs.writeFileSync(dest, 'x')
+    const result = await applyUploadMtimes([{ dest, rel: 'a.jpg' }], JSON.stringify({}))
+    assert.deepEqual(result.restored, [])
+    assert.deepEqual(result.missing, ['a.jpg'])
+    assert.deepEqual(result.failed, [])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 /**
  * 构造与浏览器一致的多段 multipart 请求体（files 在前、mtimes 字段在后，与 client.ts 顺序一致）。
  * filename 带目录是「整文件夹上传」的关键：浏览器把 webkitRelativePath 塞进 filename。

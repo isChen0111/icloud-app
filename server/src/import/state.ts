@@ -38,6 +38,8 @@ export const importState: ImportProgress = {
   exifSkipped: 0,
   exifFailed: 0,
   exifMtimeFailed: 0,
+  dateFallbackCount: 0,
+  exifSkippedNoMtime: 0,
   failedCount: 0,
   failures: [],
   cancelRequested: false,
@@ -65,6 +67,8 @@ export function resetImportState(): void {
   importState.exifSkipped = 0
   importState.exifFailed = 0
   importState.exifMtimeFailed = 0
+  importState.dateFallbackCount = 0
+  importState.exifSkippedNoMtime = 0
   importState.failedCount = 0
   importState.failures = []
   importState.cancelRequested = false

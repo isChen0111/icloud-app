@@ -185,7 +185,7 @@ export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameO
         : importState.cancelRequested
           ? '导入正在收尾，请稍候'
           : '正在导入照片，请等待完成或取消'
-    return `${tag(nameOf(null))}${what}${actionTail(action)}`
+    return `${tag(nameOf(importState.libraryId > 0 ? importState.libraryId : null))}${what}${actionTail(action)}`
   }
   if (isJobBusy('sync')) {
     const prefix = tag(nameOf(syncState.libraryId > 0 ? syncState.libraryId : null))
@@ -197,7 +197,7 @@ export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameO
   }
   // 云端对齐检查会跑 icloudpd（共用 cookie 目录）并增删本地文件，切库/删库/删照片都必须等它结束
   if (isJobBusy('clouddiff')) {
-    const prefix = tag(nameOf(null))
+    const prefix = tag(nameOf(cloudDiffState.libraryId > 0 ? cloudDiffState.libraryId : null))
     if (action === 'switch') return `${prefix}云端对齐检查执行中，请先等待完成或取消后再切换照片库`
     return action === 'delete-asset'
       ? `${prefix}云端对齐检查执行中，请先等待完成或取消后再删除照片`
@@ -206,7 +206,7 @@ export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameO
   // 迁移会 spawn icloudpd 删云端并 rename 本地文件：切库会让 spawn 用错 cookie 目录、
   // rename 跨库移动，比对齐检查更危险，必须等它结束。
   if (isJobBusy('migrate')) {
-    const prefix = tag(nameOf(null))
+    const prefix = tag(nameOf(migrateState.libraryId > 0 ? migrateState.libraryId : null))
     if (action === 'switch') return `${prefix}视频迁移执行中，请先等待完成或停止后再切换照片库`
     return action === 'delete-asset'
       ? `${prefix}视频迁移执行中，请先等待完成或停止后再删除照片`
@@ -215,10 +215,12 @@ export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameO
   // 在途扫描未完成时拒绝切换/删除（审查 P1）：旧扫描会在切库后继续经 getDb() 代理写入新库，
   // 其删除对账会把新库资产判为孤儿批量删除 → 数据记录被清空/污染
   if (isJobBusy('scan')) {
-    const prefix = tag(nameOf(null))
-    if (action === 'switch') return `${prefix}照片库扫描进行中，请稍候再切换`
-    if (action === 'delete-asset') return `${prefix}照片库扫描进行中，请稍候再删除照片`
-    return `${prefix}照片库扫描进行中，请稍候再删除`
+    const libName = nameOf(scanProgress.libraryId > 0 ? scanProgress.libraryId : null)
+    // 旧文案本身已带「照片库」：有库名时不能再套 tag()，否则出现「照片库「X」照片库扫描」
+    const prefix = libName ? `照片库「${libName}」` : '照片库'
+    if (action === 'switch') return `${prefix}扫描进行中，请稍候再切换`
+    if (action === 'delete-asset') return `${prefix}扫描进行中，请稍候再删除照片`
+    return `${prefix}扫描进行中，请稍候再删除`
   }
   return null
 }

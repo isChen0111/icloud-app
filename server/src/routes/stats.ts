@@ -348,8 +348,9 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     if (isImportBusy()) {
       return reply.code(409).send({ error: '正在导入照片，请等待完成或取消后再扫描', scan: scanProgress })
     }
-    // 不阻塞请求：后台执行扫描，前端轮询 /api/stats 看进度
-    void runScan().catch((err) => {
+    // 不阻塞请求：后台执行扫描，前端轮询 /api/stats 看进度。
+    // 手动重新扫描是兜底入口：忽略清单签名复用，强制全量重探（用于同名同 mtime 覆盖等异常）。
+    void runScan('manual', { forceReprobe: true }).catch((err) => {
       scanProgress.status = 'error'
       scanProgress.message = (err as Error).message
       log.error('[scan] failed:', err)
@@ -384,10 +385,10 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
                 MAX(CASE WHEN rn = 1 THEN id END) AS thumb_id,
                 MAX(CASE WHEN rn = 1 THEN file_mtime END) AS thumb_rev
          FROM (
-           SELECT substr(date_taken, 1, 7) AS ym, id, file_mtime,
+           SELECT substr(COALESCE(taken_at_local, date_taken), 1, 7) AS ym, id, file_mtime,
                   ROW_NUMBER() OVER (
-                    PARTITION BY substr(date_taken, 1, 7)
-                    ORDER BY date_taken DESC, id DESC
+                    PARTITION BY substr(COALESCE(taken_at_local, date_taken), 1, 7)
+                    ORDER BY COALESCE(taken_at_utc, date_taken) DESC, id DESC
                   ) AS rn
            FROM assets
            ${filterWhere}

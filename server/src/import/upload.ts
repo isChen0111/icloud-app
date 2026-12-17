@@ -80,22 +80,44 @@ export function parseUploadMtimes(json: string | undefined): Record<string, numb
   return out
 }
 
+export interface ApplyUploadMtimesResult {
+  /** 成功回设 mtime 的相对路径（这些文件的 mtime 可视为原始 lastModified，可信） */
+  restored: string[]
+  /** 前端未提供 lastModified 的落盘文件 */
+  missing: string[]
+  /** utimes 失败的文件（单文件失败不影响其余文件） */
+  failed: { rel: string; reason: string }[]
+}
+
 /**
- * 把 lastModified 回设到已落盘的临时文件。
- * 写盘会触发操作系统把 mtime 更新成「现在」，无 EXIF 的文件后续 resolveDate 就会
- * 落到上传时刻（日期错）。这里按前端带来的 File.lastModified 还原 mtime。
+ * 把 lastModified 回设到已落盘的临时文件（逐文件容错）。
+ *
+ * 返回成功恢复集合，供导入流水线判断 mtime 是否可信：
+ *   - 成功恢复 → mtime 可信，无 EXIF 文件可用 mtime 兜底并允许补写 EXIF
+ *   - 缺失/失败 → mtime 实际是上传时刻，resolveDate 标 mtime-upload-fallback 且禁止补写 EXIF
  */
 export async function applyUploadMtimes(
   written: { dest: string; rel: string }[],
   mtimesJson: string | undefined,
-): Promise<void> {
+): Promise<ApplyUploadMtimesResult> {
   const map = parseUploadMtimes(mtimesJson)
+  const result: ApplyUploadMtimesResult = { restored: [], missing: [], failed: [] }
   for (const { dest, rel } of written) {
     const ms = map[rel]
-    if (!ms) continue
+    if (!ms) {
+      result.missing.push(rel)
+      continue
+    }
     const t = new Date(ms)
-    await fs.promises.utimes(dest, t, t)
+    try {
+      await fs.promises.utimes(dest, t, t)
+      result.restored.push(rel)
+    } catch (err) {
+      // 逐文件容错：单个文件回设失败不能让后续文件的 mtime 全部留在上传时刻
+      result.failed.push({ rel, reason: (err as Error).message })
+    }
   }
+  return result
 }
 
 /**

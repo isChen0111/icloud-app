@@ -198,6 +198,36 @@ test('指定 ?lib=3：作用域、libraryPaths() 与 getDb() 三者一致落在�
   }
 })
 
+test('显式指定库的请求不回写 plib_lib；无显式库的请求仍会记住默认库', async () => {
+  const h = await setupWithApp()
+  try {
+    const explicit = await h.app.inject({
+      method: 'GET',
+      url: '/api/assets?lib=3',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.equal(explicit.statusCode, 200)
+    assert.equal(
+      explicit.headers['set-cookie'],
+      undefined,
+      '带 ?lib= 的读请求（如缩略图）不能回写 Cookie，否则晚到的响应会把切库结果写回旧库',
+    )
+
+    const implicit = await h.app.inject({
+      method: 'GET',
+      url: '/api/probe',
+      cookies: { plib_sid: h.guestToken },
+    })
+    assert.deepEqual(implicit.json(), { scopedId: 3, dbMarker: 'lib3', role: 'owner' })
+    const setCookie = implicit.headers['set-cookie']
+    const cookieText = Array.isArray(setCookie) ? setCookie.join('; ') : String(setCookie ?? '')
+    assert.match(cookieText, /plib_lib=3(?:;|$)/, '无 Cookie 时仍应记住解析出的默认库')
+  } finally {
+    await h.app.close()
+    h.done()
+  }
+})
+
 test('不是成员：?lib=1 对 guest 回 404（与「库不存在」同一句，不提供库 id 探测器）', async () => {
   const h = await setupWithApp()
   try {

@@ -28,6 +28,12 @@ export interface AssetDto {
   type: AssetType
   filename: string
   dateTaken: string
+  /** 日期双时间模型（新）：UTC 时刻与本地壁钟时间；旧后端可能缺省 */
+  takenAtUtc?: string
+  takenAtLocal?: string
+  dateSource?: string
+  dateConfidence?: string
+  tzOffsetMinutes?: number | null
   /** 来源子树（2026-12-05）：筛选与「云端对齐检查」只处理 icloud */
   source: AssetSource
   /** 来源徽标三态（2026-12-08）：缩略图角标与详情「来源」行共用 */
@@ -65,8 +71,15 @@ export interface AssetInfo {
   /** 来源子树与三态徽标：与照片墙角标同一套判据（详情里写成一句人话） */
   source: AssetSource
   provenance: Provenance
-  /** 拍摄时间（ISO8601，可空） */
+  /** 拍摄时间（本地壁钟时间 + 偏移；来自 DB 统一解析结果） */
   takenAt: string | null
+  takenAtUtc?: string | null
+  /** 日期来源 / 置信度 / 原始值（信息面板透明化展示） */
+  dateSource?: string
+  dateConfidence?: string
+  datePrecision?: string
+  dateRaw?: string | null
+  tzOffsetMinutes?: number | null
   /** 拍摄设备，如 "Apple iPhone X" */
   device: string | null
   /** 格式，如 HEIF / JPEG / MOV */

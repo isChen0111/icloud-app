@@ -21,6 +21,9 @@ import { isMigrateBusy } from '../migrate/state.js'
 import { busyLibraryName } from './libraries.js'
 import { assertIdle } from '../core/jobs.js'
 
+/** 新日期模型排序键：UTC 绝对时刻优先，未回填新列的历史/夹具行回退 date_taken */
+const SORT_UTC = 'COALESCE(taken_at_utc, date_taken)'
+
 export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
   const db = getDb()
 
@@ -72,14 +75,14 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
         ? db
             .prepare(
               `SELECT * FROM assets
-               WHERE ${filterCond}((date_taken < ?) OR (date_taken = ? AND id < ?))
-               ORDER BY date_taken DESC, id DESC LIMIT ?`,
+               WHERE ${filterCond}((${SORT_UTC} < ?) OR (${SORT_UTC} = ? AND id < ?))
+               ORDER BY ${SORT_UTC} DESC, id DESC LIMIT ?`,
             )
             .all(...filterArgs, cursor.dateTaken, cursor.dateTaken, cursor.id, limit + 1)
         : db
             .prepare(
               `SELECT * FROM assets ${filterWhere}
-               ORDER BY date_taken DESC, id DESC LIMIT ? OFFSET ?`,
+               ORDER BY ${SORT_UTC} DESC, id DESC LIMIT ? OFFSET ?`,
             )
             .all(...filterArgs, limit + 1, offset)
     ) as AssetRow[]
@@ -92,7 +95,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       items: page.map(toDto),
       offset, // 本页在全局倒序流中的起始位置（前端跳转后记录，供下一次续载定位）
       // 还有下一页时，用本页最后一条的位置编码游标（offset 跳页后同样无缝接续）
-      nextCursor: hasMore && last ? encodeCursor(last.date_taken, last.id) : null,
+      nextCursor: hasMore && last ? encodeCursor(last.taken_at_utc ?? last.date_taken, last.id) : null,
     })
   })
 
@@ -135,25 +138,26 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     const filterCond = filterConds.length ? `${filterConds.join(' AND ')} AND ` : ''
     const filterWhere = filterConds.length ? `WHERE ${filterConds.join(' AND ')}` : ''
 
-    // 前一张 = 更新的一张；(date_taken, id) 字典序更大。
+    // 前一张 = 更新的一张；(UTC 时刻, id) 字典序更大。没有新列的历史/夹具行回退 date_taken。
     // 同时取邻居的 file_mtime：前端详情页预取/预热大图需要拼与详情一致的 rev URL。
+    const rowSort = row.taken_at_utc ?? row.date_taken
     const prev = db
       .prepare(
         `SELECT id, file_mtime FROM assets
-         WHERE ${filterCond}((date_taken > ?) OR (date_taken = ? AND id > ?))
-         ORDER BY date_taken ASC, id ASC LIMIT 1`,
+         WHERE ${filterCond}((${SORT_UTC} > ?) OR (${SORT_UTC} = ? AND id > ?))
+         ORDER BY ${SORT_UTC} ASC, id ASC LIMIT 1`,
       )
-      .get(...filterArgs, row.date_taken, row.date_taken, row.id) as
+      .get(...filterArgs, rowSort, rowSort, row.id) as
       { id: number; file_mtime: number | null } | undefined
 
     // 后一张 = 更旧的一张
     const next = db
       .prepare(
         `SELECT id, file_mtime FROM assets
-         WHERE ${filterCond}((date_taken < ?) OR (date_taken = ? AND id < ?))
-         ORDER BY date_taken DESC, id DESC LIMIT 1`,
+         WHERE ${filterCond}((${SORT_UTC} < ?) OR (${SORT_UTC} = ? AND id < ?))
+         ORDER BY ${SORT_UTC} DESC, id DESC LIMIT 1`,
       )
-      .get(...filterArgs, row.date_taken, row.date_taken, row.id) as
+      .get(...filterArgs, rowSort, rowSort, row.id) as
       { id: number; file_mtime: number | null } | undefined
 
     // 实况照片的播放视频相对路径（供前端拼 /api/video/stream）
@@ -169,9 +173,9 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       db
         .prepare(
           `SELECT COUNT(*) AS c FROM assets
-           WHERE ${filterCond}((date_taken > ?) OR (date_taken = ? AND id > ?))`,
+           WHERE ${filterCond}((${SORT_UTC} > ?) OR (${SORT_UTC} = ? AND id > ?))`,
         )
-        .get(...filterArgs, row.date_taken, row.date_taken, row.id) as { c: number }
+        .get(...filterArgs, rowSort, rowSort, row.id) as { c: number }
     ).c
 
     return reply.send({

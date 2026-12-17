@@ -46,6 +46,27 @@ const provenanceText: Record<string, string> = {
   migrated: '导入目录 import/ · 已迁出云端',
   local: '导入目录 import/ · 仅本机，云端没有',
 }
+
+/** 日期来源（信息面板透明化：让用户知道这个时间是 EXIF 还是文件时间兜底） */
+const dateSourceText: Record<string, string> = {
+  'exif-datetime': 'EXIF 拍摄时间',
+  'exif-icloudpd-patched': 'iCloud 下载时写入的 EXIF（本机时区）',
+  'exif-create': 'EXIF 数字化时间',
+  'video-apple-creation': '视频 Apple 创建时间',
+  'video-creation': '视频容器创建时间',
+  'live-pair-video': '实况配对视频时间',
+  'icloudpd-asset-date': 'iCloud 目录/文件时间兜底',
+  'directory-mtime': '目录与文件时间兜底',
+  mtime: '文件修改时间兜底',
+  'mtime-upload-fallback': '上传时刻兜底（缺少原始修改时间）',
+  legacy: '旧版日期记录',
+}
+
+const confidenceText: Record<string, string> = {
+  high: '高',
+  medium: '中',
+  low: '低（仅供参考）',
+}
 </script>
 
 <template>
@@ -68,6 +89,17 @@ const provenanceText: Record<string, string> = {
             <div class="row">
               <dt>拍摄时间</dt>
               <dd>{{ formatTakenFull(info.takenAt) }}</dd>
+            </div>
+          </template>
+          <template v-if="info.dateSource">
+            <div class="row">
+              <dt>时间来源</dt>
+              <dd>
+                {{ dateSourceText[info.dateSource] ?? info.dateSource }}
+                <span v-if="info.dateConfidence" class="date-confidence">
+                  · 置信度{{ confidenceText[info.dateConfidence] ?? info.dateConfidence }}
+                </span>
+              </dd>
             </div>
           </template>
           <div class="row">
@@ -245,6 +277,10 @@ const provenanceText: Record<string, string> = {
   color: var(--text-1);
   word-break: break-all;
   text-align: right;
+}
+.date-confidence {
+  color: var(--text-3);
+  font-size: 12px;
 }
 .mono {
   font-family: ui-monospace, 'SF Mono', Consolas, monospace;

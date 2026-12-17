@@ -555,7 +555,7 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
     )
     migrateState.message = '正在更新索引…'
     try {
-      await runScan('migrate')
+      await runScan('migrate', { allowSkipUnchanged: false, reuseManifest: true })
     } catch (err) {
       log.warn('[migrate] 补搬收尾扫描失败（下次增量会补上）', (err as Error).message)
     }
@@ -744,7 +744,7 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
       }
     }, 400)
     try {
-      await runScan('migrate')
+      await runScan('migrate', { allowSkipUnchanged: false, reuseManifest: true })
     } catch (err) {
       log.warn('[migrate] 收尾扫描失败（下次增量会补上）', (err as Error).message)
     } finally {

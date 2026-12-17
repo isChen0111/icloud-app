@@ -67,7 +67,7 @@
   <div class="g stat"><div class="n">1.2s/25ms</div><div class="l">缩略图冷生成 / 热缓存耗时（本地实测，480px q90 含 HEIC 解码）</div></div>
 </div>
 
-<div class="callout"><b>文档状态（2026-12-15 校订）</b>：阶段 0~5 的整体重构已完成并落地——多用户与权限、请求作用域、迁移账本、统一错误契约、任务总线、前端结构拆分、vitest 与一键闸门。此后用户系统又走了 S1–S6（账号模型收敛 → 接管确认 → <b>去本机化</b> → 读内容闸 → 删库/删号 → 单库转移归属），<b>§0.2 已按最终形态重写</b>，不再包含「本机免登录 / 引导期 / 设备列表」这些已被删除的机制。§1~§4 的功能描述仍然有效；<b>§0 是重构后的全貌</b>，凡与下文旧文冲突，以 §0 与代码为准。重构过程与逐条依据见 <code>docs/archive/整体审查与重构评估-2026-12-10.md</code>，用户系统两轮方案见 <code>docs/archive/用户与权限模型-方案-2026-12-14.md</code> 与 <code>docs/archive/用户系统-去本机化与术语-方案-2026-12-14.md</code>。</div>
+<div class="callout"><b>文档状态（2026-12-15 校订，2026-12-16 补扫描重构）</b>：阶段 0~5 的整体重构已完成并落地——多用户与权限、请求作用域、迁移账本、统一错误契约、任务总线、前端结构拆分、vitest 与一键闸门。此后用户系统又走了 S1–S6（账号模型收敛 → 接管确认 → <b>去本机化</b> → 读内容闸 → 删库/删号 → 单库转移归属），<b>§0.2 已按最终形态重写</b>，不再包含「本机免登录 / 引导期 / 设备列表」这些已被删除的机制。§1~§4 的功能描述仍然有效；<b>§0 是重构后的全貌</b>，凡与下文旧文冲突，以 §0 与代码为准。2026-12-16 起扫描改为 <code>library.db</code> v7 清单增量对账 + watcher 调度状态机（见 §3.2 / §3.3 / §4.9），Windows/macOS 热监听使用原生递归 <code>fs.watch</code>。重构过程与逐条依据见 <code>docs/archive/整体审查与重构评估-2026-12-10.md</code>，用户系统两轮方案见 <code>docs/archive/用户与权限模型-方案-2026-12-14.md</code> 与 <code>docs/archive/用户系统-去本机化与术语-方案-2026-12-14.md</code>，扫描重构见 <code>docs/扫描机制重构设计.md</code>。</div>
 
 <h2>0. 现状总览（重构后的骨架）</h2>
 
@@ -125,7 +125,7 @@
 <table>
 <tr><th>库</th><th>当前版本</th><th>要点</th></tr>
 <tr><td><code>meta.db</code></td><td>v8（baseline → users-sessions-members → audit-log → single-super-session → drop-members-nonnull-owner → super-unique-index → rename-display-name-to-nickname → password-is-default-flag）</td><td>每日备份用 <code>VACUUM INTO</code>（WAL 下直接拷 <code>.db</code> 会漏掉未 checkpoint 的事务），且必须在 <code>getMetaDb()</code> 之前。v4 的教训：<b>已落账的迁移不许回头改</b>——v4 落账后才补的唯一索引不会重跑，于是「先升级的那台」缺索引、「全新安装」有它，同一个版本号产出两套 schema，只能单独开 v6 幂等补上</td></tr>
-<tr><td><code>library.db</code></td><td>v6（baseline → source-backfill → date-basis-unify → duplicate-mark → duplicate-ignore → dup-orphan-heal）</td><td>v2/v3/v6 是<b>纯数据迁移</b>，必须幂等；v4/v5 只加列与索引</td></tr>
+<tr><td><code>library.db</code></td><td>v7（baseline → source-backfill → date-basis-unify → duplicate-mark → duplicate-ignore → dup-orphan-heal → media-manifest）</td><td>v2/v3/v6 是<b>纯数据迁移</b>，必须幂等；v4/v5 只加列与索引；v7 新增扫描清单 <code>media_manifest</code>（每个媒体文件一行路径/类型/大小/mtime）</td></tr>
 <tr><td>FTS 结构</td><td>不进账本</td><td>FTS 是可重建的派生数据，用 <code>PRAGMA user_version</code> + 每次启动核对（<code>db/fts.ts</code>）</td></tr>
 </table>
 <div class="note"><b>铁律：版本号写完就不再改。</b>已落账的迁移不会重跑，事后往迁移体里再加一列，只会让「新库有这一列、升级上来的库没有」——2026-12-14 真实踩过一次（v4 已落账后又加 <code>dup_ignored</code>，接口 500），修法是把它拆成新的 v5。为此加了一条守卫用例：<b>升级路径与全新库必须产出同一套 schema</b>（列/类型/非空/索引/版本号逐项比，默认值差异只放行已知历史漂移 <code>assets.orientation</code>）。</div>
@@ -175,8 +175,8 @@
 <tr><th>步</th><th>内容</th><th>为什么</th></tr>
 <tr><td>0</td><td><code>prettier --check</code>（全仓代码，只读）</td><td>几毫秒失败；格式单独一次提交后就不再动文件</td></tr>
 <tr><td>1</td><td>三条 grep 守卫：HTTP 只经 <code>api/http.ts</code>、组件只经 <code>api/client</code>、删资产行只经 <code>deleteAssetById</code></td><td>这三种退化测试抓不到，代码里一眼能看出来</td></tr>
-<tr><td>2</td><td>后端 <code>tsc --noEmit</code> + <code>node --import tsx --test --test-concurrency=3 "src/**/*.test.ts"</code></td><td>569 例（566 通过 / 3 skip），是当前唯一的行为护栏。并发压到 3 是因为导入时序类用例在 6 路并发下会偶发失败（机器只有 6 核，跑测试同时还要 spawn ffmpeg）</td></tr>
-<tr><td>3</td><td>前端 <code>vue-tsc -b</code> + <code>vitest run</code></td><td>127 例，只测踩过的坑与逐字对比的输出，不追覆盖率</td></tr>
+<tr><td>2</td><td>后端 <code>tsc --noEmit</code> + <code>node --import tsx --test --test-concurrency=3 "src/**/*.test.ts"</code></td><td>612 例（609 通过 / 3 skip / 0 失败），是当前唯一的行为护栏。并发压到 3 是因为导入时序类用例在 6 路并发下会偶发失败（机器只有 6 核，跑测试同时还要 spawn ffmpeg）</td></tr>
+<tr><td>3</td><td>前端 <code>vue-tsc -b</code> + <code>vitest run</code></td><td>143 例，只测踩过的坑与逐字对比的输出，不追覆盖率</td></tr>
 <tr><td>4</td><td>前端 <code>vite build</code></td><td>最慢，但只有它抓得到「依赖图断了 / 模板表达式坏了」</td></tr>
 </table>
 <div class="note"><b>构建步骤不是形式主义。</b><code>vue-tsc</code> <b>不解析模板表达式</b>：2026-12-14 跑 Prettier 时，四处内联多语句处理器（<code>@x="a(); b()"</code>）被拆行丢分号，typecheck 全绿而 build 直接报 <code>Unexpected token</code>。同类问题只有 <code>vite build</code> 会亮红灯。</div>
@@ -260,6 +260,15 @@
 <div class="note"><b>配对规则（2026-11-04 起 UUID 优先）</b>：两侧内容标识（UUID）都存在且相同 → 实况照片；<b>至少一侧没有 UUID</b> 时才退回「<b>目录 + 去 _HEVC 基名</b>」的文件名匹配；<b>两侧都有但不同 → 不配对</b>（哪怕文件名一模一样），因为被重编码过的那一半已经被剥掉了 MakerNote / content.identifier，硬配只会放出错误的片段，Apple 自己也认不出这对。UUID 来自 Apple 官方机制：静止帧写在 Apple MakerNote 标签 <code>0x0011</code>，视频写在 <code>com.apple.quicktime.content.identifier</code>。UUID 那一轮<b>全局匹配、不限目录</b>（跨日期目录、被改过名的实况也能接回），文件名那一轮<b>必须限定目录</b>（见下方跨目录同名坑）。没有配到静止帧的视频即为普通视频。<br>
 <b>读取成本</b>：图片侧 <code>exifr</code> 开 <code>makerNote</code> 几乎零增量（同一 EXIF 段内）；视频侧批量首扫走纯 JS box 解析（<code>mp4Probe.ts</code>）约 2.5ms/个，增量/兜底走 ffprobe（spawn 约 219ms/个）或 exiftool 常驻进程（约 70ms/个）；独立视频本来就跑 ffprobe，其 UUID 从 <code>format.tags</code> 白拿。已入库且签名未变的资产直接取库里的 UUID，稳态零开销。</div>
 
+<div class="callout"><b>扫描清单与增量对账（2026-12-16，library.db v7）</b><br>
+每个库在 <code>library.db</code> 的 <code>media_manifest</code> 表中保存上次成功扫描的磁盘媒体快照：一行对应一个媒体文件（主资产与实况伴生视频都算），字段为 <code>rel_path</code>（相对库根、统一 <code>/</code>）、<code>kind</code>、<code>size</code>、<code>mtime_ms</code>；<code>app_meta.scan_manifest_v2</code> 存头信息 <code>{v, complete, savedAt}</code>。<br>
+<b>扫描 = 用磁盘当前媒体文件集合与库对账</b>：每轮仍必须遍历目录并 <code>stat</code> 全部媒体文件，得到 <code>RawFile[]</code>；清单可信时算出新增/变化/删除差异。<b>无差异且允许跳过</b>（启动/切库/watcher/导入等自动扫描）时，只做缩略图队列收尾，不探测元数据、不入库、不做删除对账；<b>有差异</b>时只探测新增/变化的文件，未变化的主资产复用签名、未变化的实况 MOV 复用已记录的 UUID，删除对账仍基于本轮完整磁盘集合执行。<br>
+<b>清单可信条件</b>（任一不满足就完整重探并重建，失败方向永远是「多扫一次」而不是漏扫）：上次扫描成功且 <code>complete=true</code>、未启用 <code>SCAN_LIMIT</code>、目录遍历完整、无 <code>stat</code> 失败、清单与 <code>assets</code> 的 <code>file_path</code>/<code>live_video</code> 覆盖一致、资产签名非空、没有跳过不可读资产。<code>assets</code> 与清单的覆盖校验在 JS 中做集合比对（不要用 SQL <code>replace()</code> 做 JOIN，SQLite 无法走索引，万级数据会退化成平方级）。<br>
+<b>写回策略</b>：旧清单始终是上一次成功快照；只有本轮成功、无 <code>stat</code> 失败且无跳过不可读资产时才在事务中整体替换并置 <code>complete=true</code>，失败或中途退出不改写。出现跳过不可读资产时头信息显式置 <code>complete=false</code>，下次完整重探。<br>
+<b>扫描模式</b>：自动扫描 <code>allowSkipUnchanged=true</code>；云端对齐校准与迁移校验回退用 <code>allowSkipUnchanged=false, reuseManifest=true</code>（完整对账但复用未变化签名）；手动重扫 <code>POST /api/scan</code> 用 <code>forceReprobe=true</code>（忽略签名复用、强制全量重探重建清单）。<br>
+<b>直接改数据的路径同步维护清单</b>：<code>deleteAssetById</code> 在同一事务内删除主文件与 <code>live_video</code> 的清单行；<code>migrate</code> 的 <code>markAsImported</code> 同一事务把旧路径行迁到新路径（旧行缺失时把清单标为不完整）；删库随 <code>library.db</code> 一起删除。<br>
+<b>已知边界</b>：同名、同 size、同 mtime 的原地覆盖在启动/切库时无法从清单发现，应用运行中由 watcher 的 change 事件触发重探，应用未运行时靠手动强制重扫兜底；不做全文件内容哈希。旧的路径集合指纹 <code>scan_fingerprint_v1</code> 仅保留兼容写入，不再用于跳过判断。</div>
+
 <div class="callout"><b>⚠️ 跨目录同名文件坑（重要，2026-09-08 修复）</b><br>
 <b>现象</b>：iCloudPD 会把<b>不同设备 / 编辑版本</b>的同名文件（如 <code>IMG_0040</code>）按各自拍摄日期归档进<b>不同目录</b>——实测库中存在 <code>2018/02/04/IMG_0040.HEIC + IMG_0040_HEVC.MOV</code> 与 <code>2021/07/27/IMG_0040.MOV</code> 这类跨目录同名组（全库大量基名分布在多个目录）。早期扫描按「文件名基名」配对，跨目录同名被合并成一组，代码只取 <code>videos[0]</code> 配对实况，<b>同组其余视频被静默丢弃</b>，且实况视频可能配到另一张同名照片上。这里的“只取第一个视频”是旧行为；当前实现会把同组额外视频作为独立视频资产保留。<br>
 <b>实测影响</b>：磁盘视频文件只入库一部分，<b>丢失大量视频</b>（含实况配对视频与独立视频）；同时有相当数量的实况照片因跨目录被误记为普通照片。<br>
@@ -268,17 +277,17 @@
 
 <h3>3.3 入库流水线</h3>
 <div class="flow">
-  <div class="step"><b>① 扫描</b>遍历并收集媒体文件，随后按目录日期从新到旧安排处理</div>
+  <div class="step"><b>① 扫描</b>遍历并收集媒体文件，校验 <code>media_manifest</code> 清单并算差异；可信且无差异的自动扫描直接跳过（仅缩略图收尾）</div>
   <div class="arrow">→</div>
   <div class="step"><b>② 配对</b>UUID 优先，缺 UUID 才用「目录 + 基名」兜底；UUID 冲突不配</div>
   <div class="arrow">→</div>
-  <div class="step"><b>③ 读元数据</b>exifr 提取时间/GPS/方向/尺寸；视频批量首扫走纯 JS 读容器、增量/兜底走 ffprobe</div>
+  <div class="step"><b>③ 读元数据</b>只探测新增/变化或清单不可信/强制重探的文件；未变化文件复用签名与实况 UUID</div>
   <div class="arrow">→</div>
-  <div class="step"><b>④ 入库</b>UPSERT 进 SQLite，记录文件路径与实况配对关系</div>
+  <div class="step"><b>④ 入库</b>UPSERT 进 SQLite，记录文件路径与实况配对关系；稳态未变化资产完全不写库</div>
   <div class="arrow">→</div>
-  <div class="step"><b>⑤ 入队</b>生成缩略图 / 抽视频帧 / 加入后台队列</div>
+  <div class="step"><b>⑤ 入队</b>生成缩略图 / 抽视频帧 / 加入后台队列，成功后事务写回清单</div>
 </div>
-<p class="muted">增量设计：以 <code>file_path</code> 为唯一键 UPSERT（无 checksum 比对）；<b>已入库文件复用现有元数据</b>，且签名（size + mtimeMs）与 <code>type</code>/<code>live_video</code>/两侧 UUID（<code>content_identifier</code>、<code>live_video_cid</code>）五项全一致时<b>完全跳过写库</b>（2026-11-03，稳态零写）。依据：15 列里只有这四项有「修正语义」（配对每轮重算——UUID 全局匹配、文件名按「目录 + 基名」，换归属要能改），其余元数据取自库、写回是空操作，因此五项一致 ⇒ 写与不写等价；但 <code>file_size IS NULL</code> 的历史行必须仍写库 —— 它们 <code>changed</code> 恒为 false，唯一补签名的途径就是这条写库路径，跳过等于永久失去内容变化检测。2 万文件一轮从「遍历 + N 次 UPSERT + N 次 FTS 重写」降到「遍历 + stat」（实测稳态 <code>total_changes</code> 增量为 0）。媒体类型以支持的扩展名识别；隐藏目录忽略，但隐藏媒体文件仍会检查扩展名。对文件名恰为扩展名的合法文件（如 <code>.mp4</code>），在 Node 将其视为 dotfile、<code>path.extname()</code> 返回空字符串时仍按媒体类型收录。扫描优先依据常见的 <code>YYYY/MM/DD</code> 目录日期处理较新的媒体；这只是处理优先级，入库和照片墙展示仍按 EXIF/ffprobe 得到的实际拍摄时间排序。没有可识别目录日期的文件排在有日期文件之后，不会被跳过。全量扫描时间主要取决于媒体元数据读取和磁盘性能。</p>
+<p class="muted">增量设计：以 <code>file_path</code> 为唯一键 UPSERT（无 checksum 比对）；<b>已入库文件复用现有元数据</b>，且签名（size + mtimeMs）与 <code>type</code>/<code>live_video</code>/两侧 UUID（<code>content_identifier</code>、<code>live_video_cid</code>）五项全一致时<b>完全跳过写库</b>（2026-11-03，稳态零写）。依据：15 列里只有这四项有「修正语义」（配对每轮重算——UUID 全局匹配、文件名按「目录 + 基名」，换归属要能改），其余元数据取自库、写回是空操作，因此五项一致 ⇒ 写与不写等价；但 <code>file_size IS NULL</code> 的历史行必须仍写库 —— 它们 <code>changed</code> 恒为 false，唯一补签名的途径就是这条写库路径，跳过等于永久失去内容变化检测。2 万文件一轮从「遍历 + N 次 UPSERT + N 次 FTS 重写」降到「遍历 + stat」（实测稳态 <code>total_changes</code> 增量为 0）。2026-12-16 起在写库之前还多了一层 <code>media_manifest</code> 清单对账：无差异时连探测和配对之前的元数据读取都跳过；只有差异文件重新走 ②③④，未变化实况 MOV 的 UUID 由清单提示复用。媒体类型以支持的扩展名识别；隐藏目录忽略，但隐藏媒体文件仍会检查扩展名。对文件名恰为扩展名的合法文件（如 <code>.mp4</code>），在 Node 将其视为 dotfile、<code>path.extname()</code> 返回空字符串时仍按媒体类型收录。扫描优先依据常见的 <code>YYYY/MM/DD</code> 目录日期处理较新的媒体；这只是处理优先级，入库和照片墙展示仍按 EXIF/ffprobe 得到的实际拍摄时间排序。没有可识别目录日期的文件排在有日期文件之后，不会被跳过。全量扫描时间主要取决于媒体元数据读取和磁盘性能。</p>
 
 <h3>3.3.1 视频元数据快路径（#5，2026-11-05 落地）</h3>
 <p>视频探测原本无条件 spawn <code>ffprobe</code>：进程启动就占约 127ms，真正读文件只多 2ms，万级视频首扫要把这份启动开销重复支付上万次。<b>2026-11-05 实测</b>（10628 个真实视频）：<code>ffprobe</code> 约 <b>346ms/个</b>，全量约 <b>61 分钟</b>；8 路并发因进程创建开销几乎无加速。此前文档里「8 并发下约 12 分钟」是用 127ms 的 HEIC 小文件数字套出来的，已撤回。<code>metadata/mp4Probe.ts</code> 改为直接在 JS 里解析 MP4/MOV 的 box 结构，只碰文件头与 <code>moov</code>（绝不读视频数据本体），一次遍历拿到 UUID / 时长 / 宽高 / 拍摄时间，实测 <b>2.42ms/个</b>，全量 <b>25.7 秒</b>。</p>
@@ -403,6 +412,16 @@ CREATE INDEX idx_assets_date ON assets(date_taken DESC);
 CREATE INDEX idx_assets_type ON assets(type);
 CREATE INDEX idx_assets_source_date ON assets(source, date_taken DESC, id DESC);  <span class="c">-- 照片墙来源筛选走这个索引</span>
 CREATE INDEX idx_assets_type_date ON assets(type, date_taken DESC, id DESC);      <span class="c">-- 类型筛选（实况/视频/图片）走这个索引，免临时排序</span>
+
+CREATE TABLE media_manifest (               <span class="c">-- v7：扫描清单，每个磁盘媒体文件一行（含实况伴生 MOV）</span>
+  rel_path  TEXT PRIMARY KEY,               <span class="c">-- 相对库根，统一 '/' 分隔</span>
+  kind      TEXT NOT NULL,                  <span class="c">-- image | video</span>
+  size      INTEGER NOT NULL,               <span class="c">-- stat.size</span>
+  mtime_ms  INTEGER NOT NULL                <span class="c">-- Math.trunc(stat.mtimeMs)，与 RawFile 同口径</span>
+);
+CREATE INDEX idx_media_manifest_kind ON media_manifest(kind);
+<span class="c">-- 清单头存在 app_meta.scan_manifest_v2：{ v: 2, complete: true|false, savedAt }</span>
+
 <span class="c">-- 搜索索引（FTS5 trigram，三列：小写文件名 / 原始ISO / 去标点紧凑日期，见 §4.8）</span>
 CREATE VIRTUAL TABLE assets_fts USING fts5(
   search_text,
@@ -834,10 +853,11 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 
 <h3>4.9 P2+-1 目录热监听 + 删除对账 + 启动同步（已落地；一键拉取已由 P0 同步模块承接）</h3>
 <ul>
-<li><b>热监听（scanner/watcher.ts）</b>：chokidar 监听 <code>PhotoLib/</code> 目录树——<code>ignoreInitial</code>（启动时已有文件不触发，由启动同步负责）+ <code>awaitWriteFinish 2s</code>（拷贝完成才视为落盘）+ 忽略规则按「名字特征」判定（点开头、<code>stats.json</code>、<code>library.db</code>、<code>*.db-wal</code>/<code>*.db-shm</code>、<code>thumbs</code>/<code>tmp</code>/<code>blur</code>、<b><code>*.part</code></b>）；<b>不能用扩展名白名单</b>——chokidar 的 <code>ignored</code> 对目录也会调用，按扩展名过滤会把 <code>icloud/</code>、<code>import/</code> 这类无扩展名目录整个忽略掉，目录内事件全部丢失。add/change/unlink/unlinkDir 任一事件 → 防抖 1.5s 合并 → <b>过一道最小触发间隔闸门</b>（<code>scanMinIntervalMs</code>，默认 5s，0 = 关闭；只作用于 watcher 自己派发的扫描，手动/启动/切库/导入不受限）→ 触发一次 <code>runScan('watcher')</code>（幂等增量）。扫描互斥：扫描中先挂着（dirty 标志），当前轮结束后「距上次派发不足最小间隔就只补足剩余时间，否则立刻派发」——旧实现是固定 2s 后再走一遍 1.5s 防抖，扫描中重排要连吃两次延迟（约 3.5s）。<b><code>*.part</code> 是导入的原子写中间名</b>（写完才 rename 到正式名），旧规则放它进来，导致每个导入文件产生双倍事件。<b>会话代数（R-11）</b>：每次 <code>startWatcher()</code> / <code>stopWatcher()</code> 都递增 <code>watcherGeneration</code>，事件回调闭包捕获注册时的代数，<code>scheduleScan(gen)</code> 与防抖/重试定时器回调都先校验、不符即丢弃。原因：chokidar 的 <code>close()</code> 是 fire-and-forget，<code>awaitWriteFinish</code> 又会把事件压后 2s——换库后迟到的事件仍会触发 <code>runScan</code>，而它读的是已被替换的 <code>config.libraryRoot</code>（新库），表现为对刚切过去的库白跑一次全量扫描。</li>
+<li><b>热监听与调度（<code>scanner/watcher.ts</code> + <code>scanner/watcherScheduler.ts</code>）</b>：Windows/macOS 走 Node <b>原生递归 <code>fs.watch(root, { recursive: true })</code></b>（底层 <code>ReadDirectoryChangesW</code> / <code>FSEvents</code>，万级照片库建监听仅毫秒级；chokidar 5 在 Windows 会为每个文件/目录建监听，切库后阻塞 20 秒以上），Linux 与原生监听创建失败时保留 chokidar 兜底。启动时已有文件不触发（由启动扫描负责）；忽略规则按相对路径每一段过滤隐藏文件、缓存/临时目录、<code>*.db-wal</code>/<code>*.db-shm</code>、<b><code>*.part</code></b>（导入原子写中间名）等，<b>不能用扩展名白名单</b>（会连无扩展名目录一起忽略）。原生监听没有 <code>awaitWriteFinish</code>，由 watcher 自己维护 <code>pendingWrites</code>：文件变化后 500ms 轮询 <code>stat</code>，size/mtime 连续约 2 秒不变才算稳定并交给调度器；稳定等待中文件消失/目录事件/无文件名事件/监听错误/事件溢出都直接登记 dirty。<br>
+<b>调度状态机</b>：同一监听会话同一时刻最多一个防抖定时器、一个等待定时器、一轮 in-flight 扫描。事件先 <code>markDirty</code> 累积（1500ms 静默防抖；事件持续时从首次事件起最多 5000ms 强制派发），到期若全局扫描忙则通过 <code>waitForScanIdle()</code> 等一次空闲通知（不轮询重试），若距上次派发不足 <code>scanMinIntervalMs</code>（默认 5s，0 关闭，仅约束 watcher 自己）则用单个 wake timer 等剩余时间；满足条件派发 <code>runScan('watcher', { allowSkipUnchanged: true })</code>。扫描进行中来的事件继续累积为 dirty，完成后最多再补扫一轮；扫描失败在 finally 释放 in-flight，不影响下一事件。每次派发/完成记录 <code>events</code>、<code>reasons</code>、<code>followUp</code>、<code>durationMs</code>。停监听会 <code>dispose</code> 状态机、清掉所有定时器/pending/dirty，并递增 <code>watcherGeneration</code> 使迟到回调失效；自删白名单仍只吞「路径命中且文件确实不存在」的 unlink 事件，<code>add</code>/<code>change</code> 与未命中都照常触发。</li>
 <li><b>删除/配对对账</b>：runScan 末尾按配对后的主资产路径核对 DB——只有根目录和所有可见子目录都成功读取时才清理已删除资产，或清除已从独立视频转为实况附件的旧视频记录及 FTS/缩略图缓存；配对 MOV 仍在磁盘但不作为照片墙独立资产。任一目录读取失败则保留数据库记录并跳过本次对账。完整扫描后再清理孤儿缩略图。</li>
 <li><b>空日期目录清理</b>（<code>scanner/prune.ts</code>，2026-12-07）：删除对账之后，把本轮 <code>walkDir</code> 收集到的空目录里、位于 <code>icloud/</code> 与 <code>import/</code> 下、且路径每段都是数字（<code>YYYY/MM/DD</code>，最多三段）的目录 <code>rmdir</code> 掉，成功一级就往上再试一级（<code>06 → 09 → 2022</code>）。只在「遍历完整 + 无 SCAN_LIMIT 截断」时执行——与删除对账同一条件，否则看到的「空目录」可能只是没读进去。<b>为什么用 rmdir 而不是「先查再删」</b>：Windows 上删非空目录必失败，用「删除失败」当判据天然避开「查的时候空、删的时候有文件写进来」的竞态。<b>为什么放在扫描而不是删除动作里</b>：删除动作只有三处（删资产/迁移/对齐清理），覆盖不到用户手工删文件；扫描是唯一的全量对账点。副作用：删目录会触发 watcher 的 <code>unlinkDir</code> → 排一轮新的增量扫描，那轮发现没空目录即结束（幂等）。</li>
-<li><b>启动同步</b>：index.ts 启动即后台 <code>runScan('startup')</code>（不 await 不阻塞），手动拷入的文件开机即被发现。</li>
+<li><b>启动同步</b>：index.ts 启动即后台 <code>runScan('startup', { allowSkipUnchanged: true })</code>（不 await 不阻塞），手动拷入的文件开机即被发现；清单可信且无差异时只做一次目录遍历 + stat 和缩略图收尾，不重复探测元数据。</li>
 <li><b>扫描期间刷新</b>：前端由单一任务状态 store（<code>stores/tasks.ts</code>）统一轮询 <code>/api/stats</code>，频率自适应——有任务在跑（扫描/缩略图/同步/导入）或弹窗打开时 1.5 秒，空闲 15 秒，页面隐藏时停表、回到前台立刻补拉一次；启动/取消同步与导入的返回值直接写回同一份快照，不再"操作后再拉一遍"。扫描期间不因资产数变化自动刷新照片墙，避免清空已加载页并导致格子/缩略图反复重载；用户可手动刷新查看已入库内容。扫描完成或失败后自动做一次最终刷新，并尽量保留滚动位置。<b>当前不使用 WebSocket/SSE</b>：单机 localhost 下轮询的实测成本（每次 2.5–5ms、约 1KB）远小于推送化的复杂度，且推送的前置条件是三个全局任务状态先收敛为"按库作用域 + 单一事件源"，那属于另一项工程。</li>
 <li><b>顶部资源状态</b>：顶栏保持单行摘要（状态 + 照片/视频数），点击后展开浮层详情，不改变照片墙布局高度。扫描中显示旋转图标、已检查媒体文件数和当前已入库资产数；扫描完成显示勾号及最终文件数；失败用警告状态和错误说明。照片和视频计数口径通过计数旁的悬浮提示说明：照片数包含普通照片和实况照片，视频数不含实况配对 MOV。</li>
 <li><b>预览图任务统计口径</b>：扫描期间不显示预览图百分比/总量，可提示浏览中的项目按需生成、其余扫描后入队。删除对账完成后，进度从资产表持久化状态初始化：全库资产数为总量，<code>thumb_status='done'</code> 为已生成，<code>pending</code> 为待处理；所有 <code>error</code> 项计入已处理，未忽略的失败计入失败提示。成功/失败的队列任务结束时递增已处理，百分比 = 已处理 / 全库总量，因此服务重启后会从数据库恢复已生成进度，新入库资产也会进入总量。忽略项不再计入待处理提醒；重试会将其重新入队。<code>/api/stats</code> 的 <code>thumbnails</code> 返回 status/total/processed/completed/pending/failed。<b>扫描结束段执行缓存对账（F-07 系列）</b>：grid 缩略图已存在但 DB 仍 <code>pending</code> 的资产直接补记 <code>done</code>（不入队），再统计真实待处理入队——根治「缓存已生成但状态未同步」导致的待处理永不收敛（99% 转圈死锁）。</li>
@@ -907,11 +927,11 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 │  │  ├─ db/
 │  │  │  ├─ migrations/runner.ts  <span class="c"># 执行器：只跑未落账的，事务内改结构 + 记账</span>
 │  │  │  ├─ migrations/columns.ts <span class="c"># addColumnIfMissing（SQLite 无 ADD COLUMN IF NOT EXISTS）</span>
-│  │  │  ├─ libraryMigrations.ts  <span class="c"># library.db v1..v6</span>
+│  │  │  ├─ libraryMigrations.ts  <span class="c"># library.db v1..v7（v7 = 扫描清单 media_manifest）</span>
 │  │  │  ├─ metaMigrations.ts     <span class="c"># meta.db v1..v8</span>
 │  │  │  └─ schema.ts fts.ts libraries.ts metaBackup.ts index.ts</span>
 │  │  ├─ assets/               <span class="c"># dto / deleteFlow / duplicates / cloudRemoval / fileOps / cursor</span>
-│  │  ├─ scanner/              <span class="c"># collect → probe → pair → ingest → finalize；reconcile / prune / watcher / state</span>
+│  │  ├─ scanner/              <span class="c"># collect → manifest 校验/差异 → probe → pair → ingest → finalize；reconcile / prune / watcher / watcherScheduler / state</span>
 │  │  ├─ import/               <span class="c"># fsImport / upload / resolveDate / conflict / pair / guard / state</span>
 │  │  ├─ icloudpd/             <span class="c"># auth（webui 桥接）/ sync / state</span>
 │  │  ├─ clouddiff/            <span class="c"># args / inventory / match / integrity / store / state</span>
@@ -958,6 +978,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 <tr><td>detail 缩略图全量</td><td><b>~9GB</b></td><td>2560px WebP q92 实测 580~1971KB/张；只按需生成，全库都浏览一遍才会达到这个量级</td></tr>
 <tr><td>视频封面帧</td><td><b>~0.2GB 级</b></td><td>≈ 60KB × 视频数（具体从略）</td></tr>
 <tr><td>首次全量入库</td><td><b>5~15 分钟</b></td><td><b>不含缩略图生成</b>。数万文件扫描 + EXIF（并发 8）；视频探测批量首扫走纯 JS（实测 2.42ms/个，全量 10628 个约 25.7 秒）替代 ffprobe（实测 346ms/个，全量约 61 分钟），瓶颈回到图片 EXIF</td></tr>
+<tr><td>稳态扫描检查（启动/切库/监听）</td><td><b>约 10 秒级（万级文件；以实际磁盘为准）</b></td><td>清单可信且无差异时只遍历目录 + stat + 缩略图收尾，不探测元数据、不入库；开发库 2026-12-16 实测：首次建清单约 83 秒一次性，之后完整对账约 13 秒（含 npm 启动），只改几个文件时仅重探变化文件</td></tr>
 <tr><td>缩略图全量预热</td><td><b>实测 32 分钟 / 12617 张</b></td><td>2026-11-05 实测（22:37:07→23:09:20），吞吐 6.5 张/秒。单张约 1.2s，其中 ffmpeg 进程启动占 264ms（22%）是地板价；8 并发跑在 6 核上已饱和，加并发只会更慢。<b>此前文档写「2.5~5 分钟」是按单张 0.5~1s 乘 8 并发推算的，低估 6~12 倍，已撤回</b>。改 480/q90 后约 33 分钟（成本在解码不在编码，只多 1 分钟）。</td></tr>
 <tr><td>前端内存占用</td><td><b>&lt; 500MB 可控</b></td><td>虚拟滚动 DOM 节点 ~200 个；blob LRU 未实现（2026-10-07 已决定不做）</td></tr>
 <tr><td>视频拖动响应</td><td><b>即时</b></td><td>Range 请求 + 本地磁盘，seek 延迟毫秒级</td></tr>
@@ -970,7 +991,7 @@ FILENAME&lt;TAB&gt;SIZE&lt;TAB&gt;DATE     <span class="c"># 每行严格 Tab �
 <tr><td>sharp 官方预编译缺 HEVC-HEIC 解码插件</td><td>HEIC 缩略图生成失败（<b>已触发并解决</b>）</td><td>BtbN ffmpeg full 版（libheif）解码 → sharp 缩放；脚本固化进 postinstall（见 §9）</td></tr>
 <tr><td>1.3 万项首次全量生成时间长</td><td>浏览初期缩略图缺失</td><td>懒生成 + 后台/交互共享 <code>thumbConcurrency</code> 个槽位（默认核数一半、夹 2–6），浏览时暂停派发后台新任务，已运行任务完成后交互请求优先使用空槽 + in-flight 去重</td></tr>
 <tr><td>浏览器 blob 对象堆积</td><td>内存涨、卡顿</td><td>LRU 上限 + 卸载视口外 blob（revokeObjectURL）；本地直接用 img + HTTP 缓存，blob 场景少</td></tr>
-<tr><td>目录变更（新增/删除照片）</td><td>数据过期</td><td>chokidar 热监听（防抖 1.5s 自动同步）✅ + 启动全量同步 ✅ + 仅完整遍历后删除对账 ✅ + 前端轮询并在扫描结束后刷新照片墙 ✅ + 手动重扫（POST /api/scan）</td></tr>
+<tr><td>目录变更（新增/删除照片）</td><td>数据过期</td><td>热监听：Windows/macOS 原生递归 <code>fs.watch</code> + Linux chokidar 兜底（防抖 1.5s、最大等待 5s、单飞、最多一轮补扫），事件触发 <code>runScan('watcher', { allowSkipUnchanged: true })</code>；启动 <code>runScan('startup', { allowSkipUnchanged: true })</code>；切库按清单增量对账；仅完整遍历后删除对账；前端轮询扫描结束后刷新照片墙；手动重扫（<code>POST /api/scan</code>，强制重探）兜底同名同 size 同 mtime 静默覆盖 ✅</td></tr>
 <tr><td>P0 认证重复发验证码 / 手机收到两次双重验证弹窗（2026-10-12 实测）</td><td>骚扰 + 认证错乱</td><td>已上 inputLock（后端同一时刻仅处理一次提交）+ 前端 submitting 锁（提交后锁定、轮询到阶段变化/错误才解锁）；若复现优先查后端日志「忽略重复提交」与 /code 多次 POST</td></tr>
 <tr><td>P0 Apple 端照片库索引间歇性不可用</td><td>拉取任务报错/挂起</td><td>内置 waiting_retry（识别 has not finished indexing → 60s×5 自动重试）✅；仍失败标记 error 可手动重试</td></tr>
 <tr><td>P0 多库切换串库</td><td>旧库任务写入新库目录/状态串扰</td><td>单活跃库模型：切库 = 停旧任务→清队列→关旧 DB→覆写 config→重扫；同步仅限当前激活库（其他库 409）；切库/删除后 resetSyncState 防旧库状态残留</td></tr>

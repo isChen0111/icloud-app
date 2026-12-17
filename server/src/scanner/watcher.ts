@@ -23,9 +23,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import chokidar from 'chokidar'
 import { config } from '../config.js'
-import { runScan, scanProgress } from './index.js'
+import { isScanBusy, runScan, waitForScanIdle } from './index.js'
 import { createLogger } from '../core/logger.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
+import { WatcherScheduler, throttleWait } from './watcherScheduler.js'
+
+export { throttleWait }
 
 const log = createLogger('watcher')
 
@@ -47,17 +50,8 @@ let watcherSessionActive = false
 /** 上一次 chokidar 关闭的 Promise：下次 startWatcher 要等它完成后再建新监听 */
 let closingPromise: Promise<void> | null = null
 
-/** 事件防抖定时器：1.5s 内合并连续文件事件 */
-let debounceTimer: NodeJS.Timeout | null = null
-/** 扫描互斥重试定时器：扫描中时延后补一次 */
-let retryTimer: NodeJS.Timeout | null = null
-/** 最小触发间隔的等待定时器（距上次派发不足间隔时用它补齐） */
-let throttleTimer: NodeJS.Timeout | null = null
-/** 本会话最近一次派发 watcher 扫描的时刻（`Date.now()`，0 = 本会话还没派发过） */
-let lastScanDispatchAt = 0
-
-/** 是否有"未消费"的变更（扫描期间又来新事件时置 true，扫描结束后再排一次） */
-let dirty = false
+/** 当前会话的扫描调度状态机（随 start/stop 创建/销毁） */
+let scheduler: WatcherScheduler | null = null
 
 /**
  * 监听会话代数（R-11）
@@ -78,17 +72,6 @@ export function currentWatcherGeneration(): number {
 /** 当前平台是否支持 Node 原生递归 `fs.watch`（导出供测试与诊断） */
 export function supportsNativeRecursiveWatch(platform: NodeJS.Platform = process.platform): boolean {
   return platform === 'win32' || platform === 'darwin'
-}
-
-/**
- * 距离「允许派发下一次 watcher 扫描」还要等多久（毫秒，0 = 立刻可以）。
- *
- * 导出为纯函数是为了能直接钉住语义（真实定时器测不动：2s 稳定等待 +
- * 1.5s 防抖 + 全库扫描，单测只能靠 sleep 撞运气）。
- */
-export function throttleWait(now: number, lastDispatchAt: number, minIntervalMs: number): number {
-  if (minIntervalMs <= 0 || lastDispatchAt <= 0) return 0
-  return Math.max(0, minIntervalMs - (now - lastDispatchAt))
 }
 
 /**
@@ -256,7 +239,7 @@ function pollPendingWrites(gen: number): void {
           state.lastChangedAt = now
         }
       }
-      if (settledOrGone) scheduleScan(gen)
+      if (settledOrGone) markDirty(gen, 'file-settled')
       if (pendingWrites.size > 0) scheduleSettlePoll(gen)
     })
     .catch((err: unknown) => {
@@ -265,7 +248,7 @@ function pollPendingWrites(gen: number): void {
         `[watcher] 等待写入稳定时出错，退回触发扫描: ${err instanceof Error ? err.message : String(err)}`,
       )
       pendingWrites.clear()
-      scheduleScan(gen)
+      markDirty(gen, 'settle-error')
     })
 }
 
@@ -279,14 +262,14 @@ function handleNativeEvent(
   if (gen !== watcherGeneration) return
   if (!filename) {
     // Windows 在通知缓冲区溢出等情况下可能不给文件名：保守触发一次对账
-    scheduleScan(gen)
+    markDirty(gen, 'no-filename')
     return
   }
   const raw = filename.toString()
   const rel = path.isAbsolute(raw) ? path.relative(root, raw) : raw
   // 路径异常（越出库根）无法定位，直接触发扫描兜底
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-    scheduleScan(gen)
+    markDirty(gen, 'invalid-path')
     return
   }
   if (isIgnoredRelativePath(rel)) return
@@ -302,7 +285,7 @@ function handleNativeEvent(
     (st) => {
       if (gen !== watcherGeneration) return
       if (st.isDirectory()) {
-        scheduleScan(gen)
+        markDirty(gen, 'directory')
       } else {
         addPendingWrite(gen, absPath)
       }
@@ -311,7 +294,7 @@ function handleNativeEvent(
       if (gen !== watcherGeneration) return
       // 文件已经不存在：应用自己删除的吞掉，其余（外部删除/移走）触发对账
       if (consumeSelfUnlink(selfUnlinks, absPath)) return
-      scheduleScan(gen)
+      markDirty(gen, 'unlink')
     },
   )
 }
@@ -325,7 +308,7 @@ function startNativeWatcher(gen: number, root: string): WatcherHandle | null {
     native.on('error', (err: Error) => {
       if (gen !== watcherGeneration) return
       log.error(`[watcher] 原生监听错误，触发一次扫描兜底: ${err.message}`)
-      scheduleScan(gen)
+      markDirty(gen, 'watch-error')
     })
     return {
       kind: 'native',
@@ -345,50 +328,10 @@ function startNativeWatcher(gen: number, root: string): WatcherHandle | null {
   }
 }
 
-/** 事件到达：重置防抖窗口（gen = 注册该监听器时的会话代数） */
-function scheduleScan(gen: number): void {
+/** 事件到达：交给当前会话的调度状态机累积（gen = 注册该监听器时的会话代数） */
+function markDirty(gen: number, reason: string): void {
   if (gen !== watcherGeneration) return // 会话已结束：迟到事件直接丢弃
-  dirty = true
-  if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => {
-    debounceTimer = null
-    fireScan(gen)
-  }, 1500)
-}
-
-/**
- * 真正派发扫描。三道闸门按顺序：会话代数 → 扫描互斥 → 最小间隔。
- */
-function fireScan(gen: number): void {
-  if (gen !== watcherGeneration) return // 等待期间被 stopWatcher 了
-  if (scanProgress.status === 'scanning') {
-    // 扫描正在跑：2s 后再检查（此时 dirty 仍为 true）
-    if (!retryTimer) {
-      retryTimer = setTimeout(() => {
-        retryTimer = null
-        fireScan(gen)
-      }, 2000)
-    }
-    return
-  }
-  // 最小触发间隔：下载/拷贝密集时事件会一波接一波，光靠防抖只能合并「静默前」的
-  // 那一波，持续写入会让扫描一轮接一轮连着跑（每轮都是全库遍历 + stat）。这里给
-  // 一个下限，闸门只作用于 watcher 自己派发的扫描，手动/导入扫描不受影响。
-  const wait = throttleWait(Date.now(), lastScanDispatchAt, config.scanMinIntervalMs)
-  if (wait > 0) {
-    if (!throttleTimer) {
-      throttleTimer = setTimeout(() => {
-        throttleTimer = null
-        fireScan(gen)
-      }, wait)
-    }
-    return
-  }
-  dirty = false
-  lastScanDispatchAt = Date.now()
-  void runScan('watcher').catch((err) => {
-    log.error('[watcher] 同步失败:', (err as Error).message)
-  })
+  scheduler?.markDirty(reason)
 }
 
 /**
@@ -441,9 +384,9 @@ function startChokidarWatcher(gen: number, root: string): WatcherHandle | null {
       ignored: isIgnored,
     })
 
-    // 任一文件事件（新增/变化/删除/目录删除）都触发防抖同步
-    // 事件回调统一带上本会话代数：stopWatcher 之后到达的回调会被 scheduleScan 丢弃
-    const onFsEvent = (): void => scheduleScan(gen)
+    // 任一文件事件（新增/变化/删除/目录删除）都交给调度状态机做防抖/合并/单飞控制
+    // 事件回调统一带上本会话代数：stopWatcher 之后到达的回调会被 markDirty 丢弃
+    const onFsEvent = (): void => markDirty(gen, 'chokidar-event')
     /**
      * 删除事件单独一条路：命中自删白名单的直接吞掉。
      *
@@ -452,7 +395,7 @@ function startChokidarWatcher(gen: number, root: string): WatcherHandle | null {
      */
     const onUnlinkEvent = (p: string): void => {
       if (consumeSelfUnlink(selfUnlinks, p)) return
-      scheduleScan(gen)
+      markDirty(gen, 'unlink')
     }
     w.on('add', onFsEvent)
     w.on('change', onFsEvent)
@@ -484,6 +427,32 @@ export function startWatcher(): void {
   /** 监听目标：启动这一刻的激活库（切库必须 stop + start，路径不能中途变） */
   const root = libraryPaths().root
 
+  scheduler = new WatcherScheduler({
+    minIntervalMs: () => config.scanMinIntervalMs,
+    isScanBusy,
+    waitForScanIdle,
+    dispatch: async (info) => {
+      if (gen !== watcherGeneration) return
+      const startedAt = Date.now()
+      log.info(
+        `[watcher] 派发扫描：合并 ${info.events} 个事件（${info.reasons.join('+') || 'unknown'}${info.followUp ? '，扫描后补扫' : ''}）`,
+      )
+      try {
+        await runScan('watcher', { allowSkipUnchanged: true })
+        if (gen === watcherGeneration) {
+          log.info(`[watcher] 扫描完成（耗时 ${Date.now() - startedAt}ms）`)
+        }
+      } catch (err) {
+        if (gen === watcherGeneration) {
+          log.error(`[watcher] 同步失败: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    },
+    onError: (err) => {
+      log.error(`[watcher] 调度失败: ${err instanceof Error ? err.message : String(err)}`)
+    },
+  })
+
   const launch = (): void => {
     if (gen !== watcherGeneration) return
     let handle: WatcherHandle | null = null
@@ -494,6 +463,8 @@ export function startWatcher(): void {
       handle = startChokidarWatcher(gen, root)
     }
     if (!handle) {
+      scheduler?.dispose()
+      scheduler = null
       watcherSessionActive = false
       return
     }
@@ -522,25 +493,12 @@ export function startWatcher(): void {
  * 下次 startWatcher 会等它完成后再启动，避免快速切库时新旧监听重叠。
  */
 export function stopWatcher(): void {
-  // 先作废代数：此后所有已排队的回调（含防抖/重试/稳定检查定时器）都会被判为过期
+  // 先作废代数：此后所有已排队的回调（含防抖/稳定检查定时器）都会被判为过期
   watcherGeneration++
   watcherSessionActive = false
-  if (debounceTimer) {
-    clearTimeout(debounceTimer)
-    debounceTimer = null
-  }
-  if (retryTimer) {
-    clearTimeout(retryTimer)
-    retryTimer = null
-  }
-  if (throttleTimer) {
-    clearTimeout(throttleTimer)
-    throttleTimer = null
-  }
+  scheduler?.dispose()
+  scheduler = null
   clearPendingWrites()
-  // 闸门是「会话内」的约束：换库/重开会话不该继承上一个库的派发时刻
-  lastScanDispatchAt = 0
-  dirty = false
   clearSelfUnlinks()
   const w = watcher
   watcher = null

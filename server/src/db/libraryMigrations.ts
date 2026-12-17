@@ -29,6 +29,7 @@
 import type Database from 'better-sqlite3'
 import { DATE_BASIS_VERSION, SCHEMA_SQL } from './schema.js'
 import { hasTimezoneOffset, toLocalIso } from '../utils/date.js'
+import { resolutionFromLegacy, resolutionToColumns } from '../metadata/dateResolver.js'
 import { addColumnIfMissing } from './migrations/columns.js'
 import { runMigrations, type Migration, type MigrationReport } from './migrations/runner.js'
 import { reconcileFts } from './fts.js'
@@ -52,6 +53,15 @@ function addLegacyAssetColumns(db: Database.Database): void {
   addColumnIfMissing(db, 'assets', 'dup_of', 'dup_of INTEGER')
   // 重复误判标记（用户判断「不是重复」，不再列出）
   addColumnIfMissing(db, 'assets', 'dup_ignored', 'dup_ignored INTEGER NOT NULL DEFAULT 0')
+  // 日期解析 Phase 1：UTC/本地双时间、偏移、来源与置信度（v8 迁移补齐 + 回填）
+  addColumnIfMissing(db, 'assets', 'taken_at_utc', 'taken_at_utc TEXT')
+  addColumnIfMissing(db, 'assets', 'taken_at_local', 'taken_at_local TEXT')
+  addColumnIfMissing(db, 'assets', 'tz_offset_minutes', 'tz_offset_minutes INTEGER')
+  addColumnIfMissing(db, 'assets', 'tz_source', 'tz_source TEXT')
+  addColumnIfMissing(db, 'assets', 'date_source', 'date_source TEXT')
+  addColumnIfMissing(db, 'assets', 'date_confidence', 'date_confidence TEXT')
+  addColumnIfMissing(db, 'assets', 'date_precision', 'date_precision TEXT')
+  addColumnIfMissing(db, 'assets', 'date_raw', 'date_raw TEXT')
 }
 
 /**
@@ -82,6 +92,8 @@ function createDependentIndexes(db: Database.Database): void {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_cid ON assets(content_identifier)`)
   // 照片墙默认排除已标记行（`dup_of IS NULL`），这个索引让过滤变成覆盖扫描而不是全表回表
   db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_dup_of ON assets(dup_of)`)
+  // 新日期模型排序索引：跨时区绝对时刻序（date_taken 仍保留兼容语义与旧索引）
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_taken_utc ON assets(taken_at_utc DESC, id DESC)`)
 }
 
 /**
@@ -217,6 +229,92 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
         )
         .run().changes
       if (changed > 0) log.info(`[db] 恢复 ${changed} 条指向已删除行的重复标记（dup_of 置空）`)
+    },
+  },
+  /**
+   * v7：扫描媒体文件清单（size + mtime），用于启动/切库/热监听的增量对账。
+   *
+   * 清单覆盖库内所有媒体文件（包含挂在 assets.live_video 上的实况伴生视频），
+   * 不再只记录主资产路径。旧库升级后清单为空，首次自动扫描会完整探测一次再建立。
+   */
+  {
+    version: 7,
+    name: 'media-manifest',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS media_manifest (
+          rel_path  TEXT PRIMARY KEY,
+          kind      TEXT NOT NULL,
+          size      INTEGER NOT NULL,
+          mtime_ms  INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_manifest_kind ON media_manifest(kind);
+      `)
+    },
+  },
+  /**
+   * v8：日期解析双时间模型（Phase 1）。
+   * 只加列并从旧 date_taken 派生基础字段（legacy/medium），不在升级启动时自动全库重探；
+   * 保留 date_taken 作为兼容投影，新扫描/导入同时写入新列。
+   */
+  {
+    version: 8,
+    name: 'date-resolution-v2',
+    up: (db) => {
+      addLegacyAssetColumns(db)
+      createDependentIndexes(db)
+      // 表达式索引：COALESCE 兼容迁移前/测试夹具里尚未写新列的行，查询必须使用同一表达式才能命中
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_assets_sort_utc ON assets(COALESCE(taken_at_utc, date_taken) DESC, id DESC)`,
+      )
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_assets_month_local ON assets(COALESCE(taken_at_local, date_taken), COALESCE(taken_at_utc, date_taken) DESC, id DESC)`,
+      )
+      const rows = db
+        .prepare(`SELECT id, date_taken FROM assets WHERE taken_at_utc IS NULL OR taken_at_local IS NULL`)
+        .all() as { id: number; date_taken: string | null }[]
+      const update = db.prepare(
+        `UPDATE assets SET taken_at_utc=?, taken_at_local=?, tz_offset_minutes=?, tz_source=?,
+           date_source=?, date_confidence=?, date_precision=?, date_raw=? WHERE id=?`,
+      )
+      let filled = 0
+      for (const r of rows) {
+        if (!r.date_taken) continue
+        const res =
+          resolutionFromLegacy(r.date_taken) ??
+          (() => {
+            const d = new Date(r.date_taken)
+            if (Number.isNaN(d.getTime())) return null
+            const local = toLocalIso(d)
+            if (!local) return null
+            return {
+              takenAtUtc: new Date(Math.floor(d.getTime() / 1000) * 1000).toISOString(),
+              takenAtLocal: local,
+              tzOffsetMinutes: -d.getTimezoneOffset(),
+              tzSource: 'legacy',
+              dateSource: 'legacy',
+              dateConfidence: 'medium',
+              datePrecision: 'second',
+              dateRaw: r.date_taken,
+              canPatchExif: false,
+            }
+          })()
+        if (!res) continue
+        const c = resolutionToColumns(res as Parameters<typeof resolutionToColumns>[0])
+        update.run(
+          c.taken_at_utc,
+          c.taken_at_local,
+          c.tz_offset_minutes,
+          c.tz_source,
+          c.date_source,
+          c.date_confidence,
+          c.date_precision,
+          c.date_raw,
+          r.id,
+        )
+        filled++
+      }
+      if (filled > 0) log.info(`[db] 日期双时间字段已从旧 date_taken 派生：${filled} 行（legacy/medium）`)
     },
   },
 ]

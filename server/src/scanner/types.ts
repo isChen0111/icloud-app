@@ -53,6 +53,15 @@ export interface ExistingMeta {
   metaSource: string | null
   /** 来源子树（2026-12-05）：icloud | import */
   source: string | null
+  /** 日期解析 v8 新列（旧库经迁移回填；缺失时为 null） */
+  takenAtUtc: string | null
+  takenAtLocal: string | null
+  tzOffsetMinutes: number | null
+  tzSource: string | null
+  dateSource: string | null
+  dateConfidence: string | null
+  datePrecision: string | null
+  dateRaw: string | null
 }
 
 /**

@@ -28,6 +28,7 @@ import {
   sanitizeRelPath,
   cleanImportTempDir,
   applyUploadMtimes,
+  type ApplyUploadMtimesResult,
 } from '../import/upload.js'
 import { checkImportSource } from '../import/guard.js'
 import { isLocalRequest } from '../utils/net.js'
@@ -159,15 +160,19 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       log.warn(`[import] 上传阶段 ${failures.length} 个文件失败，其余 ${received} 个继续导入`)
     }
 
-    // 回设 mtime：无 EXIF 日期的文件若只靠「上传时刻」兜底，会被归到上传当天（日期错）。
-    // 解析失败/缺失不影响主流程，仅退化为上传时刻兜底。
+    // 回设 mtime（逐文件容错）：成功恢复的路径传给导入流水线作为「mtime 可信」集合；
+    // 缺失/失败的文件按上传时刻兜底，禁止补写 EXIF。
+    let mtimeInfo: ApplyUploadMtimesResult = { restored: [], missing: [], failed: [] }
     try {
-      await applyUploadMtimes(written, mtimesJson)
+      mtimeInfo = await applyUploadMtimes(written, mtimesJson)
+      if (mtimeInfo.failed.length > 0) {
+        log.warn(`[import] 上传时间戳回设失败 ${mtimeInfo.failed.length} 个文件（其余 ${mtimeInfo.restored.length} 个成功）`)
+      }
     } catch (err) {
       log.warn('[import] 上传时间戳回设失败:', (err as Error).message)
     }
 
-    const result = startUploadImport(lib, tmpDir, failures)
+    const result = startUploadImport(lib, tmpDir, failures, mtimeInfo)
     if (!result.ok) {
       await cleanImportTempDir(tmpDir)
       return reply.code(409).send({ error: result.message })

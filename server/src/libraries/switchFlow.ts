@@ -66,7 +66,7 @@ export function switchToLibrary(id: number): void {
 
   // 重开新库连接（建表/迁移），启动切库扫描：目录指纹没变时跳过全量，变化了才完整扫描
   getDb()
-  void runScan('switch', { skipIfUnchanged: true }).catch((err) => {
+  void runScan('switch', { allowSkipUnchanged: true }).catch((err) => {
     scanProgress.status = 'error'
     scanProgress.message = (err as Error).message
     log.error(`[libraries] 切换后扫描失败: ${(err as Error).message}`)

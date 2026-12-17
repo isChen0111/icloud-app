@@ -558,18 +558,9 @@ export function checkWrite(
 /**
  * 把用户「上次看的库」写进 cookie。
  *
- * 时机：请求里带了显式库、且身份校验通过。这样前端只在**部分**接口带 `?lib=`
- * （现状就是如此：缩略图带、assets 不带）时，其余接口也能自动跟随到同一个库，
- * 不需要先把前端全部改一遍。阶段 4 前端统一带参后这条会自动变成幂等。
- *
  * 为什么不 HttpOnly：前端切库后要读它做本地状态对齐；它不是凭据（会话在 SESSION_COOKIE）。
  */
-function rememberLibrary(
-  request: FastifyRequest,
-  reply: import('fastify').FastifyReply,
-  libraryId: number,
-): void {
-  if (libraryIdFromCookie(request) === libraryId) return
+export function setLibraryCookie(reply: import('fastify').FastifyReply, libraryId: number): void {
   reply.setCookie(LIBRARY_COOKIE, String(libraryId), {
     path: '/',
     httpOnly: false,
@@ -577,6 +568,15 @@ function rememberLibrary(
     secure: false,
     maxAge: 60 * 60 * 24 * 365,
   })
+}
+
+function rememberLibrary(
+  request: FastifyRequest,
+  reply: import('fastify').FastifyReply,
+  libraryId: number,
+): void {
+  if (libraryIdFromCookie(request) === libraryId) return
+  setLibraryCookie(reply, libraryId)
 }
 
 /**
@@ -645,7 +645,18 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
       // 进入该库的作用域：之后 handler 里所有 libraryPaths() / getDb() 都指向这个库，
       // 不依赖「模块当前库」这个全局状态（后台任务才用它）。
       enterLibraryScope(result.paths)
-      rememberLibrary(request, reply, result.library.id)
+      /**
+       * 只对「没有显式指定库」的请求顺手记住 cookie（多账号冷启动时落自己的默认库）。
+       *
+       * 显式带库 id 的请求（`?lib=` 的缩略图、`/api/libraries/:id/...` 管理接口）不能在这里写：
+       *   ① 缩略图并发响应携带旧库 Set-Cookie，晚到的响应会把刚切完的库写回去；
+       *   ② PATCH /api/libraries/:id/active 在钩子里写的是**目标库**，随后 handler 409 拒绝切库，
+       *      浏览器却已收到目标库 cookie → /api/stats 读到另一个库，界面出现混合状态。
+       * 成功切库由路由在 switchToLibrary 之后显式 setLibraryCookie；失败则纠正回激活库。
+       */
+      if (libraryIdFromParams(request) === null && libraryIdFromQuery(request) === null) {
+        rememberLibrary(request, reply, result.library.id)
+      }
     }
 
     // 读内容：managed 与无关系一律拒（见 READ_RULES）。放在写判定之前，

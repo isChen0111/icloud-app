@@ -71,7 +71,7 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
   const db = memoryDb()
   try {
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5, 6] })
+    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5, 6, 7, 8] })
 
     const columns = columnsOf(db, 'assets')
     for (const name of [
@@ -155,6 +155,24 @@ test('老库升级：补 source 列、回填来源、建索引、统一时间基
     for (const row of rows) {
       assert.ok(hasTimezoneOffset(row.date_taken), `id=${row.id} 应统一成带偏移的表示：${row.date_taken}`)
     }
+    // v8：旧行派生双时间字段（legacy/medium），不自动重探，保留 date_taken 兼容
+    const v8Rows = db
+      .prepare(`SELECT taken_at_utc, taken_at_local, date_source, date_confidence, tz_offset_minutes FROM assets ORDER BY id`)
+      .all() as {
+      taken_at_utc: string
+      taken_at_local: string
+      date_source: string
+      date_confidence: string
+      tz_offset_minutes: number
+    }[]
+    for (const r of v8Rows) {
+      assert.equal(r.date_source, 'legacy')
+      assert.equal(r.date_confidence, 'medium')
+      assert.match(r.taken_at_utc, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
+      assert.ok(hasTimezoneOffset(r.taken_at_local))
+      assert.ok(typeof r.tz_offset_minutes === 'number')
+    }
+    assert.ok(indexesOf(db).includes('idx_assets_taken_utc'), 'v8 应建 UTC 排序索引')
 
     // FTS 必须跟着 date_taken 一起重建，否则搜索与主表是两套数据
     const fts = db.prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`).all() as {
@@ -298,16 +316,16 @@ test('v6 自愈：dup_of 指向已删除的行 → 升级时置空（那份照�
     )
     db.prepare(`UPDATE assets SET dup_of = ? WHERE id = ?`).run(keep, dup)
 
-    // 制造幽灵：保留项被删（旧版删除路径没清标记），账本退回 v5 让 v6 有待执行
+    // 制造幽灵：保留项被删（旧版删除路径没清标记），账本退回 v5 让 v6（及之后的 v7）有待执行
     db.prepare(`DELETE FROM assets WHERE id = ?`).run(keep)
-    db.prepare(`DELETE FROM schema_migrations WHERE version = 6`).run()
+    db.prepare(`DELETE FROM schema_migrations WHERE version >= 6`).run()
 
     const visible = () =>
       db.prepare(`SELECT COUNT(*) AS c FROM assets WHERE id = ? AND dup_of IS NULL`).get(dup) as { c: number }
     assert.equal(visible().c, 0, '前置：这一行确实被 dup_of 藏起来了')
 
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report.applied, [6], '只该补跑 v6')
+    assert.deepEqual(report.applied, [6, 7, 8], '退回 v5 后只该补跑 v6、v7、v8')
     assert.equal(visible().c, 1, 'v6 之后 dup_of 置空 → 照片墙重新可以看到')
 
     // 幂等：再跑一次没有待执行迁移，也不会把正常的标记清掉

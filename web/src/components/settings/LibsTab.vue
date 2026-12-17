@@ -1267,16 +1267,21 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+/* 卡片底：设置面板本身也是 --bg-panel，若卡片同色就只剩一圈淡边，未激活库看着像
+ * 裸边框而不是卡片。用 --bg-meta 的浅底纹托出卡片面，再加一层轻阴影与背景分层；
+ * 当前库仍由下面的蓝色渐变底 + 蓝环强调，不会抢掉「当前」的辨识度。 */
 .lib-card {
   position: relative;
   margin-bottom: 10px;
   padding: 13px 15px;
   border: 1px solid var(--border);
   border-radius: 11px;
-  background: var(--bg-panel);
+  background: var(--bg-meta);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
   transition:
     border-color 0.18s ease,
-    box-shadow 0.18s ease;
+    box-shadow 0.18s ease,
+    background 0.18s ease;
 }
 /* 当前库：一层描边 + 一层淡底，扫视时不用读文字就能定位。
  *
@@ -1290,7 +1295,9 @@ onBeforeUnmount(() => {
  * 视觉上把 1px 边框加厚到 2px，既有存在感又不会出现任何对齐问题。 */
 .lib-card.current {
   border-color: rgb(67 132 238 / 55%);
-  box-shadow: 0 0 0 1px rgb(67 132 238 / 28%);
+  box-shadow:
+    0 0 0 1px rgb(67 132 238 / 28%),
+    0 3px 10px rgb(67 132 238 / 12%);
   background:
     linear-gradient(90deg, rgb(67 132 238 / 10%), rgb(67 132 238 / 3%) 52%, transparent 82%), var(--bg-panel);
 }

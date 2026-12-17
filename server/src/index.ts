@@ -238,7 +238,7 @@ async function main(): Promise<void> {
   //    不 await；前端轮询 /api/stats 获取状态并在结束时刷新照片墙。
   //    无库时不启动（引导流程建库后再扫描）。
   if (lib) {
-    void runScan('startup').catch((err) => {
+    void runScan('startup', { allowSkipUnchanged: true }).catch((err) => {
       scanProgress.status = 'error'
       scanProgress.message = (err as Error).message
       log.error(`启动同步失败: ${(err as Error).message}`)

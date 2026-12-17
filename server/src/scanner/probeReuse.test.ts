@@ -1,0 +1,69 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { probeAll } from './probe.js'
+import { manifestKey } from './manifest.js'
+import type { ExistingMeta, RawFile } from './types.js'
+
+function fakeFile(relPath: string, kind: 'image' | 'video'): RawFile {
+  return {
+    relPath,
+    absPath: `Z:\\not-exists\\${relPath}`,
+    fileName: relPath.split(/[\\/]/).pop() ?? relPath,
+    kind,
+    size: 123,
+    mtimeMs: 456,
+  }
+}
+
+function existing(overrides: Partial<ExistingMeta> = {}): ExistingMeta {
+  return {
+    type: 'photo',
+    width: 64,
+    height: 64,
+    duration: null,
+    orientation: null,
+    gpsLat: null,
+    gpsLon: null,
+    dateTaken: '2026-12-16T00:00:00',
+    liveVideo: null,
+    size: 123,
+    mtimeMs: 456,
+    contentIdentifier: null,
+    liveVideoCid: null,
+    metaSource: null,
+    source: 'icloud',
+    takenAtUtc: '2026-12-15T16:00:00.000Z',
+    takenAtLocal: '2026-12-16T00:00:00+08:00',
+    tzOffsetMinutes: 480,
+    tzSource: 'legacy',
+    dateSource: 'legacy',
+    dateConfidence: 'medium',
+    datePrecision: 'second',
+    dateRaw: null,
+    ...overrides,
+  }
+}
+
+test('probeAll：未变化的主资产与带清单提示的实况伴生视频都不触发文件探测', async () => {
+  const img = fakeFile('icloud\\2026\\12\\16\\IMG_1.HEIC', 'image')
+  const mov = fakeFile('icloud\\2026\\12\\16\\IMG_1.mov', 'video')
+  const existingMeta = new Map<string, ExistingMeta>([
+    [img.relPath, existing({ contentIdentifier: 'uuid-photo' })],
+  ])
+  const hints = new Map<string, string | null>([[manifestKey(mov.relPath), 'uuid-live']])
+
+  // 文件路径故意指向不存在位置：只要发生真实探测就会失败/超时，能够证明走的是复用
+  const probe = await probeAll([img, mov], existingMeta, { liveVideoCidHints: hints })
+  assert.equal(probe.cidOf.get(img.relPath), 'uuid-photo')
+  assert.equal(probe.cidOf.get(mov.relPath), 'uuid-live')
+  assert.equal(probe.imageMeta.size, 0)
+  assert.equal(probe.videoMeta.size, 0)
+})
+
+test('probeAll：伴生视频提示值为 null 时也复用空标识，不触发探测', async () => {
+  const mov = fakeFile('icloud\\2026\\12\\16\\IMG_2.mov', 'video')
+  const hints = new Map<string, string | null>([[manifestKey(mov.relPath), null]])
+  const probe = await probeAll([mov], new Map(), { liveVideoCidHints: hints })
+  assert.equal(probe.cidOf.get(mov.relPath), null)
+  assert.equal(probe.videoMeta.size, 0)
+})

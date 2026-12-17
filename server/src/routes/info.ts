@@ -50,6 +50,14 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
           width: number | null
           height: number | null
           duration: number | null
+          source?: string | null
+          taken_at_utc?: string | null
+          taken_at_local?: string | null
+          tz_offset_minutes?: number | null
+          date_source?: string | null
+          date_confidence?: string | null
+          date_precision?: string | null
+          date_raw?: string | null
         })
       | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
@@ -68,19 +76,30 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
     const format = (EXT_FORMAT[ext] ?? ext) || null
 
     // 来源三态：与照片墙徽标同一套判据（列表 / 详情不能各说各话）
-    const source = (row as { source?: string | null }).source === 'import' ? 'import' : 'icloud'
+    const source = row.source === 'import' ? 'import' : 'icloud'
     const provenance = resolveProvenance(source, row.id, getMovedIds())
 
-    // 按类型走不同解析器
+    // 日期与照片墙/排序共用同一套 DB 解析结果（不再在信息面板实时重算一个可能不一致的日期）
+    const dateFields = {
+      takenAt: row.taken_at_local ?? row.date_taken,
+      takenAtUtc: row.taken_at_utc ?? null,
+      dateSource: row.date_source ?? 'legacy',
+      dateConfidence: row.date_confidence ?? 'medium',
+      datePrecision: row.date_precision ?? 'second',
+      dateRaw: row.date_raw ?? null,
+      tzOffsetMinutes: row.tz_offset_minutes ?? null,
+    }
+
+    // 按类型走不同解析器（只补充设备/编码/GPS 等展示字段）
     if (row.type === 'video') {
       const m = await readVideoFullMeta(absPath)
       return reply.send({
+        ...dateFields,
         id: row.id,
         type: row.type,
         filename: row.filename,
         source,
         provenance,
-        takenAt: m.creationTime,
         device: null,
         format,
         lens: null,
@@ -101,16 +120,15 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
       })
     }
 
-    // 照片 / 实况照片：exifr 全量解析
+    // 照片 / 实况照片：exifr 全量解析（仅取设备/曝光/GPS；日期来自 DB）
     const m = await readImageFullMeta(absPath)
-    // 实况照片的拍摄时间以 EXIF 为准，缺失时回退库值（date_taken 兜底链路已保证非空）
     return reply.send({
+      ...dateFields,
       id: row.id,
       type: row.type,
       filename: row.filename,
       source,
       provenance,
-      takenAt: m.takenAt ?? row.date_taken,
       device:
         m.make && m.model
           ? m.make === m.model

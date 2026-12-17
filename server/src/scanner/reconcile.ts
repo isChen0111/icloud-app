@@ -18,6 +18,7 @@ import { createLogger } from '../core/logger.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import type { WalkResult } from '../core/fsWalk.js'
 import type { PairGroup } from './pair.js'
+import { deleteManifestPaths } from './manifest.js'
 import { pruneEmptyDateDirs } from './prune.js'
 import type { RawFile } from './types.js'
 
@@ -91,6 +92,9 @@ export function collectOrphanIds(
  */
 export function deleteAssetById(id: number, cacheDir?: string): void {
   const db = getDb()
+  // 删除前先取出路径：清单里同时记录主资产与实况伴生视频，资产行删掉后就查不到了
+  const row = db.prepare(`SELECT file_path, live_video FROM assets WHERE id = ?`).get(id) as
+    { file_path: string; live_video: string | null } | undefined
   // 先清标记再删行：顺序反过来就查不到「刚才还指着它的是谁」了
   clearMarksPointingTo(db, [id])
   for (const size of ['grid', 'detail'] as const) {
@@ -98,6 +102,7 @@ export function deleteAssetById(id: number, cacheDir?: string): void {
   }
   db.prepare(`DELETE FROM assets_fts WHERE rowid = ?`).run(id)
   db.prepare(`DELETE FROM assets WHERE id = ?`).run(id)
+  if (row) deleteManifestPaths(db, [row.file_path, row.live_video])
 }
 
 export interface ReconcileArgs {
