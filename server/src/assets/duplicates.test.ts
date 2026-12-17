@@ -44,16 +44,22 @@ let nextId = 1
 
 function insert(db: Database.Database, row: Row): number {
   const id = row.id ?? nextId++
+  const dateLocal = row.dateTaken
+  const dateUtc = new Date(dateLocal).toISOString()
   db.prepare(
-    `INSERT INTO assets (id, file_path, type, filename, source, date_taken, content_identifier, file_size)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO assets (id, file_path, type, filename, source, taken_at_utc, taken_at_local,
+       tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw,
+       content_identifier, file_size)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 480, 'exif', 'exif', 'high', 'second', ?, ?, ?)`,
   ).run(
     id,
     `${row.source}/${row.path}`,
     row.type ?? 'photo',
     row.filename,
     row.source,
-    row.dateTaken,
+    dateUtc,
+    dateLocal,
+    dateLocal,
     row.cid ?? null,
     row.size ?? 1024,
   )

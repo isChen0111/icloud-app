@@ -7,8 +7,9 @@
  *  - 迁移：改表结构 / 改存量数据的语义（见 libraryMigrations.ts）
  *  - 核对：重建或补齐派生索引（这里）
  *
- * 顺序要求：必须排在 date_basis 迁移**之后**——那条迁移改了 date_taken，
- * FTS 里的 date_taken / date_compact 就会跟主表脱节，需要重建。
+ * 顺序要求：必须排在迁移**之后**——迁移会调整日期列（v3 统一过旧 date_taken，
+ * v10 移除了它并用 taken_at_local / taken_at_utc 作为唯一日期源），
+ * FTS 里的 date_local / date_compact 必须按最新主表重建。
  */
 import type Database from 'better-sqlite3'
 import { FTS_SCHEMA_VERSION } from './schema.js'
@@ -27,15 +28,17 @@ const log = createLogger('db')
  * 且回填只在「结构版本不符」或「行数不符」时发生，不影响常规启动。
  */
 export function backfillFts(db: Database.Database): number {
-  const rows = db.prepare(`SELECT id, filename, date_taken FROM assets`).all() as {
+  const rows = db.prepare(`SELECT id, filename, taken_at_local FROM assets`).all() as {
     id: number
     filename: string
-    date_taken: string | null
+    taken_at_local: string
   }[]
   const insert = db.prepare(
-    `INSERT INTO assets_fts(rowid, search_text, date_taken, date_compact) VALUES (?, lower(?), ?, ?)`,
+    `INSERT INTO assets_fts(rowid, search_text, date_local, date_compact) VALUES (?, lower(?), ?, ?)`,
   )
-  for (const row of rows) insert.run(row.id, row.filename, row.date_taken, toDateCompact(row.date_taken))
+  for (const row of rows) {
+    insert.run(row.id, row.filename, row.taken_at_local, toDateCompact(row.taken_at_local))
+  }
   return rows.length
 }
 
@@ -57,7 +60,7 @@ export function reconcileFts(db: Database.Database): void {
       db.exec(
         `CREATE VIRTUAL TABLE assets_fts USING fts5(
            search_text,
-           date_taken,
+           date_local,
            date_compact,
            tokenize = 'trigram'
          )`,

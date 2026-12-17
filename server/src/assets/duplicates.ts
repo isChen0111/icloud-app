@@ -10,7 +10,7 @@
  *   1. **只标记，不删文件**。`dup_of` 只影响展示（照片墙/计数/搜索默认排除），
  *      文件仍在磁盘上，解除标记即恢复。误判的代价是少看一眼，误删的代价是照片没了。
  *   2. **判据分两档**：实况照片用 `content_identifier`（Apple 的 UUID，两侧相同即同一张，
- *      跨目录、抗改名）；其余退化为 `filename + date_taken` 近似。
+ *      跨目录、抗改名）；其余退化为 `filename + taken_at_local` 近似。
  *      宁可漏判（多一条记录），不要误判（可能删了照片）。
  *   3. **只比 icloud ↔ import 两侧**。同一侧不会出现「同一张照片两个路径」——
  *      扫描以 `file_path` 为唯一键，重复导入会被覆盖而不是新增。
@@ -69,7 +69,7 @@ export class DuplicateMarkError extends Error {
  * 普通照片即便有同名标签也不是同一套语义。
  */
 const CID_SQL = `
-  SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.date_taken AS dateTaken,
+  SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.taken_at_local AS dateTaken,
          i.file_path AS dupPath, c.file_path AS keepPath,
          i.file_size AS dupSize, c.file_size AS keepSize,
          i.source AS dupSource, c.source AS keepSource
@@ -90,12 +90,12 @@ const CID_SQL = `
  * 后果只是「两条都被列出来让用户点一下」，这与约束 2 的取舍一致。
  */
 const NAME_DATE_SQL = `
-  SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.date_taken AS dateTaken,
+  SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.taken_at_local AS dateTaken,
          i.file_path AS dupPath, c.file_path AS keepPath,
          i.file_size AS dupSize, c.file_size AS keepSize,
          i.source AS dupSource, c.source AS keepSource
   FROM assets i
-  JOIN assets c ON c.filename = i.filename AND c.date_taken = i.date_taken
+  JOIN assets c ON c.filename = i.filename AND c.taken_at_local = i.taken_at_local
   WHERE i.source = 'import' AND c.source = 'icloud'
     AND i.dup_of IS NULL AND c.dup_of IS NULL
     AND i.dup_ignored = 0
@@ -103,7 +103,7 @@ const NAME_DATE_SQL = `
 
 /** 已忽略的候选：判据同上，只是那一对已被判断为「不是重复」 */
 const IGNORED_SQL = `
-  SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.date_taken AS dateTaken,
+  SELECT i.id AS dupId, c.id AS keepId, i.filename AS filename, i.taken_at_local AS dateTaken,
          i.file_path AS dupPath, c.file_path AS keepPath,
          i.file_size AS dupSize, c.file_size AS keepSize,
          i.source AS dupSource, c.source AS keepSource,
@@ -114,24 +114,24 @@ const IGNORED_SQL = `
   FROM assets i
   JOIN assets c
     ON (c.content_identifier = i.content_identifier AND i.type = 'live' AND c.type = 'live')
-    OR (c.filename = i.filename AND c.date_taken = i.date_taken)
+    OR (c.filename = i.filename AND c.taken_at_local = i.taken_at_local)
   WHERE i.source = 'import' AND c.source = 'icloud'
     AND i.dup_ignored = 1
 `
 
 const RESOLVED_SQL = `
-  SELECT d.id AS dupId, k.id AS keepId, d.filename AS filename, d.date_taken AS dateTaken,
+  SELECT d.id AS dupId, k.id AS keepId, d.filename AS filename, d.taken_at_local AS dateTaken,
          d.file_path AS dupPath, k.file_path AS keepPath,
          d.file_size AS dupSize, k.file_size AS keepSize,
          d.source AS dupSource, k.source AS keepSource,
          CASE
            WHEN d.content_identifier IS NOT NULL AND d.content_identifier = k.content_identifier THEN 'cid'
-           WHEN d.filename = k.filename AND d.date_taken = k.date_taken THEN 'filename-date'
+           WHEN d.filename = k.filename AND d.taken_at_local = k.taken_at_local THEN 'filename-date'
            ELSE 'manual'
          END AS match
   FROM assets d
   JOIN assets k ON k.id = d.dup_of
-  ORDER BY d.date_taken DESC, d.id DESC
+  ORDER BY d.taken_at_local DESC, d.id DESC
 `
 
 /** 待确认列表：精确判据优先，同一 dupId 只出现一次（先到先得 = cid 档赢了） */

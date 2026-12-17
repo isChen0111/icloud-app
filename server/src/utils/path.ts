@@ -12,7 +12,7 @@ export type AssetSource = 'icloud' | 'import'
  * 从库内相对路径判断来源子树。
  *
  * 为什么不在 SQL 里现算 `substr(file_path,1,6)`：照片墙的「来源筛选」要按
- * `(source, date_taken DESC, id DESC)` 走索引，表达式列用不上索引。扫描入库时
+ * `(source, taken_at_utc DESC, id DESC)` 走索引，表达式列用不上索引。扫描入库时
  * 落成实体列，查询只做等值比较。
  *
  * 判定容错：`import` / `import\...` / `import/...` 都算导入；

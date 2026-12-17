@@ -36,13 +36,13 @@ export interface BuildResult {
 export function isSafeListFilename(name: string): boolean {
   if (!name) return false
   if (/[\t\r\n]/.test(name)) return false
-  // 云端日期靠「与 date_taken 同源」保证，文件名只做三键之一；含控制字符一律拒绝
+  // 云端日期靠「与 taken_at_local 同源」保证，文件名只做三键之一；含控制字符一律拒绝
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f]/.test(name)) return false
   return true
 }
 
-/** 日期是否是可被 icloudpd 接受的形式：直接取 DB 的 date_taken，只做形态校验 */
+/** 日期是否是可被 icloudpd 接受的形式：取自 DB 的 taken_at_local，只做形态校验 */
 export function isUsableCloudDate(iso: string): boolean {
   // 必须带时区偏移（Z 或 ±HH:MM），否则 icloudpd 会按本地时区解释，可能差几小时被拒
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(iso)

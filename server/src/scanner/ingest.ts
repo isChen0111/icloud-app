@@ -136,7 +136,7 @@ export interface IngestResult {
 /** 一行待写入的 17 个位置参数（顺序与下方 INSERT 列表严格对应） */
 type Row = unknown[]
 /** 行内各列的下标（命名出来，避免 `r[3]` 这种看不懂的字面量散落） */
-const COL_DATE_TAKEN = 3
+const COL_TAKEN_AT_LOCAL = 17
 
 /**
  * 清掉「签名变化」资产的旧缩略图缓存（grid + detail）。
@@ -280,7 +280,6 @@ async function buildRow(
       a.image.relPath,
       type,
       a.image.fileName,
-      dc.taken_at_local,
       width,
       height,
       duration,
@@ -318,11 +317,11 @@ export async function ingestAssets({
   // RETURNING id：UPSERT 后直接拿到主键，同步 FTS 索引（见下方 upsertFts）
   // F-03 修复：DO UPDATE 同时写入 file_size/file_mtime（签名列）。
   const insert = db.prepare(`
-    INSERT INTO assets (file_path, type, filename, date_taken, width, height, duration, orientation, gps_lat, gps_lon, live_video, file_size, file_mtime, content_identifier, live_video_cid, meta_source, source,
+    INSERT INTO assets (file_path, type, filename, width, height, duration, orientation, gps_lat, gps_lon, live_video, file_size, file_mtime, content_identifier, live_video_cid, meta_source, source,
       taken_at_utc, taken_at_local, tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(file_path) DO UPDATE SET
-      type=excluded.type, filename=excluded.filename, date_taken=excluded.date_taken,
+      type=excluded.type, filename=excluded.filename,
       width=excluded.width, height=excluded.height, duration=excluded.duration,
       orientation=excluded.orientation, gps_lat=excluded.gps_lat, gps_lon=excluded.gps_lon,
       live_video=excluded.live_video,
@@ -336,11 +335,11 @@ export async function ingestAssets({
     RETURNING id
   `)
 
-  // FTS 同步：search_text 存小写文件名（搜索不区分大小写），date_taken 支持搜日期，
+  // FTS 同步：search_text 存小写文件名（搜索不区分大小写），date_local 支持搜日期，
   // date_compact 为去标点日期（搜 "202409" 这类紧凑写法）。
   // INSERT OR REPLACE：按 rowid（=assets.id）覆盖旧行，增量重扫时索引保持一致。
   const upsertFts = db.prepare(
-    `INSERT OR REPLACE INTO assets_fts(rowid, search_text, date_taken, date_compact)
+    `INSERT OR REPLACE INTO assets_fts(rowid, search_text, date_local, date_compact)
      VALUES (?, lower(?), ?, ?)`,
   )
 
@@ -356,9 +355,9 @@ export async function ingestAssets({
 
   const scanAll = db.transaction((rows: unknown[][]) => {
     for (const r of rows) {
-      const { id } = insert.get(...r) as { id: number } // 数组展开为 17 个位置参数（注意：值不能是数组，better-sqlite3 会把数组值再展开）
-      const dateTaken = r[COL_DATE_TAKEN] as string
-      upsertFts.run(id, r[2] as string, dateTaken, toDateCompact(dateTaken)) // filename → search_text（lower 由 SQL 处理），dateTaken + 紧凑日期（R-26：与启动回填共用同一实现）
+      const { id } = insert.get(...r) as { id: number } // 数组展开为 24 个位置参数（注意：值不能是数组，better-sqlite3 会把数组值再展开）
+      const dateLocal = r[COL_TAKEN_AT_LOCAL] as string
+      upsertFts.run(id, r[2] as string, dateLocal, toDateCompact(dateLocal)) // filename → search_text（lower 由 SQL 处理），本地日期 + 紧凑日期（R-26：与启动回填共用同一实现）
       // F-03 修复：同路径源文件签名变化 → 状态置 pending（旧缩略图缓存随后统一删除）
       if (changedRelPaths.has(r[0] as string)) {
         resetThumb.run(id)
@@ -382,7 +381,7 @@ export async function ingestAssets({
     // F-03 + R-04：签名（size + mtime）与上次不同 = 同一路径已被换成别的文件：
     //   - 缩略图缓存必须失效（changedRelPaths → 事务内置 pending，末尾删缓存）
     //   - 元数据也不能再复用。旧实现只做了前者，覆盖同一路径的照片/视频后
-    //     date_taken / 宽高 / 时长永远是旧值 → 排序位置错、网格宽高比错、详情信息错。
+    //     日期 / 宽高 / 时长永远是旧值 → 排序位置错、网格宽高比错、详情信息错。
     const changed =
       exist != null &&
       exist.size !== null &&
@@ -422,7 +421,6 @@ export async function ingestAssets({
           a.image.relPath,
           type,
           a.image.fileName,
-          exist.takenAtLocal,
           exist.width,
           exist.height,
           exist.duration,

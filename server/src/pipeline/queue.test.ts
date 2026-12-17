@@ -81,9 +81,12 @@ test('3-6：缩略图账本按库分片，切库不串进度', () => {
     useLib(1, dirA)
     const dbA = getDb()
     const insert = dbA.prepare(
-      `INSERT INTO assets (file_path, type, filename, date_taken) VALUES (?, 'photo', ?, ?)`,
+      `INSERT INTO assets (file_path, type, filename, taken_at_utc, taken_at_local,
+         tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
+       VALUES (?, 'photo', ?, '2025-12-31T16:00:00.000Z', '2026-01-01T00:00:00+08:00',
+         480, 'dir', 'dir', 'medium', 'second', '2026-01-01T00:00:00+08:00')`,
     )
-    for (let i = 1; i <= 3; i++) insert.run(`a${i}.jpg`, `a${i}.jpg`, '2026-01-01T00:00:00+08:00')
+    for (let i = 1; i <= 3; i++) insert.run(`a${i}.jpg`, `a${i}.jpg`)
     beginThumbnailBatch()
     const progressA = getThumbnailProgress()
     assert.equal(progressA.status, 'preparing')

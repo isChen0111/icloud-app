@@ -4,7 +4,7 @@
  * 候选口径（唯一一条）：`source='icloud' AND type='video' AND file_size>0`。
  *   - 不碰实况：实况照片在库里是「图片资产 + live_video 字段」，MOV 不单独成行，天然排除；
  *   - 不碰 import：用户自己的导入件不参与，避免「迁入再迁出」；
- *   - 没有 `date_taken` 的排除：delete-list 的三键里 DATE 只能来自它，缺了必然匹配失败，
+ *   - 没有 `taken_at_local` 的排除：delete-list 的三键里 DATE 只能来自它，缺了必然匹配失败，
  *     与其让用户选完再报「云端未找到」，不如一开始就说清楚有几条不进来。
  */
 import path from 'node:path'
@@ -28,7 +28,7 @@ interface AssetRow {
   filename: string
   file_path: string
   file_size: number
-  date_taken: string
+  taken_at_local: string
   file_mtime: number | null
   duration: number | null
   width: number | null
@@ -92,7 +92,7 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
   const limit = Math.min(MAX_BATCH, Math.max(1, Math.trunc(opts.limit ?? MAX_BATCH)))
 
   const where = `source = 'icloud' AND type = 'video' AND file_size > 0
-                 AND date_taken IS NOT NULL AND date_taken <> '' AND file_size >= ?`
+                 AND taken_at_local IS NOT NULL AND taken_at_local <> '' AND file_size >= ?`
 
   const totalRow = db
     .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(file_size), 0) AS b FROM assets WHERE ${where}`)
@@ -100,7 +100,7 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
 
   const rows = db
     .prepare(
-      `SELECT id, filename, file_path, file_size, date_taken, file_mtime, duration, width, height
+      `SELECT id, filename, file_path, file_size, taken_at_local, file_mtime, duration, width, height
        FROM assets WHERE ${where}
        ORDER BY file_size DESC, id DESC
        LIMIT ?`,
@@ -112,7 +112,7 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
       .prepare(
         `SELECT COUNT(*) AS n FROM assets
          WHERE source = 'icloud' AND type = 'video' AND file_size > 0
-           AND (date_taken IS NULL OR date_taken = '')`,
+           AND (taken_at_local IS NULL OR taken_at_local = '')`,
       )
       .get() as { n: number }
   ).n
@@ -127,11 +127,13 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
     filename: r.filename,
     filePath: toPosix(r.file_path),
     size: r.file_size,
-    dateTaken: r.date_taken,
+    dateTaken: r.taken_at_local,
     duration: r.duration,
     width: r.width,
     height: r.height,
-    targetPath: toPosix(toRel(lib.library_root, targetPathFor(lib.library_root, r.date_taken, r.filename))),
+    targetPath: toPosix(
+      toRel(lib.library_root, targetPathFor(lib.library_root, r.taken_at_local, r.filename)),
+    ),
     migratedBefore: movedIds.has(r.id),
     ...(fixups.has(r.id) ? { fixup: true } : {}),
   }))
@@ -171,7 +173,7 @@ export function loadAssetsForMigrate(ids: number[]): { found: AssetForMigrate[];
   if (!lib) return { found: [], missing: ids }
   const db = getDb()
   const stmt = db.prepare(
-    `SELECT id, filename, file_path, file_size, date_taken, file_mtime, duration, width, height
+    `SELECT id, filename, file_path, file_size, taken_at_local, file_mtime, duration, width, height
      FROM assets
      WHERE id = ? AND source = 'icloud' AND type = 'video'`,
   )
@@ -179,11 +181,11 @@ export function loadAssetsForMigrate(ids: number[]): { found: AssetForMigrate[];
   const missing: number[] = []
   for (const id of ids) {
     const row = stmt.get(id) as AssetRow | undefined
-    if (!row || !row.date_taken) {
+    if (!row || !row.taken_at_local) {
       missing.push(id)
       continue
     }
-    const absTarget = targetPathFor(lib.library_root, row.date_taken, row.filename)
+    const absTarget = targetPathFor(lib.library_root, row.taken_at_local, row.filename)
     found.push({
       ...row,
       absPath: path.join(lib.library_root, row.file_path),

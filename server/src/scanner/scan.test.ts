@@ -123,7 +123,7 @@ interface AssetRow {
   id: number
   file_path: string
   type: string
-  date_taken: string | null
+  taken_at_local: string | null
   width: number | null
   height: number | null
   duration: number | null
@@ -135,7 +135,7 @@ interface AssetRow {
 function readAssets(): AssetRow[] {
   return getDb()
     .prepare(
-      `SELECT id, file_path, type, date_taken, width, height, duration, live_video, file_size, thumb_status
+      `SELECT id, file_path, type, taken_at_local, width, height, duration, live_video, file_size, thumb_status
        FROM assets ORDER BY file_path`,
     )
     .all() as AssetRow[]
@@ -172,8 +172,8 @@ test('runScan：首次入库 + 目录日期兜底 + 实况配对，二次扫描�
     // 无 EXIF → 目录日期兜底，且必须是「本地零点 + 偏移」表示（R-08 的统一格式）
     const expected = toLocalIso(new Date(2024, 8, 13))
     const img1 = first.find((r) => r.file_path.endsWith('IMG_1.jpg'))!
-    assert.equal(img1.date_taken, expected)
-    assert.match(img1.date_taken!, /[+-]\d{2}:\d{2}$/, 'date_taken 必须带时区偏移')
+    assert.equal(img1.taken_at_local, expected)
+    assert.match(img1.taken_at_local!, /[+-]\d{2}:\d{2}$/, 'taken_at_local 必须带时区偏移')
 
     // 幂等：再扫一次不应新增、不应改 id、不应改内容
     await runScan('manual', { enqueueThumbnails: false })
@@ -273,14 +273,14 @@ test('runScan：file_size 为 NULL 的历史行仍要补写签名，补完后进
     getDb().prepare(`UPDATE assets SET file_size=NULL, file_mtime=NULL`).run()
     await runScan('manual', { enqueueThumbnails: false })
 
-    const row = getDb().prepare(`SELECT file_size, file_mtime, date_taken FROM assets`).get() as {
+    const row = getDb().prepare(`SELECT file_size, file_mtime, taken_at_local FROM assets`).get() as {
       file_size: number | null
       file_mtime: number | null
-      date_taken: string
+      taken_at_local: string
     }
     assert.ok((row.file_size ?? 0) > 0, '必须补写 file_size，否则永久失去变化检测')
     assert.ok((row.file_mtime ?? 0) > 0, '必须补写 file_mtime')
-    assert.equal(row.date_taken, toLocalIso(mtime))
+    assert.equal(row.taken_at_local, toLocalIso(mtime))
 
     // 补完之后必须真的进入稳态：若签名没写进去，下一轮仍会判定「无签名」而继续写库
     const before = totalChanges()
@@ -310,12 +310,12 @@ test('runScan：无 EXIF 时目录与 mtime 印证（同日取 mtime、异日取
 
     // 同一天：用 mtime 恢复秒级精度
     assert.equal(
-      sameRow.date_taken,
+      sameRow.taken_at_local,
       toLocalIso(new Date(2024, 8, 13, 13, 0, 0)),
       'mtime 与目录同日 → 取 mtime（秒级）',
     )
     // 不同天：mtime 被污染，退回目录零点
-    assert.equal(diffRow.date_taken, toLocalIso(new Date(2024, 8, 13)), 'mtime 与目录异日 → 保守取目录零点')
+    assert.equal(diffRow.taken_at_local, toLocalIso(new Date(2024, 8, 13)), 'mtime 与目录异日 → 保守取目录零点')
   } finally {
     teardown(env)
   }
@@ -332,7 +332,7 @@ test('runScan：白名单子树外的目录日期不采信（用户手动复制�
     await runScan('manual', { enqueueThumbnails: false })
     const row = readAssets()[0]
     assert.equal(
-      row.date_taken,
+      row.taken_at_local,
       toLocalIso(new Date(2016, 0, 2, 9, 30, 0)),
       '库根下的手动目录不参与日期兜底：应取 mtime 的真实拍摄时间，而不是目录名里的备份日期',
     )

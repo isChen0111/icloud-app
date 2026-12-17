@@ -39,8 +39,11 @@ function raw(relPath: string, size = 100, mtimeMs = 1000, kind: 'image' | 'video
 function insertAsset(db: Database.Database, filePath: string, liveVideo: string | null = null): number {
   const r = db
     .prepare(
-      `INSERT INTO assets (file_path, type, filename, date_taken, source, live_video, live_video_cid, file_size, file_mtime)
-       VALUES (?, 'photo', 'a.jpg', '2026-01-01T00:00:00', 'icloud', ?, ?, 100, 1000)`,
+      `INSERT INTO assets (file_path, type, filename, taken_at_utc, taken_at_local,
+         tz_offset_minutes, tz_source, date_source, date_confidence, date_precision,
+         source, live_video, live_video_cid, file_size, file_mtime)
+       VALUES (?, 'photo', 'a.jpg', '2025-12-31T16:00:00.000Z', '2026-01-01T00:00:00+08:00',
+         480, 'exif', 'exif', 'high', 'second', 'icloud', ?, ?, 100, 1000)`,
     )
     .run(filePath, liveVideo, liveVideo ? 'cid-1' : null)
   return Number(r.lastInsertRowid)

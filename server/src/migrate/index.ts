@@ -100,7 +100,7 @@ function verifyTarget(a: AssetForMigrate): { kind: VerdictKind; detail?: string 
 }
 
 function toDeleteEntry(a: AssetForMigrate): DeleteEntry {
-  return { id: a.id, filename: a.filename, size: a.file_size, dateTaken: a.date_taken }
+  return { id: a.id, filename: a.filename, size: a.file_size, dateTaken: a.taken_at_local }
 }
 
 function cleanupTmp(dir: string): void {
@@ -516,7 +516,7 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
         id: a.id,
         filename: a.filename,
         size: a.file_size,
-        dateTaken: a.date_taken,
+        dateTaken: a.taken_at_local,
         fromPath: a.file_path.replace(/\\/g, '/'),
         toPath: path.relative(lib.library_root, absTarget).replace(/\\/g, '/'),
         cloudDeleted: true,
@@ -639,7 +639,7 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
             id,
             filename: a.filename,
             size: a.file_size,
-            dateTaken: a.date_taken,
+            dateTaken: a.taken_at_local,
             fromPath: a.file_path.replace(/\\/g, '/'),
             toPath: a.relTarget.replace(/\\/g, '/'),
             cloudDeleted: true,
@@ -836,7 +836,7 @@ function failedEntry(
     id: a.id,
     filename: a.filename,
     size: a.file_size,
-    dateTaken: a.date_taken,
+    dateTaken: a.taken_at_local,
     fromPath: a.file_path.replace(/\\/g, '/'),
     toPath: relTarget.replace(/\\/g, '/'),
     cloudDeleted,

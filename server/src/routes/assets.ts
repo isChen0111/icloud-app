@@ -21,7 +21,7 @@ import { isMigrateBusy } from '../migrate/state.js'
 import { busyLibraryName } from './libraries.js'
 import { assertIdle } from '../core/jobs.js'
 
-/** 照片墙排序键：UTC 绝对时刻（所有行已回填，不再回退 date_taken） */
+/** 照片墙排序键：UTC 绝对时刻（taken_at_utc，NOT NULL） */
 const SORT_UTC = 'taken_at_utc'
 
 export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {

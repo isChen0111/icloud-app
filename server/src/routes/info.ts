@@ -46,7 +46,6 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
           type: string
           filename: string
           file_path: string
-          date_taken: string
           width: number | null
           height: number | null
           duration: number | null

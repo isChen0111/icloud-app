@@ -279,7 +279,7 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
       let filled = 0
       for (const r of rows) {
         if (!r.date_taken) continue
-        // v8 是历史迁移：老库升级时只从旧 date_taken 派生基础字段，供后续 dates:backfill 一次性重探。
+        // v8 是历史迁移：老库升级时只从旧 date_taken 派生基础字段（一次性回填 CLI 已退场）。
         // 运行期已不再识别 legacy 来源，这里直接写原始列值即可（真实库升级早已完成）。
         const d = new Date(r.date_taken)
         if (Number.isNaN(d.getTime())) continue
@@ -328,6 +328,115 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
       db.exec(
         `CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, taken_at_utc DESC, id DESC)`,
       )
+    },
+  },
+  /**
+   * v10：日期模型收尾——新日期列设为 NOT NULL，移除兼容列 date_taken。
+   *
+   * SQLite 不能直接给已有列加 NOT NULL 约束，只能重建表：建新表 → 整行拷贝 → 删旧表 →
+   * 改名 → 重建全部索引。整个迁移在 runner 的事务里执行，任何一步失败都会回滚。
+   * 拷贝前先确认新日期列没有空值，避免 NOT NULL 失败时抛出难懂的 SQLite 约束错误。
+   *
+   * 兼容列 `date_taken` 从 v8 起只作为旧查询的投影，真实库回填校验已全部通过；
+   * 运行期读写已全部切到新列，这里把它从表里真正删掉，避免再出现两套日期字段。
+   * 索引同步收尾：删除 `idx_assets_date` 与 `(filename, date_taken)`，改给重复检测建
+   * `idx_assets_filename_local ON assets(filename, taken_at_local)`。
+   */
+  {
+    version: 10,
+    name: 'date-not-null-drop-legacy',
+    up: (db) => {
+      const missing = (
+        db
+          .prepare(
+            `SELECT count(*) AS c FROM assets
+             WHERE taken_at_utc IS NULL OR taken_at_utc = ''
+                OR taken_at_local IS NULL OR taken_at_local = ''
+                OR tz_offset_minutes IS NULL
+                OR tz_source IS NULL OR tz_source = ''
+                OR date_source IS NULL OR date_source = ''
+                OR date_confidence IS NULL OR date_confidence = ''
+                OR date_precision IS NULL OR date_precision = ''`,
+          )
+          .get() as { c: number }
+      ).c
+      if (missing > 0) {
+        throw new Error(`[db] v10 中止：仍有 ${missing} 行缺少新日期字段，请先修复日期数据再升级`)
+      }
+
+      const total = (db.prepare(`SELECT count(*) AS c FROM assets`).get() as { c: number }).c
+      const maxId = (db.prepare(`SELECT COALESCE(MAX(id), 0) AS m FROM assets`).get() as { m: number }).m
+      const prevSeqRow = db.prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'assets'`).get() as
+        | { seq: number }
+        | undefined
+      const prevSeq = prevSeqRow?.seq ?? 0
+
+      db.exec(`
+        CREATE TABLE assets_v10 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          file_path TEXT UNIQUE NOT NULL,
+          type TEXT NOT NULL,
+          filename TEXT NOT NULL,
+          width INTEGER,
+          height INTEGER,
+          duration REAL,
+          orientation INTEGER DEFAULT 1,
+          gps_lat REAL,
+          gps_lon REAL,
+          live_video TEXT,
+          content_identifier TEXT,
+          live_video_cid TEXT,
+          meta_source TEXT,
+          thumb_status TEXT DEFAULT 'pending',
+          thumb_error TEXT,
+          thumb_ignored INTEGER NOT NULL DEFAULT 0,
+          detail_status TEXT DEFAULT 'pending',
+          file_size INTEGER,
+          file_mtime INTEGER,
+          checksum TEXT,
+          source TEXT,
+          dup_of INTEGER,
+          dup_ignored INTEGER NOT NULL DEFAULT 0,
+          taken_at_utc TEXT NOT NULL,
+          taken_at_local TEXT NOT NULL,
+          tz_offset_minutes INTEGER NOT NULL,
+          tz_source TEXT NOT NULL,
+          date_source TEXT NOT NULL,
+          date_confidence TEXT NOT NULL,
+          date_precision TEXT NOT NULL,
+          date_raw TEXT
+        )
+      `)
+      const cols = `id, file_path, type, filename, width, height, duration, orientation, gps_lat, gps_lon,
+        live_video, content_identifier, live_video_cid, meta_source, thumb_status, thumb_error,
+        thumb_ignored, detail_status, file_size, file_mtime, checksum, source, dup_of, dup_ignored,
+        taken_at_utc, taken_at_local, tz_offset_minutes, tz_source, date_source, date_confidence,
+        date_precision, date_raw`
+      db.prepare(`INSERT INTO assets_v10 (${cols}) SELECT ${cols} FROM assets`).run()
+      db.exec(`DROP TABLE assets`)
+      db.exec(`ALTER TABLE assets_v10 RENAME TO assets`)
+
+      // 表重建后 SQLite 会把自增序号重置为当前最大 id；原表若删过末尾行，seq 可能更大。
+      // AUTOINCREMENT 承诺不复用已分配 id（缩略图缓存等可能仍按 id 关联），这里恢复原 seq。
+      if (prevSeq > 0) {
+        db.prepare(`DELETE FROM sqlite_sequence WHERE name = 'assets'`).run()
+        db.prepare(`INSERT INTO sqlite_sequence(name, seq) VALUES ('assets', ?)`).run(
+          Math.max(prevSeq, maxId),
+        )
+      }
+
+      db.exec(`
+        CREATE INDEX idx_assets_type ON assets(type);
+        CREATE INDEX idx_assets_thumb_status ON assets(thumb_status, thumb_ignored);
+        CREATE INDEX idx_assets_taken_utc ON assets(taken_at_utc DESC, id DESC);
+        CREATE INDEX idx_assets_month_local ON assets(taken_at_local, taken_at_utc DESC, id DESC);
+        CREATE INDEX idx_assets_source_date ON assets(source, taken_at_utc DESC, id DESC);
+        CREATE INDEX idx_assets_type_date ON assets(type, taken_at_utc DESC, id DESC);
+        CREATE INDEX idx_assets_cid ON assets(content_identifier);
+        CREATE INDEX idx_assets_dup_of ON assets(dup_of);
+        CREATE INDEX idx_assets_filename_local ON assets(filename, taken_at_local);
+      `)
+      log.info(`[db] assets 表已重建：新日期列 NOT NULL、移除 date_taken（${total} 行）`)
     },
   },
 ]

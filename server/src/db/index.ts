@@ -63,7 +63,8 @@ export interface AssetRow {
   file_path: string
   type: 'photo' | 'video' | 'live'
   filename: string
-  date_taken: string
+  taken_at_utc: string
+  taken_at_local: string
   width: number | null
   height: number | null
   duration: number | null

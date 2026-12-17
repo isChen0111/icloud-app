@@ -71,12 +71,12 @@ export async function runAssetDelete(
 ): Promise<DeleteResult> {
   const db = getDb()
 
-  // ② 查行（IN 占位符防注入）。filename / size / date_taken 是云端三键匹配的全部依据；
+  // ② 查行（IN 占位符防注入）。filename / size / taken_at_local 是云端三键匹配的全部依据；
   //    file_mtime 只用于「删云端前确认本机这份没被换过」（见 media/localVerify.ts）
   const placeholders = ids.map(() => '?').join(',')
   const rows = db
     .prepare(
-      `SELECT id, file_path, live_video, filename, file_size, file_mtime, date_taken, source
+      `SELECT id, file_path, live_video, filename, file_size, file_mtime, taken_at_local, source
        FROM assets WHERE id IN (${placeholders})`,
     )
     .all(...ids) as {
@@ -86,7 +86,7 @@ export async function runAssetDelete(
     filename: string
     file_size: number
     file_mtime: number | null
-    date_taken: string
+    taken_at_local: string
     source: string
   }[]
 
@@ -98,7 +98,7 @@ export async function runAssetDelete(
     liveVideo: r.live_video,
     size: r.file_size,
     mtime: r.file_mtime,
-    dateTaken: r.date_taken,
+    dateTaken: r.taken_at_local,
     source: r.source === 'import' ? 'import' : 'icloud',
   }))
 

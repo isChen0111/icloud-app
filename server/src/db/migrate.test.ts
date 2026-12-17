@@ -65,11 +65,22 @@ function seedLegacyDb(opts: SeedOptions): void {
   const db = new Database(opts.dbPath)
   try {
     db.exec(SCHEMA_SQL)
+    // SCHEMA_SQL 里的 v1 FTS 还是旧列 date_taken；按 seed 指定的结构版本造出对应结构：
+    // - 旧版本（< 4）：旧列 date_taken，启动时由 reconcileFts 检测版本不符后重建；
+    // - 当前版本（= FTS_SCHEMA_VERSION）：新列 date_local，用来模拟「版本正确但行数落后」。
+    db.exec(`DROP TABLE assets_fts`)
+    const currentFts = opts.ftsVersion >= FTS_SCHEMA_VERSION
+    db.exec(
+      currentFts
+        ? `CREATE VIRTUAL TABLE assets_fts USING fts5(search_text, date_local, date_compact, tokenize = 'trigram')`
+        : `CREATE VIRTUAL TABLE assets_fts USING fts5(search_text, date_taken, date_compact, tokenize = 'trigram')`,
+    )
+    const ftsDateCol = currentFts ? 'date_local' : 'date_taken'
     const insertAsset = db.prepare(
       `INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (?, ?, 'photo', ?, ?)`,
     )
     const insertFts = db.prepare(
-      `INSERT INTO assets_fts(rowid, search_text, date_taken, date_compact) VALUES (?, lower(?), ?, ?)`,
+      `INSERT INTO assets_fts(rowid, search_text, ${ftsDateCol}, date_compact) VALUES (?, lower(?), ?, ?)`,
     )
     const ftsRows = opts.ftsRowCount ?? opts.assets.length
     opts.assets.forEach((asset, index) => {
@@ -144,17 +155,17 @@ test('R-26 回归：v2 库启动即重建 FTS，两种历史 date_compact 表示
       '重建后结构版本应提升到当前版本',
     )
     const rows = db
-      .prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`)
+      .prepare(`SELECT rowid, date_local, date_compact FROM assets_fts ORDER BY rowid`)
       .all() as {
       rowid: number
-      date_taken: string
+      date_local: string
       date_compact: string
     }[]
     assert.equal(rows.length, SAMPLE_ASSETS.length, '重建后索引行数应等于资产数')
     for (const row of rows) {
       assert.equal(
         row.date_compact,
-        toDateCompact(row.date_taken),
+        toDateCompact(row.date_local),
         `rowid=${row.rowid} 的 date_compact 应与 toDateCompact 一致（两种表示已统一）`,
       )
     }
@@ -186,10 +197,10 @@ test('R-26 回归：结构版本已是最新但索引行数落后时，只补齐
       '回填路径不应改结构版本（否则下次启动又会走重建）',
     )
     const rows = db
-      .prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`)
+      .prepare(`SELECT rowid, date_local, date_compact FROM assets_fts ORDER BY rowid`)
       .all() as {
       rowid: number
-      date_taken: string
+      date_local: string
       date_compact: string
     }[]
     assert.deepEqual(
@@ -198,7 +209,7 @@ test('R-26 回归：结构版本已是最新但索引行数落后时，只补齐
       '两个资产都应进索引，缺失的那条要补上',
     )
     for (const row of rows) {
-      assert.equal(row.date_compact, toDateCompact(row.date_taken), `rowid=${row.rowid} 回填值应正确`)
+      assert.equal(row.date_compact, toDateCompact(row.date_local), `rowid=${row.rowid} 回填值应正确`)
     }
   } finally {
     cleanup(dbPath)
@@ -215,12 +226,16 @@ test('全新空库：首次打开即建表、版本置为当前值，且不误�
     assert.equal((db.prepare(`SELECT count(*) AS c FROM assets`).get() as { c: number }).c, 0)
     assert.equal((db.prepare(`SELECT count(*) AS c FROM assets_fts`).get() as { c: number }).c, 0)
     // 空库要能正常写入并立即可搜：证明 assets_fts 是有效虚拟表而不是空壳
+    const takenLocal = '2024-09-13T08:40:28+08:00'
     db.prepare(
-      `INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, '2024/09/13/A.HEIC', 'photo', 'A.HEIC', '2024-09-13T08:40:28')`,
-    ).run()
+      `INSERT INTO assets (id, file_path, type, filename, taken_at_utc, taken_at_local,
+         tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
+       VALUES (1, '2024/09/13/A.HEIC', 'photo', 'A.HEIC', '2024-09-13T00:40:28.000Z', ?,
+         480, 'exif', 'exif', 'high', 'second', ?)`,
+    ).run(takenLocal, takenLocal)
     db.prepare(
-      `INSERT INTO assets_fts(rowid, search_text, date_taken, date_compact) VALUES (1, lower('A.HEIC'), '2024-09-13T08:40:28', ?)`,
-    ).run(toDateCompact('2024-09-13T08:40:28'))
+      `INSERT INTO assets_fts(rowid, search_text, date_local, date_compact) VALUES (1, lower('A.HEIC'), ?, ?)`,
+    ).run(takenLocal, toDateCompact(takenLocal))
     const hit = db.prepare(`SELECT count(*) AS c FROM assets_fts WHERE assets_fts MATCH ?`).get('20240913')
     assert.equal((hit as { c: number }).c, 1, '写入后应能用紧凑日期搜到')
   } finally {
@@ -244,43 +259,46 @@ test('R-08 回归：date_taken 统一为本地偏移表示，跨月边界归到�
 
     overridePathsForTest({ dbPath })
     const db = getDb()
-    const rows = db.prepare(`SELECT id, date_taken FROM assets ORDER BY id`).all() as {
+    const rows = db.prepare(`SELECT id, taken_at_local FROM assets ORDER BY id`).all() as {
       id: number
-      date_taken: string
+      taken_at_local: string
     }[]
 
     for (const row of rows) {
       const original = assets.find((a) => a.id === row.id)!
-      assert.ok(hasTimezoneOffset(row.date_taken), `id=${row.id} 应统一为带偏移的表示: ${row.date_taken}`)
+      assert.ok(
+        hasTimezoneOffset(row.taken_at_local),
+        `id=${row.id} 应统一成带偏移的表示: ${row.taken_at_local}`,
+      )
       // 不变量一：时刻不变（迁移只换写法，不能挪动照片的真实时间）
       assert.equal(
-        new Date(row.date_taken).getTime(),
+        new Date(row.taken_at_local).getTime(),
         new Date(original.dateTaken).getTime(),
         `id=${row.id} 迁移后时刻必须与迁移前一致`,
       )
-      // 不变量二：按月分组用 substr(date_taken,1,7)，结果必须等于该时刻在本机的年月
-      const d = new Date(row.date_taken)
+      // 不变量二：按月分组用 substr(taken_at_local,1,7)，结果必须等于该时刻在本机的年月
+      const d = new Date(row.taken_at_local)
       const expectedYm = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-      assert.equal(row.date_taken.slice(0, 7), expectedYm, `id=${row.id} 月份切片应等于本地年月`)
+      assert.equal(row.taken_at_local.slice(0, 7), expectedYm, `id=${row.id} 月份切片应等于本地年月`)
     }
     // 已带偏移的行保持字节级不变（不二次换算）
-    assert.equal(rows[2].date_taken, '2024-10-01T00:00:00+08:00', '已完成的行不应被二次改写')
+    assert.equal(rows[2].taken_at_local, '2024-10-01T00:00:00+08:00', '已完成的行不应被二次改写')
 
     // FTS 里的日期必须跟着主表一起更新，否则搜索与排序是两套数据
     const ftsRows = db
-      .prepare(`SELECT rowid, date_taken, date_compact FROM assets_fts ORDER BY rowid`)
+      .prepare(`SELECT rowid, date_local, date_compact FROM assets_fts ORDER BY rowid`)
       .all() as {
       rowid: number
-      date_taken: string
+      date_local: string
       date_compact: string
     }[]
     assert.equal(ftsRows.length, assets.length, '迁移后索引行数应等于资产数')
     for (const row of ftsRows) {
       const main = rows.find((r) => r.id === row.rowid)!
-      assert.equal(row.date_taken, main.date_taken, `rowid=${row.rowid} 的 FTS date_taken 应与主表一致`)
+      assert.equal(row.date_local, main.taken_at_local, `rowid=${row.rowid} 的 FTS date_local 应与主表一致`)
       assert.equal(
         row.date_compact,
-        toDateCompact(main.date_taken),
+        toDateCompact(main.taken_at_local),
         `rowid=${row.rowid} 的 date_compact 应同步重算`,
       )
     }
@@ -301,17 +319,17 @@ test('R-08：迁移幂等——再次打开库不再改写已迁移的值', () =
     seedLegacyDb({ dbPath, assets, ftsVersion: FTS_SCHEMA_VERSION })
 
     overridePathsForTest({ dbPath })
-    const firstRead = getDb().prepare(`SELECT id, date_taken FROM assets`).all() as {
+    const firstRead = getDb().prepare(`SELECT id, taken_at_local FROM assets`).all() as {
       id: number
-      date_taken: string
+      taken_at_local: string
     }[]
-    assert.ok(hasTimezoneOffset(firstRead[0].date_taken), '首次打开应完成迁移')
+    assert.ok(hasTimezoneOffset(firstRead[0].taken_at_local), '首次打开应完成迁移')
 
     // 关掉连接再重新打开 —— 模拟第二次启动（Proxy 会重新走 ensureOpen）
     closeDb()
-    const secondRead = getDb().prepare(`SELECT id, date_taken FROM assets`).all() as {
+    const secondRead = getDb().prepare(`SELECT id, taken_at_local FROM assets`).all() as {
       id: number
-      date_taken: string
+      taken_at_local: string
     }[]
     assert.deepEqual(secondRead, firstRead, '第二次打开不应产生任何变化（幂等的意义）')
 
@@ -442,7 +460,7 @@ test('2026-12-05 回归：缺 source 列的旧库能正常打开，补列后建�
     legacy
       .prepare(`INSERT INTO assets_fts (rowid, search_text, date_taken, date_compact) VALUES (1, ?, ?, ?)`)
       .run('a.heic', dateTaken, toDateCompact(dateTaken))
-    legacy.pragma(`user_version = ${FTS_SCHEMA_VERSION}`)
+    legacy.pragma(`user_version = ${FTS_SCHEMA_VERSION - 1}`)
     legacy.close()
 
     overridePathsForTest({ dbPath })

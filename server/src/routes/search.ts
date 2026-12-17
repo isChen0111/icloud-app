@@ -116,8 +116,8 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
       .map(
         () =>
           `(instr(lower(a.filename), ?) > 0
-             OR instr(a.date_taken, ?) > 0
-             OR instr(replace(a.date_taken, '-', ''), ?) > 0)`,
+             OR instr(a.taken_at_local, ?) > 0
+             OR instr(replace(a.taken_at_local, '-', ''), ?) > 0)`,
       )
       .join(' AND ')
     // 每个 token 依次传 3 个参数（文件名 / ISO 时间 / 紧凑时间）
@@ -141,7 +141,7 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
     const sourceCond = filterConds.map((c) => ` AND ${c}`).join('')
     const sourceArgs = filterArgs
 
-    // MATCH 子串匹配两列（search_text / date_taken 任一命中即可），join 回资产表取真实数据。
+    // MATCH 子串匹配全部分词列（search_text / date_local / date_compact 任一命中即可），join 回资产表取真实数据。
     // try/catch 兜底（审查 P2-B6）：清洗后仍有极少数输入会让 FTS5 抛语法错误
     // （如超长输入/畸形 token 组合），此时返回空结果而非 500。
     let total = 0

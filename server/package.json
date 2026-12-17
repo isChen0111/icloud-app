@@ -11,7 +11,6 @@
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "scan": "tsx --env-file-if-exists=.env src/cli-scan.ts",
-    "dates:backfill": "tsx --env-file-if-exists=.env src/cli-date-backfill.ts",
     "admin:reset": "tsx --env-file-if-exists=.env src/scripts/resetAdminPassword.ts",
     "test": "node --import tsx --test --test-concurrency=3 \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",

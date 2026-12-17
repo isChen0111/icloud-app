@@ -174,7 +174,7 @@ interface LocalLoad {
 function loadLocalAssets(root: string): LocalLoad {
   const rows = getDb()
     .prepare(
-      `SELECT id, file_path, filename, type, date_taken, file_size, file_mtime, live_video
+      `SELECT id, file_path, filename, type, taken_at_local, file_size, file_mtime, live_video
        FROM assets WHERE source = 'icloud'`,
     )
     .all() as {
@@ -182,7 +182,7 @@ function loadLocalAssets(root: string): LocalLoad {
     file_path: string
     filename: string
     type: 'photo' | 'video' | 'live'
-    date_taken: string
+    taken_at_local: string
     file_size: number | null
     file_mtime: number | null
     live_video: string | null
@@ -212,7 +212,7 @@ function loadLocalAssets(root: string): LocalLoad {
     path: r.file_path,
     filename: r.filename,
     type: r.type,
-    dateTaken: r.date_taken,
+    dateTaken: r.taken_at_local,
     size: r.file_size,
     mtime: r.file_mtime,
     liveVideo: r.live_video,

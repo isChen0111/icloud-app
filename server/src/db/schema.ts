@@ -18,6 +18,10 @@
  * （db/libraryMigrations.ts），不再由 db/index.ts 直接 exec。理由：
  * 新库与老库要走的步骤不一样（老库还得补列、回填），这些差异只有放进迁移里
  * 才有地方写清楚「先补列、再建索引用到新列的索引」这个顺序。
+ *
+ * 注意：这里是历史基线（已落账迁移，不许改）。当前最新结构以 v10 迁移后的表为准：
+ * 兼容列 `date_taken` 与旧索引已移除，`taken_at_utc` 等日期列均为 NOT NULL。
+ * FTS 最终结构也不是下面的 v1 定义，而是由 reconcileFts 按 FTS_SCHEMA_VERSION 重建的 date_local 版。
  */
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS assets (
@@ -144,14 +148,17 @@ CREATE TABLE IF NOT EXISTS app_meta (
 
 /**
  * FTS5 表结构版本（修复审查 F-06）：
- * 列定义（search_text / date_taken / date_compact / tokenize）变更时必须 bump 此值，
+ * 列定义（search_text / date_local / date_compact / tokenize）变更时必须 bump 此值，
  * db/index.ts 启动时用 PRAGMA user_version 对比：不一致才 DROP+CREATE + 全量回填，
  * 一致时只按行数差做回填（新增资产场景），正常启动零重建。
  */
-export const FTS_SCHEMA_VERSION = 3
+export const FTS_SCHEMA_VERSION = 4
 // v3（R-26，2026-10-28）：date_compact 生成方式统一（扫描入库保留 T、启动回填却删掉了 T，
 // 同一资产两种索引表示，搜 "20240913T0840" 与 "202409130840" 命中不一致）。
 // 列结构没变，但需要一次全量回填把历史行修正成同一表示，故 bump 触发重建。
+// v4（2026-12-17）：主表 v10 移除 `date_taken`，FTS 日期列同步改名 `date_local`，
+// 回填充当改读 `assets.taken_at_local`；bump 触发一次性 DROP+CREATE+全量回填。
+// 注：上面 SCHEMA_SQL 里的 FTS 定义属于 v1 历史基线，最终结构由 reconcileFts 按本版本重建。
 
 /**
  * 日期基准迁移版本（R-08，2026-10-28）：记录在 `app_meta` 表的 `date_basis` 键下。

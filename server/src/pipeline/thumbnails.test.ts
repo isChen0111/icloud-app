@@ -55,8 +55,13 @@ function useLib(lib: Lib): void {
 /** 插一行最小可用的资产（thumb_status 默认 pending） */
 function insertAsset(relPath: string): void {
   getDb()
-    .prepare(`INSERT INTO assets (file_path, type, filename, date_taken) VALUES (?, 'photo', ?, ?)`)
-    .run(relPath, path.basename(relPath), '2020-01-01T00:00:00+08:00')
+    .prepare(
+      `INSERT INTO assets (file_path, type, filename, taken_at_utc, taken_at_local,
+         tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
+       VALUES (?, 'photo', ?, '2019-12-31T16:00:00.000Z', '2020-01-01T00:00:00+08:00',
+         480, 'dir', 'dir', 'medium', 'second', '2020-01-01T00:00:00+08:00')`,
+    )
+    .run(relPath, path.basename(relPath))
 }
 
 function thumbStatus(assetId: number): string {
