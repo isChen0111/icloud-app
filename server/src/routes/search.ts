@@ -177,10 +177,10 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
                     MAX(CASE WHEN rn = 1 THEN id END) AS thumb_id,
                     MAX(CASE WHEN rn = 1 THEN file_mtime END) AS thumb_rev
              FROM (
-               SELECT substr(COALESCE(a.taken_at_local, a.date_taken), 1, 7) AS ym, a.id, a.file_mtime,
+               SELECT substr(a.taken_at_local, 1, 7) AS ym, a.id, a.file_mtime,
                       ROW_NUMBER() OVER (
-                        PARTITION BY substr(COALESCE(a.taken_at_local, a.date_taken), 1, 7)
-                        ORDER BY COALESCE(a.taken_at_utc, a.date_taken) DESC, a.id DESC
+                        PARTITION BY substr(a.taken_at_local, 1, 7)
+                        ORDER BY a.taken_at_utc DESC, a.id DESC
                       ) AS rn
                FROM assets_fts f
                JOIN assets a ON a.id = f.rowid
@@ -216,7 +216,7 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
           `SELECT a.* FROM assets_fts f
            JOIN assets a ON a.id = f.rowid
            WHERE assets_fts MATCH ? AND ${exactConds}${sourceCond}
-           ORDER BY COALESCE(a.taken_at_utc, a.date_taken) DESC, a.id DESC
+           ORDER BY a.taken_at_utc DESC, a.id DESC
            LIMIT ? OFFSET ?`,
         )
         .all(query, ...exactArgs, ...sourceArgs, limit, offset) as AssetRow[]

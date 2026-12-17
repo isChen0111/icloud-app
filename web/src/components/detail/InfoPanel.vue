@@ -59,7 +59,6 @@ const dateSourceText: Record<string, string> = {
   'directory-mtime': '目录与文件时间兜底',
   mtime: '文件修改时间兜底',
   'mtime-upload-fallback': '上传时刻兜底（缺少原始修改时间）',
-  legacy: '旧版日期记录',
 }
 
 const confidenceText: Record<string, string> = {

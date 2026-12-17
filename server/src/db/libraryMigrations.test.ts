@@ -71,7 +71,7 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
   const db = memoryDb()
   try {
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5, 6, 7, 8] })
+    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9] })
 
     const columns = columnsOf(db, 'assets')
     for (const name of [
@@ -301,6 +301,47 @@ test('升级路径与全新库产出同一套 schema（守住「已落账的迁�
   }
 })
 
+test('v9 清理旧日期表达式索引：删掉 COALESCE 索引，改按 taken_at_* 直接列建索引', () => {
+  const db = memoryDb()
+  try {
+    initializeLibraryDb(db)
+    // 模拟已停在 v8 的老库：v8 曾建表达式索引，来源/类型索引仍按 date_taken 排序
+    db.exec(`DROP INDEX IF EXISTS idx_assets_month_local`)
+    db.exec(`DROP INDEX IF EXISTS idx_assets_source_date`)
+    db.exec(`DROP INDEX IF EXISTS idx_assets_type_date`)
+    db.exec(`CREATE INDEX idx_assets_sort_utc ON assets(COALESCE(taken_at_utc, date_taken) DESC, id DESC)`)
+    db.exec(
+      `CREATE INDEX idx_assets_month_local ON assets(COALESCE(taken_at_local, date_taken), COALESCE(taken_at_utc, date_taken) DESC, id DESC)`,
+    )
+    db.exec(`CREATE INDEX idx_assets_source_date ON assets(source, date_taken DESC, id DESC)`)
+    db.exec(`CREATE INDEX idx_assets_type_date ON assets(type, date_taken DESC, id DESC)`)
+    // 退回账本到 v8，让 v9 重跑
+    db.prepare(`DELETE FROM schema_migrations WHERE version >= 9`).run()
+
+    const report = initializeLibraryDb(db)
+    assert.deepEqual(report.applied, [9], '只应重跑 v9')
+
+    const indexSql = new Map(
+      (
+        db
+          .prepare(
+            `SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`,
+          )
+          .all() as { name: string; sql: string }[]
+      ).map((r) => [r.name, r.sql]),
+    )
+    assert.equal(indexSql.get('idx_assets_sort_utc'), undefined, '表达式排序索引应删除（idx_assets_taken_utc 已覆盖）')
+    assert.match(indexSql.get('idx_assets_month_local') ?? '', /ON assets\(taken_at_local, taken_at_utc DESC, id DESC\)/)
+    assert.match(indexSql.get('idx_assets_source_date') ?? '', /ON assets\(source, taken_at_utc DESC, id DESC\)/)
+    assert.match(indexSql.get('idx_assets_type_date') ?? '', /ON assets\(type, taken_at_utc DESC, id DESC\)/)
+    for (const [name, sql] of indexSql) {
+      if (name.startsWith('idx_assets')) assert.doesNotMatch(sql, /COALESCE\(/i, `${name} 不应再是表达式索引`)
+    }
+  } finally {
+    db.close()
+  }
+})
+
 test('v6 自愈：dup_of 指向已删除的行 → 升级时置空（那份照片恢复可见）', () => {
   const db = memoryDb()
   try {
@@ -325,7 +366,7 @@ test('v6 自愈：dup_of 指向已删除的行 → 升级时置空（那份照�
     assert.equal(visible().c, 0, '前置：这一行确实被 dup_of 藏起来了')
 
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report.applied, [6, 7, 8], '退回 v5 后只该补跑 v6、v7、v8')
+    assert.deepEqual(report.applied, [6, 7, 8, 9], '退回 v5 后只该补跑 v6、v7、v8、v9')
     assert.equal(visible().c, 1, 'v6 之后 dup_of 置空 → 照片墙重新可以看到')
 
     // 幂等：再跑一次没有待执行迁移，也不会把正常的标记清掉

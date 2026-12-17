@@ -19,7 +19,7 @@ export interface AssetDto {
   takenAtUtc: string
   /** 新日期模型：库/运行机器本地时区壁钟时间 + 偏移（展示/分组） */
   takenAtLocal: string
-  /** 日期来源：exif-datetime / mtime / icloudpd-asset-date / legacy ... */
+  /** 日期来源：exif-datetime / mtime / icloudpd-asset-date ... */
   dateSource: string
   /** 日期置信度：high | medium | low */
   dateConfidence: string
@@ -69,7 +69,6 @@ export interface AssetRow {
   id: number
   type: string
   filename: string
-  date_taken: string
   source: string | null
   width: number | null
   height: number | null
@@ -78,13 +77,13 @@ export interface AssetRow {
   gps_lat: number | null
   gps_lon: number | null
   file_mtime: number | null
-  taken_at_utc?: string | null
-  taken_at_local?: string | null
-  tz_offset_minutes?: number | null
-  date_source?: string | null
-  date_confidence?: string | null
-  date_precision?: string | null
-  date_raw?: string | null
+  taken_at_utc: string
+  taken_at_local: string
+  tz_offset_minutes: number | null
+  date_source: string
+  date_confidence: string
+  date_precision: string
+  date_raw: string | null
 }
 
 /** 详情查询行：列表字段 + 实况视频路径（详情接口 SELECT *，全字段） */
@@ -94,25 +93,17 @@ export interface AssetDetailRow extends AssetRow {
 
 /** 输出给前端的资产结构（不含内部状态字段）；导出供 search 路由复用 */
 export function toDto(row: AssetRow): AssetDto {
-  // 历史行在启动回填完成前可能还是 NULL；按路径兜底，语义与回填口径一致
   const source: AssetSource = row.source === 'import' ? 'import' : 'icloud'
-  const takenAtLocal = row.taken_at_local ?? row.date_taken
-  const takenAtUtc =
-    row.taken_at_utc ??
-    (() => {
-      const d = new Date(row.date_taken)
-      return Number.isNaN(d.getTime()) ? row.date_taken : d.toISOString()
-    })()
   return {
     id: row.id,
     type: row.type as AssetDto['type'],
     filename: row.filename,
-    dateTaken: takenAtLocal,
-    takenAtUtc,
-    takenAtLocal,
-    dateSource: row.date_source ?? 'legacy',
-    dateConfidence: row.date_confidence ?? 'medium',
-    tzOffsetMinutes: row.tz_offset_minutes ?? null,
+    dateTaken: row.taken_at_local,
+    takenAtUtc: row.taken_at_utc,
+    takenAtLocal: row.taken_at_local,
+    dateSource: row.date_source,
+    dateConfidence: row.date_confidence,
+    tzOffsetMinutes: row.tz_offset_minutes,
     source,
     // 台账读取走缓存（getMovedIds），每行只是一次 Set.has，不读盘
     provenance: resolveProvenance(source, row.id, getMovedIds()),

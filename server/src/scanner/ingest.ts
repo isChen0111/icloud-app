@@ -41,12 +41,11 @@ export function loadExistingMeta(db: Database.Database): Map<string, ExistingMet
   const existingMeta = new Map<string, ExistingMeta>()
   const rows = db
     .prepare(
-      `SELECT file_path, date_taken, width, height, duration, orientation, gps_lat, gps_lon, type, live_video, content_identifier, live_video_cid, file_size, file_mtime, meta_source, source,
+      `SELECT file_path, width, height, duration, orientation, gps_lat, gps_lon, type, live_video, content_identifier, live_video_cid, file_size, file_mtime, meta_source, source,
         taken_at_utc, taken_at_local, tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw FROM assets`,
     )
     .all() as {
     file_path: string
-    date_taken: string | null
     width: number | null
     height: number | null
     duration: number | null
@@ -61,18 +60,17 @@ export function loadExistingMeta(db: Database.Database): Map<string, ExistingMet
     file_mtime: number | null
     meta_source: string | null
     source: string | null
-    taken_at_utc: string | null
-    taken_at_local: string | null
-    tz_offset_minutes: number | null
-    tz_source: string | null
-    date_source: string | null
-    date_confidence: string | null
-    date_precision: string | null
+    taken_at_utc: string
+    taken_at_local: string
+    tz_offset_minutes: number
+    tz_source: string
+    date_source: string
+    date_confidence: string
+    date_precision: string
     date_raw: string | null
   }[]
   for (const r of rows) {
     existingMeta.set(r.file_path, {
-      dateTaken: r.date_taken,
       width: r.width,
       height: r.height,
       duration: r.duration,
@@ -169,15 +167,15 @@ interface BuiltRow {
 
 /** 从库中原值还原 DateResolution（稳定性合并用） */
 function existingResolution(exist: ExistingMeta | undefined): DateResolution | null {
-  if (!exist || !exist.takenAtUtc || !exist.takenAtLocal || exist.tzOffsetMinutes == null) return null
+  if (!exist || !exist.takenAtUtc || !exist.takenAtLocal) return null
   return {
     takenAtUtc: exist.takenAtUtc,
     takenAtLocal: exist.takenAtLocal,
     tzOffsetMinutes: exist.tzOffsetMinutes,
-    tzSource: (exist.tzSource ?? 'legacy') as DateResolution['tzSource'],
-    dateSource: (exist.dateSource ?? 'legacy') as DateResolution['dateSource'],
-    dateConfidence: (exist.dateConfidence ?? 'medium') as DateResolution['dateConfidence'],
-    datePrecision: (exist.datePrecision ?? 'second') as DateResolution['datePrecision'],
+    tzSource: exist.tzSource as DateResolution['tzSource'],
+    dateSource: exist.dateSource as DateResolution['dateSource'],
+    dateConfidence: exist.dateConfidence as DateResolution['dateConfidence'],
+    datePrecision: exist.datePrecision as DateResolution['datePrecision'],
     dateRaw: exist.dateRaw,
     canPatchExif: false,
   }
@@ -418,17 +416,13 @@ export async function ingestAssets({
         (exist.liveVideoCid ?? null) === (a.liveVideo ? cidOfFile(probe, a.liveVideo) : null) &&
         // 来源列为 NULL 的历史行也要走一次写库（与 file_size 同理）：它是筛选的索引列，
         // 留着 NULL 会让这行在「只看 iCloud」下消失。
-        exist.source === source &&
-        // 旧行尚未带新日期列（迁移后理论上都有，防止手工改库/测试夹具漏写）
-        exist.takenAtUtc != null &&
-        exist.takenAtLocal != null &&
-        exist.dateSource != null
+        exist.source === source
       if (!skipWrite) {
         batch.push([
           a.image.relPath,
           type,
           a.image.fileName,
-          exist.dateTaken,
+          exist.takenAtLocal,
           exist.width,
           exist.height,
           exist.duration,

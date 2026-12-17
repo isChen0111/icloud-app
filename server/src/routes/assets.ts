@@ -21,8 +21,8 @@ import { isMigrateBusy } from '../migrate/state.js'
 import { busyLibraryName } from './libraries.js'
 import { assertIdle } from '../core/jobs.js'
 
-/** 新日期模型排序键：UTC 绝对时刻优先，未回填新列的历史/夹具行回退 date_taken */
-const SORT_UTC = 'COALESCE(taken_at_utc, date_taken)'
+/** 照片墙排序键：UTC 绝对时刻（所有行已回填，不再回退 date_taken） */
+const SORT_UTC = 'taken_at_utc'
 
 export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
   const db = getDb()
@@ -50,7 +50,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     // R-23：旧实现 `... || 0` 兜不住 Infinity（truthy）→ 绑定 SQLite OFFSET 报错 500。
     const offset = parseOffset(query.offset)
     // 来源 / 类型都是等值过滤，且两个维度是 AND 关系。分别有
-    // idx_assets_source_date 与 idx_assets_type_date 两条「等值列 + 排序」索引；
+    // idx_assets_source_date 与 idx_assets_type_date 两条「等值列 + 排序」索引（v9 起按 taken_at_utc 排序）；
     // 组合时 SQLite 会挑一条按序扫、另一条当残余过滤，**都不需要临时排序**。
     // 任意组合（只用其一、两个都用、都不用）都只是拼等值条件，不能用表达式过滤。
     const filterConds: string[] = []
@@ -68,20 +68,25 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     filterConds.push('dup_of IS NULL')
     const filterCond = filterConds.length ? `${filterConds.join(' AND ')} AND ` : ''
     const filterWhere = filterConds.length ? `WHERE ${filterConds.join(' AND ')}` : ''
+    // 没有来源/类型筛选时，SQLite 容易因为 dup_of IS NULL 去选 idx_assets_dup_of 再临时排序
+    // （实测 12k 行约 4.9ms/次，按序扫 idx_assets_taken_utc 约 0.5ms/次）。
+    // 这里显式指定排序索引；有筛选时沿用 source/type 的「等值 + UTC 排序」索引，不加 hint。
+    const indexHint = filterArgs.length === 0 ? 'INDEXED BY idx_assets_taken_utc' : ''
 
-    // 优先游标模式（滚动续载）；提供 offset 时走跳页模式（日期定位）
+    // 优先游标模式（滚动续载）；提供 offset 时走跳页模式（日期定位）。
+    // 游标用行值比较 (taken_at_utc, id) < (?, ?)，与 OR 写法语义相同，但索引能走范围搜索。
     const rows = (
       cursor
         ? db
             .prepare(
-              `SELECT * FROM assets
-               WHERE ${filterCond}((${SORT_UTC} < ?) OR (${SORT_UTC} = ? AND id < ?))
+              `SELECT * FROM assets ${indexHint}
+               WHERE ${filterCond}(taken_at_utc, id) < (?, ?)
                ORDER BY ${SORT_UTC} DESC, id DESC LIMIT ?`,
             )
-            .all(...filterArgs, cursor.dateTaken, cursor.dateTaken, cursor.id, limit + 1)
+            .all(...filterArgs, cursor.dateTaken, cursor.id, limit + 1)
         : db
             .prepare(
-              `SELECT * FROM assets ${filterWhere}
+              `SELECT * FROM assets ${indexHint} ${filterWhere}
                ORDER BY ${SORT_UTC} DESC, id DESC LIMIT ? OFFSET ?`,
             )
             .all(...filterArgs, limit + 1, offset)
@@ -95,7 +100,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       items: page.map(toDto),
       offset, // 本页在全局倒序流中的起始位置（前端跳转后记录，供下一次续载定位）
       // 还有下一页时，用本页最后一条的位置编码游标（offset 跳页后同样无缝接续）
-      nextCursor: hasMore && last ? encodeCursor(last.taken_at_utc ?? last.date_taken, last.id) : null,
+      nextCursor: hasMore && last ? encodeCursor(last.taken_at_utc, last.id) : null,
     })
   })
 
@@ -138,9 +143,9 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     const filterCond = filterConds.length ? `${filterConds.join(' AND ')} AND ` : ''
     const filterWhere = filterConds.length ? `WHERE ${filterConds.join(' AND ')}` : ''
 
-    // 前一张 = 更新的一张；(UTC 时刻, id) 字典序更大。没有新列的历史/夹具行回退 date_taken。
+    // 前一张 = 更新的一张；(UTC 时刻, id) 字典序更大。
     // 同时取邻居的 file_mtime：前端详情页预取/预热大图需要拼与详情一致的 rev URL。
-    const rowSort = row.taken_at_utc ?? row.date_taken
+    const rowSort = row.taken_at_utc
     const prev = db
       .prepare(
         `SELECT id, file_mtime FROM assets
@@ -163,8 +168,8 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     // 实况照片的播放视频相对路径（供前端拼 /api/video/stream）
     const liveVideo = row.live_video ?? null
 
-    // 序号 / 总数（顶栏 "第 N / total 项"）：照片墙按 (date_taken DESC, id DESC) 倒序流，
-    // 排在该资产之前（更新）的数量 = 序号 - 1。走 idx_assets_date 索引，毫秒级。
+    // 序号 / 总数（顶栏 "第 N / total 项"）：照片墙按 (taken_at_utc DESC, id DESC) 倒序流，
+    // 排在该资产之前（更新）的数量 = 序号 - 1。走 idx_assets_taken_utc 索引，毫秒级。
     // 带来源 / 类型筛选时口径必须一致，否则「筛了 iCloud 或实况，顶栏却显示全库总数」。
     const total = (
       db.prepare(`SELECT COUNT(*) AS c FROM assets ${filterWhere}`).get(...filterArgs) as { c: number }

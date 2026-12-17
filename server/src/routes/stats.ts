@@ -385,10 +385,10 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
                 MAX(CASE WHEN rn = 1 THEN id END) AS thumb_id,
                 MAX(CASE WHEN rn = 1 THEN file_mtime END) AS thumb_rev
          FROM (
-           SELECT substr(COALESCE(taken_at_local, date_taken), 1, 7) AS ym, id, file_mtime,
+           SELECT substr(taken_at_local, 1, 7) AS ym, id, file_mtime,
                   ROW_NUMBER() OVER (
-                    PARTITION BY substr(COALESCE(taken_at_local, date_taken), 1, 7)
-                    ORDER BY COALESCE(taken_at_utc, date_taken) DESC, id DESC
+                    PARTITION BY substr(taken_at_local, 1, 7)
+                    ORDER BY taken_at_utc DESC, id DESC
                   ) AS rn
            FROM assets
            ${filterWhere}

@@ -29,7 +29,6 @@
 import type Database from 'better-sqlite3'
 import { DATE_BASIS_VERSION, SCHEMA_SQL } from './schema.js'
 import { hasTimezoneOffset, toLocalIso } from '../utils/date.js'
-import { resolutionFromLegacy, resolutionToColumns } from '../metadata/dateResolver.js'
 import { addColumnIfMissing } from './migrations/columns.js'
 import { runMigrations, type Migration, type MigrationReport } from './migrations/runner.js'
 import { reconcileFts } from './fts.js'
@@ -280,41 +279,55 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
       let filled = 0
       for (const r of rows) {
         if (!r.date_taken) continue
-        const res =
-          resolutionFromLegacy(r.date_taken) ??
-          (() => {
-            const d = new Date(r.date_taken)
-            if (Number.isNaN(d.getTime())) return null
-            const local = toLocalIso(d)
-            if (!local) return null
-            return {
-              takenAtUtc: new Date(Math.floor(d.getTime() / 1000) * 1000).toISOString(),
-              takenAtLocal: local,
-              tzOffsetMinutes: -d.getTimezoneOffset(),
-              tzSource: 'legacy',
-              dateSource: 'legacy',
-              dateConfidence: 'medium',
-              datePrecision: 'second',
-              dateRaw: r.date_taken,
-              canPatchExif: false,
-            }
-          })()
-        if (!res) continue
-        const c = resolutionToColumns(res as Parameters<typeof resolutionToColumns>[0])
+        // v8 是历史迁移：老库升级时只从旧 date_taken 派生基础字段，供后续 dates:backfill 一次性重探。
+        // 运行期已不再识别 legacy 来源，这里直接写原始列值即可（真实库升级早已完成）。
+        const d = new Date(r.date_taken)
+        if (Number.isNaN(d.getTime())) continue
+        const local = toLocalIso(d)
+        if (!local) continue
         update.run(
-          c.taken_at_utc,
-          c.taken_at_local,
-          c.tz_offset_minutes,
-          c.tz_source,
-          c.date_source,
-          c.date_confidence,
-          c.date_precision,
-          c.date_raw,
+          new Date(Math.floor(d.getTime())).toISOString(),
+          local,
+          -d.getTimezoneOffset(),
+          'legacy',
+          'legacy',
+          'medium',
+          'second',
+          r.date_taken,
           r.id,
         )
         filled++
       }
       if (filled > 0) log.info(`[db] 日期双时间字段已从旧 date_taken 派生：${filled} 行（legacy/medium）`)
+    },
+  },
+  /**
+   * v9：清理日期旧数据兼容结构。
+   *
+   * v8 的 `idx_assets_sort_utc` / `idx_assets_month_local` 是 `COALESCE(taken_at_*, date_taken)`
+   * 表达式索引，只为「未回填行的兼容查询」服务。真实库已完成一次性回填、运行期查询改为直接读
+   * `taken_at_utc` / `taken_at_local`，这里删除表达式索引并把排序索引改为直接列索引：
+   *   - `idx_assets_sort_utc` 删除：`idx_assets_taken_utc`（v1 起已建）形状完全相同，无需重复；
+   *   - `idx_assets_month_local` 改按 `(taken_at_local, taken_at_utc DESC, id DESC)`；
+   *   - `idx_assets_source_date` / `idx_assets_type_date` 改按 `taken_at_utc` 排序（照片墙新排序键）。
+   */
+  {
+    version: 9,
+    name: 'date-index-cleanup',
+    up: (db) => {
+      db.exec(`DROP INDEX IF EXISTS idx_assets_sort_utc`)
+      db.exec(`DROP INDEX IF EXISTS idx_assets_month_local`)
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_assets_month_local ON assets(taken_at_local, taken_at_utc DESC, id DESC)`,
+      )
+      db.exec(`DROP INDEX IF EXISTS idx_assets_source_date`)
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_assets_source_date ON assets(source, taken_at_utc DESC, id DESC)`,
+      )
+      db.exec(`DROP INDEX IF EXISTS idx_assets_type_date`)
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, taken_at_utc DESC, id DESC)`,
+      )
     },
   },
 ]

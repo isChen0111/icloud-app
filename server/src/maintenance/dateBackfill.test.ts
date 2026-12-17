@@ -18,7 +18,7 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import sharp from 'sharp'
 import { initializeLibraryDb } from '../db/libraryMigrations.js'
-import { resolutionFromLegacy, makeResolution, type DateResolution, type DateSource } from '../metadata/dateResolver.js'
+import { makeResolution, type DateResolution, type DateSource } from '../metadata/dateResolver.js'
 import { toDateCompact, toLocalIso } from '../utils/date.js'
 import {
   backupLibraryDb,
@@ -94,17 +94,19 @@ function insertAsset(db: Database.Database, over: InsertOverrides): number {
       date_raw: over.date_raw ?? '2024:01:02 03:04:05',
     }
   } else {
-    const res = resolutionFromLegacy(dateTaken)
-    assert.ok(res, '测试夹具 date_taken 必须可解析')
-    const c = res
+    // 测试夹具模拟 v8 迁移后的旧库形态：直接写旧 date_taken 派生出的 legacy 列（生产代码已不再生造 legacy）
+    const d = new Date(dateTaken)
+    assert.ok(!Number.isNaN(d.getTime()), '测试夹具 date_taken 必须可解析')
+    const local = toLocalIso(d)
+    assert.ok(local, '测试夹具 date_taken 必须可格式化')
     vals = {
-      taken_at_utc: over.taken_at_utc ?? c.takenAtUtc,
-      taken_at_local: over.taken_at_local ?? c.takenAtLocal,
-      tz_offset_minutes: over.tz_offset_minutes ?? c.tzOffsetMinutes,
-      tz_source: over.tz_source ?? (legacy ? 'legacy' : c.tzSource),
-      date_source: over.date_source ?? c.dateSource,
-      date_confidence: over.date_confidence ?? c.dateConfidence,
-      date_precision: over.date_precision ?? c.datePrecision,
+      taken_at_utc: over.taken_at_utc ?? new Date(Math.floor(d.getTime())).toISOString(),
+      taken_at_local: over.taken_at_local ?? local,
+      tz_offset_minutes: over.tz_offset_minutes ?? -d.getTimezoneOffset(),
+      tz_source: over.tz_source ?? (legacy ? 'legacy' : 'library-machine'),
+      date_source: over.date_source ?? (legacy ? 'legacy' : 'mtime'),
+      date_confidence: over.date_confidence ?? (legacy ? 'medium' : 'low'),
+      date_precision: over.date_precision ?? 'second',
       date_raw: over.date_raw === undefined ? dateTaken : over.date_raw,
     }
   }
@@ -287,7 +289,6 @@ test('apply：更新日期新列、date_taken 兼容列、FTS，校验通过且�
       id: id1,
       type: row1.type as string,
       filename: row1.filename as string,
-      date_taken: row1.date_taken as string,
       source: row1.source as string,
       width: 100,
       height: 80,

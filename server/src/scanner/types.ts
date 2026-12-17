@@ -28,7 +28,6 @@ export interface RawFile {
  * 改成带值的 Map 后，已入库资产也会走一遍「是否需要写库」的判断。
  */
 export interface ExistingMeta {
-  dateTaken: string | null
   width: number | null
   height: number | null
   duration: number | null
@@ -53,14 +52,14 @@ export interface ExistingMeta {
   metaSource: string | null
   /** 来源子树（2026-12-05）：icloud | import */
   source: string | null
-  /** 日期解析 v8 新列（旧库经迁移回填；缺失时为 null） */
-  takenAtUtc: string | null
-  takenAtLocal: string | null
-  tzOffsetMinutes: number | null
-  tzSource: string | null
-  dateSource: string | null
-  dateConfidence: string | null
-  datePrecision: string | null
+  /** 日期解析新列（已全库回填，现有行必有值） */
+  takenAtUtc: string
+  takenAtLocal: string
+  tzOffsetMinutes: number
+  tzSource: string
+  dateSource: string
+  dateConfidence: string
+  datePrecision: string
   dateRaw: string | null
 }
 

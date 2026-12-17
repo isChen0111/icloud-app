@@ -25,11 +25,10 @@ export type DateSource =
   | 'directory-mtime'
   | 'mtime'
   | 'mtime-upload-fallback'
-  | 'legacy'
 
 export type DateConfidence = 'high' | 'medium' | 'low'
 export type DatePrecision = 'second' | 'subsecond' | 'day'
-export type TzSource = 'exif-offset' | 'apple-offset' | 'library-machine' | 'assumed-machine' | 'legacy' | 'unknown'
+export type TzSource = 'exif-offset' | 'apple-offset' | 'library-machine' | 'assumed-machine' | 'unknown'
 
 export interface DateResolution {
   takenAtUtc: string
@@ -525,20 +524,6 @@ export function statMtimeMs(absPath: string): number | null {
   }
 }
 
-/** 旧数据（date_taken = 本地时间 + 偏移）派生为 DateResolution，迁移 v8 与旧 API 兼容用 */
-export function resolutionFromLegacy(dateTaken: string): DateResolution | null {
-  const parsed = parseIsoWithOffset(dateTaken)
-  if (!parsed) return null
-  return makeResolution(parsed.ms, {
-    dateSource: 'legacy',
-    dateConfidence: 'medium',
-    datePrecision: 'second',
-    tzSource: 'legacy',
-    dateRaw: dateTaken,
-    canPatchExif: false,
-  })
-}
-
 /**
  * 稳定性合并：文件操作（touch mtime / 复制）/元数据被剥离时，不让低置信度兜底覆盖已有高置信度日期。
  * - size 未变仅 mtime 变化（mtime-only）→ 保留旧日期
@@ -552,7 +537,6 @@ export function mergeDateResolution(
   ctx: { sizeChanged: boolean; forceReprobe?: boolean },
 ): DateResolution {
   if (!existing) return fresh
-  if (existing.dateSource === 'legacy') return fresh
   const freshIsFallback =
     fresh.dateSource === 'mtime' ||
     fresh.dateSource === 'mtime-upload-fallback' ||

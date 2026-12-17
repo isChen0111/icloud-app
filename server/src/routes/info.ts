@@ -51,13 +51,13 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
           height: number | null
           duration: number | null
           source?: string | null
-          taken_at_utc?: string | null
-          taken_at_local?: string | null
-          tz_offset_minutes?: number | null
-          date_source?: string | null
-          date_confidence?: string | null
-          date_precision?: string | null
-          date_raw?: string | null
+          taken_at_utc: string
+          taken_at_local: string
+          tz_offset_minutes: number | null
+          date_source: string
+          date_confidence: string
+          date_precision: string
+          date_raw: string | null
         })
       | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
@@ -81,13 +81,13 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
 
     // 日期与照片墙/排序共用同一套 DB 解析结果（不再在信息面板实时重算一个可能不一致的日期）
     const dateFields = {
-      takenAt: row.taken_at_local ?? row.date_taken,
-      takenAtUtc: row.taken_at_utc ?? null,
-      dateSource: row.date_source ?? 'legacy',
-      dateConfidence: row.date_confidence ?? 'medium',
-      datePrecision: row.date_precision ?? 'second',
-      dateRaw: row.date_raw ?? null,
-      tzOffsetMinutes: row.tz_offset_minutes ?? null,
+      takenAt: row.taken_at_local,
+      takenAtUtc: row.taken_at_utc,
+      dateSource: row.date_source,
+      dateConfidence: row.date_confidence,
+      datePrecision: row.date_precision,
+      dateRaw: row.date_raw,
+      tzOffsetMinutes: row.tz_offset_minutes,
     }
 
     // 按类型走不同解析器（只补充设备/编码/GPS 等展示字段）

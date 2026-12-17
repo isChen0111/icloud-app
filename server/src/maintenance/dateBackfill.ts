@@ -620,12 +620,12 @@ export function verifyLibraryDates(db: Database.Database): BackfillVerification 
     problems.ftsExtraRows = ftsExtraRows
   }
 
-  // 月份分组 SQL 校验（照片墙 /api/dates 与搜索月份聚合使用同一表达式）
+  // 月份分组 SQL 校验（与 /api/dates、/api/search 运行期 SQL 一致：直接读新列）
   let monthCount = 0
   try {
     const months = db
       .prepare(
-        `SELECT substr(COALESCE(taken_at_local, date_taken), 1, 7) AS ym, COUNT(*) AS c
+        `SELECT substr(taken_at_local, 1, 7) AS ym, COUNT(*) AS c
          FROM assets GROUP BY ym ORDER BY ym DESC`,
       )
       .all() as { ym: string | null; c: number }[]
@@ -652,9 +652,9 @@ export function verifyLibraryDates(db: Database.Database): BackfillVerification 
   try {
     const page = db
       .prepare(
-        `SELECT id, taken_at_utc, COALESCE(taken_at_utc, date_taken) AS sort_key
+        `SELECT id, taken_at_utc, taken_at_utc AS sort_key
          FROM assets WHERE dup_of IS NULL
-         ORDER BY COALESCE(taken_at_utc, date_taken) DESC, id DESC LIMIT 100`,
+         ORDER BY taken_at_utc DESC, id DESC LIMIT 100`,
       )
       .all() as { id: number; taken_at_utc: string | null; sort_key: string | null }[]
     firstPageCount = page.length
