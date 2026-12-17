@@ -1,0 +1,51 @@
+# AGENTS.md
+
+> 本文件是给 AI / 协作者的最短入口：先读这里，再按任务读 1~2 份文档。文档索引见 `docs/README.md`，唯一事实源规则见 `docs/参考/协作约定与用户偏好.md`。
+
+## 项目一句话
+
+本地 iCloud 照片库：把 iCloud 装不下的照片和视频搬回自己的硬盘，并通过照片墙浏览。单机本地应用，Node ≥22 + Fastify 5 + SQLite + Vue 3；完整定位见 `docs/产品定位.md`。
+
+## 常用命令
+
+- 后端开发：`cd server && npm run dev`（`tsx watch`，改代码会自动重启并可能触发真实库迁移）；生产式启动：`npm start`
+- 前端开发：`cd web && npm run dev`（5173，Vite 绑 IPv6）
+- 后端校验：`cd server && npm run typecheck`、`npm test`
+- 前端校验：`cd web && npm run build`（含 `vue-tsc`）、`npm test`
+- 全量闸门：`bash scripts/check.sh`；Windows 用 `& "C:\Program Files\Git\bin\bash.exe" scripts/check.sh`
+- 格式化：根目录 `npm run format` / `npm run format:check`（只覆盖代码，不含 `docs/` 与 `*.md`）
+- 绿色离线包：根目录 `npm run release`
+- 管理员重置：`cd server && npm run admin:reset`
+- 提交前按 `scripts/check.sh` 五步全绿（prettier → 守卫 → 后端 typecheck/test → 前端 vue-tsc/vitest → 前端 build）
+
+## 硬规则
+
+1. **改动流程**：先给评估方案与影响 → 用户明确确认 → 新建 git 分支改动 → 测试 + 用户验收 → 用户明确说可提交后再 commit / 合并 `main` / `git push origin main` / 清理旧分支。改完不主动提交。
+2. **数据安全**：真实照片库与 `server/cache` 禁止一切写入型实验/扫描/清理；schema 改动前先停后端并备份；测试用临时库。不得基于真实库数据跑破坏性命令。
+3. **删除入口**：删资产行只能经 `deleteAssetById`（`server/src/scanner/reconcile.ts`），禁止裸写 `DELETE FROM assets`（会被守卫拦截）。
+4. **数据库迁移只追加**：已落账的 `schema_migrations` 版本不得修改；新库与升级库 schema 必须一致；`SCHEMA_SQL` 是 v1 历史基线，新列索引在追加列之后无条件建。
+5. **正确性底线**：日期口径、实况配对规则、删除对账保守性、云端对齐前对账与迁移后定向校验都不得为性能或方便移除。
+6. **验证不可省**：`vue-tsc` 不解析模板表达式，必须跑 `npm run build`；后端/前端测试与 Prettier 都要过。
+7. **文档一事一家**：同一事实只写一处，其余只链接；不写死测试数量/资产数/默认值；易变状态只写 `CONTEXT`，历史只进 `docs/archive/`（只读不改）。
+
+## 文档地图（先按任务找 SSOT）
+
+| 要做的事 | 先读 | 唯一事实源 / 备注 |
+|---|---|---|
+| 了解现在系统怎么工作 | `docs/架构设计文档.html`、根 `README.md` | 架构原理以架构文档为准；安装/启动以 README 为准 |
+| 判断功能要不要做 | `docs/产品定位.md`、`docs/参考/不做清单与产品边界.md` | 定位问答; 已拍板不做项不再重复讨论 |
+| 改扫描/监听/进度/刷新 | `docs/扫描机制重构设计.md`、`docs/adr/0002-*`、`docs/参考/踩坑与实测.md` | 扫描实现记录与决策 |
+| 改日期/导入/上传 | `docs/日期解析调研与改进方案.md`、`docs/adr/0001-*` | 日期口径与 icloudpd 参数 |
+| 改云端对齐/迁移/删除 | `docs/adr/0003-*`、相关 archived 方案 | 删除安全边界 |
+| 改权限/会话/库 | `docs/adr/0004-*`、`docs/架构设计文档.html` §0 | 权限边界 |
+| 做性能优化 | `docs/性能审查与优化方案.md`、`docs/adr/0005-*` | 先基线后优化，阶段 A/B/C |
+| 查环境/命令/数据根/离线包 | `docs/参考/技术栈与运行环境.md`、`docs/adr/0006-*` | 运行环境与打包 |
+| 接手当前任务/看下一步 | `docs/CONTEXT-项目上下文快照.md` | 唯一允许写「进行中状态」的地方 |
+| 查历史来龙去脉 | `docs/README.md` 索引、`docs/archive/` | archive 只读，不改原文 |
+
+## 禁区
+
+- 不要修改 `docs/archive/` 下文件；不要用 `--set-exif-datetime` 以外的方式改 `icloud/` 原文件（目前只允许导入链路按规则补写 `import/`）。
+- 不要默认开启 `--xmp-sidecar`；不要给 icloudpd 加 `--delete-list` 等写云端参数（除受控迁移路径）。
+- 不要把轮询改成 WebSocket/SSE、不要加内存全量资产缓存、不要调 `synchronous=OFF`、不要移除对账/校验换速度。
+- 不要把 `POST /api/scan` 当作普通验收手段（它会强制全量重探）。
