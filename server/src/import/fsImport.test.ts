@@ -9,7 +9,8 @@
  *
  * 注意：补写会启动 exiftool 常驻进程，必须在 after 里关掉，否则测试进程不退出。
  */
-import test, { after } from 'node:test'
+import { after } from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'

@@ -11,7 +11,6 @@
  *   ② 磁盘文件消失 → 删除对账清理对应行
  *   ③ 同路径源文件被覆盖 → 元数据重新提取、缩略图状态重置（R-04）
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -19,16 +18,16 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan, scanProgress } from './index.js'
 import { toLocalIso } from '../utils/date.js'
 
-/** 用例期间改写运行时路径（core/libraryRuntime），结束后恢复成进程启动时的值 */
+/** 用例期间改写测试作用域路径，结束后恢复成初始值 */
 const originalConfig = {
-  root: libraryPaths().root,
-  cacheDir: libraryPaths().cacheDir,
-  dbPath: libraryPaths().dbPath,
+  root: initialTestLibraryPaths().root,
+  cacheDir: initialTestLibraryPaths().cacheDir,
+  dbPath: initialTestLibraryPaths().dbPath,
   scanLimit: config.scanLimit,
 }
 

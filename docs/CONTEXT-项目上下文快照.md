@@ -28,7 +28,7 @@
 2. 历史待办「性能审查阶段 A」见 `docs/性能审查与优化方案.md`，与本轮多库重构无关。
 3. 真实库 `lib1` 仅做只读浏览；任何破坏性测试继续使用临时副本或假库 7/8/9，`TestPhotoLib` 仅作只读源（基线清单在 `backups\test-baseline-20261218\TestPhotoLib.sha256`）。
 4. **架构级性能审查待办**：以多库架构消除切库扫描为教训，评估其它模块是否也存在「架构/流程制造不必要工作」的同类坑（重复扫描、重复刷新、重复计算、重复请求、无谓全量重建等），先消除不必要工作，再优化必要工作。
-5. **分支 `refactor/runtime-hardening` 进行中**：① 离线包 `scripts/release/run-server.ps1` 已补 `UV_THREADPOOL_SIZE` 注入（按与 `run.mjs` 相同优先级，启动日志输出实际值；三条优先级场景已验证）；② `libraryPaths()` 已改严格模式：非 `node --test` 无作用域时抛 `LIBRARY_SCOPE_MISSING`，`overridePathsForTest` 仅测试可用（新增用例，后端全量 651 测试通过）；③ 低配缩略图调度临时副本实测通过（60 张 JPG，交互 5 张 53–80ms，未复现需要加跨类别总闸的实证，暂不加复杂度）；④ 删库清理新增静态守卫 `libraries/deleteFlow.guard.test.ts`（所有 `dispose<X>(libraryId)` 导出必须接入 deleteFlow，关键步骤不可移除）；待本分支最终验证后统一验收合并。
+5. **分支 `refactor/runtime-hardening` 进行中**：① 离线包 `scripts/release/run-server.ps1` 已补 `UV_THREADPOOL_SIZE` 注入（按与 `run.mjs` 相同优先级，启动日志输出实际值；三条优先级场景已验证）；② `libraryPaths()` 已改严格模式：无作用域一律抛 `LIBRARY_SCOPE_MISSING`；并按用户要求彻底移除运行时默认路径与 `NODE_TEST_CONTEXT` 测试回退，测试辅助迁到 `src/test-utils/libraryScope.ts`（不进生产构建，单测通过 `testInLibrary()` 建立作用域），`libraryRuntime.test.ts` 增加源码守卫禁止回退后门回归；③ 低配缩略图调度临时副本实测通过（60 张 JPG，交互 5 张 53–80ms，未复现需要加跨类别总闸的实证，暂不加复杂度）；④ 删库清理新增静态守卫 `libraries/deleteFlow.guard.test.ts`（所有 `dispose<X>(libraryId)` 导出必须接入 deleteFlow，关键步骤不可移除）；待本分支最终验证后统一验收合并。
 
 ## 三、已确认的行为边界 / 阻塞
 

@@ -6,18 +6,13 @@
  * 删库/转移/删照片的守卫必须能识别这个间隙（pending 计数），否则会误放行，
  * 让排队中的扫描在已删除的库目录上继续执行。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { config } from '../config.js'
-import {
-  libraryPaths,
-  overridePathsForTest,
-  runWithLibrary,
-  type LibraryPaths,
-} from '../core/libraryRuntime.js'
+import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
+import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb } from '../db/index.js'
 import { assertIdle, isJobBusy } from '../core/jobs.js'
 import { pendingScanCountOf, resetAllScanStatesForTest, scanProgress } from './state.js'

@@ -14,13 +14,12 @@
  * 样本目录不在仓库里（几十 MB 的二进制）。取不到就整组 skip，不判失败——
  * 判据本身的正确性由 pair.test.ts 用注入的方式覆盖。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { config } from '../config.js'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan } from './index.js'
 
@@ -28,9 +27,9 @@ import { runScan } from './index.js'
 const SAMPLE_ROOT = 'F:/Agent Program/icloud-app-agent/TestPhotoLib/live-samples'
 
 const originalConfig = {
-  root: libraryPaths().root,
-  cacheDir: libraryPaths().cacheDir,
-  dbPath: libraryPaths().dbPath,
+  root: initialTestLibraryPaths().root,
+  cacheDir: initialTestLibraryPaths().cacheDir,
+  dbPath: initialTestLibraryPaths().dbPath,
   scanLimit: config.scanLimit,
 }
 

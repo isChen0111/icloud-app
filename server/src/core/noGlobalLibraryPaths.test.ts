@@ -100,7 +100,7 @@ test('3-5：当前库路径只能由 libraryRuntime 自己改写', () => {
   assert.deepEqual(
     offenders,
     [],
-    `不许直接改运行时字段，请用 applyLibrary/resetLibrary/overridePathsForTest：\n${offenders.join('\n')}`,
+    `不许直接改运行时字段，请求/后台任务请用 runWithLibrary 绑定库作用域：\n${offenders.join('\n')}`,
   )
 })
 

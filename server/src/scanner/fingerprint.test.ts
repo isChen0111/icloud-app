@@ -4,22 +4,21 @@
  * 用真实临时库跑 runScan：首次完整扫描写入指纹 → 再切回来直接跳过 →
  * 新增/删除媒体文件会打破指纹并重新入库；非媒体文件不影响。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan, scanProgress } from './index.js'
 import { readStoredFingerprint } from './fingerprint.js'
 
 const original = {
-  root: libraryPaths().root,
-  cacheDir: libraryPaths().cacheDir,
-  dbPath: libraryPaths().dbPath,
+  root: initialTestLibraryPaths().root,
+  cacheDir: initialTestLibraryPaths().cacheDir,
+  dbPath: initialTestLibraryPaths().dbPath,
   scanLimit: config.scanLimit,
 }
 

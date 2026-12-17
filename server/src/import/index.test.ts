@@ -9,14 +9,13 @@
  * 真建一个临时库 → 真跑 startLocalImport → 真跑 runScan → 在「观察到终态的那一瞬」
  * 立刻查 assets 表。撤掉 C-06 的改动，`assetsAtDone` 会是 0，用例直接红。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { startLocalImport } from './index.js'
 import { importStateOf, isImportBusy, resetImportState } from './state.js'
@@ -25,11 +24,11 @@ import { scanProgressOf } from '../scanner/state.js'
 import { clearThumbnailQueue, waitForThumbnailIdle } from '../pipeline/queue.js'
 import type { LibraryRow } from '../db/libraries.js'
 
-/** 用例期间改写运行时路径，结束后恢复成进程启动时的值 */
+/** 用例期间改写测试作用域路径，结束后恢复成初始值 */
 const original = {
-  root: libraryPaths().root,
-  cacheDir: libraryPaths().cacheDir,
-  dbPath: libraryPaths().dbPath,
+  root: initialTestLibraryPaths().root,
+  cacheDir: initialTestLibraryPaths().cacheDir,
+  dbPath: initialTestLibraryPaths().dbPath,
   importScanEveryFiles: config.importScanEveryFiles,
   importScanMinIntervalMs: config.importScanMinIntervalMs,
 }

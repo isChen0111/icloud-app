@@ -3,7 +3,7 @@
  *
  * 多库架构下没有「全局激活库」：谁能操作哪个库由请求路径/查询参数解析后绑定到
  * AsyncLocalStorage 作用域（见 core/libraryRuntime.ts）。这里只做两件事：
- *   1. 读当前作用域对应的注册表行（作用域之外的 CLI/单测没有库行则返回 null）；
+ *   1. 读当前作用域对应的注册表行（作用域外调用会抛 LIBRARY_SCOPE_MISSING；作用域内没有关联库时返回 null）；
  *   2. 确保该库目录存在（懒初始化，幂等）。
  */
 import { libraryPaths } from './core/libraryRuntime.js'
@@ -18,7 +18,7 @@ import { createLogger } from './core/logger.js'
 
 const log = createLogger('context')
 
-/** 当前作用域绑定的库行；无作用域或库已被删除时返回 null（不回落到任何全局激活库） */
+/** 当前作用域绑定的库行；作用域内没有关联库（libraryId=null）或库已被删除时返回 null（不回落到任何全局激活库） */
 export function getCurrentLibrary(): LibraryRow | null {
   const id = libraryPaths().libraryId
   if (id === null) return null

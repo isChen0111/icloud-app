@@ -58,7 +58,7 @@ function releaseSyncSlot(rt: SyncRuntime): void {
   if (release) release()
 }
 
-/** 当前上下文的库 id（无作用域时回 0，供单测直接驱动状态机） */
+/** 当前上下文的库 id（作用域必须已绑定；作用域内 libraryId=null 时归 0，供单测槽位使用） */
 function currentId(): number {
   return libraryPaths().libraryId ?? 0
 }
@@ -101,7 +101,7 @@ export function isSyncBusy(libraryId?: number): boolean {
   if (libraryId !== undefined) return isBusyState(libraryId)
   const scoped = libraryPaths().libraryId
   if (scoped !== null) return isBusyState(scoped)
-  // 无作用域（单测/诊断）：任意库忙碌或默认槽位忙碌都算
+  // 当前作用域未关联库（libraryId=null，单测槽位）：任意库忙碌或默认槽位忙碌都算
   if (isBusyState(0)) return true
   for (const id of runtimes.keys()) {
     if (isBusyState(id)) return true

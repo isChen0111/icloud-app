@@ -16,19 +16,18 @@
  *   - R-26 FTS 结构版本与 date_compact 表示统一（3 例）
  *   - R-08 date_taken 基准统一为「本地时间 + 偏移」+ 幂等（2 例）
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from './index.js'
 import { DATE_BASIS_VERSION, FTS_SCHEMA_VERSION, SCHEMA_SQL } from './schema.js'
 import { hasTimezoneOffset, toDateCompact } from '../utils/date.js'
 
-/** 用例期间会临时改写 libraryPaths().dbPath，结束后恢复成进程启动时的值 */
-const originalDbPath = libraryPaths().dbPath
+/** 用例期间会临时改写测试作用域里的 dbPath，结束后恢复成初始值 */
+const originalDbPath = initialTestLibraryPaths().dbPath
 
 interface SeedAsset {
   id: number

@@ -11,19 +11,14 @@
  *   资产 id 是每个库各自从 1 自增的，lib1 的 id=42 与 lib6 的 id=42 是两张不同的照片；
  *   键里若不区分库，切库后会复用旧库在途的 Promise，拿回旧库的缩略图路径（照片墙串图）。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
-import {
-  libraryPaths,
-  overridePathsForTest,
-  runWithLibrary,
-  type LibraryPaths,
-} from '../core/libraryRuntime.js'
+import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
+import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import {
   beginThumbnailBatch,

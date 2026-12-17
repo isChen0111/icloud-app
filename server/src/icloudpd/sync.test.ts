@@ -7,7 +7,8 @@
  * killProcess 仅在 proc 非空时执行 taskkill，测试中 proc 恒为 null，无副作用。
  * meta.db 指向临时目录，避免 handleSyncExit 正常路径的 touchLibrarySync 污染真实注册表。
  */
-import test, { afterEach } from 'node:test'
+import { afterEach } from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'

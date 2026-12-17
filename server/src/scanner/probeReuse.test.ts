@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import { probeAll } from './probe.js'
 import { manifestKey } from './manifest.js'

@@ -8,13 +8,13 @@
  * 单步失败不阻断后续。watcher 是否真停用代数递增判断——stopWatcher() 的实现就是
  * 递增代数作废所有排队回调，代数是唯一外部可见的证据。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { shutdown, __resetShutdownForTest } from './shutdown.js'
-import { libraryPaths, overridePathsForTest } from './core/libraryRuntime.js'
+import { libraryPaths } from './core/libraryRuntime.js'
+import { testInLibrary as test, overridePathsForTest } from './test-utils/libraryScope.js'
 import { getDb } from './db/index.js'
 import { currentWatcherGeneration, startWatcher } from './scanner/watcher.js'
 

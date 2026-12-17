@@ -8,7 +8,7 @@
  *   ② 遍历结束（拿到媒体候选总数）后立刻把 totalFiles 切到真实总数，而不是等 stat 全部完成；
  *   ③ stat 期间每 200 个文件更新一次 scannedFiles，最终收尾到 total/total。
  */
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'

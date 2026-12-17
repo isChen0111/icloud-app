@@ -6,7 +6,7 @@
  *   - 同时为真时的优先级（导入 → 同步 → 对齐检查 → 迁移 → 扫描）
  *   - 导入/扫描优先用任务状态记录的 libraryId；缺失时才回退到「当前库」
  */
-import { test } from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import { activeJob, busyKinds, isAnyJobBusy, isJobBusy, JOB_LABEL, JOB_PRIORITY } from './jobs.js'
 import { importState, resetImportState } from '../import/state.js'

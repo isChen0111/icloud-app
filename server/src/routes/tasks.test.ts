@@ -8,7 +8,7 @@
  * 不 mock 任何 cancel：这些函数本身都带「不在跑就空转」的守卫，
  * 只要断言「该变的变了、不该变的没变」，就等于验证了守卫还在。
  */
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import Fastify from 'fastify'
 import { registerTaskRoutes } from './tasks.js'
