@@ -177,6 +177,8 @@ export async function probeAll(
 
   let probed = 0
   const probeTotal = files.length
+  // 扫描中途切库后 scanProgress 会换成新库状态；旧探测段只更新属于自己的进度。
+  const ownerLibraryId = scanProgress.libraryId
 
   /**
    * 批量/增量口径（#5）：批量首扫（待探测视频 >= FAST_PATH_MIN_VIDEOS）走纯 JS 快路径，
@@ -324,14 +326,16 @@ export async function probeAll(
       } else {
         await probeOne(f)
       }
+      probed++
       // 进度上报：探测是纯 IO 等待，新库首扫要连着跑十几分钟。
       // 计数直接写进 scannedFiles —— 界面胶囊（App.vue）和扫描弹窗都只读这个字段，
       // message 只有调试接口看得到。不喂的话界面一直停在「已检查 0 个文件」，
       // 看起来就是卡死（2026-11-05 实测：万级文件首扫，前 20 分钟毫无动静）。
-      if (++probed % 200 === 0) {
+      // 第一个文件完成就报一次：首个文件若是慢视频，至少能确认探测已开始，不必再等满 200 个。
+      if ((probed === 1 || probed % 200 === 0) && scanProgress.libraryId === ownerLibraryId) {
         scanProgress.scannedFiles = probed
         scanProgress.message = `读取实况标识 ${probed}/${probeTotal}`
-        await yieldToEventLoop()
+        if (probed % 200 === 0) await yieldToEventLoop()
       }
     }
   }

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { probeAll } from './probe.js'
 import { manifestKey } from './manifest.js'
+import { scanProgress } from './state.js'
 import type { ExistingMeta, RawFile } from './types.js'
 
 function fakeFile(relPath: string, kind: 'image' | 'video'): RawFile {
@@ -65,4 +66,21 @@ test('probeAll：伴生视频提示值为 null 时也复用空标识，不触发
   const probe = await probeAll([mov], new Map(), { liveVideoCidHints: hints })
   assert.equal(probe.cidOf.get(mov.relPath), null)
   assert.equal(probe.videoMeta.size, 0)
+})
+
+test('probeAll：首个文件完成即上报进度，不再等满 200 个', async () => {
+  const img = fakeFile('icloud\\2026\\12\\16\\IMG_3.HEIC', 'image')
+  const existingMeta = new Map<string, ExistingMeta>([
+    [img.relPath, existing({ contentIdentifier: 'uuid-photo' })],
+  ])
+  scanProgress.scannedFiles = 0
+  scanProgress.message = ''
+  try {
+    await probeAll([img], existingMeta)
+    assert.equal(scanProgress.scannedFiles, 1)
+    assert.equal(scanProgress.message, '读取实况标识 1/1')
+  } finally {
+    scanProgress.scannedFiles = 0
+    scanProgress.message = ''
+  }
 })

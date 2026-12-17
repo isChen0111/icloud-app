@@ -279,6 +279,9 @@ async function scanLibrary(
         if (unchanged.has(key)) liveVideoCidHints.set(key, cid)
       }
     }
+    // 探测阶段重新上报自己的进度（probed/probeTotal）：收集段把 scannedFiles
+    // 走到了文件总数，这里必须归零，否则 probeAll 的第一次进度回写会从 1 开始倒退。
+    scanProgress.scannedFiles = 0
     const probe = await probeAll(files, existingMeta, {
       forceReprobe,
       liveVideoCidHints: reuseManifest && manifestUsable ? liveVideoCidHints : undefined,

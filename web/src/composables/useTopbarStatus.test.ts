@@ -70,8 +70,13 @@ describe('useTopbarStatus', () => {
     })
 
     it('扫描中优先于一切，并带上库名（多库下要知道等哪一边）', async () => {
-      await load(makeStats({ scan: { status: 'scanning', scannedFiles: 1234 } }))
-      expect(bar.statusSummary.value).toBe('正在扫描 · 我的相册 · 已检查 1,234 个文件')
+      await load(makeStats({ scan: { status: 'scanning', scannedFiles: 1234, totalFiles: 2000 } }))
+      expect(bar.statusSummary.value).toBe('正在扫描 · 我的相册 · 已检查 1,234 / 2,000 个文件')
+    })
+
+    it('扫描收集阶段还没有总数时显示遍历文案，不显示「已检查 0 个文件」', async () => {
+      await load(makeStats({ scan: { status: 'scanning', scannedFiles: 0, totalFiles: 0 } }))
+      expect(bar.statusSummary.value).toBe('正在扫描 · 我的相册 · 正在遍历目录…')
     })
 
     it('落库中（同步在跑、还没开始扫描）说「正在下载新照片」，不能说「已同步」', async () => {

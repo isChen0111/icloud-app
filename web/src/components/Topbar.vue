@@ -469,7 +469,11 @@ onBeforeUnmount(() => {
           <span class="row-value">
             <template v-if="scanPhase === 'scanning'">
               <span class="spinner" />
-              {{ numberFormat.format(stats?.scan.scannedFiles ?? 0) }} 个文件
+              <template v-if="(stats?.scan.totalFiles ?? 0) > 0">
+                {{ numberFormat.format(stats?.scan.scannedFiles ?? 0) }} /
+                {{ numberFormat.format(stats?.scan.totalFiles ?? 0) }} 个文件
+              </template>
+              <template v-else>正在遍历目录…</template>
             </template>
             <!-- 落库中：这一格回答用户真正关心的问题——「现在能看多少张」。
                  不新增元素，就用原本写「待开始」的位置。口径是 assets 表行数

@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import PQueue from 'p-queue'
 
 export interface WalkResult {
   files: string[]
@@ -79,5 +80,79 @@ export async function walkDir(dir: string): Promise<WalkResult> {
       }
     }
   }
+  return result
+}
+
+export interface WalkDirPoolOptions {
+  /** 同时处理的目录数（默认 16）；目录遍历本身是 I/O 等待，串行会让 CPU 大量空转 */
+  concurrency?: number
+  /**
+   * 每发现一个普通文件时同步回调（指向普通文件的符号链接也会回调，并带上已取到的 stat）。
+   *
+   * 扫描收集阶段用它把「文件 stat」与「目录遍历」重叠起来：回调里只应把任务放进队列，
+   * 不要在回调里 await 或做重活，否则会占住目录 worker。
+   */
+  onFile?: (full: string, knownStat?: fs.Stats) => void
+}
+
+/**
+ * `walkDir` 的并发版本：遍历口径与 `walkDir` 完全一致（隐藏目录跳过、符号链接不跟随目录、
+ * readdir 失败写 errors 并继续、空目录记入 emptyDirs），只是目录读取并发执行，且可在发现
+ * 文件时同步回调。
+ *
+ * 为什么单独放一个函数而不是直接改 `walkDir`：`walkDir` 被导入链路复用，顺序与默认行为
+ * 要保持原样；收集阶段需要的是「边遍历边 stat」，由调用方通过 onFile 控制。
+ * `files` / `errors` / `emptyDirs` 在并发下不保证顺序，调用方如依赖顺序需自行排序。
+ */
+export async function walkDirPool(dir: string, options: WalkDirPoolOptions = {}): Promise<WalkResult> {
+  const result: WalkResult = { files: [], errors: [], emptyDirs: [] }
+  const queue = new PQueue({ concurrency: Math.max(1, Math.floor(options.concurrency ?? 16)) })
+  let failure: unknown = null
+
+  const enqueueDir = (current: string): void => {
+    if (failure) return
+    void queue
+      .add(async () => {
+        let entries: fs.Dirent[]
+        try {
+          entries = await fs.promises.readdir(current, { withFileTypes: true })
+        } catch (err) {
+          result.errors.push(`${current}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`)
+          return
+        }
+        if (entries.length === 0) result.emptyDirs.push(current)
+        for (const entry of entries) {
+          if (entry.name.startsWith('.') && entry.isDirectory()) continue
+          const full = path.join(current, entry.name)
+          if (entry.isDirectory()) {
+            enqueueDir(full)
+          } else if (entry.isFile()) {
+            result.files.push(full)
+            options.onFile?.(full)
+          } else if (entry.isSymbolicLink()) {
+            let linkStat: fs.Stats | null = null
+            try {
+              linkStat = await fs.promises.stat(full)
+            } catch {
+              linkStat = null
+            }
+            if (linkStat?.isFile()) {
+              result.files.push(full)
+              options.onFile?.(full, linkStat)
+            } else {
+              const kind = linkStat?.isDirectory() ? '→ directory' : '（目标不可读）'
+              result.errors.push(`${full}: symbolic link ${kind}`)
+            }
+          }
+        }
+      })
+      .catch((err) => {
+        failure ??= err
+      })
+  }
+
+  enqueueDir(dir)
+  await queue.onIdle()
+  if (failure) throw failure
   return result
 }

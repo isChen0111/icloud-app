@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { IMAGE_EXTS, VIDEO_EXTS, isHeicName, mediaKindOf } from './mediaTypes.js'
 import { yieldEvery, yieldToEventLoop } from './async.js'
-import { walkDir } from './fsWalk.js'
+import { walkDir, walkDirPool } from './fsWalk.js'
 
 test('mediaKindOf：图片 / 视频 / 非媒体', () => {
   assert.equal(mediaKindOf('/a/b/IMG_0001.HEIC'), 'image')
@@ -131,4 +131,78 @@ test('walkDir：目录不存在只是记 errors，不抛', async () => {
   assert.deepEqual(result.files, [])
   assert.equal(result.errors.length, 1)
   assert.match(result.errors[0], /ENOENT/)
+})
+
+test('walkDirPool：并发遍历与 walkDir 口径一致，onFile 每个文件恰好回调一次', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fswalk-pool-'))
+  try {
+    fs.mkdirSync(path.join(root, '2026', '08', '14'), { recursive: true })
+    fs.writeFileSync(path.join(root, '2026', '08', '14', 'A.HEIC'), 'x')
+    fs.writeFileSync(path.join(root, '2026', '08', '14', 'notes.txt'), 'x')
+    fs.mkdirSync(path.join(root, '.hidden'))
+    fs.writeFileSync(path.join(root, '.hidden', 'ignored.json'), 'x')
+    fs.mkdirSync(path.join(root, 'empty-dir'))
+
+    const seen: string[] = []
+    const [serial, pooled] = await Promise.all([
+      walkDir(root),
+      walkDirPool(root, {
+        concurrency: 8,
+        onFile: (full) => {
+          seen.push(full)
+        },
+      }),
+    ])
+
+    const norm = (files: string[]) => files.map((f) => path.relative(root, f).replace(/\\/g, '/')).sort()
+    assert.deepEqual(norm(pooled.files), norm(serial.files), '文件集合一致')
+    assert.deepEqual(norm(pooled.files), ['2026/08/14/A.HEIC', '2026/08/14/notes.txt'])
+    assert.equal(pooled.errors.length, 0)
+    assert.equal(pooled.emptyDirs.length, 1)
+    assert.ok(pooled.emptyDirs[0]!.endsWith('empty-dir'))
+    assert.deepEqual(norm(seen), norm(pooled.files), 'onFile 回调覆盖所有文件且不重复')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('walkDirPool：目录不存在只记 errors，不抛', async () => {
+  const missing = path.join(os.tmpdir(), `not-exist-pool-${Date.now()}`)
+  const result = await walkDirPool(missing, { concurrency: 4 })
+  assert.deepEqual(result.files, [])
+  assert.equal(result.errors.length, 1)
+  assert.match(result.errors[0], /ENOENT/)
+})
+
+test('walkDirPool：指向目录的链接计入 errors，不静默跳过（与 walkDir 同口径）', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fswalk-pool-link-'))
+  const target = path.join(root, 'real')
+  const link = path.join(root, 'linked')
+  fs.mkdirSync(target, { recursive: true })
+  fs.writeFileSync(path.join(target, 'IMG_2.HEIC'), 'x')
+  try {
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+  } catch {
+    try {
+      fs.unlinkSync(link)
+    } catch {
+      /* 链接未创建成功 */
+    }
+    fs.rmSync(root, { recursive: true, force: true })
+    t.skip('当前环境无创建符号链接的权限')
+    return
+  }
+  try {
+    const result = await walkDirPool(root, { concurrency: 8 })
+    assert.equal(result.errors.length, 1)
+    assert.match(result.errors[0], /symbolic link/)
+    assert.equal(result.files.length, 1)
+  } finally {
+    try {
+      fs.unlinkSync(link)
+    } catch {
+      /* 已不存在 */
+    }
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })

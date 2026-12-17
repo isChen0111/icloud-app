@@ -243,8 +243,9 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     log: (message, err) => log.error(message, err),
   })
 
-  // 启动即尝试恢复落盘缓存；未命中且当前无任务时后台开算（不阻塞任何请求）
-  sizeCache.ensure()
+  // 不在路由注册时主动开算：registerStatsRoutes 早于启动扫描开始，此时 scanProgress
+  // 仍是 idle，isQuiet 会误判成安静期，体积遍历会与启动扫描的 collect 同时抢磁盘 IO。
+  // 交给首次 /api/stats 请求按当前 isQuiet 决策（扫描期间跳过，扫描结束后再补算）。
 
   app.get('/api/stats', async (request, reply) => {
     // 没有任何库（还没建库，或这个账号名下没有库）→ 回零值，**不碰任何库**。

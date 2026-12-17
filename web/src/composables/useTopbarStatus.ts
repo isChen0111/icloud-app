@@ -158,7 +158,10 @@ export function useTopbarStatus() {
 
     const { scan, thumbnails } = stats.value
     if (scan.status === 'scanning') {
-      return `正在扫描${currentLibSuffix.value} · 已检查 ${numberFormat.format(scan.scannedFiles)} 个文件`
+      // 遍历目录 + 筛媒体文件期间还不知道总数（totalFiles=0），此时显示阶段文案而不是
+      // 「已检查 0 个文件」，避免把正常的收集期误读成卡死；拿到总数后再报 N / M。
+      if (scan.totalFiles <= 0) return `正在扫描${currentLibSuffix.value} · 正在遍历目录…`
+      return `正在扫描${currentLibSuffix.value} · 已检查 ${numberFormat.format(scan.scannedFiles)} / ${numberFormat.format(scan.totalFiles)} 个文件`
     }
     if (scan.status === 'error') return '照片库扫描失败'
     // 落库优先于「已同步」：搬运文件时图库在变，不能显示成静止的已完成状态。
