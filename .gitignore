@@ -56,3 +56,7 @@ desktop.ini
 
 # 生成的 PDF（架构设计文档导出物，不入库）
 /docs/*.pdf
+
+# VitePress 文档站构建缓存与产物（可重建，不入库）
+/docs/架构/.vitepress/cache/
+/docs/架构/.vitepress/dist/

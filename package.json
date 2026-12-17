@@ -6,9 +6,13 @@
   "scripts": {
     "format": "prettier --write \"server/src/**/*.ts\" \"web/src/**/*.{ts,vue}\" \"web/index.html\" \"web/vite.config.ts\" \"web/vitest.config.ts\"",
     "format:check": "prettier --check \"server/src/**/*.ts\" \"web/src/**/*.{ts,vue}\" \"web/index.html\" \"web/vite.config.ts\" \"web/vitest.config.ts\"",
+    "docs:dev": "vitepress dev docs/架构",
+    "docs:build": "vitepress build docs/架构",
+    "docs:preview": "vitepress preview docs/架构",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1"
   },
   "devDependencies": {
-    "prettier": "^3.10.2"
+    "prettier": "^3.10.2",
+    "vitepress": "1.6.4"
   }
 }
