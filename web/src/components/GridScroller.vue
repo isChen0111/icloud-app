@@ -553,7 +553,8 @@ onBeforeUnmount(() => {
       />
       <span class="label dim">{{ colCount }} 列 · {{ itemWidth }}px</span>
       <span class="spacer" />
-      <span class="label dim"
+      <!-- 虚拟滚动诊断信息：按要求隐藏（保留实现，恢复时去掉 v-show="false"） -->
+      <span v-show="false" class="label dim"
         >items={{ dataSource.loadedCount }} rows={{ rows.length }} virt={{
           rowVirtualizer.getVirtualItems().length
         }}</span

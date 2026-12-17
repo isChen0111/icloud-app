@@ -570,8 +570,8 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <!-- F-02 队列指标：快速滚动/诊断用，只读展示，不影响任何逻辑 -->
-        <div v-if="stats?.thumbQueueMetrics" class="queue-metrics">
+        <!-- F-02 队列指标：快速滚动/诊断用，只读展示，不影响任何逻辑；2026-12-17 按要求隐藏（保留实现，恢复时去掉 v-show="false"） -->
+        <div v-if="stats?.thumbQueueMetrics" v-show="false" class="queue-metrics">
           <span
             >运行 <b>{{ stats.thumbQueueMetrics.running }}</b></span
           >
