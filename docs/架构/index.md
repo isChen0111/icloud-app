@@ -80,7 +80,7 @@
 
 这些约束被多处代码依赖，改任一模块前先确认：
 
-- **库路径唯一事实源**：读路径只用 `libraryPaths()`（作用域内取 ALS，作用域外回退到无库默认路径）；显式从库行派生用 `libraryPathsOf(lib)`；请求级绑定只用 `runWithLibrary(paths, fn)`。`libraryRuntime.ts` 不再提供全局切换/挂载函数。
+- **库路径唯一事实源**：读路径只用 `libraryPaths()`（作用域内取 ALS；非测试环境无作用域直接抛 `LIBRARY_SCOPE_MISSING`，仅 `node --test` 子进程可读测试 fallback）；显式从库行派生用 `libraryPathsOf(lib)`；请求级绑定只用 `runWithLibrary(paths, fn)`。`libraryRuntime.ts` 不再提供全局切换/挂载函数。
 - **每库独立运行时**：数据库连接、watcher 会话、扫描链、同步/导入/云端对齐/迁移状态、缩略图账本、认证会话归属都按 `libraryId` 分片（`scopedState`/Map）；同库内部互斥，不同库互不拒绝（全局硬件槽位只排队、不拒绝任务）。切库是**纯前端视图切换**，不停止服务端任务、不清队列、不关别库连接。
 - **连接按库池化、每次属性访问解析**：`getDb()` 是稳定 Proxy，路由注册时拿到的引用仍指向本次请求/任务的库；statement 只在函数内 prepare，不能跨连接缓存。删库只关闭该库连接（`closeDbFor`）。
 - **两棵树语义分离**：`icloud/` 跟云端走，对齐只清它；`import/` 不跟云端走，对齐不碰它。没有任何跨树自动清理。
@@ -102,7 +102,7 @@
 - **自适应的边界**：硬件画像只在启动时探测一次，运行中不重新探测硬件；后台缩略图并发最低降为 1；降载不抢占已在运行的任务，只影响后续派发（单任务有超时上限，但长任务仍会占用槽位一段时间）。
 - **懒初始化的可见性边界**：库只在进程内首次收到其 owner 请求时才初始化并启动 watcher 与启动对账；服务重启后未被访问的库不会实时监听或自动补扫，直到下次打开才补。删库/转移/改配置等管理类请求刻意不触发懒初始化。
 - **连接池与多库资源成本**：`core/runtime-pool.ts` 最多保留 6 个 SQLite 连接（LRU 淘汰），每个已初始化库还持有 watcher、状态对象与文件句柄；家庭少量库没问题，但不是无限扩展。`prepare()` 的 statement 不能跨请求缓存，因为连接淘汰后会关闭。
-- **作用域纪律与默认回退**：`libraryPaths()` 在无 AsyncLocalStorage 作用域时回退到无库默认路径（只供 CLI/单测）；生产新增后台任务/定时器若忘记捕获 `LibraryPaths` 并用 `runWithLibrary` 绑定，可能静默操作默认路径而不是立即失败。后续可评估生产环境无作用域时直接 fail-fast。
+- **作用域纪律与严格模式**：`libraryPaths()` 只读 AsyncLocalStorage 作用域；非测试运行时无作用域直接抛 `LIBRARY_SCOPE_MISSING`（2026-12-18 起），不会回退默认路径。仅 `node --test` 子进程（`NODE_TEST_CONTEXT` 存在）允许读 `fallback` 默认路径，`overridePathsForTest` 在非测试环境调用也会直接报错。CLI 等无请求入口必须显式 `libraryPathsOf(lib)` 加 `runWithLibrary`；新增后台任务/定时器仍需绑定所属库，否则会立即报错而非静默写默认库。
 - **全局公平性与排队**：扫描槽位和 `taskSlots` 等全局槽位是 FIFO，不按用户或库做配额；一个大导入或同步可以长期占用唯一槽位，其他库任务排队。设计目标是「慢但不拒绝」，不是严格公平调度。
 - **删库清理是持续维护项**：新增按库状态、队列或外部进程时，必须同步接入 `libraries/deleteFlow.ts`（取消、等待在途任务、dispose）及 `core/jobs.ts` 的忙碌守卫，否则会留下状态残留或删目录竞态。
 - **启动方式与线程池**：`UV_THREADPOOL_SIZE` 必须在 Node 启动前设置；`server/scripts/run.mjs` 与离线包 `scripts/release/run-server.ps1` 都已按「外部环境变量 > `server/.env` > 按可用核数推导 `clamp(max(4, 核数 × 2), 4, 16)`」注入并在日志中输出实际值。自定义部署（Docker/systemd/自建脚本）若直接执行入口文件，仍需显式设置该变量或经 `run.mjs` 启动，否则会退回默认值 4，导致资源画像与实际 libuv 线程池不一致。

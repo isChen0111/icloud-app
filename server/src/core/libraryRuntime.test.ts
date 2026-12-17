@@ -105,3 +105,30 @@ test('runtime: 回调抛异常后作用域仍然清理', () => {
   )
   assert.equal(libraryPaths().libraryId, null)
 })
+
+test('runtime: 非测试运行时无作用域直接抛 LIBRARY_SCOPE_MISSING，不回退默认路径', () => {
+  const saved = process.env.NODE_TEST_CONTEXT
+  delete process.env.NODE_TEST_CONTEXT
+  try {
+    assert.throws(
+      () => libraryPaths(),
+      (err: unknown) =>
+        err instanceof Error &&
+        (err as Error & { code?: string }).code === 'LIBRARY_SCOPE_MISSING',
+      '生产路径漏绑库必须立即失败，而不是静默落到默认路径',
+    )
+    const lib = libraryPathsOf({ id: 7, library_root: '/l7', cache_dir: '/c7', cookie_dir: '/c7/ck' })
+    assert.equal(
+      runWithLibrary(lib, () => libraryPaths().libraryId),
+      7,
+      '只要显式绑定作用域，严格模式仍正常工作',
+    )
+    assert.throws(
+      () => overridePathsForTest({ root: '/tmp/nope' }),
+      /node --test/,
+      '测试覆写入口也不能在生产运行时使用',
+    )
+  } finally {
+    if (saved !== undefined) process.env.NODE_TEST_CONTEXT = saved
+  }
+})

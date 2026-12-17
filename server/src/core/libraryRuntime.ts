@@ -8,9 +8,9 @@
  *   - **没有全局激活库**。每个 HTTP 请求 / 后台任务在进入时用显式库 id 校验归属后，
  *     通过 `runWithLibrary(paths, fn)`（AsyncLocalStorage.run）绑定本次执行的库；
  *   - 模块内读路径一律 `libraryPaths()`，它只读 ALS 作用域；生产路径不存在「兜底到
- *     全局当前库」的分支；
- *   - 无作用域（CLI 单库模式 / 单元测试直接构造临时目录）时使用 `fallback` 默认路径，
- *     由 `overridePathsForTest` 显式设置，避免把测试隔离逻辑和生产回退混在一起。
+ *     全局当前库」的分支，漏绑作用域直接抛 `LIBRARY_SCOPE_MISSING`，不静默落到默认路径；
+ *   - 仅 `node --test` 子进程（`NODE_TEST_CONTEXT` 存在）允许无作用域时读 `fallback`
+ *     默认路径，由 `overridePathsForTest` 覆写到临时目录，避免把测试隔离逻辑和生产回退混在一起。
  *
  * 为什么用 run 而不是 enterWith：
  *   Node 官方文档明确建议优先使用 `run()`（作用域在有界回调内自动失效）；
@@ -46,15 +46,33 @@ function defaults(): LibraryPaths {
   }
 }
 
-/** 只在无 ALS 作用的 CLI/单测场景使用的默认路径；生产请求必须显式绑定 */
+/** 仅 node --test 子进程（NODE_TEST_CONTEXT 存在）使用的默认路径；生产请求必须显式绑定 */
 let fallback: LibraryPaths = defaults()
 
 /** 库作用域（请求与后台任务共用同一个 ALS 实例，子任务自动继承父任务的库） */
 const scope = new AsyncLocalStorage<LibraryPaths>()
 
+/** 非测试运行时漏绑库作用域的明确错误（不让它静默写默认路径） */
+export class LibraryScopeMissingError extends Error {
+  readonly code = 'LIBRARY_SCOPE_MISSING'
+
+  constructor() {
+    super('当前执行没有绑定照片库上下文：请求/后台任务必须通过 runWithLibrary 绑定，CLI 请显式传入 libraryPathsOf(lib)')
+    this.name = 'LibraryScopeMissingError'
+  }
+}
+
+/** 只有 node --test 子进程允许读 fallback；生产服务器/CLI 一律要求显式作用域或显式库路径 */
+function allowsUnscopedFallback(): boolean {
+  return process.env.NODE_TEST_CONTEXT !== undefined
+}
+
 /** 当前执行所属库的路径（唯一事实来源） */
 export function libraryPaths(): LibraryPaths {
-  return scope.getStore() ?? fallback
+  const scoped = scope.getStore()
+  if (scoped) return scoped
+  if (allowsUnscopedFallback()) return fallback
+  throw new LibraryScopeMissingError()
 }
 
 /** 从注册表行构造路径集合（纯函数） */
@@ -89,8 +107,11 @@ export function inRequestScope(): boolean {
   return scope.getStore() !== undefined
 }
 
-/** 测试专用：覆写无作用域时的默认路径（生产请求作用域不读它） */
+/** 测试专用：覆写无作用域时的默认路径（只在 node --test 子进程可用，生产调用直接报错） */
 export function overridePathsForTest(patch: Partial<LibraryPaths>): void {
+  if (!allowsUnscopedFallback()) {
+    throw new Error('overridePathsForTest 只能在 node --test 子进程中使用')
+  }
   fallback = { ...fallback, ...patch }
 }
 
