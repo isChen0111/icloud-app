@@ -24,15 +24,14 @@ import { registerSession } from './http/session.js'
 import { registerLibraryScope } from './http/library-scope.js'
 import { registerAuditLog } from './http/audit.js'
 import { purgeOldAudit } from './core/audit.js'
-import { libraryPaths } from './core/libraryRuntime.js'
 import { registerErrorHandler } from './core/errors.js'
 import { registerValidation } from './core/validation.js'
 import { createLogger } from './core/logger.js'
 
 const log = createLogger('app')
-import { getDb } from './db/index.js'
-import { ensureDefaultLibrary, getMetaDb } from './db/libraries.js'
-import { applyLibraryPaths } from './context.js'
+import { registerLibraryLifecycle } from './core/libraryLifecycle.js'
+import { resourceProfile, describeResourceProfile } from './core/resources.js'
+import { getMetaDb } from './db/libraries.js'
 import { registerAssetRoutes } from './routes/assets.js'
 import { registerThumbRoutes } from './routes/thumb.js'
 import { registerVideoRoutes } from './routes/video.js'
@@ -52,11 +51,8 @@ import { registerThumbCacheRoutes } from './routes/thumbCache.js'
 import { registerTaskRoutes } from './routes/tasks.js'
 import { registerSessionRoutes } from './routes/session.js'
 import { registerUserRoutes } from './routes/users.js'
-import { runScan, scanProgress } from './scanner/index.js'
-import { startWatcher } from './scanner/watcher.js'
-import { cleanStaleTempFiles } from './pipeline/thumbnails.js'
-import { startDetailCacheScheduler, stopDetailCacheScheduler } from './pipeline/detailCache.js'
-import { cleanStaleImportTemp, resolveMultipartOptions } from './import/upload.js'
+import { startDetailCacheScheduler } from './pipeline/detailCache.js'
+import { resolveMultipartOptions } from './import/upload.js'
 import { probeFfmpeg } from './ffmpeg.js'
 import { shutdown } from './shutdown.js'
 
@@ -79,20 +75,6 @@ async function main(): Promise<void> {
     log.info('[users] 首次设置待完成：请在浏览器中创建管理员账号并设置密码')
   }
 
-  const lib = ensureDefaultLibrary()
-  if (lib) {
-    applyLibraryPaths(lib)
-    log.info(`[libraries] 激活库: ${lib.name} (${lib.library_root})`)
-
-    // ② 数据库初始化（激活库的 library.db，建表）
-    getDb()
-    cleanStaleTempFiles()
-    // 清理上次异常退出留下的上传临时目录（不阻塞启动）
-    void cleanStaleImportTemp(libraryPaths().cacheDir)
-  } else {
-    log.info('[libraries] 无照片库，等待首次引导创建（主页将显示引导流程）')
-  }
-
   const app = Fastify({ logger: true })
 
   // ①.5 统一错误契约（阶段 2-2）：失败响应一律 `{ error: 人话, code: 机器码 }`。
@@ -109,6 +91,10 @@ async function main(): Promise<void> {
   //     必须在 registerSession 之后（要用 currentUser）、所有业务路由之前（钩子只作用于其后注册的路由）。
   //     解析通过后 enterLibraryScope()，之后 handler 里的 libraryPaths() / getDb() 都指向该库。
   await registerLibraryScope(app)
+  // 多库运行时（2026-12-17）：没有全局激活库，启动时也不打开任何 library.db；
+  // 具体库的目录检查、旧临时文件清理、watcher、首次增量扫描都在该库的第一个 owner 请求时懒初始化
+  // （见 core/libraryLifecycle.ts）。
+  await registerLibraryLifecycle(app)
   // ①.9 审计（阶段 3.5-B）：写操作落 meta.db 的 audit_log。
   //     必须也在路由之前注册（钩子只对其后注册的路由生效）；与写权限拦截共用同一张规则表，
   //     所以「被 403 拦下的越权尝试」同样会留下记录。
@@ -198,12 +184,11 @@ async function main(): Promise<void> {
   //    放在 listen 之前会把「端口打开」一起拖住几秒，前端表现为「后端没起来」。
   //    监听地址可配置：默认 0.0.0.0 局域网可访问；设 HOST=127.0.0.1 仅本机。
   await app.listen({ port: config.port, host: config.host })
-  // 启动横幅统一用同一份库快照，避免三行日志各打各的
-  const paths = libraryPaths()
+  // 启动横幅：打印资源画像与槽位（多库运行时不再有「当前激活库」）
   log.info(`📸 本地 iCloud 照片浏览器后端已启动`)
-  log.info(`   照片库: ${paths.root}`)
-  log.info(`   数据库: ${paths.dbPath}`)
+  log.info(`   ${describeResourceProfile(resourceProfile)}`)
   log.info(`   API:    http://127.0.0.1:${config.port}/api/stats`)
+  log.info('   照片库: 按请求显式库上下文加载（首次 owner 请求时懒初始化 watcher 与增量扫描）')
 
   // ③.2 二进制自检（不阻塞）：跑一次 `ffmpeg -version`，把版本写进日志。
   //     shared 构建只拷了 exe、漏了同目录 DLL 时，进程会在启动瞬间退出且 stderr 为空，
@@ -234,23 +219,7 @@ async function main(): Promise<void> {
     void shutdown(app, 'unhandledRejection').then(() => process.exit(1))
   })
 
-  // ④ 启动后台全量同步（P2+-1）：幂等增量，新增入库 + 删除对账 + 配对修正。
-  //    不 await；前端轮询 /api/stats 获取状态并在结束时刷新照片墙。
-  //    无库时不启动（引导流程建库后再扫描）。
-  if (lib) {
-    void runScan('startup', { allowSkipUnchanged: true }).catch((err) => {
-      scanProgress.status = 'error'
-      scanProgress.message = (err as Error).message
-      log.error(`启动同步失败: ${(err as Error).message}`)
-    })
-  }
-
-  // ⑤ 目录热监听（P2+-1）：手动拷入/删除/重命名文件 → 自动触发同步
-  if (lib) startWatcher()
-
-  // ⑥ 详情大图缓存治理：启动 30 秒后淘汰一次，之后每 24 小时一次。
-  //    30 秒是为避开启动扫描的 IO 高峰；定时器内部每次触发才读当前库的 cacheDir，
-  //    切库后自然作用于新库，不需要重排。DETAIL_CACHE_DAYS=0 时函数内部直接返回。
+  // ⑤ 详情大图缓存治理：启动 30 秒后遍历全部库各自清理一次，之后每 24 小时一次。
   startDetailCacheScheduler()
 }
 

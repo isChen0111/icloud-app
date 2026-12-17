@@ -14,6 +14,7 @@ import { readContentIdentifier } from '../metadata/exifWrite.js'
 import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
 import { createLogger } from '../core/logger.js'
 import { yieldToEventLoop } from '../core/async.js'
+import { resourceProfile } from '../core/resources.js'
 import { scanProgress } from './state.js'
 import { manifestKey } from './manifest.js'
 import type { ExistingMeta, ProbeCache, RawFile } from './types.js'
@@ -312,7 +313,7 @@ export async function probeAll(
    * 8 是经验值：与缩略图并发同档，8 个 ffprobe 子进程并行对 SSD/机械盘都是舒适区，
    * 再高就开始抢 IO、单文件反而变慢。
    */
-  const concurrency = Math.max(1, Math.min(8, files.length))
+  const concurrency = Math.max(1, Math.min(resourceProfile.scan.probeConcurrency, files.length))
   let cursor = 0
   const worker = async (): Promise<void> => {
     for (;;) {

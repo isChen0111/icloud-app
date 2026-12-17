@@ -19,10 +19,10 @@ import { config } from '../config.js'
 import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
 import { closeDb, getDb } from '../db/index.js'
 import { startLocalImport } from './index.js'
-import { importState, isImportBusy, resetImportState } from './state.js'
-import { stopWatcher } from '../scanner/watcher.js'
-import { scanProgress } from '../scanner/index.js'
-import { clearThumbnailQueue } from '../pipeline/queue.js'
+import { importStateOf, isImportBusy, resetImportState } from './state.js'
+import { stopAllWatchers } from '../scanner/watcher.js'
+import { scanProgressOf } from '../scanner/state.js'
+import { clearThumbnailQueue, waitForThumbnailIdle } from '../pipeline/queue.js'
 import type { LibraryRow } from '../db/libraries.js'
 
 /** 用例期间改写运行时路径，结束后恢复成进程启动时的值 */
@@ -50,22 +50,23 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
         .jpeg()
         .toFile(path.join(src, `P_${i}.jpg`))
     }
+    const cacheDir = path.join(dir, 'cache')
     overridePathsForTest({ root: libRoot })
-    overridePathsForTest({ cacheDir: path.join(dir, 'cache') })
-    overridePathsForTest({ dbPath: path.join(dir, 'library.db') })
+    overridePathsForTest({ cacheDir })
+    overridePathsForTest({ dbPath: path.join(cacheDir, 'library.db') })
     // 本用例不需要周期扫描（只有 3 个文件），关掉以免引入无关的时序
     config.importScanEveryFiles = 0
 
-    resetImportState()
+    resetImportState(1)
     // 只用到 library_root（派生 import/ 目标根），其余字段与本用例无关
-    const lib = { id: 1, library_root: libRoot } as unknown as LibraryRow
+    const lib = { id: 1, library_root: libRoot, cache_dir: cacheDir, cookie_dir: path.join(dir, 'cookies') } as unknown as LibraryRow
     assert.equal(startLocalImport(lib, src, 'copy').ok, true)
 
     let sawScanning = false
     let assetsAtDone: number | null = null
     for (let i = 0; i < 4000; i++) {
-      if (importState.phase === 'scanning') sawScanning = true
-      if (importState.finishedAt != null) {
+      if (importStateOf(1).phase === 'scanning') sawScanning = true
+      if (importStateOf(1).finishedAt != null) {
         assetsAtDone = (getDb().prepare('SELECT COUNT(*) AS c FROM assets').get() as { c: number }).c
         break
       }
@@ -73,23 +74,24 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
     }
 
     assert.ok(assetsAtDone !== null, '导入应在合理时间内结束')
-    assert.equal(importState.status, 'done')
+    assert.equal(importStateOf(1).status, 'done')
     assert.equal(assetsAtDone, 3, 'status 变 done 时必须已经入库（C-06 的核心不变量）')
     assert.equal(sawScanning, true, '中间应经过 phase=scanning 这个阶段')
-    assert.equal(importState.phase, 'idle', '终态写回后阶段复位')
+    assert.equal(importStateOf(1).phase, 'idle', '终态写回后阶段复位')
     assert.equal(isImportBusy(), false, '结束后忙碌位必须释放，否则切库/删库全被卡死')
   } finally {
     // 先等流水线真正收尾（落库扫描结束）再拆环境：
     // 用例失败时（比如断言在 scanning 阶段就红）流水线还在跑，它的 finally 会 startWatcher()，
     // 若不等待，清理后监听会被重新拉起来——而且指向已恢复的 config，即真实的照片库。
     for (let i = 0; i < 600; i++) {
-      if (!isImportBusy() && scanProgress.status !== 'scanning') break
+      if (!isImportBusy() && scanProgressOf(1).status !== 'scanning') break
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
     // watcher 会一直持有临时目录的句柄，必须先停；缩略图队列同理（本用例扫出了 3 个待生成项）
-    stopWatcher()
-    clearThumbnailQueue()
-    resetImportState()
+    stopAllWatchers()
+    clearThumbnailQueue(1)
+    await waitForThumbnailIdle()
+    resetImportState(1)
     closeDb()
     overridePathsForTest({ root: original.root })
     overridePathsForTest({ cacheDir: original.cacheDir })
@@ -103,7 +105,7 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
 /**
  * 边导边看：归置期间就要能扫出入库，照片墙不必等到全部归置结束。
  *
- * 断言方式是「在 phase 仍是 copying 时观察 scanProgress.runId」——runId 在
+ * 断言方式是「在 phase 仍是 copying 时观察 scanProgressOf(1).runId」——runId 在
  * doRunScan 一开始就自增，不依赖那轮扫描跑完，所以不会因为扫描比拷贝慢而假红。
  * 若周期扫描被去掉，runIdWhileCopying 会一直停在起始值。
  */
@@ -120,40 +122,42 @@ test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片
       .toFile(path.join(src, `P_${String(i).padStart(3, '0')}.jpg`))
   }
   try {
+    const cacheDir = path.join(dir, 'cache')
     overridePathsForTest({ root: libRoot })
-    overridePathsForTest({ cacheDir: path.join(dir, 'cache') })
-    overridePathsForTest({ dbPath: path.join(dir, 'library.db') })
+    overridePathsForTest({ cacheDir })
+    overridePathsForTest({ dbPath: path.join(cacheDir, 'library.db') })
     config.importScanEveryFiles = 20
     config.importScanMinIntervalMs = 0
 
-    resetImportState()
-    const lib = { id: 1, library_root: libRoot } as unknown as LibraryRow
-    const runIdStart = scanProgress.runId
+    resetImportState(1)
+    const lib = { id: 1, library_root: libRoot, cache_dir: cacheDir, cookie_dir: path.join(dir, 'cookies') } as unknown as LibraryRow
+    const runIdStart = scanProgressOf(1).runId
     let runIdWhileCopying = runIdStart
     let assetsWhileCopying = 0
 
     assert.equal(startLocalImport(lib, src, 'copy').ok, true)
     for (let i = 0; i < 20_000; i++) {
-      if (importState.phase === 'copying') {
-        runIdWhileCopying = Math.max(runIdWhileCopying, scanProgress.runId)
+      if (importStateOf(1).phase === 'copying') {
+        runIdWhileCopying = Math.max(runIdWhileCopying, scanProgressOf(1).runId)
         assetsWhileCopying = Math.max(assetsWhileCopying, countAssets())
       }
-      if (importState.finishedAt != null) break
+      if (importStateOf(1).finishedAt != null) break
       await new Promise((resolve) => setTimeout(resolve, 1))
     }
 
     assert.ok(runIdWhileCopying > runIdStart, '归置阶段内必须已经派发过扫描（否则照片墙要等到全部归置完）')
     assert.ok(assetsWhileCopying > 0, '归置还没结束，库里就应该已经有照片了')
     assert.equal(countAssets(), N, '结尾的最终扫描仍要把照片全部收进来')
-    assert.equal(importState.status, 'done')
+    assert.equal(importStateOf(1).status, 'done')
   } finally {
     for (let i = 0; i < 600; i++) {
-      if (!isImportBusy() && scanProgress.status !== 'scanning') break
+      if (!isImportBusy() && scanProgressOf(1).status !== 'scanning') break
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
-    stopWatcher()
-    clearThumbnailQueue()
-    resetImportState()
+    stopAllWatchers()
+    clearThumbnailQueue(1)
+    await waitForThumbnailIdle()
+    resetImportState(1)
     closeDb()
     overridePathsForTest({ root: original.root })
     overridePathsForTest({ cacheDir: original.cacheDir })

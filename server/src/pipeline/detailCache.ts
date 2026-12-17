@@ -19,7 +19,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { libraryPaths } from '../core/libraryRuntime.js'
-import { activeDetailCacheDays } from '../db/libraries.js'
+import { detailCacheDaysOf, listLibraries } from '../db/libraries.js'
+import { config } from '../config.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('detail-cache')
@@ -35,7 +36,8 @@ const CACHE_FILE = /^\d+\.webp$/i
  */
 function resolveRetainDays(explicit?: number): number {
   if (explicit !== undefined) return explicit
-  return activeDetailCacheDays()
+  const id = libraryPaths().libraryId
+  return id !== null ? detailCacheDaysOf(id) : config.detailCacheDays
 }
 
 export function detailCacheDir(cacheDir: string = libraryPaths().cacheDir): string {
@@ -172,15 +174,16 @@ let firstTimer: NodeJS.Timeout | null = null
 /**
  * 启动周期清理：启动 30 秒后跑一次，之后每 24 小时一次。
  *
- * 为什么不做「跟着切库重排」：定时器每次触发时才读当前库的 cacheDir，
- * 切库后自然作用于新库，不需要重排；旧库的缓存会在它下次被激活时再清。
- * 进程退出前用 `stopDetailCacheScheduler()` 收掉，避免 tsx watch 重启时留下空转定时器。
+ * 多库运行时：定时器触发时无请求作用域，遍历 meta.db 里所有库，
+ * 各自按自己的 cacheDir 与 detail_cache_days 清理——不再只看「当前激活库」。
  */
 export function startDetailCacheScheduler(firstDelayMs: number = FIRST_RUN_DELAY_MS): void {
   stopDetailCacheScheduler()
   const run = (): void => {
     try {
-      cleanupDetailCache()
+      for (const lib of listLibraries()) {
+        cleanupDetailCache({ cacheDir: lib.cache_dir, retainDays: lib.detail_cache_days })
+      }
     } catch (err) {
       log.warn('[thumb] 详情缓存清理失败：', (err as Error).message)
     }

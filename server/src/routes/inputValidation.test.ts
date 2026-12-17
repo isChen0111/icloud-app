@@ -140,13 +140,12 @@ test('POST /api/libraries：缺 name / 空名 / 超长 / 非法字符 → 400（
   }
 })
 
-test('PATCH /api/libraries/:id/active：非法 id → 400（改造前是英文 invalid id）', async () => {
+test('PATCH /api/libraries/:id/active：旧激活接口已移除 → 404', async () => {
   const { app, cleanup } = await makeApp()
   try {
     for (const id of ['abc', '0', '-3', '1.5']) {
       const res = await app.inject({ method: 'PATCH', url: `/api/libraries/${id}/active` })
-      assert.equal(res.statusCode, 400, `id=${id} 应被拒`)
-      assertBadRequest(res.json(), /id 必须是/)
+      assert.equal(res.statusCode, 404, `id=${id} 的旧接口应不再存在`)
     }
   } finally {
     await app.close()

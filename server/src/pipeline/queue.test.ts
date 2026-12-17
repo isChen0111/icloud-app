@@ -16,15 +16,25 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import sharp from 'sharp'
 import { config } from '../config.js'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import {
+  libraryPaths,
+  overridePathsForTest,
+  runWithLibrary,
+  type LibraryPaths,
+} from '../core/libraryRuntime.js'
 import { closeDb, getDb } from '../db/index.js'
 import {
   beginThumbnailBatch,
   clearThumbnailQueue,
+  enqueueAsset,
+  getQueueMetrics,
   getThumbnailProgress,
   queueSize,
   runInteractiveThumbnail,
+  waitForLibraryThumbnailIdle,
+  waitForThumbnailIdle,
 } from './queue.js'
 import { inFlightKey } from './thumbnails.js'
 
@@ -143,6 +153,154 @@ test('3-6：库存量预算仍全局（分片的只是计数，不另开队列�
     overridePathsForTest(original)
     fs.rmSync(dirA, { recursive: true, force: true })
     fs.rmSync(dirB, { recursive: true, force: true })
+  }
+})
+
+test('P0：clearThumbnailQueue 真正取消排队中的后台缩略图任务，任务体不再执行', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-cancel-bg-'))
+  const root = path.join(dir, 'photos')
+  const cacheDir = path.join(dir, 'cache')
+  const relPath = path.join('import', '2026', '01', '01', 'a.jpg')
+  fs.mkdirSync(path.join(root, 'import', '2026', '01', '01'), { recursive: true })
+  fs.mkdirSync(cacheDir, { recursive: true })
+  await sharp({ create: { width: 32, height: 32, channels: 3, background: '#808080' } })
+    .jpeg()
+    .toFile(path.join(root, relPath))
+
+  const paths: LibraryPaths = {
+    libraryId: 101,
+    root,
+    cacheDir,
+    dbPath: path.join(cacheDir, 'library.db'),
+    cookieDir: '',
+  }
+
+  let assetId = 0
+  try {
+    runWithLibrary(paths, () => {
+      const db = getDb()
+      const info = db
+        .prepare(
+          `INSERT INTO assets (file_path, type, filename, taken_at_utc, taken_at_local,
+             tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
+           VALUES (?, 'photo', ?, '2015-02-19T06:12:00.000Z', '2015-02-19T14:12:00+08:00',
+             480, 'exif', 'exif', 'high', 'second', '2015-02-19T14:12:00+08:00')`,
+        )
+        .run(relPath, 'a.jpg')
+      assetId = Number(info.lastInsertRowid)
+    })
+
+    // 占满全部缩略图执行槽位，让待测资产任务只能排队在 scheduler 里
+    const totalSlots = Math.max(1, config.thumbConcurrency)
+    const blockerLib: LibraryPaths = {
+      libraryId: 999,
+      root: path.join(dir, 'blocker-root'),
+      cacheDir: path.join(dir, 'blocker-cache'),
+      dbPath: path.join(dir, 'blocker.db'),
+      cookieDir: '',
+    }
+    const releases: Array<() => void> = []
+    const blockers = Array.from({ length: totalSlots }, () =>
+      runWithLibrary(blockerLib, () =>
+        runInteractiveThumbnail(
+          () =>
+            new Promise<void>((resolve) => {
+              releases.push(resolve)
+            }),
+        ),
+      ),
+    )
+    const waitStarted = Date.now()
+    while (getQueueMetrics().running < totalSlots) {
+      if (Date.now() - waitStarted > 3000) throw new Error('占位缩略图任务未在 3s 内占满槽位')
+      await new Promise((r) => setTimeout(r, 5))
+    }
+
+    runWithLibrary(paths, () => enqueueAsset({ id: assetId, type: 'photo' }, 'background'))
+    await new Promise((r) => setTimeout(r, 20))
+
+    // 模拟删库：取消目标库排队任务，然后释放占位任务让调度器继续派发
+    clearThumbnailQueue(paths.libraryId)
+    for (const release of releases) release()
+    await Promise.all(blockers)
+    await waitForThumbnailIdle()
+    await new Promise((r) => setTimeout(r, 20))
+
+    const thumbsDir = path.join(cacheDir, 'thumbs', 'grid')
+    const generated = fs.existsSync(thumbsDir) ? fs.readdirSync(thumbsDir) : []
+    assert.deepEqual(generated, [], '已取消的排队任务不应再生成缩略图文件')
+    runWithLibrary(paths, () => {
+      const row = getDb().prepare('SELECT thumb_status FROM assets WHERE id = ?').get(assetId) as {
+        thumb_status: string
+      }
+      assert.notEqual(row.thumb_status, 'done', '已取消的排队任务不应把缩略图标记为 done')
+    })
+  } finally {
+    clearThumbnailQueue(101)
+    clearThumbnailQueue(999)
+    closeDb()
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // Windows 偶发占用
+    }
+  }
+})
+
+test('P0：waitForLibraryThumbnailIdle 只等目标库在途缩略图，不被其他库拖住', async () => {
+  const makeLib = (id: number, dir: string): LibraryPaths => ({
+    libraryId: id,
+    root: path.join(dir, `root-${id}`),
+    cacheDir: path.join(dir, `cache-${id}`),
+    dbPath: path.join(dir, `lib-${id}.db`),
+    cookieDir: '',
+  })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-drain-lib-'))
+  const libA = makeLib(201, dir)
+  const libB = makeLib(202, dir)
+  let releaseA: () => void = () => {}
+  let markStarted: () => void = () => {}
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve
+  })
+  try {
+    const taskA = runWithLibrary(libA, () =>
+      runInteractiveThumbnail(async () => {
+        markStarted()
+        await new Promise<void>((resolve) => {
+          releaseA = resolve
+        })
+      }),
+    )
+    await started
+
+    // 目标库没有在途任务 → 立即完成（不被 libA 正在跑的任务拖住）
+    const idleB = await Promise.race([
+      waitForLibraryThumbnailIdle(libB.libraryId).then(() => 'idle'),
+      new Promise((resolve) => setTimeout(() => resolve('timeout'), 200)),
+    ])
+    assert.equal(idleB, 'idle', '没有在途任务的库应立即视为空闲')
+
+    // 目标库有在途任务 → 必须等它真正结束才 resolve
+    let drained = false
+    const drainA = waitForLibraryThumbnailIdle(libA.libraryId).then(() => {
+      drained = true
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(drained, false, '在途缩略图未结束前不能被判定为空闲')
+    releaseA()
+    await taskA
+    await drainA
+    assert.equal(drained, true, '在途缩略图结束后等待应 resolve')
+  } finally {
+    clearThumbnailQueue(201)
+    clearThumbnailQueue(202)
+    await waitForThumbnailIdle()
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // Windows 偶发占用
+    }
   }
 })
 

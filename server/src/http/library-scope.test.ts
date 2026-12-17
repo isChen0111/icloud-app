@@ -23,7 +23,7 @@ import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
 import { bootstrapTestSuper } from '../test-utils/users.js'
-import { enterLibraryScope, libraryPaths } from '../core/libraryRuntime.js'
+import { libraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
 import { registerAuditLog } from './audit.js'
 import { registerSessionRoutes } from '../routes/session.js'
@@ -58,10 +58,10 @@ function seedTwoLibraries(tmp: string, ownerUserId: number, guestUserId: number)
   //   1 = 主人的激活库（挂载库）
   //   2 = 主人自己的、但没挂载的库（验 409「请先切换」）
   //   3 = 另一个人的库（验「看不见就是无权」）
-  const plans: Array<{ id: number; ownerId: number; active: number }> = [
-    { id: 1, ownerId: ownerUserId, active: 1 },
-    { id: 2, ownerId: ownerUserId, active: 0 },
-    { id: 3, ownerId: guestUserId, active: 0 },
+  const plans: Array<{ id: number; ownerId: number }> = [
+    { id: 1, ownerId: ownerUserId },
+    { id: 2, ownerId: ownerUserId },
+    { id: 3, ownerId: guestUserId },
   ]
   for (const p of plans) {
     const cacheDir = path.join(tmp, `lib${p.id}`)
@@ -69,10 +69,10 @@ function seedTwoLibraries(tmp: string, ownerUserId: number, guestUserId: number)
     fs.mkdirSync(cookieDir, { recursive: true })
     meta
       .prepare(
-        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?, ?)`,
+        `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?)`,
       )
-      .run(p.id, `库${p.id}`, path.join(tmp, `photos${p.id}`), cacheDir, cookieDir, now, p.active, p.ownerId)
+      .run(p.id, `库${p.id}`, path.join(tmp, `photos${p.id}`), cacheDir, cookieDir, now, p.ownerId)
   }
   // 每个库的 library.db 各写一行标记（getDb 首次访问会建表并跑迁移）
   const paths = (id: number) => ({
@@ -83,11 +83,12 @@ function seedTwoLibraries(tmp: string, ownerUserId: number, guestUserId: number)
     cookieDir: path.join(tmp, 'cookies'),
   })
   for (const id of [1, 2, 3]) {
-    enterLibraryScope(paths(id))
-    const db = getDb()
-    db.exec(`CREATE TABLE IF NOT EXISTS probe (v TEXT)`)
-    db.prepare(`DELETE FROM probe`).run()
-    db.prepare(`INSERT INTO probe (v) VALUES (?)`).run(`lib${id}`)
+    runWithLibrary(paths(id), () => {
+      const db = getDb()
+      db.exec(`CREATE TABLE IF NOT EXISTS probe (v TEXT)`)
+      db.prepare(`DELETE FROM probe`).run()
+      db.prepare(`INSERT INTO probe (v) VALUES (?)`).run(`lib${id}`)
+    })
   }
 }
 
@@ -308,7 +309,7 @@ test('并发隔离：两个请求同时在飞，各读各的库，不会读到�
   }
 })
 
-test('权限矩阵：别人的库一律 404，自己的库未挂载时写 409', async () => {
+test('权限矩阵：别人的库一律 404，自己的库都可写', async () => {
   const h = await setupWithApp()
   try {
     // guest 对库 1 没有任何关系 → 与「库不存在」同一句，不泄漏存在性。
@@ -322,15 +323,15 @@ test('权限矩阵：别人的库一律 404，自己的库未挂载时写 409', 
     assert.equal(notMine.statusCode, 404)
     assert.equal((notMine.json() as { code: string }).code, 'LIBRARY_NOT_FOUND')
 
-    // owner 对库 2 有写权限，但库 2 不是后台挂载库（挂载的是 active=1 的库 1）→ 409
-    const notMounted = await h.app.inject({
+    // owner 对自己的任意库（库 2）都可写：多库运行时不再有「只有挂载库可写」的限制
+    const own = await h.app.inject({
       method: 'POST',
       url: '/api/write?lib=2',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.ownerToken },
     })
-    assert.equal(notMounted.statusCode, 409)
-    assert.equal((notMounted.json() as { code: string }).code, 'LIBRARY_NOT_MOUNTED')
+    assert.equal(own.statusCode, 200)
+    assert.deepEqual(own.json(), { ok: true })
   } finally {
     await h.app.close()
     h.done()
@@ -377,7 +378,7 @@ test('解析纯函数：路径里的库 id 优先于 ?lib=（操作某库的路�
  * 切库与删未激活库必须放行（它们本来就作用在没挂载的库上），
  * 其余写操作在未挂载时一律 409，未知路径也按最严格处理。
  */
-test('写操作规则：切库与改库放行，其余未挂载一律拒，未知路径默认拒', () => {
+test('写操作规则：owner 可写任意自己的库，managed 一律 403，无库 409', () => {
   const h = setup()
   try {
     const libRow = (id: number): never =>
@@ -391,7 +392,6 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
         auth_status: 'none',
         last_sync_at: null,
         created_at: '2026-12-13T00:00:00.000Z',
-        active: id === 1 ? 1 : 0,
         until_found: 20,
         recent_limit: 0,
         detail_cache_days: 90,
@@ -415,37 +415,19 @@ test('写操作规则：切库与改库放行，其余未挂载一律拒，未�
     assert.equal(managed?.status, 403)
     assert.equal(managed?.code, 'LIBRARY_MANAGED_ONLY')
 
-    // owner 但库未挂载（挂载的是库 1）：删照片 409
-    const notMounted = checkWrite(req('DELETE', '/api/assets'), ownerScope)
-    assert.equal(notMounted?.status, 409)
-    assert.equal(notMounted?.code, 'LIBRARY_NOT_MOUNTED')
+    // owner 对自己的库（无论是否当前选中）可写：删照片不再有挂载限制
+    assert.equal(checkWrite(req('DELETE', '/api/assets'), ownerScope), null)
 
-    // 切库 / 改配置 / 删库不要求挂载——否则「切到库 2」会要求「已经在库 2」
-    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/active'), ownerScope), null)
+    // 改配置 / 删库同样只要求 owner
     assert.equal(checkWrite(req('PATCH', '/api/libraries/2'), ownerScope), null)
     assert.equal(checkWrite(req('DELETE', '/api/libraries/2'), ownerScope), null)
-
-    /**
-     * `PATCH /api/libraries/:id/config`（同步参数 + 详情缓存天数）同样不要求挂载。
-     *
-     * 这条曾经漏了：规则表里只有 `^/api/libraries/\d+$`（精确到库本身），
-     * `:id/config` 落进「未知路径 = 修改照片库 + 要求挂载」的默认分支。
-     * 后果不是安全漏洞而是**正常操作被 409**：`LibsTab` 的「详情大图缓存」面板
-     * 对每张库卡片都渲染，在非激活库上改保留期就会撞上「请先切换到该库」，
-     * 而那句文案对「改一个配置项」来说是答非所问。
-     */
     assert.equal(checkWrite(req('PATCH', '/api/libraries/2/config'), ownerScope), null)
-    // 放宽的只有挂载这一条，归属照旧：超管改别人库的配置仍是 403
+    // 归属校验照旧：超管改别人库的配置仍是 403
     assert.equal(checkWrite(req('PATCH', '/api/libraries/2/config'), managedScope)?.status, 403)
 
-    // 但切库仍要 owner：超管不能把别人的库切成自己的激活库
-    // （这是 §4「激活库只接受 owner」那条安全边界的直接体现）
-    assert.equal(checkWrite(req('PATCH', '/api/libraries/2/active'), managedScope)?.status, 403)
-
-    // 未知写路径按最严格处理（要求挂载），不给「新路由忘了登记」留后门
-    const unknown = checkWrite(req('POST', '/api/something-new'), ownerScope)
-    assert.equal(unknown?.status, 409)
-    assert.equal(unknown?.code, 'LIBRARY_NOT_MOUNTED')
+    // 未知写路径也要求 owner（默认动作是「修改照片库」）
+    assert.equal(checkWrite(req('POST', '/api/something-new'), ownerScope), null)
+    assert.equal(checkWrite(req('POST', '/api/something-new'), managedScope)?.status, 403)
 
     // 无库时的写：明确说「没有可操作的库」，而不是笼统 403
     const noScope = checkWrite(req('POST', '/api/scan'), null)
@@ -477,7 +459,6 @@ test('读权限：managed 禁止库内容，owner 放行，未知 API 默认拒�
         auth_status: 'none',
         last_sync_at: null,
         created_at: '2026-12-13T00:00:00.000Z',
-        active: 0,
         until_found: 20,
         recent_limit: 0,
         detail_cache_days: 90,
@@ -670,7 +651,7 @@ test('超管用 ?lib=别人的库：403 且 handler 读不到别人的数据（�
   }
 })
 
-test('超管对别人的库也不能写、不能切成激活库（managed 的权限止于元信息）', async () => {
+test('超管对别人的库不能写（managed 的权限止于元信息，激活库接口已移除）', async () => {
   const h = await setupWithApp()
   try {
     // 写别人的库：403 MANAGED_ONLY（不是「只读」——那是给已删掉的成员档留的码）
@@ -683,16 +664,15 @@ test('超管对别人的库也不能写、不能切成激活库（managed 的权
     assert.equal(write.statusCode, 403)
     assert.equal((write.json() as { code: string }).code, 'LIBRARY_MANAGED_ONLY')
 
-    // 切别人的库为激活库：这是 §4 那条安全边界的核心——
-    // 一旦允许，mountedLibraryPaths 就指向别人的库，之后所有后台写都落在别人数据上
+    // 全局激活库模型已移除：旧的 /active 接口不再存在。
+    // 用 owner 请求才会走到路由层拿到 404；managed 会在写权限闸先被 403 拦下。
     const activate = await h.app.inject({
       method: 'PATCH',
-      url: '/api/libraries/3/active',
+      url: '/api/libraries/1/active',
       remoteAddress: '192.168.1.23',
       cookies: { plib_sid: h.ownerToken },
     })
-    assert.equal(activate.statusCode, 403)
-    assert.equal((activate.json() as { code: string }).code, 'LIBRARY_MANAGED_ONLY')
+    assert.equal(activate.statusCode, 404)
   } finally {
     await h.app.close()
     h.done()

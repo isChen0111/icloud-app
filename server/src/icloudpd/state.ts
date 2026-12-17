@@ -1,9 +1,11 @@
 /**
- * icloudpd 同步任务状态（内存单例，随服务重启清空）
+ * icloudpd 同步任务状态（按库隔离的内存状态，随服务重启清空）
  *
- * 前端轮询 /api/stats 或 /api/library/:id/sync 获取；进程是黑盒，进度以
- * 输出行（Downloading… / Downloaded…）计数估算，不解析 Apple 侧精确条目数。
+ * 2026-12-17 多库运行时：每个库独立一份同步状态，A 库同步不会因 B 库操作被复位。
+ * 业务代码仍使用 `syncState.xxx`（上下文感知 Proxy），单测无作用域时落在 0 号槽位。
  */
+import { createScopedState, currentStateKey } from '../core/scopedState.js'
+
 export interface SyncTaskState {
   /** idle=无任务 | running=执行中 | waiting_retry=等待重试 | error | cancelled | done */
   status: 'idle' | 'running' | 'waiting_retry' | 'error' | 'cancelled' | 'done'
@@ -19,26 +21,37 @@ export interface SyncTaskState {
   log: string[]
 }
 
-export const syncState: SyncTaskState = {
-  status: 'idle',
-  libraryId: 0,
-  kind: 'full',
-  message: '',
-  downloaded: 0,
-  startedAt: null,
-  finishedAt: null,
-  pid: null,
-  log: [],
+function emptySyncState(libraryId: number): SyncTaskState {
+  return {
+    status: 'idle',
+    libraryId,
+    kind: 'full',
+    message: '',
+    downloaded: 0,
+    startedAt: null,
+    finishedAt: null,
+    pid: null,
+    log: [],
+  }
 }
 
-/** 复位为 idle（取消/完成后） */
-export function resetSyncState(): void {
-  syncState.status = 'idle'
-  syncState.libraryId = 0
-  syncState.message = ''
-  syncState.downloaded = 0
-  syncState.startedAt = null
-  syncState.finishedAt = null
-  syncState.pid = null
-  syncState.log = []
+const syncStates = createScopedState<SyncTaskState>(emptySyncState)
+
+/** 当前作用域库的同步状态（上下文感知 Proxy） */
+export const syncState: SyncTaskState = syncStates.proxy
+
+/** 显式取某库的同步状态（跨库查询/清理用） */
+export function syncStateOf(libraryId: number): SyncTaskState {
+  return syncStates.get(libraryId)
+}
+
+/** 复位某库（默认当前作用域）的同步状态 */
+export function resetSyncState(libraryId?: number): void {
+  const key = libraryId ?? currentStateKey()
+  Object.assign(syncStates.get(key), emptySyncState(key))
+}
+
+/** 删除库时释放其状态对象 */
+export function disposeSyncState(libraryId: number): void {
+  syncStates.clear(libraryId)
 }

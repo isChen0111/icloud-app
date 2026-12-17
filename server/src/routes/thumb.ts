@@ -12,10 +12,9 @@
  *     就可能把 A 的缩略图发给 B。`private` 只禁中间缓存，浏览器自己的缓存照旧，
  *     看图的体验与流量都不变。
  */
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import fs from 'node:fs'
 import { getCurrentLibrary } from '../context.js'
-import { mountedLibraryPaths, type LibraryPaths } from '../core/libraryRuntime.js'
 import { getDb } from '../db/index.js'
 import { registerThumbnailCancelled, runInteractiveThumbnail } from '../pipeline/queue.js'
 import {
@@ -66,37 +65,8 @@ export function libMismatch(lib: string | undefined, currentLibraryId: number | 
 export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
   const db = getDb()
 
-  /**
-   * 直接发一份已有缓存（ETag 协商 + 长缓存，策略与主路径一致）。
-   *
-   * 跨库只读分支用它：另一个库的缩略图只能从缓存发，不能现场生成——
-   * 生成链路（pipeline 队列、缩略图账本、sharp/ffmpeg 工作目录）全都绑在
-   * **后台挂载库**上，跨库调用会把它写到挂载库的缓存目录里，那正是要防的串台。
-   */
-  function sendCached(req: FastifyRequest, reply: FastifyReply, filePath: string) {
-    const etag = etagFor(filePath)
-    if (req.headers['if-none-match'] === etag) return reply.code(304).send()
-    return reply
-      .header('Cache-Control', 'private, max-age=31536000')
-      .header('ETag', etag)
-      .type('image/webp')
-      .header('Content-Length', fs.statSync(filePath).size)
-      .send(fs.createReadStream(filePath))
-  }
-
-  /**
-   * 这次请求的库是不是「后台挂载的那个」。
-   *
-   * 阶段 3.5-B 起 `getCurrentLibrary()` 返回的是**请求作用域**的库，
-   * 所以「跨库」不再能用 libMismatch 判断（两边都等于 query.lib，永远相等）。
-   * 必须显式比 作用域库 vs 挂载库 —— 混用这两个概念会让跨库请求走到生成路径上，
-   * 拿到挂载库同 id 的缩略图（看着像正常出图，其实是别人的照片）。
-   */
-  function crossLibrary(req: FastifyRequest): { paths: LibraryPaths } | null {
-    const scope = req.libraryScope
-    if (!scope) return null
-    return scope.library.id === mountedLibraryPaths().libraryId ? null : { paths: scope.paths }
-  }
+  // 多库运行时（2026-12-17）：所有库都可现场生成缩略图——
+  // 队列/管线/缓存路径全部按当前请求绑定的库作用域解析，不再有「只有挂载库能生成」的限制。
 
   app.get('/api/thumb/:id', async (req, reply) => {
     const { id } = req.params as { id: string }
@@ -115,16 +85,6 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     const row = db.prepare(`SELECT type, width, height FROM assets WHERE id = ?`).get(assetId) as
       { type: string; width: number | null; height: number | null } | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
-
-    // 跨库：只发已有缓存，不生成（理由见 sendCached / crossLibrary 注释）
-    const other = crossLibrary(req)
-    if (other) {
-      const cached = thumbCachePath(size, assetId, other.paths.cacheDir)
-      if (!isCacheUsable(cached)) {
-        return reply.code(404).send({ error: '该库当前未激活，缩略图尚未生成；切换过去即可浏览' })
-      }
-      return sendCached(req, reply, cached)
-    }
 
     // 命中已有 detail 缓存时刷新 mtime，表示「这张最近被打开过」。
     // 只影响详情大图的淘汰判断（见 pipeline/detailCache.ts）：要是不刷新，mtime 就只是
@@ -149,9 +109,7 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     if (!outPath || !isCacheUsable(outPath)) {
       // 断开与真失败区分：客户端已断开时静默结束，不算生成失败（不进失败清单）
       if (clientDisconnected(req)) return reply.raw.end()
-      // P2-4：切库代际空转也会走到这里（runInteractiveThumbnail 返回 null），
-      // 此时资产已随切库不在当前库——查不到就返回 404（语义=资源不在当前库，
-      // 前端刷新后重新请求即得新库数据），而非 500（误导为生成错误且不触发重试）。
+      // 任务被取消/清理或资产已不在当前库，返回 404；否则是生成失败 500
       const stillExists = db.prepare(`SELECT 1 FROM assets WHERE id = ?`).get(assetId)
       if (!stillExists) return reply.code(404).send({ error: 'asset not found' })
       return reply.code(500).send({ error: 'thumbnail generation failed' })
@@ -205,15 +163,9 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     }
     const assetId = Number(id)
     if (!Number.isInteger(assetId) || assetId <= 0) return reply.code(400).send({ error: 'invalid id' })
-    // 跨库封面同样只发已有缓存（抽帧是 ffmpeg 绑挂载库的工作目录）
-    const other = crossLibrary(req)
-    if (other) {
-      const cached = thumbCachePath(size, assetId, other.paths.cacheDir)
-      if (!isCacheUsable(cached)) {
-        return reply.code(404).send({ error: '该库当前未激活，封面尚未生成；切换过去即可播放' })
-      }
-      return sendCached(req, reply, cached)
-    }
+    const row = db.prepare(`SELECT type FROM assets WHERE id = ?`).get(assetId) as
+      { type: string } | undefined
+    if (!row) return reply.code(404).send({ error: 'asset not found' })
     const outPath = await runInteractiveThumbnail<string | null>(() => {
       // F-02 轻量版：任务开始执行时客户端已断开 → 跳过抽帧，仅计数
       if (clientDisconnected(req)) {

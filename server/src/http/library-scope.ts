@@ -2,7 +2,7 @@
  * 库作用域与权限矩阵（阶段 3.5-B 第 1 项；S3 补齐 managed 档）
  *
  * 这个文件只回答两个问题，且**必须在同一个地方回答**：
- *   ① 这次请求说的是哪个库？（路径里的库 id → `?lib=` → cookie → 可见库里的激活库 → 第一个可见库）
+ *   ① 这次请求说的是哪个库？（路径里的库 id → `?lib=` → `plib_lib` cookie 提示 → 自己第一个库；没有全局激活库）
  *   ② 这个人能不能读它、能不能写它？（权限矩阵）
  *
  * 为什么两件事必须在一起：分开做就会出现「取库时用 A 套规则、判权限时用 B 套规则」，
@@ -19,14 +19,13 @@
  *
  * 三件事必须一起成立，缺一条都会漏：
  *
- *   ① **`managed` 不进请求作用域**。`enterLibraryScope()` 一调，handler 里的 `getDb()`
+ *   ① **`managed` 不进请求作用域**。`runWithLibrary()` 一调，handler 里的 `getDb()`
  *      与 `libraryPaths()` 就指向别人的库，`GET /api/assets?lib=N` 直接能读到别人的照片。
  *      所以 managed 只解析出「库行 + 关系」用于判定，上下文一动不动。
  *   ② **`managed` 不写 `plib_lib` cookie**。cookie 是「上次看哪个库」的提示，不是凭据；
  *      写入 managed 库会让超管之后每一条不带 `?lib=` 的请求都撞在别人的库上。
- *   ③ **写必须 owner 且该库就是挂载库**。扫描、同步、导入、迁移都是全局单队列、
- *      绑在一个库上的（`core/jobs.ts` 的优先级表也是全局的）。允许对未挂载的库发起写，
- *      只会得到「任务挂错库」或「接口回成功但任务没跑」两种结果，都比明确拒绝更糟。
+ *   ③ **写必须 owner（多库运行时不再要求挂载）**。每个库有自己的运行时与任务状态；
+ *      请求显式解析并绑定本次作用域后，同库内部互斥、跨库互不拒绝。
  *
  * 为什么 `managed` 也要有这一档，而不是让超管干脆看不到别人的库：
  * 他**必须**看得见——管理台里就要列别人的库。若作用域一律回 404「照片库不存在」，
@@ -35,13 +34,8 @@
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { currentUserOf } from './session.js'
-import {
-  enterLibraryScope,
-  inRequestScope,
-  libraryPathsOf,
-  mountedLibraryPaths,
-} from '../core/libraryRuntime.js'
-import { getActiveLibrary, getLibraryById, listLibraryIdsOf, type LibraryRow } from '../db/libraries.js'
+import { inRequestScope, libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { getLibraryById, listLibraryIdsOf, type LibraryRow } from '../db/libraries.js'
 import type { UserRow } from '../core/registry/users.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import { createLogger } from '../core/logger.js'
@@ -163,12 +157,12 @@ export function resolveLibraryScope(request: FastifyRequest): ScopeResult | null
   /**
    * 解析目标库 id。
    *
-   * 三档优先级：硬指定 > cookie（且 cookie 里那个库必须是自己的）> 激活库 > 第一个自己的库。
+   * 三档优先级：硬指定 > cookie（且 cookie 里那个库必须是自己的）> 第一个自己的库。
+   * 「上次看哪个库」只存在浏览器本地 cookie，不再有服务端全局激活库。
    *
    * 为什么要校验 cookie 里的库：`plib_lib` 是「上次看哪个库」的提示，浏览器里会留一年。
-   * 换了账号登录、或库被别人转走之后，这条 cookie 就指向一个**不属于当前用户**的库。
-   * 若照旧采信，用户一进主界面就撞在别人的库上——轻则 403 满屏红条，重则（S3 之前）
-   * 落进 `roleOnLibrary` 返回 null 的 404，连库列表都打不开。cookie 只是提示，不该有这个权力。
+   * 换了账号登录、或库被别人转走之后，这条 cookie 就指向一个不属于当前用户的库。
+   * cookie 只是提示，不该有权限效力。
    */
   let id: number | null = explicit
   if (id === null) {
@@ -180,10 +174,7 @@ export function resolveLibraryScope(request: FastifyRequest): ScopeResult | null
     }
   }
   if (id === null) {
-    // 未指定：优先该用户可见的「激活库」，其次他可见的第一个库
-    const active = getActiveLibrary()
-    if (active && visible.includes(active.id)) id = active.id
-    else if (visible.length > 0) id = visible[0]!
+    if (visible.length > 0) id = visible[0]!
     else return null
   }
 
@@ -200,19 +191,15 @@ export function resolveLibraryScope(request: FastifyRequest): ScopeResult | null
 /**
  * 权限：能不能写。
  *
- * @param action 用于文案与审计的人话动词（「删除照片」「切换库」），让 403 能直接说清
- *               是「这不是你的库」还是「请先切到该库」，而不是笼统的「无权限」。
- * @param opts.requireMount 是否要求「该库就是后台挂载库」，默认需要。
- *        切库、改库配置、删未激活的老库这几条要传 false —— 它们本来就作用在「还没挂载的库」上。
+ * 多库运行时不再要求「该库是全局挂载库」：自己的库随时可写，任务状态与队列按库隔离。
+ * 只剩归属权限这一道闸：只有 owner 能写；超管对别人的库只有 managed 元信息权限。
  */
 export function canWrite(
   scope: LibraryScope,
   action: string,
-  opts: { requireMount?: boolean } = {},
-): { ok: true } | { ok: false; status: 403 | 409; code: string; message: string } {
+): { ok: true } | { ok: false; status: 403; code: string; message: string } {
   if (scope.role !== 'owner') {
-    // managed 与 null 走**不同的码**：managed 是「这是别人的库」（超管在管理台可能点到），
-    // null 是「你压根没这个库」。文案分开，S4 的「超管代删」才有判定基础。
+    // managed 与 null 走不同的码：managed 是「这是别人的库」，null 是「你压根没这个库」
     return scope.role === 'managed'
       ? {
           ok: false,
@@ -226,18 +213,6 @@ export function canWrite(
           code: 'LIBRARY_READONLY',
           message: `你对照片库「${scope.library.name}」只有只读权限，不能${action}`,
         }
-  }
-  // 注意用 mountedLibraryPaths() 而不是 libraryPaths()：请求期内后者就是作用域自己，
-  // 比较必然相等，这条护栏会退化成空判断（见 core/libraryRuntime.ts 的注释）
-  const requireMount = opts.requireMount ?? true
-  const mounted = mountedLibraryPaths().libraryId
-  if (requireMount && mounted !== scope.library.id) {
-    return {
-      ok: false,
-      status: 409,
-      code: 'LIBRARY_NOT_MOUNTED',
-      message: `「${scope.library.name}」当前未激活，${action}前请先切换到该库`,
-    }
   }
   return { ok: true }
 }
@@ -288,8 +263,6 @@ export function scopeOf(request: FastifyRequest): LibraryScope | null {
 interface WriteRule {
   /** 403 文案里的动词（「不能**删除照片**」），让拒绝说清是哪件事 */
   action: string
-  /** 是否要求「该库就是后台挂载库」。默认要求，见 canWrite 的注释 */
-  requireMount: boolean
 }
 
 /**
@@ -488,45 +461,33 @@ function isScopeExempt(pathOnly: string): boolean {
 
 /** 路径 → 规则。顺序敏感：更具体的放前面 */
 const WRITE_RULES: Array<{ test: RegExp; rule: WriteRule }> = [
-  { test: /^\/api\/assets(?:\/|$)/, rule: { action: '删除照片', requireMount: true } },
-  { test: /^\/api\/librar(?:y|ies)\/\d+\/import(?:\/|$)/, rule: { action: '导入照片', requireMount: true } },
-  { test: /^\/api\/librar(?:y|ies)\/\d+\/sync(?:\/|$)/, rule: { action: '同步 iCloud', requireMount: true } },
-  // 切库：它就是「把挂载库改成它」的动作本身，要求「已经是挂载库」是循环条件。
-  // 但仍必须是该库 owner —— 别人不能把你正看着的库切成他的库。
-  { test: /^\/api\/libraries\/\d+\/active$/, rule: { action: '切换照片库', requireMount: false } },
-  /**
-   * 改单库同步参数 / 详情缓存天数（`PATCH /api/libraries/:id/config`）。
-   *
-   * 必须单独登记：下面那条 `^\/api\/libraries\/\d+$` 的 `$` 只匹配库本身，
-   * `:id/config` 会落进「未知路径 = 修改照片库 + 要求挂载」的默认分支——
-   * 于是「在非激活库上把详情缓存改成 30 天」被 409 拦成「请先切换到该库」。
-   * 而 `LibsTab` 的缓存面板对**每张**库卡片都渲染，这是用户点得到的日常操作。
-   * 改配置只写 meta.db 一行，不碰该库的磁盘与任务单例，与挂载点无关。
-   */
-  { test: /^\/api\/libraries\/\d+\/config$/, rule: { action: '修改照片库配置', requireMount: false } },
-  // 改配置 / 删库：不要求挂载。删一个没激活的老库是正常操作，要求先切过去只会多一步
-  { test: /^\/api\/libraries\/\d+$/, rule: { action: '修改或删除照片库', requireMount: false } },
-  { test: /^\/api\/clouddiff(?:\/|$)/, rule: { action: '执行云端对齐', requireMount: true } },
-  { test: /^\/api\/migrate(?:\/|$)/, rule: { action: '迁移视频', requireMount: true } },
-  { test: /^\/api\/scan(?:\/|$)/, rule: { action: '扫描照片库', requireMount: true } },
-  { test: /^\/api\/thumb-cache(?:\/|$)/, rule: { action: '维护缩略图缓存', requireMount: true } },
-  { test: /^\/api\/thumbnails(?:\/|$)/, rule: { action: '维护缩略图', requireMount: true } },
-  // cancel-all 是全局任务总线，不针对某个库；仍要 owner（别让只读成员去停别人的同步）
-  { test: /^\/api\/tasks(?:\/|$)/, rule: { action: '叫停后台任务', requireMount: false } },
+  { test: /^\/api\/assets(?:\/|$)/, rule: { action: '删除照片' } },
+  { test: /^\/api\/librar(?:y|ies)\/\d+\/import(?:\/|$)/, rule: { action: '导入照片' } },
+  { test: /^\/api\/librar(?:y|ies)\/\d+\/sync(?:\/|$)/, rule: { action: '同步 iCloud' } },
+  // 改单库配置 / 删库：都是对目标库自己的 meta 记录或磁盘操作，不再有挂载概念
+  { test: /^\/api\/libraries\/\d+\/config$/, rule: { action: '修改照片库配置' } },
+  { test: /^\/api\/libraries\/\d+$/, rule: { action: '修改或删除照片库' } },
+  { test: /^\/api\/clouddiff(?:\/|$)/, rule: { action: '执行云端对齐' } },
+  { test: /^\/api\/migrate(?:\/|$)/, rule: { action: '迁移视频' } },
+  { test: /^\/api\/scan(?:\/|$)/, rule: { action: '扫描照片库' } },
+  { test: /^\/api\/thumb-cache(?:\/|$)/, rule: { action: '维护缩略图缓存' } },
+  { test: /^\/api\/thumbnails(?:\/|$)/, rule: { action: '维护缩略图' } },
+  // cancel-all 针对当前请求作用域的库（浏览器当前查看的库），仍要 owner
+  { test: /^\/api\/tasks(?:\/|$)/, rule: { action: '叫停后台任务' } },
 ]
 
 /** 解析一次写请求对应的规则；返回 null = 读操作或豁免路径（审计与拦截共用这一份判断） */
 export function resolveWriteRule(
   method: string,
   url: string,
-): { action: string; requireMount: boolean; exempt: boolean } | null {
+): { action: string; exempt: boolean } | null {
   const m = method.toUpperCase()
   if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return null
   const pathOnly = url.split('?')[0]!
   const exemptAction = exemptWriteAction(m, pathOnly)
-  if (exemptAction !== null) return { action: exemptAction, requireMount: false, exempt: true }
+  if (exemptAction !== null) return { action: exemptAction, exempt: true }
   const matched = WRITE_RULES.find((r) => r.test.test(pathOnly))
-  const rule = matched?.rule ?? { action: '修改照片库', requireMount: true }
+  const rule = matched?.rule ?? { action: '修改照片库' }
   return { ...rule, exempt: false }
 }
 
@@ -551,7 +512,7 @@ export function checkWrite(
       message: `当前没有可操作的照片库，无法${rule.action}`,
     }
   }
-  const verdict = canWrite(scope, rule.action, { requireMount: rule.requireMount })
+  const verdict = canWrite(scope, rule.action)
   return verdict.ok ? null : verdict
 }
 
@@ -589,26 +550,23 @@ function rememberLibrary(
 export async function registerLibraryScope(app: FastifyInstance): Promise<void> {
   app.decorateRequest('libraryScope', null)
 
-  app.addHook('onRequest', async (request, reply) => {
+  /**
+   * 回调式 onRequest 钩子：在 `runWithLibrary(paths, () => done())` 里调用 done，
+   * 让 Fastify 后续的 handler 链路作为该异步资源的子孙运行，从而继承 ALS 库上下文。
+   * 不使用 `enterWith()`（官方建议优先 run，作用域边界明确、不会泄漏到其他请求）。
+   */
+  app.addHook('onRequest', (request, reply, done) => {
     const pathOnly = request.url.split('?')[0]!
-    // 只处理 /api/*：前端静态页面与资源（/、/index.html、/assets/*.js 等）不属于任何库。
-    // 少了这一行，浏览器在 127.0.0.1 上残留的 plib_lib cookie（cookie 按域名共享、不区分端口，
-    // 开发版 8899 与绿色包 8900 共用）会让 resolveLibraryScope 在「未登录 + 有库 cookie」时
-    // 直接 401，把 index.html 拦成一段 JSON——页面根本打不开。
-    if (!pathOnly.startsWith('/api/')) return
-    // 会话与管理接口不属于任何照片库：跳过作用域解析（理由见 isScopeExempt）。
-    // 放在钩子最前面，避免这些路径被 cookie 里的库带着一起判。
-    // 这里是**唯一**一道覆盖读写的豁免：下面的 checkWrite 对这批路径永远不会执行，
-    // 所以别再往这里加「只是不想被写闸拦」的路径——那会连库都不判了。
+    // 只处理 /api/*：前端静态页面与资源不属于任何库。
+    if (!pathOnly.startsWith('/api/')) return done()
+    // 会话与管理接口不属于任何照片库：跳过作用域解析
     if (isScopeExempt(pathOnly)) {
       request.libraryScope = null
-      return
+      return done()
     }
     const result = resolveLibraryScope(request)
     if (result === null) {
       request.libraryScope = null
-      // 无库时读操作**不能一律放行**：handler 的 getDb() 会退回到挂载库，
-      // 而挂载库可能是别人的（零库账号看到别人照片，见 checkReadWithoutScope）。
       const noScopeRead = checkReadWithoutScope(request)
       if (noScopeRead) {
         log.warn(
@@ -616,10 +574,9 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
         )
         return reply.code(noScopeRead.status).send({ error: noScopeRead.message, code: noScopeRead.code })
       }
-      // 写操作一律拒：没有库就没有「写到哪」的答案。例外见 exemptWriteAction（登录、建库）。
       const noScope = checkWrite(request, null)
       if (noScope) return reply.code(noScope.status).send({ error: noScope.message, code: noScope.code })
-      return
+      return done()
     }
     if (!result.ok) {
       log.warn(
@@ -630,37 +587,14 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
 
     request.libraryScope = { library: result.library, paths: result.paths, role: result.role }
 
-    /**
-     * `managed`（超管看别人的库）：只登记关系，**不切上下文、不写 cookie**。
-     *
-     * 两条一起停掉的原因：
-     *   ① 切上下文 = `getDb()` 指向别人的库 → 照片墙接口直接能读别人的照片，这是 S3 的死线
-     *   ② 写 cookie = 之后每条不带 `?lib=` 的请求都落到别人的库上，超管自己的界面会莫名 403
-     *
-     * 注意这里**不能提前 return**：下面的读闸与写闸必须继续跑，否则 managed 的写请求
-     * 会穿过钩子直接进 handler，而那时 `libraryPaths()` 指向的是**超管自己的挂载库**——
-     * 「删别人库里的照片」会变成「删自己库里的同 id 照片」，比 403 糟糕得多。
-     */
     if (result.role === 'owner') {
-      // 进入该库的作用域：之后 handler 里所有 libraryPaths() / getDb() 都指向这个库，
-      // 不依赖「模块当前库」这个全局状态（后台任务才用它）。
-      enterLibraryScope(result.paths)
-      /**
-       * 只对「没有显式指定库」的请求顺手记住 cookie（多账号冷启动时落自己的默认库）。
-       *
-       * 显式带库 id 的请求（`?lib=` 的缩略图、`/api/libraries/:id/...` 管理接口）不能在这里写：
-       *   ① 缩略图并发响应携带旧库 Set-Cookie，晚到的响应会把刚切完的库写回去；
-       *   ② PATCH /api/libraries/:id/active 在钩子里写的是**目标库**，随后 handler 409 拒绝切库，
-       *      浏览器却已收到目标库 cookie → /api/stats 读到另一个库，界面出现混合状态。
-       * 成功切库由路由在 switchToLibrary 之后显式 setLibraryCookie；失败则纠正回激活库。
-       */
+      // 只对「没有显式指定库」的请求顺手记住 cookie
       if (libraryIdFromParams(request) === null && libraryIdFromQuery(request) === null) {
         rememberLibrary(request, reply, result.library.id)
       }
     }
 
-    // 读内容：managed 与无关系一律拒（见 READ_RULES）。放在写判定之前，
-    // 因为读是更高频的越权面，且 `GET /api/assets?lib=N` 就是那条「读别人照片」的通道。
+    // 读内容：只有 owner 放行；managed 未进作用域，也不会被判为可读
     const unreadable = checkRead(request, request.libraryScope)
     if (unreadable) {
       log.warn(
@@ -669,14 +603,20 @@ export async function registerLibraryScope(app: FastifyInstance): Promise<void> 
       return reply.code(unreadable.status).send({ error: unreadable.message, code: unreadable.code })
     }
 
-    // 写操作默认拒绝（规则见 WRITE_RULES）：在这里拦而不是进 handler 再判，
-    // 是因为 handler 里有几十条分支，漏判一次就是一次越权写入，而且不会报错。
     const denied = checkWrite(request, request.libraryScope)
     if (denied) {
       log.warn(
         `[scope] 拒绝写 ${request.method} ${request.url} → ${denied.status} ${denied.code}：${denied.message}`,
       )
       return reply.code(denied.status).send({ error: denied.message, code: denied.code })
+    }
+
+    if (result.role === 'owner') {
+      // 绑定本次请求的库上下文：之后 handler 里所有 libraryPaths() / getDb() 都指向该库
+      runWithLibrary(result.paths, () => done())
+    } else {
+      // managed 只登记关系用于判定与文案，不进入库上下文（不能触碰别人的库数据）
+      done()
     }
   })
 }

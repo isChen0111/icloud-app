@@ -7,7 +7,8 @@
  * DELETE /api/libraries/:id/import        ：请求取消导入（只置信号，终态由流水线写回）
  *
  * 约束（与 sync 一致，P0 单活跃库 + 全局单任务）：
- *   - 只允许对当前激活库导入（runScan 只能扫激活库）；
+ * 多库运行时（2026-12-17）：导入目标由路由 `:id` 显式指定，库归属与请求作用域由
+ * library-scope 钩子校验并绑定；同库互斥、跨库互不拒绝。
  *   - 同步/扫描在途时拒绝启动导入；已有导入在跑时拒绝再次启动。
  */
 import type { FastifyInstance } from 'fastify'
@@ -17,7 +18,6 @@ import fs from 'node:fs'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getLibraryById } from '../db/libraries.js'
-import { getCurrentLibrary } from '../context.js'
 import { startLocalImport, startUploadImport, cancelImport } from '../import/index.js'
 import { isImportBusy, publicImportState } from '../import/state.js'
 import { isSyncBusy } from '../icloudpd/sync.js'
@@ -37,16 +37,14 @@ import { createLogger } from '../core/logger.js'
 const log = createLogger('import-route')
 
 export async function registerImportRoutes(app: FastifyInstance): Promise<void> {
-  /** 校验目标库存在且为当前激活库；返回 null=放行，否则返回错误响应文案 */
-  function resolveActiveLib(id: number): { error?: string; lib?: ReturnType<typeof getLibraryById> } {
+  /** 校验目标库存在（归属与上下文已由 library-scope 钩子按路径 :id 校验并绑定） */
+  function resolveLib(id: number): { error?: string; lib?: ReturnType<typeof getLibraryById> } {
     const lib = getLibraryById(id)
     if (!lib) return { error: '库不存在' }
-    const current = getCurrentLibrary()
-    if (current?.id !== id) return { error: '只能对当前激活库导入，请先切换到该库' }
     return { lib }
   }
 
-  /** 同步/扫描在途守卫（导入本身是否在跑由 startLocalImport/startUploadImport 判断） */
+  /** 同库同步/扫描在途守卫（状态按当前请求绑定的库读取） */
   function inFlightGuard(): string | null {
     if (isSyncBusy()) return '同步任务执行中，请先等待完成或取消后再导入'
     if (scanProgress.status === 'scanning') return '照片库扫描进行中，请稍候再导入'
@@ -67,9 +65,8 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       })
     }
 
-    const resolved = resolveActiveLib(id)
-    if (resolved.error)
-      return reply.code(resolved.error === '库不存在' ? 404 : 409).send({ error: resolved.error })
+    const resolved = resolveLib(id)
+    if (resolved.error) return reply.code(404).send({ error: resolved.error })
 
     const body = request.body as { path?: string; mode?: string } | null
     const sourceDir = body?.path?.trim()
@@ -104,9 +101,8 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
   app.post('/api/libraries/:id/import/upload', async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
-    const resolved = resolveActiveLib(id)
-    if (resolved.error)
-      return reply.code(resolved.error === '库不存在' ? 404 : 409).send({ error: resolved.error })
+    const resolved = resolveLib(id)
+    if (resolved.error) return reply.code(404).send({ error: resolved.error })
     if (!request.isMultipart()) return reply.code(400).send({ error: '需要 multipart 上传' })
 
     const busy = inFlightGuard()
@@ -183,9 +179,8 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
   app.get('/api/libraries/:id/import', async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
-    const resolved = resolveActiveLib(id)
-    if (resolved.error)
-      return reply.code(resolved.error === '库不存在' ? 404 : 409).send({ error: resolved.error })
+    const resolved = resolveLib(id)
+    if (resolved.error) return reply.code(404).send({ error: resolved.error })
     return reply.send({ import: publicImportState() })
   })
 
@@ -193,9 +188,8 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid id' })
     // P2-8：DELETE 此前完全忽略 :id（永远对全局单例取消），与 GET/POST 归属校验不对称
-    const resolved = resolveActiveLib(id)
-    if (resolved.error)
-      return reply.code(resolved.error === '库不存在' ? 404 : 409).send({ error: resolved.error })
+    const resolved = resolveLib(id)
+    if (resolved.error) return reply.code(404).send({ error: resolved.error })
     // 落库阶段不受理取消（C-06）：文件已归置完，中途退只会留下一半入库的照片。
     // 返回 409 让前端把按钮收起来，而不是「点了没反应」。
     if (!cancelImport()) {

@@ -363,9 +363,8 @@ function openTransfer(lib: AdminLibrary, owner: AdminUser): void {
 
 /** 转移按钮的提示语：两件「点了也没用」的情况都在这里说清，按钮本身照常显示 */
 function transferHint(lib: AdminLibrary): string {
-  if (lib.active) return '这是当前激活库，先在「照片库管理」里切换到其他库再转移'
   if (users.value.length < 2) return '这台机器只有一个账号，没有可以接手的人'
-  return '把这个库转到另一个账号名下（不移动任何文件）'
+  return '把这个库转到另一个账号名下（不移动任何文件，该库有任务在跑时后端会提示稍后再试）'
 }
 
 async function submitTransfer(): Promise<void> {
@@ -443,20 +442,18 @@ onMounted(load)
               <li v-for="lib in userLibraries" :key="lib.id" class="lib-row">
                 <span class="lib-name">
                   {{ lib.name }}
-                  <i v-if="lib.active" class="lib-active">当前</i>
                 </span>
                 <span class="lib-state" :class="lib.authStatus">{{ authLabel(lib.authStatus) }}</span>
                 <span class="lib-counts">
                   {{ lib.photos }} 照片 · {{ lib.videos }} 视频 · {{ formatBytes(lib.totalBytes) }}
                 </span>
                 <span class="lib-sync">同步于 {{ whenText(lib.lastSyncAt) }}</span>
-                <!-- 转移：激活库不给点。后端同样会 409（LIBRARY_IS_MOUNTED）——
-                     挂载点还指着它，转走之后写操作会全部撞上「未激活」。
+                <!-- 多库运行时没有全局激活库限制；仅当该库有任务/扫描在途时后端会 409。
                      只有一个账号时也不给点（没有接手人），提示语说明原因。 -->
                 <button
                   class="lib-transfer"
                   type="button"
-                  :disabled="lib.active || users.length < 2"
+                  :disabled="users.length < 2"
                   :title="transferHint(lib)"
                   @click="openTransfer(lib, u)"
                 >

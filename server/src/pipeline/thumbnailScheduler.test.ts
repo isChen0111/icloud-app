@@ -159,6 +159,65 @@ describe('ThumbnailScheduler 交互优先', () => {
   })
 })
 
+describe('ThumbnailScheduler 交互保留槽位不变量', () => {
+  test('concurrency=2 / reserved=1：后台最多占 1 个，交互任务用保留槽立即执行', async () => {
+    const scheduler = new ThumbnailScheduler({
+      concurrency: 2,
+      interactiveReserved: 1,
+      backgroundConcurrency: 1,
+    })
+    const bgGate = makeGate()
+    const bg = scheduler.submit(() => bgGate.gate, 'background')
+    await waitFor(() => scheduler.runningCount === 1)
+
+    // 第二个后台任务：后台闸门只有 1 个槽，应排队，不能吃掉交互保留槽
+    let secondBgRan = false
+    const secondBg = scheduler.submit(async () => {
+      secondBgRan = true
+    }, 'background')
+    await delay(20)
+    assert.equal(secondBgRan, false, '后台任务不能占用交互保留槽')
+
+    // 交互任务直接进执行队列，用第二个（保留）槽位立即运行
+    let ivRan = false
+    const iv = scheduler.submit(async () => {
+      ivRan = true
+    }, 'interactive')
+    await waitFor(() => ivRan === true)
+    assert.equal(scheduler.metrics().interactiveRunning, 0, '短任务完成后交互运行数归零')
+    await iv
+
+    bgGate.release()
+    await Promise.all([bg, secondBg])
+    assert.equal(secondBgRan, true, '释放后台槽位后排队后台任务继续执行')
+  })
+
+  test('边界：concurrency=1 且设置 reserved=1 时自动钳制为 0，后台不会把唯一槽位永久占死', async () => {
+    const scheduler = new ThumbnailScheduler({
+      concurrency: 1,
+      interactiveReserved: 1,
+      backgroundConcurrency: 1,
+    })
+    assert.equal(scheduler.reservedInteractiveSlots, 0, '单槽位不允许把预留数配成 1')
+    assert.equal(scheduler.backgroundLimit, 1)
+
+    const gate = makeGate()
+    const bg = scheduler.submit(() => gate.gate, 'background')
+    await waitFor(() => scheduler.runningCount === 1)
+
+    let ivRan = false
+    const iv = scheduler.submit(async () => {
+      ivRan = true
+    }, 'interactive')
+    await delay(20)
+    assert.equal(ivRan, false, '唯一槽位在途时交互只能等待，如实反映无保留槽')
+
+    gate.release()
+    await Promise.all([bg, iv])
+    assert.equal(ivRan, true, '槽位释放后交互优先于后续后台执行')
+  })
+})
+
 describe('ThumbnailScheduler 后台填槽（事件让位）', () => {
   test('交互任务不足时后台填满剩余槽位：1 交互 + 7 后台同时运行（零槽位浪费）', async () => {
     const scheduler = new ThumbnailScheduler({ concurrency: 8 })

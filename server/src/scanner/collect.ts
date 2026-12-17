@@ -16,6 +16,7 @@ import { mediaKindOf } from '../core/mediaTypes.js'
 import { createLogger } from '../core/logger.js'
 import { parseDateFromDir } from '../metadata/index.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
+import { resourceProfile } from '../core/resources.js'
 import { scanProgress } from './state.js'
 import { fingerprintMediaPaths } from './fingerprint.js'
 import type { RawFile } from './types.js'
@@ -23,13 +24,12 @@ import type { RawFile } from './types.js'
 const log = createLogger('scanner')
 
 /**
- * 收集阶段并发上限（2026-12-17 针对真实 lib1 19,552 个文件基准调过）：
- *  - 目录遍历 16 路：fsp.readdir 是异步 I/O，串行时大部分时间在等系统调用返回；
- *  - 文件 stat 32 路：与遍历重叠执行，避免「先走完目录再逐个 stat」的两段式空档。
- * 两者都交给 PQueue 控并发，防止 SSD 被瞬时压满或 HDD 过度寻道。
+ * 收集阶段并发上限：由 `core/resources.ts` 的资源画像按本机 CPU 推导
+ * （2026-12-17 起不再写死 16/32）：目录遍历与文件 stat 交给 PQueue 控并发，
+ * 避免 SSD 被瞬时压满或 HDD 过度寻道；低配机自动降档，高配机可放开。
  */
-const WALK_CONCURRENCY = 16
-const STAT_CONCURRENCY = 32
+const WALK_CONCURRENCY = resourceProfile.scan.walkConcurrency
+const STAT_CONCURRENCY = resourceProfile.scan.statConcurrency
 
 /** 第 ① 段的产出 */
 export interface CollectResult {

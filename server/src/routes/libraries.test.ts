@@ -13,14 +13,13 @@ import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { countAssetsCached, countCacheToken, resetCountCache } from '../libraries/counts.js'
-import { prepareLibrarySwitch } from '../libraries/switchFlow.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
 import { cloudDiffState, resetCloudDiffState } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
 import { assertIdle } from '../core/jobs.js'
 import { importState, resetImportState } from '../import/state.js'
 import { scanProgress } from '../scanner/state.js'
-import { newSession, authStatus, stopAuth } from '../icloudpd/auth.js'
+import { newSession, authStatus, stopAuth, stopAuthForLibrary } from '../icloudpd/auth.js'
 
 function resetBusyState(): void {
   resetSyncState()
@@ -34,42 +33,43 @@ function resetBusyState(): void {
   scanProgress.message = ''
 }
 
-test('assertIdle：空闲（无同步、无扫描）→ 切库/删除均放行', () => {
+test('assertIdle：空闲（无同步、无扫描）→ 删除/转移均放行', () => {
   resetBusyState()
-  assert.equal(assertIdle('switch'), null)
+  assert.equal(assertIdle('transfer'), null)
   assert.equal(assertIdle('delete'), null)
 })
 
-test('assertIdle：同步任务执行中 → 切库/删除 409 文案', () => {
+test('assertIdle：同步任务执行中 → 转移/删除 409 文案', () => {
   resetBusyState()
   syncState.status = 'running'
-  assert.match(assertIdle('switch')!, /同步任务执行中.*切换照片库/)
+  assert.match(assertIdle('transfer')!, /同步任务执行中.*转移照片库/)
   assert.match(assertIdle('delete')!, /同步任务执行中.*删除照片库/)
 
   resetBusyState()
   syncState.status = 'waiting_retry'
-  assert.match(assertIdle('switch')!, /同步任务执行中/)
+  assert.match(assertIdle('transfer')!, /同步任务执行中/)
 })
 
-test('assertIdle：在途扫描（P1）→ 切库/删除 409 文案', () => {
+test('assertIdle：在途扫描（P1）→ 转移/删除 409 文案', () => {
   resetBusyState()
   scanProgress.status = 'scanning'
-  assert.equal(assertIdle('switch'), '照片库扫描进行中，请稍候再切换')
+  assert.equal(assertIdle('transfer'), '照片库扫描进行中，请稍候再转移')
   assert.equal(assertIdle('delete'), '照片库扫描进行中，请稍候再删除')
+  assert.equal(assertIdle('delete-asset'), '照片库扫描进行中，请稍候再删除照片')
 })
 
 test('assertIdle：同步与扫描同时忙 → 同步守卫优先（先报同步）', () => {
   resetBusyState()
   syncState.status = 'running'
   scanProgress.status = 'scanning'
-  assert.match(assertIdle('switch')!, /同步任务执行中/)
+  assert.match(assertIdle('transfer')!, /同步任务执行中/)
   assert.match(assertIdle('delete')!, /同步任务执行中/)
 })
 
 test('assertIdle：扫描结束（error/done 态）→ 放行', () => {
   resetBusyState()
   scanProgress.status = 'error'
-  assert.equal(assertIdle('switch'), null)
+  assert.equal(assertIdle('transfer'), null)
   scanProgress.status = 'done'
   assert.equal(assertIdle('delete'), null)
 })
@@ -85,17 +85,17 @@ test('assertIdle：注入库名 → 文案带库名；不注入 → 保持旧文
   syncState.libraryId = 7
 
   // 不注入：旧文案（单测与无库场景）
-  assert.equal(assertIdle('switch'), '同步任务执行中，请先等待完成或取消后再切换照片库')
+  assert.equal(assertIdle('transfer'), '同步任务执行中，请先等待完成或取消后再转移照片库')
 
   // 注入：前缀带「照片库「名」」，且解析器收到的是**同步任务所属库**的 id
   const seen: (number | null)[] = []
-  const named = assertIdle('switch', {
+  const named = assertIdle('transfer', {
     nameOf: (id: number | null) => {
       seen.push(id)
       return '家庭相册'
     },
   })
-  assert.equal(named, '照片库「家庭相册」同步任务执行中，请先等待完成或取消后再切换照片库')
+  assert.equal(named, '照片库「家庭相册」同步任务执行中，请先等待完成或取消后再转移照片库')
   assert.deepEqual(seen, [7], '同步守卫应把 syncState.libraryId 交给解析器')
 
   // 解析器返回 null（库已删/查不到）→ 不能出现空括号
@@ -112,16 +112,16 @@ test('assertIdle：各任务按自身 libraryId 取库名，扫描带库名时�
   importState.status = 'running'
   importState.libraryId = 1
   assert.equal(
-    assertIdle('switch', { nameOf }),
-    '照片库「我的相册」正在导入照片，请等待完成或取消再切换照片库',
+    assertIdle('transfer', { nameOf }),
+    '照片库「我的相册」正在导入照片，请等待完成或取消再转移照片库',
   )
 
   resetBusyState()
   cloudDiffState.status = 'running'
   cloudDiffState.libraryId = 1
   assert.equal(
-    assertIdle('switch', { nameOf }),
-    '照片库「我的相册」云端对齐检查执行中，请先等待完成或取消后再切换照片库',
+    assertIdle('transfer', { nameOf }),
+    '照片库「我的相册」云端对齐检查执行中，请先等待完成或取消后再转移照片库',
   )
   assert.equal(
     assertIdle('delete', { nameOf }),
@@ -132,14 +132,14 @@ test('assertIdle：各任务按自身 libraryId 取库名，扫描带库名时�
   migrateState.status = 'running'
   migrateState.libraryId = 1
   assert.equal(
-    assertIdle('switch', { nameOf }),
-    '照片库「我的相册」视频迁移执行中，请先等待完成或停止后再切换照片库',
+    assertIdle('transfer', { nameOf }),
+    '照片库「我的相册」视频迁移执行中，请先等待完成或停止后再转移照片库',
   )
 
   resetBusyState()
   scanProgress.status = 'scanning'
   scanProgress.libraryId = 1
-  assert.equal(assertIdle('switch', { nameOf }), '照片库「我的相册」扫描进行中，请稍候再切换')
+  assert.equal(assertIdle('transfer', { nameOf }), '照片库「我的相册」扫描进行中，请稍候再转移')
   assert.equal(assertIdle('delete-asset', { nameOf }), '照片库「我的相册」扫描进行中，请稍候再删除照片')
   resetBusyState()
 })
@@ -330,20 +330,22 @@ test('countCacheToken：包含扫描轮次/扫描状态/导入状态', () => {
   importState.status = 'idle'
 })
 
-/* ============ 审查 C-15：切库/删库必须停掉认证会话 ============ */
+/* ============ 审查 C-15：删库只停该库的认证会话 ============ */
 
-test('C-15：切库前的收尾会停掉认证会话，否则旧库的验证码表单会挂在新库上', () => {
+test('C-15：认证会话归属库隔离，删库只停目标库的会话', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lib-switch-auth-'))
   try {
-    // 造一个「旧库等待验证码」的会话：cookieDir 指向旧库目录
-    newSession(path.join(dir, 'cookies'), 'waiting_code', '请输入发送到设备的验证码')
+    // 造一个「库 1 等待验证码」的会话
+    newSession(path.join(dir, 'cookies'), 'waiting_code', '请输入发送到设备的验证码', 1)
     assert.ok(authStatus(), '前置条件：会话确实存在')
 
-    prepareLibrarySwitch()
+    // 删除其他库不能打断正在进行的认证（同一时刻只有一条会话，但必须按库精确释放）
+    stopAuthForLibrary(2)
+    assert.ok(authStatus(), '别的库删库不应停掉本库会话')
 
-    // 停掉后 /api/auth 必须返回 null。若仍是旧会话，前端在新库界面会继续显示
-    // 「等待验证码」，用户输的码也会被提交到这个属于旧库的会话里（C-15）
-    assert.equal(authStatus(), null, '切库必须停掉认证会话')
+    // 删本库时才停掉；否则旧表单会继续把验证码提交到已删除目录
+    stopAuthForLibrary(1)
+    assert.equal(authStatus(), null, '删库必须停掉属于该库的认证会话')
   } finally {
     stopAuth()
     fs.rmSync(dir, { recursive: true, force: true })

@@ -23,13 +23,14 @@ config.metaDbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-sync
 const { handleSyncExit, handleLine, clearTimers, resetRetries, startSync, isSyncBusy } =
   await import('./sync.js')
 const { getMetaDb, getLibraryById } = await import('../db/libraries.js')
-const { syncState, resetSyncState } = await import('./state.js')
+const { syncStateOf, resetSyncState } = await import('./state.js')
 
 // 重试路径会挂 60s retryTimer、retries 为模块级计数：每个用例后清理，
 // 避免测试进程被残留 timer 拖住不退出、以及重试计数跨用例泄漏
 afterEach(() => {
   clearTimers()
-  resetSyncState()
+  resetSyncState(0)
+  resetSyncState(999)
   resetRetries()
 })
 
@@ -43,7 +44,6 @@ const lib: LibraryRow = {
   auth_status: 'authed',
   last_sync_at: null,
   created_at: new Date().toISOString(),
-  active: 1,
   until_found: 20,
   recent_limit: 0,
   detail_cache_days: 90,
@@ -51,64 +51,64 @@ const lib: LibraryRow = {
 }
 
 test('handleSyncExit：正常退出 0 → done + 完成时间', () => {
-  resetSyncState()
-  syncState.status = 'running'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
   handleSyncExit(0, lib)
-  assert.equal(syncState.status, 'done')
-  assert.equal(syncState.message, '同步完成')
-  assert.ok(syncState.finishedAt, '应记录完成时间')
+  assert.equal(syncStateOf(lib.id).status, 'done')
+  assert.equal(syncStateOf(lib.id).message, '同步完成')
+  assert.ok(syncStateOf(lib.id).finishedAt, '应记录完成时间')
 })
 
 test('handleSyncExit：非零退出 → error + 带退出码文案', () => {
-  resetSyncState()
-  syncState.status = 'running'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
   handleSyncExit(2, lib)
-  assert.equal(syncState.status, 'error')
-  assert.match(syncState.message, /icloudpd 异常退出（code=2）/)
+  assert.equal(syncStateOf(lib.id).status, 'error')
+  assert.match(syncStateOf(lib.id).message, /icloudpd 异常退出（code=2）/)
 })
 
 test('handleSyncExit：cancelled → 不覆盖状态', () => {
-  resetSyncState()
-  syncState.status = 'cancelled'
-  syncState.message = '任务已取消'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'cancelled'
+  syncStateOf(lib.id).message = '任务已取消'
   handleSyncExit(0, lib)
-  assert.equal(syncState.status, 'cancelled')
-  assert.equal(syncState.message, '任务已取消')
+  assert.equal(syncStateOf(lib.id).status, 'cancelled')
+  assert.equal(syncStateOf(lib.id).message, '任务已取消')
 })
 
 test('handleSyncExit：waiting_retry → 不覆盖（重试定时器已接管）', () => {
-  resetSyncState()
-  syncState.status = 'waiting_retry'
-  syncState.message = '等待重试'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'waiting_retry'
+  syncStateOf(lib.id).message = '等待重试'
   handleSyncExit(0, lib)
-  assert.equal(syncState.status, 'waiting_retry')
-  assert.equal(syncState.message, '等待重试')
+  assert.equal(syncStateOf(lib.id).status, 'waiting_retry')
+  assert.equal(syncStateOf(lib.id).message, '等待重试')
 })
 
 test('handleSyncExit：error 终态不被 exit 0 覆盖（P3a）', () => {
-  resetSyncState()
-  syncState.status = 'error'
-  syncState.message = 'iCloud 会话已过期，请重新链接后再同步'
-  syncState.finishedAt = '2026-10-18T00:00:00.000Z'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'error'
+  syncStateOf(lib.id).message = 'iCloud 会话已过期，请重新链接后再同步'
+  syncStateOf(lib.id).finishedAt = '2026-10-18T00:00:00.000Z'
   handleSyncExit(0, lib)
-  assert.equal(syncState.status, 'error')
-  assert.equal(syncState.message, 'iCloud 会话已过期，请重新链接后再同步')
-  assert.equal(syncState.finishedAt, '2026-10-18T00:00:00.000Z', '具体文案/时间不得被 exit 覆盖')
+  assert.equal(syncStateOf(lib.id).status, 'error')
+  assert.equal(syncStateOf(lib.id).message, 'iCloud 会话已过期，请重新链接后再同步')
+  assert.equal(syncStateOf(lib.id).finishedAt, '2026-10-18T00:00:00.000Z', '具体文案/时间不得被 exit 覆盖')
 })
 
 test('handleSyncExit：error 终态不被非零 exit 覆盖（P3a）', () => {
-  resetSyncState()
-  syncState.status = 'error'
-  syncState.message = 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'error'
+  syncStateOf(lib.id).message = 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试'
   handleSyncExit(1, lib)
-  assert.equal(syncState.status, 'error')
-  assert.equal(syncState.message, 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试')
+  assert.equal(syncStateOf(lib.id).status, 'error')
+  assert.equal(syncStateOf(lib.id).message, 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试')
 })
 
 test('handleSyncExit：旧进程迟到的 exit 不归它管（审查 C-04）', () => {
-  resetSyncState()
-  syncState.status = 'running'
-  syncState.message = '全量拉取开始…'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
+  syncStateOf(lib.id).message = '全量拉取开始…'
 
   // 模拟「取消后立刻再点同步」：旧进程已被 taskkill，proc 已被新进程接管；
   // 但 libuv 的 exit 事件可能在新任务启动之后才送达。此时 proc !== child，
@@ -117,62 +117,62 @@ test('handleSyncExit：旧进程迟到的 exit 不归它管（审查 C-04）', (
   const staleChild = { pid: 111 } as unknown as Parameters<typeof handleSyncExit>[2]
   handleSyncExit(1, lib, staleChild)
 
-  assert.equal(syncState.status, 'running', '旧进程的退出不得改写当前任务状态')
-  assert.equal(syncState.message, '全量拉取开始…')
+  assert.equal(syncStateOf(lib.id).status, 'running', '旧进程的退出不得改写当前任务状态')
+  assert.equal(syncStateOf(lib.id).message, '全量拉取开始…')
 })
 
 test('handleSyncExit：不传 child 时保持原行为（向后兼容与已有用例）', () => {
-  resetSyncState()
-  syncState.status = 'running'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
   handleSyncExit(0, lib)
-  assert.equal(syncState.status, 'done')
+  assert.equal(syncStateOf(lib.id).status, 'done')
 })
 
 test('handleLine：索引未就绪自动重试 → 计数递增、状态 waiting_retry', () => {
-  resetSyncState()
-  syncState.status = 'running'
-  handleLine('INFO has not finished indexing yet, waiting 5 minutes')
-  assert.equal(syncState.status, 'waiting_retry')
-  assert.match(syncState.message, /第 1\/5 次/)
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
+  handleLine('INFO has not finished indexing yet, waiting 5 minutes', lib.id)
+  assert.equal(syncStateOf(lib.id).status, 'waiting_retry')
+  assert.match(syncStateOf(lib.id).message, /第 1\/5 次/)
 })
 
 test('handleLine：重试耗尽（5 次后）→ error + 完成时间（P3b）', () => {
-  resetSyncState()
-  syncState.status = 'running'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
   // 前 5 次：每次命中后状态为 waiting_retry，模拟重试定时器触发后回到 running
   for (let i = 0; i < 5; i++) {
-    handleLine('has not finished indexing')
-    assert.equal(syncState.status, 'waiting_retry', `第 ${i + 1} 次应进入等待重试`)
-    syncState.status = 'running'
+    handleLine('has not finished indexing', lib.id)
+    assert.equal(syncStateOf(lib.id).status, 'waiting_retry', `第 ${i + 1} 次应进入等待重试`)
+    syncStateOf(lib.id).status = 'running'
   }
   // 第 6 次（重试耗尽）：retries=5 不再 < MAX_RETRIES → error + 杀进程
-  handleLine('has not finished indexing')
-  assert.equal(syncState.status, 'error')
-  assert.match(syncState.message, /已重试 5 次/)
-  assert.ok(syncState.finishedAt, '耗尽后应记录完成时间')
+  handleLine('has not finished indexing', lib.id)
+  assert.equal(syncStateOf(lib.id).status, 'error')
+  assert.match(syncStateOf(lib.id).message, /已重试 5 次/)
+  assert.ok(syncStateOf(lib.id).finishedAt, '耗尽后应记录完成时间')
 })
 
 test('handleLine：重试耗尽后进程自行退出 0 → 不翻转 done（P3b 关键回归）', () => {
-  resetSyncState()
-  syncState.status = 'running'
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
   for (let i = 0; i < 5; i++) {
-    handleLine('has not finished indexing')
-    syncState.status = 'running'
+    handleLine('has not finished indexing', lib.id)
+    syncStateOf(lib.id).status = 'running'
   }
-  handleLine('has not finished indexing')
-  assert.equal(syncState.status, 'error')
+  handleLine('has not finished indexing', lib.id)
+  assert.equal(syncStateOf(lib.id).status, 'error')
   // 进程随后自行退出 0（如后台下载恰好完成）：不得 error→done 翻转、不得更新 last_sync_at
   handleSyncExit(0, lib)
-  assert.equal(syncState.status, 'error', 'error 终态不得被 exit 0 翻转为 done')
-  assert.match(syncState.message, /已重试 5 次/)
+  assert.equal(syncStateOf(lib.id).status, 'error', 'error 终态不得被 exit 0 翻转为 done')
+  assert.match(syncStateOf(lib.id).message, /已重试 5 次/)
 })
 
 test('handleLine：会话失效输出 → error + 过期文案', () => {
-  resetSyncState()
-  syncState.status = 'running'
-  handleLine('ERROR: Authentication required. Please log in again.')
-  assert.equal(syncState.status, 'error')
-  assert.match(syncState.message, /会话已过期/)
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
+  handleLine('ERROR: Authentication required. Please log in again.', lib.id)
+  assert.equal(syncStateOf(lib.id).status, 'error')
+  assert.match(syncStateOf(lib.id).message, /会话已过期/)
 })
 
 /* ============ 2026-11-03：同步前置守卫（auth_status + cookie 实体） ============ */
@@ -194,8 +194,8 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
   meta
     .prepare(
       `INSERT OR REPLACE INTO libraries
-         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, active, until_found, recent_limit, owner_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, until_found, recent_limit, owner_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -207,7 +207,6 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
       row.auth_status,
       row.last_sync_at,
       row.created_at,
-      row.active,
       row.until_found,
       row.recent_limit,
       row.owner_user_id ?? 1,
@@ -223,7 +222,7 @@ function cookieDirWithCookie(): string {
 }
 
 test('startSync：有 account 但 auth_status=none（提交邮箱后从未认证成功）→ 拒绝', () => {
-  resetSyncState()
+  resetSyncState(lib.id)
   const dir = cookieDirWithCookie()
   try {
     // 这正是 bug 的现场：点过「登录」、只填了邮箱，account 已写库，但从未完成验证
@@ -239,7 +238,7 @@ test('startSync：有 account 但 auth_status=none（提交邮箱后从未认证
 })
 
 test('startSync：auth_status=expired → 拒绝并提示重新登录', () => {
-  resetSyncState()
+  resetSyncState(lib.id)
   const dir = cookieDirWithCookie()
   try {
     seedLibrary(992, { account: 'user@example.com', auth_status: 'expired', cookie_dir: dir })
@@ -252,7 +251,7 @@ test('startSync：auth_status=expired → 拒绝并提示重新登录', () => {
 })
 
 test('startSync：状态说已链接但 cookie 不在盘 → 拒绝，并把库状态修正为 expired', () => {
-  resetSyncState()
+  resetSyncState(lib.id)
   const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-nocookie-'))
   try {
     seedLibrary(993, { account: 'user@example.com', auth_status: 'authed', cookie_dir: emptyDir })
@@ -270,7 +269,7 @@ test('startSync：状态说已链接但 cookie 不在盘 → 拒绝，并把库�
 })
 
 test('startSync：authed 且 cookie 在盘 → 放行（守卫不得过度拦截）', async () => {
-  resetSyncState()
+  resetSyncState(lib.id)
   const dir = cookieDirWithCookie()
   const prevExe = config.icloudpdExe
   try {
@@ -281,7 +280,7 @@ test('startSync：authed 且 cookie 在盘 → 放行（守卫不得过度拦截
     assert.equal(r.ok, true, '正常库必须能启动，否则守卫就是过度拦截')
     // 等 spawn 的 error 事件落定，避免异步状态写进后续用例
     await new Promise((resolve) => setTimeout(resolve, 50))
-    assert.equal(syncState.status, 'error')
+    assert.equal(syncStateOf(994).status, 'error')
   } finally {
     config.icloudpdExe = prevExe
     fs.rmSync(dir, { recursive: true, force: true })

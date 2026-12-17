@@ -26,8 +26,9 @@ import { getDb } from '../db/index.js'
 import { pairLiveAssets } from './pair.js'
 import { resetThumbnailProgress } from '../pipeline/queue.js'
 import { createLogger } from '../core/logger.js'
-import { libraryPaths, mountedLibraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
+import { libraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
+import { resourceProfile, Semaphore } from '../core/resources.js'
 import { collectMediaFiles } from './collect.js'
 import { probeAll } from './probe.js'
 import { ingestAssets, loadExistingMeta, loadLiveVideoCidHints } from './ingest.js'
@@ -52,7 +53,7 @@ const log = createLogger('scanner')
 
 // 扫描状态在 ./state.ts（阶段 3-1）：core/jobs.ts 只依赖叶子模块。
 // 这里重新导出，既有 `import { scanProgress } from '../scanner/index.js'` 全部照旧可用。
-import { scanProgress, type ScanSource } from './state.js'
+import { markScanPending, scanProgress, type ScanSource } from './state.js'
 
 export { scanProgress, type ScanSource }
 
@@ -81,110 +82,121 @@ export interface RunScanOptions {
   forceReprobe?: boolean
 }
 
-/** 扫描串行链尾（见 runScan） */
-let scanChain: Promise<void> = Promise.resolve()
-/** 已排入 scanChain 尚未结束的扫描数（含正在执行与排队） */
-let pendingScanCount = 0
+/**
+ * 每库一条串行扫描链（2026-12-17 多库运行时）：
+ *   - 同一个库内扫描必须互斥（两次扫描同时进行会把对方刚入库的文件判成孤儿）；
+ *   - 不同库各自排队、互不阻塞，真正的并发数由全局资源画像的扫描信号量控制。
+ */
+interface ScanChainEntry {
+  tail: Promise<void>
+  pending: number
+}
+const scanChains = new Map<string, ScanChainEntry>()
+/** 全局扫描槽位：跨库最多同时执行 profile.scan.maxConcurrent 个扫描（其余排队，不拒绝） */
+const scanSlots = new Semaphore(resourceProfile.scan.maxConcurrent)
 
-/** 是否有扫描正在执行或已排队（watcher 调度用） */
-export function isScanBusy(): boolean {
-  return pendingScanCount > 0 || scanProgress.status === 'scanning'
+function scanChainKey(lib: LibraryPaths): string {
+  return lib.libraryId !== null ? `id:${lib.libraryId}` : `path:${lib.dbPath}`
 }
 
-/** 等待当前扫描链全部结束（watcher 在扫描忙时挂起一次，空闲后重新判断，不做轮询重试） */
+/** 当前库是否有扫描正在执行或已排队（watcher 调度用） */
+export function isScanBusy(): boolean {
+  const lib = libraryPaths()
+  const entry = scanChains.get(scanChainKey(lib))
+  return (entry?.pending ?? 0) > 0 || scanProgress.status === 'scanning'
+}
+
+/** 等待当前库扫描链全部结束（watcher 在扫描忙时挂起一次，空闲后重新判断，不做轮询重试） */
 export function waitForScanIdle(): Promise<void> {
-  return scanChain
+  const entry = scanChains.get(scanChainKey(libraryPaths()))
+  return entry?.tail ?? Promise.resolve()
+}
+
+/** 等待指定库扫描链结束（删库等需要按库确认任务退出的场景） */
+export function waitForScanLibraryIdle(libraryId: number): Promise<void> {
+  const entry = scanChains.get(`id:${libraryId}`)
+  return entry?.tail ?? Promise.resolve()
+}
+
+/** 当前库排队中/执行中的扫描数（诊断用） */
+export function pendingScanCountOf(libraryId: number): number {
+  return scanChains.get(`id:${libraryId}`)?.pending ?? 0
+}
+
+/** 删库时释放该库的扫描链（调用前应由删库守卫确认该库无扫描在途） */
+export function disposeScanLibrary(libraryId: number): void {
+  const key = `id:${libraryId}`
+  const entry = scanChains.get(key)
+  if (!entry || entry.pending === 0) scanChains.delete(key)
 }
 
 /**
- * 全量同步入口（串行化包装，审查 C-05）。
+ * 全量同步入口（按库串行化包装，审查 C-05）。
  *
- * 扫描之间**必须互斥**：每次 `doRunScan` 都在开头拍一份目录快照，结束时按「快照里没有
- * 的 DB 行」做删除对账。两轮并行时，先开始的那轮用的是旧快照，会把后开始那轮才入库的
- * 文件判成孤儿 → 删 DB 行 + FTS + 缩略图缓存，而磁盘上的文件还在，下次重扫又以新 id
- * 复活、用户已忽略/失败的状态全丢。
+ * 触发源很多且彼此不知情：`/api/scan`、watcher 防抖、启动对账、导入结束等。
+ * 同一个库内按到达顺序依次执行；不同库可并行排队，由全局扫描槽位限制实际并发。
+ * 排队中的一轮失败不影响后面排队的（链尾吞掉错误只用于推进队列，本轮拒绝仍通过返回的 Promise 传出）。
  *
- * 触发源很多且彼此不知情：`/api/scan`、watcher 防抖、启动对账、切库、导入结束，
- * 所以互斥放在这里而不是各个调用点。排队的调用按到达顺序依次执行（watcher 防抖
- * 本身已合并突发事件，这里不再做二次合并，保持行为可预测）。
- *
- * 注意：返回的 Promise 拒绝语义与串行位置一致——排队中的一轮失败不影响后面排队的。
- *
- * @param source 触发来源：manual（手动/API）/ watcher（热监听）/ startup（启动对账）/ switch（切库）/ import（导入归置期间的周期扫描）
+ * @param source 触发来源
  */
 export function runScan(
   source: Exclude<ScanSource, 'idle'> = 'manual',
   options: RunScanOptions = {},
 ): Promise<void> {
-  pendingScanCount++
-  const next = scanChain.then(
-    () => doRunScan(source, options),
-    // 上一轮失败也要继续跑这一轮（否则一次 error 会把后续扫描永久卡死）
-    () => doRunScan(source, options),
-  )
+  // 在调用点捕获库上下文：watcher 防抖/异步排队后仍固定作用到发起时那个库
+  const lib = libraryPaths()
+  const key = scanChainKey(lib)
+  let entry = scanChains.get(key)
+  if (!entry) {
+    entry = { tail: Promise.resolve(), pending: 0 }
+    scanChains.set(key, entry)
+  }
+  const currentEntry = entry
+  currentEntry.pending++
+  // 同步记账并标明归属库：即便本轮还排在上一轮后面、scanProgress.status 尚未
+  // 变成 scanning，删库/转移守卫也能从 pending 计数识别出「扫描并未真正空闲」。
+  markScanPending(lib.libraryId, 1)
+  runWithLibrary(lib, () => {
+    scanProgress.libraryId = lib.libraryId ?? 0
+  })
+  const run = (): Promise<void> =>
+    runWithLibrary(lib, async () => {
+      // 排队等全局扫描槽位时也让前端看到「正在扫描/排队中」，避免状态显示 idle
+      scanProgress.libraryId = lib.libraryId ?? 0
+      scanProgress.status = 'scanning'
+      scanProgress.message = '排队等待扫描资源…'
+      const release = await scanSlots.acquire()
+      try {
+        await doRunScan(source, options, lib)
+      } finally {
+        release()
+      }
+    })
+  const next = currentEntry.tail.then(run, run)
   // 链尾吞掉错误：只影响「排在它后面的」能否继续，本轮的拒绝仍通过 next 返回给调用方
-  scanChain = next.then(
+  currentEntry.tail = next.then(
     () => {
-      pendingScanCount--
+      currentEntry.pending--
+      markScanPending(lib.libraryId, -1)
     },
     () => {
-      pendingScanCount--
+      currentEntry.pending--
+      markScanPending(lib.libraryId, -1)
     },
   )
   return next
 }
 
 /**
- * 本轮扫描开始之后是否已经被切库切走。
- *
- * 用 `mountedLibraryPaths()`（**忽略请求作用域**，永远回答「后台任务实际挂在哪个库」）
- * 对比，不能用 `libraryPaths()`：扫描本身已被 `runWithLibrary` 钉在 lib 上，
- * 后者永远返回同一个库，问不出「用户已经切走了」。
- *
- * 切走了就整段放弃写库——不是客气，是因为 `prepareLibrarySwitch()` 会把这个库的连接
- * 关掉，继续写只会抛 `database is closed`，且写进去也没有任何界面再看得到它。
- */
-function librarySwitchedAway(lib: LibraryPaths): boolean {
-  const mounted = mountedLibraryPaths()
-  if (mounted.dbPath === lib.dbPath) return false
-  // 切走之后新库可能已经登记了自己的扫描状态：只允许还属于旧库的进度被改掉，
-  // 否则旧扫描收尾会把新库的 scanning/done 覆盖成「已放弃」。
-  if (scanProgress.libraryId === (lib.libraryId ?? 0)) {
-    scanProgress.status = 'done'
-    scanProgress.message = '扫描已放弃：期间切换了照片库（本轮未写库）'
-  }
-  log.warn(`[scan] 扫描期间切库（库 ${lib.libraryId ?? '无'} → ${mounted.libraryId ?? '无'}），本轮放弃写库`)
-  return true
-}
-
-/**
  * 实际扫描：按七段顺序编排。可重复调用（增量幂等）。
- *
- * 只由 runScan 调用——不要直接调用，否则绕过互斥（C-05）。
- *
- * 容错与断点续跑（审查 P1-B1）：
- *  - 整体 try/catch：任何异常都把 scanProgress 置为 error 并上抛，
- *    不再"半途静默崩溃、状态卡在 scanning"。
- *  - 增量续跑：已入库的 file_path 直接复用元数据（照片库是 iCloudPD
- *    只读快照，文件内容不变），中断后重跑只补新文件，无需全量重来。
+ * 只由 runScan 调用（在已绑定的库作用域内执行）。
  */
 async function doRunScan(
   source: Exclude<ScanSource, 'idle'> = 'manual',
   options: RunScanOptions = {},
+  lib: LibraryPaths = libraryPaths(),
 ): Promise<void> {
-  /**
-   * 本轮扫描所属的库（阶段 3-4）。
-   *
-   * 整轮扫描是分钟级的长任务，期间用户可能切库。所有路径都从这一份快照读，
-   * 而不是每处各自去问「当前库是谁」——否则同一轮里前半段走旧库、后半段走新库，
-   * 台账与缩略图缓存会串到另一个库上去。
-   */
-  const lib = libraryPaths()
-  // 光有快照不够：`getDb()` 是「每次属性访问都重新解析当前库」的代理，切库改的是
-  // 全局 current，于是快照只护住了遍历用的 root/cacheDir，入库那一半会跟着换库走
-  // （2026-12-15 实测：空库 `33333` 的库里躺进了 `我的相册` 的全部 12196 条资产）。
-  // 整轮跑在 lib 的作用域里，`libraryPaths()` / `getDb()` 就都钉死在 lib 上。
-  return runWithLibrary(lib, () => scanLibrary(source, options, lib))
+  return scanLibrary(source, options, lib)
 }
 
 /** 真正的一轮扫描（在 lib 的作用域内执行，只由 doRunScan 调用） */
@@ -216,7 +228,6 @@ async function scanLibrary(
     // ① 收集：磁盘上有什么（截断前/后都记在进度里）
     const collected = await collectMediaFiles(lib, config.scanLimit)
     const { files, statFailed, traversal, traversalComplete } = collected
-    if (librarySwitchedAway(lib)) return
 
     const db = getDb()
     const existingMeta = loadExistingMeta(db)
@@ -296,10 +307,6 @@ async function scanLibrary(
     // 进入 ③ 前把文案切走：否则会停在「读取实况标识 N/N」，让入库阶段看起来没开始
     scanProgress.message = '正在写入元数据…'
 
-    // 写入之前最后一道闸：遍历与探测都是长任务，用户可能刚在这几秒里切了库。
-    // 切走了就整段放弃——这一轮的行写进去也没有任何界面会再显示它（库里已经换成新库了）。
-    if (librarySwitchedAway(lib)) return
-
     // ③④ 提取元数据 + 入库（每 200 行一个事务）
     const ingestResult = await ingestAssets({
       db,
@@ -312,9 +319,6 @@ async function scanLibrary(
 
     // ⑤ 删除对账 + ⑤.5 空目录清理：SCAN_LIMIT 或遍历不完整时一律不动手
     const reconcileSafe = config.scanLimit <= 0 && traversalComplete
-    // 入库（每 200 行一个事务）之后仍可能已经切库；对账是删除动作，
-    // 更要确认「我这一轮确实还是这个库的人」，不让它去删新库的行
-    if (librarySwitchedAway(lib)) return
     const { validIds, orphanCount } = reconcileMissingAssets({
       db,
       assets,
@@ -359,12 +363,6 @@ async function scanLibrary(
       : `扫描完成但目录遍历不完整：共 ${scanProgress.assetsFound} 个媒体资产${addedText}，${livePairs} 个实况照片；已跳过删除对账`
     log.info(scanProgress.message)
   } catch (err) {
-    // 切库会把旧库连接关掉；由此引发的异常属于「本轮已作废」，静默结束，
-    // 不覆盖新库的扫描进度，也不把错误抛给上层 catch 去改写顶栏状态。
-    if (mountedLibraryPaths().dbPath !== lib.dbPath) {
-      log.warn(`[scan] 扫描期间切库，本轮中止: ${(err as Error).message}`)
-      return
-    }
     // 容错：任何异常都收敛为可查询的 error 状态并上抛（/api/scan 的 catch 会接到）
     scanProgress.status = 'error'
     scanProgress.message = `扫描失败：${(err as Error).message}`

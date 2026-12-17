@@ -1,25 +1,26 @@
 /**
- * icloudpd 下载任务（全量 / 增量）
+ * icloudpd 下载任务（全量 / 增量）——按库独立运行时
  *
- * 命令形态与用户已验证的 bat 完全一致（默认 download 模式，Copy 不删云端）：
- *   全量：<exe> --username <账号> --directory <库根> --domain cn
- *              --cookie-directory <库cookie目录> [--set-exif-datetime]
+ * 2026-12-17 多库运行时改造：
+ *   - 每个库一份同步运行时（子进程句柄、重试定时器、重试计数、状态对象），
+ *     不同库可以各自同步（共用硬件由调度器约束），互不覆盖状态；
+ *   - 同一个库内部仍然互斥：已有同步/等待重试时拒绝本库重复发起（正确性约束）；
+ *   - 取消、退出回调都按 `lib.id` 精确操作对应运行时，不存在全局 currentLibRef。
+ *
+ * 命令形态保持不变（默认 download 模式，Copy 不删云端）：
+ *   全量：<exe> --username <账号> --directory <库根>/icloud --domain cn
+ *              --cookie-directory <库cookie目录> --set-exif-datetime
  *   增量：全量 + --until-found 20
- *
- * 健壮性（架构文档 §3.1.5）：
- *   - 索引未完成：输出含 has not finished indexing → 等待 60s 自动重试（最多 5 次），
- *     期间状态 waiting_retry，前端可见；期间可手动取消。
- *   - 取消：kill 子进程（含进程树），标记 cancelled。
- *   - 断网/进程异常退出 → error，用户可再次执行（增量续传）。
- *   - 进度：行模式 Downloading… / Downloaded… 计数（近似），不做精确条目解析。
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { config } from '../config.js'
 import type { LibraryRow } from '../db/libraries.js'
 import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
-import { syncState, resetSyncState } from './state.js'
-import { cookieExists } from './auth.js'
-import { isCloudDiffBusy } from '../clouddiff/state.js'
+import { syncStateOf } from './state.js'
+import { cookieExists, isAuthBusyForLibrary } from './auth.js'
+import { isCloudDiffBusyFor } from '../clouddiff/state.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
+import { taskSlots, resourceProfile } from '../core/resources.js'
 
 /** 索引未完成重试：等待 60s，最多 5 次（含首次后的 4 次） */
 const RETRY_WAIT_MS = 60_000
@@ -28,35 +29,93 @@ const INDEX_NOT_READY = /has not finished indexing/i
 /** icloudpd 原始输出环形缓冲上限（行） */
 const MAX_LOG_LINES = 500
 
-let proc: ChildProcess | null = null
-let retryTimer: NodeJS.Timeout | null = null
-let retries = 0
+interface SyncRuntime {
+  lib: LibraryRow | null
+  proc: ChildProcess | null
+  retryTimer: NodeJS.Timeout | null
+  retries: number
+  /** 已占用的全局后台长任务槽位释放函数（排队等待时为 null） */
+  slotRelease: (() => void) | null
+}
 
-/** 清理重试定时器（导出供单元测试在 after 钩子中清理残留 timer） */
-export function clearTimers(): void {
-  if (retryTimer) {
-    clearTimeout(retryTimer)
-    retryTimer = null
+/** libraryId → 同步运行时。测试无库作用域时可用 0 号槽位直接驱动状态机 */
+const runtimes = new Map<number, SyncRuntime>()
+
+function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
+  let rt = runtimes.get(libraryId)
+  if (!rt) {
+    rt = { lib: lib ?? null, proc: null, retryTimer: null, retries: 0, slotRelease: null }
+    runtimes.set(libraryId, rt)
+  } else if (lib) {
+    rt.lib = lib
+  }
+  return rt
+}
+
+function releaseSyncSlot(rt: SyncRuntime): void {
+  const release = rt.slotRelease
+  rt.slotRelease = null
+  if (release) release()
+}
+
+/** 当前上下文的库 id（无作用域时回 0，供单测直接驱动状态机） */
+function currentId(): number {
+  return libraryPaths().libraryId ?? 0
+}
+
+/** 清理重试定时器（不传 id 清全部，传 id 只清对应库；导出供单测清理残留 timer） */
+export function clearTimers(libraryId?: number): void {
+  if (libraryId === undefined) {
+    for (const rt of runtimes.values()) {
+      if (rt.retryTimer) {
+        clearTimeout(rt.retryTimer)
+        rt.retryTimer = null
+      }
+    }
+    return
+  }
+  const rt = runtimes.get(libraryId)
+  if (rt?.retryTimer) {
+    clearTimeout(rt.retryTimer)
+    rt.retryTimer = null
   }
 }
 
-/** 重置索引重试计数（startSync 正常路径也会重置；导出供单元测试隔离用例状态） */
-export function resetRetries(): void {
-  retries = 0
+/** 重置索引重试计数（导出供单元测试隔离用例状态） */
+export function resetRetries(libraryId?: number): void {
+  if (libraryId === undefined) {
+    for (const rt of runtimes.values()) rt.retries = 0
+    return
+  }
+  const rt = runtimes.get(libraryId)
+  if (rt) rt.retries = 0
 }
 
-/** 当前是否有同步任务在跑/在等重试 */
-export function isSyncBusy(): boolean {
-  return syncState.status === 'running' || syncState.status === 'waiting_retry'
+function isBusyState(libraryId: number): boolean {
+  const st = syncStateOf(libraryId)
+  return st.status === 'running' || st.status === 'waiting_retry'
+}
+
+/** 当前（或指定）库是否有同步任务在跑/在等重试 */
+export function isSyncBusy(libraryId?: number): boolean {
+  if (libraryId !== undefined) return isBusyState(libraryId)
+  const scoped = libraryPaths().libraryId
+  if (scoped !== null) return isBusyState(scoped)
+  // 无作用域（单测/诊断）：任意库忙碌或默认槽位忙碌都算
+  if (isBusyState(0)) return true
+  for (const id of runtimes.keys()) {
+    if (isBusyState(id)) return true
+  }
+  return false
 }
 
 /** 杀进程树（PyInstaller exe 有真实子进程，仅 kill 父进程会残留下载进程） */
-function killProcess(): void {
+function killProcess(rt: SyncRuntime): void {
+  const proc = rt.proc
   if (proc && !proc.killed) {
     const pid = proc.pid
     try {
-      // 同步等待 taskkill 完成（审查 P3d）：确保旧进程树彻底退出后再允许新任务启动，
-      // 避免取消/重试后立即重开时新旧 icloudpd 并发写同一库目录
+      // 同步等待 taskkill 完成：确保旧进程树彻底退出后再允许新任务启动
       spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' })
     } catch {
       try {
@@ -66,29 +125,26 @@ function killProcess(): void {
       }
     }
   }
-  proc = null
+  rt.proc = null
+  releaseSyncSlot(rt)
 }
 
 /**
  * 启动同步任务。前置条件：该库已认证（account 非空且 cookie 有效）。
- * 一次仅允许一个同步任务；已有任务时返回当前状态并拒绝新任务。
+ * 同一个库只允许一个同步任务；不同库互不拒绝，各自独立运行。
  */
 export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateLike {
-  if (isSyncBusy()) {
-    return {
-      ok: false,
-      message: `已有任务在执行中（${syncState.libraryId === lib.id ? '本库' : '其他库'}），请等待或取消`,
-    }
+  const state = syncStateOf(lib.id)
+  if (isBusyState(lib.id)) {
+    return { ok: false, message: '已有同步任务在执行中，请等待或取消' }
   }
-  // 云端对齐检查与同步共用 cookie 目录，两个 icloudpd 并发会互相覆盖 session token
-  if (isCloudDiffBusy()) {
+  // 云端对齐检查与同步共用该库 cookie 目录，两个 icloudpd 并发会互相覆盖 session token
+  if (isCloudDiffBusyFor(lib.id)) {
     return { ok: false, message: '云端对齐检查执行中，请等待完成或取消后再同步' }
   }
-  // F2（2026-11-03）：判据必须是「链接完成」，不能只看 account。
-  // account 在 POST /api/auth 提交邮箱那一刻就写库了（用户刚提交完邮箱、还没过验证码），
-  // 所以「account 有值 + auth_status='none'」= 点过登录但从未成功。
-  // 旧实现只查 account，未登录的库也能启动全量拉取，而 icloudpd 拿着半成品 cookie
-  // 会直接要验证码，日志看起来像是「cookie 没清干净」。
+  if (isAuthBusyForLibrary(lib.id)) {
+    return { ok: false, message: '正在登录 iCloud，请先完成或取消登录后再同步' }
+  }
   if (!lib.account || lib.auth_status !== 'authed') {
     return {
       ok: false,
@@ -98,34 +154,53 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
           : '该库尚未完成 iCloud 链接，请先在设置中心登录后再同步',
     }
   }
-  // F4：状态可能因历史数据/手工改动而不准，再确认一次主 cookie 真的在磁盘上。
-  // 缺 cookie 却放行，只会白跑一个必然卡在登录的进程。
   if (!cookieExists(lib.cookie_dir)) {
     updateLibraryAuth(lib.id, { auth_status: 'expired' })
     return { ok: false, message: 'cookie 文件缺失（可能被清理或迁移过），请重新登录 iCloud 后再同步' }
   }
-  currentLibRef = lib
-  // R-10 修复（2026-10-28）：这里原先会再 spawn 一个 icloudpd 跑 checkAuthValid 做「同步前预检」，
-  // 但它和主同步进程共用同一个 cookie 目录，两边都会回写 session token（可能把 cookie 写坏）；
-  // 它不受取消控制（取消同步只杀主进程，预检进程仍在后台跑到 30s 超时）；
-  // 它的结果还是异步写回的，可能覆盖主进程给出的更准确判断
-  // （handleLine 检测到 session 过期会标 expired，随后被预检写回 authed）。
-  // 会话是否有效一律以主同步进程的输出为准（见 handleLine 的 expired 分支），
-  // checkAuthValid 保留给未来的「启动时巡检」，不在同步流程里调用。
 
-  resetSyncState()
-  syncState.status = 'running'
-  syncState.libraryId = lib.id
-  syncState.kind = kind
-  syncState.message = kind === 'full' ? '全量拉取开始…' : '增量同步开始…'
-  syncState.startedAt = new Date().toISOString()
-  retries = 0
-  spawnOnce(lib, kind)
+  // 复位该库状态
+  state.status = 'running'
+  state.libraryId = lib.id
+  state.kind = kind
+  state.message = kind === 'full' ? '全量拉取开始…' : '增量同步开始…'
+  state.downloaded = 0
+  state.startedAt = new Date().toISOString()
+  state.finishedAt = null
+  state.pid = null
+  state.log = []
+
+  const rt = runtimeOf(lib.id, lib)
+  rt.retries = 0
+  spawnOnce(rt, lib, kind)
   return { ok: true, message: '已启动' }
 }
 
-/** 真正 spawn 一次下载进程 */
-function spawnOnce(lib: LibraryRow, kind: 'full' | 'inc'): void {
+/**
+ * 真正 spawn 一次下载进程（按库运行时）。
+ *
+ * 先申请全局后台长任务槽位（tasks.maxConcurrent）：槽位满时排队，不拒绝请求。
+ * 排队期间若任务被取消 / 运行时被销毁，获得槽位后立即归还并退出，不启动进程。
+ */
+function spawnOnce(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): void {
+  const state = syncStateOf(lib.id)
+  if (rt.proc) return
+  if (taskSlots.waiting > 0 || taskSlots.running >= resourceProfile.tasks.maxConcurrent) {
+    state.message = '排队等待后台任务槽位…'
+  }
+  void taskSlots.acquire().then((release) => {
+    if (runtimes.get(lib.id) !== rt || state.status !== 'running' || rt.proc || rt.slotRelease) {
+      release()
+      return
+    }
+    rt.slotRelease = release
+    state.message = kind === 'full' ? '全量拉取开始…' : '增量同步开始…'
+    spawnProcess(rt, lib, kind)
+  })
+}
+
+function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): void {
+  const state = syncStateOf(lib.id)
   const args = [
     '--username',
     lib.account!,
@@ -138,13 +213,11 @@ function spawnOnce(lib: LibraryRow, kind: 'full' | 'inc'): void {
     '--set-exif-datetime',
   ]
   if (kind === 'inc') args.push('--until-found', String(Math.max(1, lib.until_found || 20)))
-  // 下载限量：仅库配置 recent_limit > 0 时追加 --recent；0 = 全量不限。
-  // 不再读 .env ICLOUDPD_RECENT（已废弃，统一在设置中心按库配置）
   if (lib.recent_limit > 0) args.push('--recent', String(lib.recent_limit))
 
   const child = spawn(config.icloudpdExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
-  proc = child
-  syncState.pid = child.pid ?? null
+  rt.proc = child
+  state.pid = child.pid ?? null
   let buffer = ''
 
   const onData = (chunk: Buffer): void => {
@@ -152,143 +225,139 @@ function spawnOnce(lib: LibraryRow, kind: 'full' | 'inc'): void {
     const lines = buffer.split(/\r?\n/)
     buffer = lines.pop() ?? ''
     for (const line of lines) {
-      handleLine(line)
+      handleLine(line, lib.id)
     }
   }
   child.stdout.on('data', onData)
   child.stderr.on('data', onData)
 
   child.on('error', (err) => {
-    // 归属校验（审查 C-04）：已被取消/被新任务取代的旧进程，它的 error 不得改写状态
-    if (proc !== child) return
-    syncState.status = 'error'
-    syncState.message = `无法启动 icloudpd：${err.message}`
-    syncState.finishedAt = new Date().toISOString()
-    proc = null
+    // 归属校验：已被取消/被新任务取代的旧进程，它的 error 不得改写状态
+    if (rt.proc !== child) return
+    const st = syncStateOf(lib.id)
+    st.status = 'error'
+    st.message = `无法启动 icloudpd：${err.message}`
+    st.finishedAt = new Date().toISOString()
+    rt.proc = null
+    releaseSyncSlot(rt)
   })
 
-  // 归属校验（审查 C-04）：把 child 一并传下去，由 handleSyncExit 首行比对。
-  // 只写 `proc !== child` 在这里也能拦住，但放进被单测覆盖的函数里才能防止「守卫被改反」。
   child.on('exit', (code) => handleSyncExit(code, lib, child))
 }
 
 /**
- * 子进程退出后的终态处理（抽出为独立函数便于单元测试，审查 P3a/P3b）：
+ * 子进程退出后的终态处理（按 lib.id 精确操作对应库状态）。
  * - cancelled：用户取消，不覆盖状态；
  * - waiting_retry：重试定时器已接管，不覆盖；
- * - error：终态（会话失效/重试耗尽已给出具体文案并结束任务）。进程随后退出
- *   （被杀或自行退出）不得再覆盖为通用异常或 done，防止：
- *     ① 具体文案（"会话已过期请重新链接"）被"icloudpd 异常退出"冲掉；
- *     ② 重试耗尽后进程自行退出 0 时 error→done 翻转并错误更新 last_sync_at
- *
- * @param child 触发本次退出的子进程。传了就做归属校验（审查 C-04）：`proc` 已经不是它，
- *   说明这个进程被取消或被新任务取代了，它的退出不得改任何状态 —— 否则「取消后立刻再点
- *   同步」时，旧进程迟到的 exit 会把新任务写成 error，用户再点一次就出现两个 icloudpd
- *   同时写同一库目录（代码注释里最担心的场景）。auth.ts 的认证进程早就有这道校验（R-09），
- *   同步侧一直漏着。
+ * - error：终态（会话失效/重试耗尽已给出具体文案并结束任务），进程随后退出不得覆盖。
  */
 export function handleSyncExit(code: number | null, lib: LibraryRow, child?: ChildProcess): void {
-  if (child && proc !== child) return
-  proc = null
-  if (syncState.status === 'cancelled') return // 用户取消，不覆盖状态
-  if (syncState.status === 'waiting_retry') return // 重试定时器已接管
-  if (syncState.status === 'error') {
-    if (currentLibRef?.id === lib.id) currentLibRef = null
-    return
+  const rt = runtimes.get(lib.id)
+  if (child && rt?.proc !== child) return
+  if (rt) {
+    rt.proc = null
+    releaseSyncSlot(rt)
   }
+  const state = syncStateOf(lib.id)
+  if (state.status === 'cancelled') return
+  if (state.status === 'waiting_retry') return
+  if (state.status === 'error') return
   if (code === 0) {
-    syncState.status = 'done'
-    syncState.message = '同步完成'
-    syncState.finishedAt = new Date().toISOString()
+    state.status = 'done'
+    state.message = '同步完成'
+    state.finishedAt = new Date().toISOString()
     touchLibrarySync(lib.id)
     updateLibraryAuth(lib.id, { auth_status: 'authed' })
   } else {
-    syncState.status = 'error'
-    syncState.message = `icloudpd 异常退出（code=${code}）。网络中断或会话失效时请重试（增量可续传）`
-    syncState.finishedAt = new Date().toISOString()
+    state.status = 'error'
+    state.message = `icloudpd 异常退出（code=${code}）。网络中断或会话失效时请重试（增量可续传）`
+    state.finishedAt = new Date().toISOString()
   }
-  if (currentLibRef?.id === lib.id) currentLibRef = null
 }
 
 /** 单行输出处理：原始行记入日志缓冲 / 进度计数 / 索引未完成重试（导出供单元测试） */
-export function handleLine(line: string): void {
-  // 原始输出先进日志（任何状态都记：running / waiting_retry / 重试过程都能看到）
+export function handleLine(line: string, libraryId: number = currentId()): void {
+  const state = syncStateOf(libraryId)
+  const rt = runtimeOf(libraryId)
   const raw = line.replace(/\r/g, '').trim()
   if (raw) {
-    syncState.log.push(raw)
-    if (syncState.log.length > MAX_LOG_LINES) {
-      syncState.log.splice(0, syncState.log.length - MAX_LOG_LINES)
+    state.log.push(raw)
+    if (state.log.length > MAX_LOG_LINES) {
+      state.log.splice(0, state.log.length - MAX_LOG_LINES)
     }
   }
-  if (syncState.status !== 'running') return
+  if (state.status !== 'running') return
   const text = line.trim()
 
-  // 下载计数：匹配 "Downloading F:\...\xxx.JPG" 单文件行（行首有时间戳+级别，不能锚定 ^）。
-  // 排除总计行 "Downloading N original photos"（后面跟数字不是盘符，自然不匹配）。
-  // 排除总结句 "All photos and videos have been downloaded"（不含 "Downloading X:\"）。
   if (/downloading\s+[a-z]:[\\/]/i.test(text)) {
-    syncState.downloaded += 1
-    syncState.message = `已下载 ${syncState.downloaded} 项`
+    state.downloaded += 1
+    state.message = `已下载 ${state.downloaded} 项`
   } else if (/^downloading/i.test(text)) {
-    syncState.message = '正在下载…'
+    state.message = '正在下载…'
   }
 
   // Apple 端索引未完成：等待后自动重试（最多 5 次）
   if (INDEX_NOT_READY.test(text)) {
-    if (retries < MAX_RETRIES) {
-      retries += 1
-      syncState.status = 'waiting_retry'
-      syncState.message = `iCloud 索引尚未就绪（第 ${retries}/${MAX_RETRIES} 次），60 秒后自动重试…`
-      if (proc && !proc.killed) {
-        killProcess()
-      }
-      proc = null
-      clearTimers()
-      retryTimer = setTimeout(() => {
-        retryTimer = null
-        if (syncState.status === 'cancelled') return
-        const lib = currentLibRef
+    if (rt.retries < MAX_RETRIES) {
+      rt.retries += 1
+      state.status = 'waiting_retry'
+      state.message = `iCloud 索引尚未就绪（第 ${rt.retries}/${MAX_RETRIES} 次），60 秒后自动重试…`
+      if (rt.proc && !rt.proc.killed) killProcess(rt)
+      rt.proc = null
+      clearTimers(libraryId)
+      rt.retryTimer = setTimeout(() => {
+        rt.retryTimer = null
+        const st = syncStateOf(libraryId)
+        if (st.status === 'cancelled') return
+        const lib = rt.lib
         if (!lib) return
-        syncState.status = 'running'
-        syncState.message = `自动重试（${retries}/${MAX_RETRIES}）…`
-        spawnOnce(lib, syncState.kind)
+        st.status = 'running'
+        st.message = `自动重试（${rt.retries}/${MAX_RETRIES}）…`
+        spawnOnce(rt, lib, st.kind)
       }, RETRY_WAIT_MS)
     } else {
-      syncState.status = 'error'
-      syncState.message = 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试'
-      syncState.finishedAt = new Date().toISOString()
-      // 审查 P3b：进程仍在跑（可能自行完成或挂起等待输入），须杀掉避免后台残留，
-      // 且后续 exit 事件因 status==='error' 不再改判状态
-      if (proc && !proc.killed) {
-        killProcess()
-      }
-      proc = null
+      state.status = 'error'
+      state.message = 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试'
+      state.finishedAt = new Date().toISOString()
+      if (rt.proc && !rt.proc.killed) killProcess(rt)
+      rt.proc = null
     }
   }
 
   // 会话失效（下载时偶尔直接输出）
   if (/authentication required|session.*expired|logged out|重新登录/i.test(text)) {
-    if (currentLibRef) updateLibraryAuth(currentLibRef.id, { auth_status: 'expired' })
-    syncState.status = 'error'
-    syncState.message = 'iCloud 会话已过期，请重新链接后再同步'
-    syncState.finishedAt = new Date().toISOString()
-    killProcess()
+    updateLibraryAuth(rt.lib?.id ?? libraryId, { auth_status: 'expired' })
+    state.status = 'error'
+    state.message = 'iCloud 会话已过期，请重新链接后再同步'
+    state.finishedAt = new Date().toISOString()
+    killProcess(rt)
   }
 }
 
-/** 重试逻辑需要访问当前库信息（exit 回调里 lib 变量已随闭包过期，此处保存引用） */
-let currentLibRef: LibraryRow | null = null
-
-/** 取消同步任务 */
-export function cancelSync(): void {
-  clearTimers()
-  killProcess()
-  if (syncState.status === 'running' || syncState.status === 'waiting_retry') {
-    syncState.status = 'cancelled'
-    syncState.message = '任务已取消'
-    syncState.finishedAt = new Date().toISOString()
+/** 取消当前（或指定）库的同步任务；只影响该库运行时 */
+export function cancelSync(libraryId?: number): void {
+  const id = libraryId ?? currentId()
+  const rt = runtimes.get(id)
+  const state = syncStateOf(id)
+  if (rt) {
+    clearTimers(id)
+    killProcess(rt)
   }
-  currentLibRef = null
+  if (state.status === 'running' || state.status === 'waiting_retry') {
+    state.status = 'cancelled'
+    state.message = '任务已取消'
+    state.finishedAt = new Date().toISOString()
+  }
+}
+
+/** 删除库时释放该库的同步运行时（先取消再清理） */
+export function disposeSyncRuntime(libraryId: number): void {
+  const rt = runtimes.get(libraryId)
+  if (rt) {
+    clearTimers(libraryId)
+    killProcess(rt)
+    runtimes.delete(libraryId)
+  }
 }
 
 export type SyncTaskStateLike = { ok: boolean; message: string }

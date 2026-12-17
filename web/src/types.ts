@@ -131,8 +131,27 @@ export interface Stats {
   totalSizeGB: number | null
   /** 缩略图队列积压数（诊断用，前端当前未消费） */
   thumbQueue: number
-  /** 后端缩略图并发预算（config.thumbConcurrency）：前端调度器并发上限以此为源，防止前后端漂移 */
+  /** 后端缩略图并发预算（总槽位，兼容旧字段）；前端并发应读 resources.client.thumbConcurrency */
   thumbConcurrency: number
+  /** 后端硬件资源画像与自适应槽位快照（/api/stats 下发） */
+  resources?: {
+    tier: 'low' | 'medium' | 'high'
+    cpuCores: number
+    totalMemoryMb: number
+    thumb: {
+      total: number
+      interactive: number
+      backgroundInitial: number
+      backgroundMin: number
+      backgroundMax: number
+      perJobThreads: number
+    }
+    heavy: { concurrency: number; ffmpegThreadsInteractive: number; ffmpegThreadsBackground: number }
+    scan: { maxConcurrent: number; walkConcurrency: number; statConcurrency: number; probeConcurrency: number }
+    tasks: { maxConcurrent: number }
+    client: { thumbConcurrency: number }
+    overrides: string[]
+  }
   thumbQueueMetrics: {
     /** 正在运行的任务总数（后台 + 交互） */
     running: number
@@ -317,7 +336,6 @@ export interface LibraryInfo {
 
 export interface LibrariesResult {
   libraries: LibraryInfo[]
-  activeId: number | null
 }
 
 /** 认证会话状态（网页端自绘面板轮询） */

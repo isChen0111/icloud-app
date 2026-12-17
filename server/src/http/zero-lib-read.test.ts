@@ -26,14 +26,14 @@ import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
 import { bootstrapTestSuper } from '../test-utils/users.js'
-import { applyLibrary, runWithLibrary } from '../core/libraryRuntime.js'
+import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
 import { registerSession } from './session.js'
 import { registerValidation } from '../core/validation.js'
 import { registerLibraryScope } from './library-scope.js'
 import { registerStatsRoutes } from '../routes/stats.js'
-import { importState, resetImportState } from '../import/state.js'
-import { scanProgress } from '../scanner/state.js'
-import { resetSyncState, syncState } from '../icloudpd/state.js'
+import { importStateOf, resetImportState } from '../import/state.js'
+import { resetScanState, scanProgressOf } from '../scanner/state.js'
+import { resetSyncState, syncStateOf } from '../icloudpd/state.js'
 
 interface Harness {
   app: Awaited<ReturnType<typeof buildApp>>
@@ -78,8 +78,8 @@ async function setup(): Promise<Harness> {
   fs.mkdirSync(path.join(cacheDir, 'cookies'), { recursive: true })
   getMetaDb()
     .prepare(
-      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-       VALUES (1, '主人的库', ?, ?, ?, NULL, 'none', ?, 1, ?)`,
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+       VALUES (1, '主人的库', ?, ?, ?, NULL, 'none', ?, ?)`,
     )
     .run(
       path.join(tmp, 'photos1'),
@@ -95,7 +95,7 @@ async function setup(): Promise<Harness> {
     cache_dir: cacheDir,
     cookie_dir: path.join(cacheDir, 'cookies'),
   }
-  applyLibrary(lib)
+  const lib1Paths = libraryPathsOf(lib)
 
   const otherCacheDir = path.join(tmp, 'lib2')
   const otherPaths = {
@@ -108,26 +108,19 @@ async function setup(): Promise<Harness> {
   fs.mkdirSync(otherPaths.cookieDir, { recursive: true })
   getMetaDb()
     .prepare(
-      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-       VALUES (2, '另一个人的库', ?, ?, ?, NULL, 'none', ?, 0, ?)`,
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+       VALUES (2, '另一个人的库', ?, ?, ?, NULL, 'none', ?, ?)`,
     )
     .run(otherPaths.root, otherPaths.cacheDir, otherPaths.cookieDir, new Date().toISOString(), otherOwner.id)
   runWithLibrary(otherPaths, () => getDb().prepare('SELECT 1').get())
 
-  // 在挂载库里写一行标记。必须走 enterLibraryScope，否则写的是「当前挂载库」——
-  // 这里恰好是同一个，但显式进作用域能让意图清楚：这行属于库 1。
-  const { enterLibraryScope } = await import('../core/libraryRuntime.js')
-  enterLibraryScope({
-    libraryId: 1,
-    root: lib.library_root,
-    cacheDir,
-    dbPath: path.join(cacheDir, 'library.db'),
-    cookieDir: lib.cookie_dir,
+  // 在库 1 里写一行标记：显式绑定库作用域，避免写到无库 fallback。
+  runWithLibrary(lib1Paths, () => {
+    const db = getDb()
+    db.exec(`CREATE TABLE IF NOT EXISTS probe (v TEXT)`)
+    db.prepare(`DELETE FROM probe`).run()
+    db.prepare(`INSERT INTO probe (v) VALUES ('主人库里的照片')`).run()
   })
-  const db = getDb()
-  db.exec(`CREATE TABLE IF NOT EXISTS probe (v TEXT)`)
-  db.prepare(`DELETE FROM probe`).run()
-  db.prepare(`INSERT INTO probe (v) VALUES ('主人库里的照片')`).run()
 
   return {
     app: await buildApp(),
@@ -226,19 +219,13 @@ test('有库的人不受影响：照旧 200，且读的是自己的库', async (
 
 test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', async () => {
   const h = await setup()
-  resetSyncState()
-  resetImportState()
-  scanProgress.status = 'idle'
-  scanProgress.libraryId = 0
-  scanProgress.source = 'idle'
-  scanProgress.runId = 0
-  scanProgress.totalFiles = 0
-  scanProgress.scannedFiles = 0
-  scanProgress.assetsFound = 0
-  scanProgress.assetsAdded = 0
-  scanProgress.assetsChanged = false
-  scanProgress.livePairs = 0
-  scanProgress.message = ''
+  resetSyncState(1)
+  resetImportState(1)
+  resetScanState(1)
+  // resetImportState 会替换状态对象，因此必须在 reset 之后再取引用
+  const syncState = syncStateOf(1)
+  const importState = importStateOf(1)
+  const scanProgress = scanProgressOf(1)
 
   const privateLog = 'private-sync-log@example.test'
   const privateFailure = 'private-import-path/IMG_0001.HEIC'
@@ -276,7 +263,7 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
     }
     assert.deepEqual(hidden.scan, {
       status: 'idle',
-      libraryId: 0,
+      libraryId: 2,
       runId: 0,
       source: 'idle',
       totalFiles: 0,
@@ -288,10 +275,10 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
       message: '',
     })
     assert.equal(hidden.sync.status, 'idle')
-    assert.equal(hidden.sync.libraryId, 0)
+    assert.equal(hidden.sync.libraryId, 2)
     assert.deepEqual(hidden.sync.log, [])
     assert.equal(hidden.import.status, 'idle')
-    assert.equal(hidden.import.libraryId, 0)
+    assert.equal(hidden.import.libraryId, 2)
     assert.deepEqual(hidden.import.failures, [])
     assert.equal(hidden.task, null)
     assert.equal(
@@ -321,19 +308,9 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
     assert.equal(visible.task?.libraryId, 1)
     assert.equal(visible.task?.message, 'private import message')
   } finally {
-    resetSyncState()
-    resetImportState()
-    scanProgress.status = 'idle'
-    scanProgress.libraryId = 0
-    scanProgress.source = 'idle'
-    scanProgress.runId = 0
-    scanProgress.totalFiles = 0
-    scanProgress.scannedFiles = 0
-    scanProgress.assetsFound = 0
-    scanProgress.assetsAdded = 0
-    scanProgress.assetsChanged = false
-    scanProgress.livePairs = 0
-    scanProgress.message = ''
+    resetSyncState(1)
+    resetImportState(1)
+    resetScanState(1)
     await h.app.close()
     h.done()
   }

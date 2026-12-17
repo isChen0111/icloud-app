@@ -23,6 +23,8 @@ import { createLogger } from '../core/logger.js'
 const log = createLogger('migrate')
 import { config } from '../config.js'
 import { getCurrentLibrary } from '../context.js'
+import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { taskSlots, withTaskSlot } from '../core/resources.js'
 import { cookieExists } from '../icloudpd/auth.js'
 import { runScan, scanProgress } from '../scanner/index.js'
 import { startWatcher, stopWatcher } from '../scanner/watcher.js'
@@ -55,13 +57,16 @@ export function clearPrecheck(): void {
   verdictStore.clear()
 }
 
+/** 删除库时释放该库的预检结论存储（避免内存中残留已删库的结论） */
+export { disposeVerdictStore } from './verdicts.js'
+
 /** 本次运行的临时目录（清单文件 + 空探针目录），结束即删 */
 function runTmpDir(cacheDir: string, runId: string): string {
   return path.join(cacheDir, 'migrate-tmp', runId)
 }
 
 function ensureReady(lib: ReturnType<typeof getCurrentLibrary>): string | null {
-  if (!lib) return '当前没有激活的照片库'
+  if (!lib) return '当前没有指定照片库'
   if (!lib.account || lib.auth_status !== 'authed') {
     return lib.auth_status === 'expired'
       ? '该库的 iCloud 链接已过期，请重新登录后再迁移'
@@ -404,14 +409,29 @@ export function startApply(ids: number[]): ApplyOutcome {
   migrateState.total = found.length
   migrateState.done = 0
   migrateState.startedAt = batch.startedAt
-  migrateState.message = '正在删除云端原片…'
+  migrateState.message =
+    taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
+      ? '排队等待后台任务槽位…'
+      : '正在删除云端原片…'
 
-  void runApplyJob(batch, found).catch((err) => {
-    migrateState.status = 'error'
-    migrateState.phase = 'idle'
-    migrateState.message = `迁移失败：${(err as Error).message}`
-    migrateState.finishedAt = new Date().toISOString()
-  })
+  // 显式绑定库作用域：异步任务在请求返回后继续运行，不能依赖请求上下文被隐式继承
+  const paths = libraryPathsOf(lib)
+  void withTaskSlot(() =>
+    runWithLibrary(paths, async () => {
+      if (isMigrateCancelled()) {
+        migrateState.status = 'cancelled'
+        migrateState.phase = 'idle'
+        migrateState.finishedAt = new Date().toISOString()
+        return
+      }
+      await runApplyJob(batch, found).catch((err) => {
+        migrateState.status = 'error'
+        migrateState.phase = 'idle'
+        migrateState.message = `迁移失败：${(err as Error).message}`
+        migrateState.finishedAt = new Date().toISOString()
+      })
+    }),
+  )
 
   return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
 }
@@ -484,14 +504,28 @@ export function startMoveFixups(): ApplyOutcome {
   migrateState.total = found.length
   migrateState.done = 0
   migrateState.startedAt = batch.startedAt
-  migrateState.message = '正在补搬（不涉及云端）…'
+  migrateState.message =
+    taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
+      ? '排队等待后台任务槽位…'
+      : '正在补搬（不涉及云端）…'
 
-  void runFixupJob(batch, found).catch((err) => {
-    migrateState.status = 'error'
-    migrateState.phase = 'idle'
-    migrateState.message = `补搬失败：${(err as Error).message}`
-    migrateState.finishedAt = new Date().toISOString()
-  })
+  const paths = libraryPathsOf(lib)
+  void withTaskSlot(() =>
+    runWithLibrary(paths, async () => {
+      if (isMigrateCancelled()) {
+        migrateState.status = 'cancelled'
+        migrateState.phase = 'idle'
+        migrateState.finishedAt = new Date().toISOString()
+        return
+      }
+      await runFixupJob(batch, found).catch((err) => {
+        migrateState.status = 'error'
+        migrateState.phase = 'idle'
+        migrateState.message = `补搬失败：${(err as Error).message}`
+        migrateState.finishedAt = new Date().toISOString()
+      })
+    }),
+  )
 
   return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: missing.length, cloudOnly: 0 }
 }
@@ -499,7 +533,7 @@ export function startMoveFixups(): ApplyOutcome {
 /** 补搬的收尾（与 runApplyJob 的 ③④ 段同一套做法，但没有删除阶段） */
 async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Promise<void> {
   const lib = getCurrentLibrary()
-  if (!lib) throw new Error('激活库已丢失')
+  if (!lib) throw new Error('照片库运行时已丢失')
   const fixups = getFixups()
 
   migrateState.phase = 'moving'
@@ -584,7 +618,7 @@ export function cancelMigrate(): void {
 
 async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Promise<void> {
   const lib = getCurrentLibrary()
-  if (!lib) throw new Error('激活库已丢失')
+  if (!lib) throw new Error('照片库运行时已丢失')
   const fixups = collectMoveFixups()
 
   /** 云端已经删过、这次只补搬迁的（上次搬到一半失败） */

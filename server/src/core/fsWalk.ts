@@ -14,6 +14,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import PQueue from 'p-queue'
+import { resourceProfile } from './resources.js'
 
 export interface WalkResult {
   files: string[]
@@ -106,7 +107,9 @@ export interface WalkDirPoolOptions {
  */
 export async function walkDirPool(dir: string, options: WalkDirPoolOptions = {}): Promise<WalkResult> {
   const result: WalkResult = { files: [], errors: [], emptyDirs: [] }
-  const queue = new PQueue({ concurrency: Math.max(1, Math.floor(options.concurrency ?? 16)) })
+  const queue = new PQueue({
+    concurrency: Math.max(1, Math.floor(options.concurrency ?? resourceProfile.scan.walkConcurrency)),
+  })
   let failure: unknown = null
 
   const enqueueDir = (current: string): void => {

@@ -21,11 +21,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   deleteLibrary,
   updateLibraryConfig,
-  switchLibrary,
   fetchDetailCacheStats,
   cleanupDetailCache,
   fetchDuplicates,
 } from '../../api/client'
+import { selectedLibraryId, setSelectedLibrary } from '../../stores/librarySelection'
 import { formatBytes } from '../../utils/format'
 import { deleteDialogCopy } from '../../utils/deleteDialogCopy'
 /** 弹窗未打开时的占位来源计数（避免 computed 里反复写 {photos:0,videos:0}） */
@@ -84,7 +84,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'open-auth': [lib: { id: number; name: string; account: string | null }]
   'new-library': []
-  'library-deleted': [payload: { id: number; wasActive: boolean }]
+  'library-deleted': [payload: { id: number; wasSelected: boolean }]
   /**
    * 已切到另一个库：由 App 完成视图重建（photos 墙/搜索/选中/任务快照），本页不自己刷新。
    * 设置页只是「发起点」，重建责任必须留在 App——设置页卸载/重挂时不该影响照片墙。
@@ -99,10 +99,14 @@ const emit = defineEmits<{
  * 就落到折叠线以外，用户仍然要先滚一遍再找——这正是「每次都得找那个当前标签」的根因。
  * 置顶的副作用是切库瞬间卡片会跳到顶部：这里当成正向反馈，「它跑上来了 = 切成功了」。
  */
+function isSelected(lib: LibraryInfo): boolean {
+  return lib.id === selectedLibraryId.value
+}
+
 const orderedLibraries = computed(() => {
-  const active = libraries.value.filter((l) => l.active)
-  if (active.length === 0) return libraries.value
-  return [...active, ...libraries.value.filter((l) => !l.active)]
+  const current = libraries.value.filter((l) => l.id === selectedLibraryId.value)
+  if (current.length === 0) return libraries.value
+  return [...current, ...libraries.value.filter((l) => l.id !== selectedLibraryId.value)]
 })
 /** 每库已选待执行：{ [libId]: 'full'|'inc' } */
 const pick = ref<Record<number, 'full' | 'inc' | null>>({})
@@ -214,7 +218,7 @@ async function confirmDelete(): Promise<void> {
   deleting.value = true
   deleteError.value = ''
   try {
-    const wasActive = lib.active
+    const wasSelected = isSelected(lib)
     /**
      * 二次确认已经点过了，所以这里直接把 `confirmImportLoss` 置 true。
      *
@@ -223,17 +227,12 @@ async function confirmDelete(): Promise<void> {
      * 后端那道 409 是给「脚本/改坏了的前端」兜底的，不是正常路径的必经环节。
      */
     await deleteLibrary(lib.id, removePhotos.value, removePhotos.value)
-    // 删除激活库 → 整页刷新（切库/回无库，前端状态全重置）
-    // 删除非激活库 → 主页数据不受影响，仅本地移除，不刷新主页
-    if (wasActive) {
-      location.reload()
-      return
-    }
+    // 仅从前端列表移除并通知 App：删的是当前选中库时由 App 切到剩余第一个库（不再整页刷新）
     libraries.value = libraries.value.filter((l) => l.id !== lib.id)
     deleteTarget.value = null
     deleteError.value = ''
     deleting.value = false
-    emit('library-deleted', { id: lib.id, wasActive: false })
+    emit('library-deleted', { id: lib.id, wasSelected })
   } catch (err) {
     deleteError.value = err instanceof Error ? err.message : String(err)
     deleting.value = false
@@ -248,9 +247,9 @@ function globalBusy(): boolean {
 function thisLibBusy(id: number): boolean {
   return globalBusy() && stats.value?.sync.libraryId === id
 }
-/** 其他库正在执行（本库点执行会进入等待执行） */
-function otherBusy(id: number): boolean {
-  return globalBusy() && stats.value?.sync.libraryId !== id
+function otherBusy(_id: number): boolean {
+  // 多库运行时每个库可以独立同步（stats 只展示当前选中库），不存在「其他库占用导致本库不能同步」
+  return false
 }
 /** 本库的 iCloud 链接状态（四态；判断统一走 utils/libAuth，见那里的注释） */
 function authState(lib: LibraryInfo): ReturnType<typeof libAuthState> {
@@ -307,20 +306,11 @@ async function runSync(libId: number): Promise<void> {
  */
 async function switchTo(lib: LibraryInfo): Promise<void> {
   if (switchingId.value != null) return
+  // 多库运行时切库是纯前端视图切换：立刻生效，不被同步/扫描阻塞，也不请求后端
   switchingId.value = lib.id
   switchFailId.value = null
   syncError.value = ''
-  try {
-    await switchLibrary(lib.id)
-  } catch (err) {
-    // 同步执行中 / 扫描中会有 409 文案，就地提示
-    syncError.value = err instanceof Error ? err.message : String(err)
-    switchFailId.value = lib.id
-    switchingId.value = null
-    return
-  }
-  // 先通知 App（它会重建照片墙并重新拉 stats），再重拉本页列表。
-  // 不 await 通知里的刷新：那是 App 的活，本页只要自己这份数据是新的
+  setSelectedLibrary(lib.id)
   emit('library-switched', { id: lib.id, name: lib.name })
   await props.reload()
   // 列表已按「当前库置顶」重排完，再决定「看不看得见这次重排」：
@@ -343,7 +333,7 @@ async function switchTo(lib: LibraryInfo): Promise<void> {
  * 这里保留守卫防止其他入口误调。
  */
 function openImport(lib: LibraryInfo): void {
-  if (!lib.active) return
+  if (!isSelected(lib)) return
   importTarget.value = lib
 }
 
@@ -358,7 +348,7 @@ function tryOpenPendingImport(): void {
   const id = pendingImportLibId.value
   if (id == null) return
   const lib = libraries.value.find((l) => l.id === id)
-  if (!lib || !lib.active) return
+  if (!lib || !isSelected(lib)) return
   pendingImportLibId.value = null
   importTarget.value = lib
 }
@@ -512,22 +502,8 @@ async function loadCacheInfo(libId: number): Promise<void> {
     },
   }
   try {
-    const stats = await fetchDetailCacheStats()
-    // 该库不是当前激活库时后端只统计激活库；这里用 libraryId 兜底判断
-    const active = libraries.value.find((l) => l.active)
-    if (active && active.id !== libId) {
-      cacheInfo.value = {
-        ...cacheInfo.value,
-        [libId]: {
-          count: 0,
-          bytes: 0,
-          retainDays: prev?.retainDays ?? 0,
-          loading: false,
-          error: '只有当前激活库的缓存可以查看，切换到该库后再看',
-        },
-      }
-      return
-    }
+    // 显式带 libId 走 ?lib= 库上下文：即使设置页里看的是非选中库也能统计它自己的缓存
+    const stats = await fetchDetailCacheStats(libId)
     cacheInfo.value = {
       ...cacheInfo.value,
       [libId]: {
@@ -584,7 +560,7 @@ async function cleanCache(lib: LibraryInfo): Promise<void> {
   cacheSaving.value = lib.id
   cacheMsg.value = { ...cacheMsg.value, [lib.id]: '' }
   try {
-    const res = await cleanupDetailCache({ all })
+    const res = await cleanupDetailCache({ all }, lib.id)
     cacheInfo.value = {
       ...cacheInfo.value,
       [lib.id]: {
@@ -678,7 +654,7 @@ const dupCount = ref(0)
 const dupHandled = ref(0)
 const dupTotal = computed(() => dupCount.value + dupHandled.value)
 
-const activeLibraryId = computed(() => libraries.value.find((lib) => lib.active)?.id ?? null)
+const activeLibraryId = computed(() => selectedLibraryId.value)
 
 async function loadDuplicateCount(): Promise<void> {
   if (activeLibraryId.value === null) {
@@ -687,7 +663,7 @@ async function loadDuplicateCount(): Promise<void> {
     return
   }
   try {
-    const res = await fetchDuplicates()
+    const res = await fetchDuplicates(activeLibraryId.value)
     dupCount.value = res.suspectedCount
     dupHandled.value = res.resolvedCount + res.ignoredCount
   } catch {
@@ -758,15 +734,15 @@ onBeforeUnmount(() => {
       v-for="lib in orderedLibraries"
       :key="lib.id"
       class="lib-card"
-      :class="{ current: lib.active, swapped: justSwitchedId === lib.id }"
+      :class="{ current: isSelected(lib), swapped: justSwitchedId === lib.id }"
     >
       <div class="lib-card-head">
         <div class="lib-card-title-wrap">
           <strong class="lib-card-name">{{ lib.name }}</strong>
           <!-- 两个状态维度并列：是否当前库 / iCloud 是否已链接。
                两边都有底色，多个库之间扫一眼就能比出差异 -->
-          <span class="pill" :class="lib.active ? 'current' : 'idle'">{{
-            lib.active ? '当前' : '未激活'
+          <span class="pill" :class="isSelected(lib) ? 'current' : 'idle'">{{
+            isSelected(lib) ? '当前' : '未选中'
           }}</span>
           <span class="pill" :class="libAuthTone(authState(lib))">
             {{ libAuthLabel(authState(lib)) }}
@@ -842,7 +818,7 @@ onBeforeUnmount(() => {
       </div>
       <!-- 补绑 iCloud 之后同一张照片会在 icloud/ 与 import/ 各存一份，照片墙显示两遍。
            只在当前库、且真有候选时出现；处理入口在弹窗里逐项确认 -->
-      <div v-if="lib.active && dupTotal > 0" class="lib-card-dup">
+      <div v-if="isSelected(lib) && dupTotal > 0" class="lib-card-dup">
         <span class="dup-key">疑似重复</span>
         <span class="dup-desc">
           <template v-if="dupCount > 0"
@@ -904,7 +880,7 @@ onBeforeUnmount(() => {
       <!-- 激活库：一条动作栏 = 「往库里加东西」的两种方式。
            导入照片（本地）与 iCloud 同步并排，右侧跟状态说明。
            iCloud 接口只接受当前激活库，所以整条只对激活库渲染 -->
-      <div v-if="lib.active" class="lib-sync-row">
+      <div v-if="isSelected(lib)" class="lib-sync-row">
         <button
           class="btn-ghost lib-action import"
           type="button"
@@ -960,16 +936,12 @@ onBeforeUnmount(() => {
             <rect x="5" y="10.5" width="14" height="9.5" rx="2.2" />
             <path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7" />
           </svg>
-          <span class="inactive-text">未激活，切换到此库后才能导入照片、同步 iCloud、做云端对齐检查</span>
+          <span class="inactive-text">未选中。切换到此库后可导入照片、同步 iCloud、做云端对齐检查</span>
           <button
             class="btn-ghost switch"
             type="button"
-            :disabled="switchingId === lib.id || globalBusy()"
-            :title="
-              globalBusy()
-                ? '有同步任务正在执行，请等待完成或取消后再切换'
-                : '切换到这个照片库（不会启动同步）'
-            "
+            :disabled="switchingId === lib.id"
+            title="切换到这个照片库（纯界面切换，不会启动同步）"
             @click="switchTo(lib)"
           >
             <span v-if="switchingId === lib.id" class="spinner" />

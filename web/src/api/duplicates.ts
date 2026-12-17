@@ -7,9 +7,9 @@
 import type { DuplicateCounts, DuplicateReview } from '../types'
 import { del, get, post } from './http.js'
 
-/** 待确认 / 已确认 / 已忽略三段一次取回（库卡片入口也用它拿计数） */
-export function fetchDuplicates(): Promise<DuplicateReview> {
-  return get('/duplicates')
+/** 待确认 / 已确认 / 已忽略三段一次取回（库卡片入口也用它拿计数；传 libId 显式指定库） */
+export function fetchDuplicates(libId?: number): Promise<DuplicateReview> {
+  return get(libId != null ? `/duplicates?lib=${libId}` : '/duplicates')
 }
 
 /** 把 `dupId` 标为 `keepId` 的重复项：`dupId` 从照片墙隐藏 */

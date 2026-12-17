@@ -89,8 +89,14 @@ export const useTaskStore = defineStore('tasks', () => {
   const hasActiveTask = computed(
     () => scanBusy.value || thumbsBusy.value || syncBusy.value || importBusy.value,
   )
-  /** GridScroller 的并发上限（替代它自己 fetchStats 的那一次请求） */
-  const thumbConcurrency = computed(() => snapshot.value?.thumbConcurrency ?? 8)
+  const BROWSER_SAME_ORIGIN_LIMIT = 6
+  /** GridScroller 的并发上限：min(后端交互预算, 浏览器同源连接上限 6) */
+  const thumbConcurrency = computed(() => {
+    const fromResources = snapshot.value?.resources?.client.thumbConcurrency
+    const fallback = snapshot.value?.thumbConcurrency ?? 2
+    const budget = typeof fromResources === 'number' ? fromResources : fallback
+    return Math.max(1, Math.min(budget, BROWSER_SAME_ORIGIN_LIMIT))
+  })
 
   /** 当前应使用的轮询间隔（每轮重新求值） */
   const pollInterval = computed(() => {

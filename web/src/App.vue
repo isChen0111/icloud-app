@@ -10,11 +10,15 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   fetchLibraries,
-  switchLibrary,
   setThumbLibrary,
   fetchSession,
   logout as logoutApi,
 } from './api/client'
+import {
+  selectedLibraryId,
+  setSelectedLibrary,
+  ensureSelectedLibrary,
+} from './stores/librarySelection'
 import { toast } from './stores/toast'
 import { useAssetStore } from './stores/assets'
 import { useSearchStore } from './stores/search'
@@ -66,7 +70,7 @@ async function loadSession(): Promise<void> {
 async function onLoginDone(): Promise<void> {
   await loadSession()
   if (!currentUser.value) return
-  void checkLibraries()
+  await checkLibraries()
   tasks.start()
 }
 
@@ -93,6 +97,10 @@ function onSessionLost(): void {
   session.value = null
   sessionChecked.value = true
   settingsOpen.value = false
+  // 换账号后必须重新拉库列表/重新选择库，不能沿用上一个账号的选中 cookie
+  librariesChecked.value = false
+  libraries.value = []
+  setSelectedLibrary(null)
 }
 
 async function doLogout(): Promise<void> {
@@ -185,10 +193,12 @@ const libraries = ref<LibraryInfo[]>([])
 /** 认证面板目标库（主界面重新链接 / 设置中心重新链接共用） */
 const authTarget = ref<{ id: number; name: string; account: string | null; autoStart: boolean } | null>(null)
 
-/** 拉取库列表（右上角下拉数据源） */
+/** 拉取库列表（右上角下拉数据源），顺便校正当前选中库（本地状态） */
 async function refreshLibraries(): Promise<void> {
   try {
-    libraries.value = (await fetchLibraries()).libraries
+    const list = (await fetchLibraries()).libraries
+    libraries.value = list
+    ensureSelectedLibrary(list.map((l) => l.id))
   } catch {
     // 后端未就绪，保持旧列表
   }
@@ -218,12 +228,13 @@ const libraryEpoch = ref(0)
  * 照片墙继续显示旧库），最后 epoch++。
  */
 async function applyLibrarySwitch(activeId?: number): Promise<void> {
-  // 缩略图 URL 的库作用域必须**先**同步：视图马上要重建并开始请求缩略图，
+  // 缩略图 URL 的库作用域与 plib_lib cookie 必须**先**同步：视图马上要重建并开始请求缩略图，
   // 若等 tasks.refresh 回来才更新，这批请求会带旧库 id → 后端按 lib 校验返回 404 → 图裂。
+  // 多库运行时（2026-12-17）切库是纯前端视图切换：不调后端接口、不停 watcher/队列。
   if (activeId !== undefined) {
-    setThumbLibrary(activeId)
-    // 先把库列表的 active 标记对齐到后端返回的 activeId，避免「统计已是新库、菜单 ✓ 还在旧库」
-    libraries.value = libraries.value.map((l) => ({ ...l, active: l.id === activeId }))
+    setSelectedLibrary(activeId)
+  } else if (selectedLibraryId.value !== null) {
+    setThumbLibrary(selectedLibraryId.value)
   }
   if (route.name === 'detail') {
     await router.replace({ name: 'grid' }).catch(() => {
@@ -251,11 +262,10 @@ const switchingLibraryId = ref<number | null>(null)
  */
 async function pickLibrary(id: number): Promise<void> {
   if (switchingLibraryId.value !== null) return
-  if (libraries.value.find((l) => l.id === id)?.active) return
+  if (selectedLibraryId.value === id) return
   switchingLibraryId.value = id
   try {
-    const res = await switchLibrary(id)
-    await applyLibrarySwitch(res.activeId)
+    await applyLibrarySwitch(id)
   } catch (err) {
     syncError.value = err instanceof Error ? err.message : String(err)
     void refreshLibraries()
@@ -305,13 +315,23 @@ function startOnboarding(): void {
   onboardingOpen.value = true
 }
 
-/** 删除库后的处理：删激活库 → 整页刷新；删非激活库 → 仅从主界面库切换下拉移除 */
-function onLibraryDeleted(payload: { id: number; wasActive: boolean }): void {
-  if (payload.wasActive) {
-    location.reload()
+/** 删除库后的处理：删当前选中库 → 切到剩余第一个库（无则回到引导）；删其他库 → 只更新列表 */
+async function onLibraryDeleted(payload: { id: number; wasSelected: boolean }): Promise<void> {
+  libraries.value = libraries.value.filter((l) => l.id !== payload.id)
+  if (!payload.wasSelected) return
+  const next = libraries.value[0]?.id ?? null
+  if (next !== null) {
+    await applyLibrarySwitch(next)
     return
   }
-  libraries.value = libraries.value.filter((l) => l.id !== payload.id)
+  setSelectedLibrary(null)
+  filterStore.reset()
+  assetStore.reset()
+  searchStore.setQuery('')
+  selectionStore.clearSelection()
+  libraryEpoch.value += 1
+  onboardingOpen.value = true
+  await tasks.refresh({ force: true })
 }
 
 /** 打开认证面板（目标库 = stats 当前库 / 设置中心指定库；account 已链接则固定邮箱直接进入认证） */
@@ -342,8 +362,11 @@ async function checkLibraries(): Promise<void> {
   if (librariesChecked.value || checkingLibraries.value) return
   checkingLibraries.value = true
   try {
-    const { libraries } = await fetchLibraries()
-    onboardingOpen.value = libraries.length === 0
+    const { libraries: list } = await fetchLibraries()
+    libraries.value = list
+    onboardingOpen.value = list.length === 0
+    // 先建立本浏览器的选中库并写入 plib_lib cookie，随后的 /api/stats 才会指向正确的库
+    ensureSelectedLibrary(list.map((l) => l.id))
     librariesChecked.value = true
   } catch {
     // 后端未就绪：保持 false，等 online 变 true 时由下面的 watch 再查
@@ -380,12 +403,12 @@ function onOnboardingSwitch(): void {
 function onOnboardingClose(): void {
   onboardingOpen.value = false
   if (onboardingSwitched) {
-    // R-22：引导期间切过激活库 → 顶栏库名 / stats / 照片墙资产全是旧库的，
-    // 必须整页初始化，否则会出现"后端已换库、页面还是旧库"的错位
+    // 引导期间选中了别的库 → 主界面数据还是旧库的，整页刷新最稳
     onboardingSwitched = false
     location.reload()
     return
   }
+  void refreshLibraries()
   void tasks.refresh({ force: true })
 }
 
@@ -462,7 +485,7 @@ onMounted(() => {
 async function boot(): Promise<void> {
   await loadSession()
   if (!currentUser.value) return
-  void checkLibraries()
+  await checkLibraries()
   // 唯一轮询源启动（内部立刻拉一次，并按状态自适应频率）
   tasks.start()
 }

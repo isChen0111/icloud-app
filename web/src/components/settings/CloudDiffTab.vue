@@ -14,6 +14,7 @@
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { fetchCloudDiffState, startCloudDiff, cancelCloudDiff } from '../../api/client'
+import { selectedLibraryId } from '../../stores/librarySelection'
 import type { LibraryInfo, CloudDiffSummary } from '../../types'
 import CloudDiffDialog from '../CloudDiffDialog.vue'
 import { usePolling } from '../../composables/usePolling'
@@ -248,7 +249,7 @@ onBeforeUnmount(() => {
       class="btn-ghost lib-action accent"
       type="button"
       :disabled="!activeLib"
-      :title="activeLib ? '读取云端清单并与本地 icloud/ 目录比对（只读，不改云端）' : '当前没有激活的照片库'"
+      :title="activeLib ? '读取云端清单并与本地 icloud/ 目录比对（只读，不改云端）' : '当前没有选中的照片库'"
       @click="startDiffHere()"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -272,7 +273,7 @@ onBeforeUnmount(() => {
       class="btn-ghost lib-action"
       type="button"
       :disabled="!activeLib"
-      :title="activeLib ? '查看三类清单，勾选补下载或清理本地副本' : '当前没有激活的照片库'"
+      :title="activeLib ? '查看三类清单，勾选补下载或清理本地副本' : '当前没有选中的照片库'"
       @click="activeLib && openCloudDiff(activeLib)"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -290,7 +291,7 @@ onBeforeUnmount(() => {
     v-if="cloudDiffTarget"
     :library-id="cloudDiffTarget.id"
     :library-name="cloudDiffTarget.name"
-    :active="cloudDiffTarget.active"
+    :active="cloudDiffTarget.id === selectedLibraryId"
     @close="closeCloudDiff"
     @changed="onDialogChanged"
   />

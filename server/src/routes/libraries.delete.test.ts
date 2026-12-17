@@ -68,8 +68,8 @@ async function setup(
 
   getMetaDb()
     .prepare(
-      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, active, owner_user_id)
-       VALUES (1, '待删的库', ?, ?, ?, NULL, 'none', ?, 1, ?)`,
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+       VALUES (1, '待删的库', ?, ?, ?, NULL, 'none', ?, ?)`,
     )
     .run(libraryRoot, cacheDir, path.join(cacheDir, 'cookies'), new Date().toISOString(), owner.id)
 

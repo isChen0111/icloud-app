@@ -1,14 +1,14 @@
 /**
  * 照片库注册表（应用级 meta.db，多库共享一份）
  *
- * 设计要点（对应架构文档 §3.2 单活跃库模型）：
+ * 设计要点（2026-12-17 多库架构）：
  * 1. 每个照片库独立一组路径：library_root（icloudpd 下载目标，文件夹结构 %Y/%m/%d 锁定）、
  *    cache_dir（缩略图/视频封面/该库 DB，路径 = 数据根/cache/lib<id>/）、cookie_dir（icloudpd 会话）。
  * 2. 目录与库名解耦：库名只是显示别名（meta.db），目录用稳定标识 lib<id>，
  *    照片统一放 <数据根>/PhotoLib/lib<id>，缓存统一放 <数据根>/cache/lib<id>（未配置数据根时就是项目根内）。
- * 3. 单活跃库：active 标记，一次只有一个库处于激活；切换 = 停旧任务 → 关旧 DB → 覆写全局
- *    config 指向新库 → 重扫（详见 context.ts / routes）。
- * 4. P0 启动流程：无库时不隐式建库，前端走首次引导（新建库 → 链接 iCloud → 拉取）。
+ * 3. **没有「全局激活库」**：每个库都可以被自己的 owner 同时访问，库的运行时（DB 连接、
+ *    watcher、任务状态）按库独立维护；「上次看的库」只是浏览器本地偏好，不再写进 meta.db。
+ * 4. 启动流程：无库时不隐式建库，前端走首次引导（新建库 → 链接 iCloud → 拉取）。
  */
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
@@ -32,7 +32,6 @@ export interface LibraryRow {
   auth_status: 'none' | 'authed' | 'expired'
   last_sync_at: string | null
   created_at: string
-  active: number
   /** 增量同步：连续 N 个文件本地已存在则停（默认 20） */
   until_found: number
   /** 下载限量：只处理最近 N 张（0=全量不限，默认 0） */
@@ -134,7 +133,6 @@ function toRow(row: Record<string, unknown>): LibraryRow {
     auth_status: (row.auth_status as LibraryRow['auth_status']) ?? 'none',
     last_sync_at: (row.last_sync_at as string | null) ?? null,
     created_at: row.created_at as string,
-    active: row.active as number,
     until_found: (row.until_found as number) ?? 20,
     recent_limit: (row.recent_limit as number) ?? 0,
     detail_cache_days: (row.detail_cache_days as number) ?? DETAIL_CACHE_DAYS_DEFAULT,
@@ -218,14 +216,10 @@ export function createLibrary(name: string, ownerUserId: number): LibraryRow {
   const meta = getMetaDb()
   const trimmed = name.trim()
   const now = new Date().toISOString()
-  // 单活跃库：仅当当前没有任何激活库（首次建库）时才激活新库；
-  // 已有激活库时新建库不激活——创建完不自动切换主页面/下拉/设置中心的当前库
-  const existingActive = meta.prepare(`SELECT id FROM libraries WHERE active = 1`).get() as
-    { id: number } | undefined
-  const active = existingActive ? 0 : 1
 
-  // P2-1：INSERT（占位路径）+ 回填路径 + 清其他 active 用同一事务包裹。
+  // P2-1：INSERT（占位路径）+ 回填路径用同一事务包裹。
   // 否则进程在两步之间崩溃会留下 library_root='' 的半成品库（服务能起但一张图没有）。
+  // 多库模型下不再有 active 标记：新库创建后并不需要「抢全局激活」，浏览器自己按 cookie 记住上次查看的库。
   //
   // 2026-12-14：这里原先还会往 `library_members` 写一行 owner 投影（「成对写」）。
   // 那张表已随 v5 迁移删除，而这段写入被漏了下来——后果是**新建库直接 500**
@@ -235,10 +229,10 @@ export function createLibrary(name: string, ownerUserId: number): LibraryRow {
     (): { id: number; photosRoot: string; cacheDir: string; cookieDir: string } => {
       const info = meta
         .prepare(
-          `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, active, owner_user_id)
-         VALUES (?, '', '', '', ?, ?, ?)`,
+          `INSERT INTO libraries (name, library_root, cache_dir, cookie_dir, created_at, owner_user_id)
+         VALUES (?, '', '', '', ?, ?)`,
         )
-        .run(trimmed, now, active, ownerUserId)
+        .run(trimmed, now, ownerUserId)
       const id = info.lastInsertRowid as number
       // 照片根：<数据根>/PhotoLib/lib<id>
       const photosRoot = path.join(dataRoot.photoLibDir, `lib${id}`)
@@ -247,10 +241,6 @@ export function createLibrary(name: string, ownerUserId: number): LibraryRow {
       meta
         .prepare(`UPDATE libraries SET library_root = ?, cache_dir = ?, cookie_dir = ? WHERE id = ?`)
         .run(photosRoot, cacheDir, cookieDir, id)
-      // 激活新库时（首次建库）清掉其他库的 active 标记
-      if (active === 1) {
-        meta.prepare(`UPDATE libraries SET active = 0 WHERE id <> ?`).run(id)
-      }
       return { id, photosRoot, cacheDir, cookieDir }
     },
   )
@@ -301,32 +291,6 @@ export function getLibraryById(id: number): LibraryRow | null {
   const row = getMetaDb().prepare(`SELECT * FROM libraries WHERE id = ?`).get(id) as
     Record<string, unknown> | undefined
   return row ? toRow(row) : null
-}
-
-export function getActiveLibrary(): LibraryRow | null {
-  const row = getMetaDb().prepare(`SELECT * FROM libraries WHERE active = 1`).get() as
-    Record<string, unknown> | undefined
-  return row ? toRow(row) : null
-}
-
-/** 切换激活库（单活跃库模型） */
-export function setActiveLibrary(id: number): LibraryRow {
-  const meta = getMetaDb()
-  // P2-1：两条 UPDATE 用事务，进程崩溃/中途失败不会留下「无激活库」的半状态
-  meta.transaction(() => {
-    meta.prepare(`UPDATE libraries SET active = 0`).run()
-    meta.prepare(`UPDATE libraries SET active = 1 WHERE id = ?`).run(id)
-  })()
-  return getLibraryById(id)!
-}
-
-/**
- * 启动时取激活库（不再自动注册默认库）。
- * 无库 → 返回 null：后端正常监听，前端进入首次引导（新建库 → 链接 iCloud → 拉取），
- * 与 P0 多库分离设计一致（从 0 开始建库，不隐式创建「我的相册」）。
- */
-export function ensureDefaultLibrary(): LibraryRow | null {
-  return getActiveLibrary()
 }
 
 /** 认证状态更新（认证成功 / 过期标记） */
@@ -418,16 +382,15 @@ export function updateLibraryConfig(
 }
 
 /**
- * 当前激活库的详情缓存保留期（天）。
+ * 指定库的详情缓存保留期（天）。
  *
- * 定时器与清理接口都走它：每轮实时读，切库后自然作用于新库，不需要重排定时器。
- * 读不到激活库（未建库 / 启动早期）时回落到环境变量默认值。
+ * 定时清理按库遍历调用；读不到行或非法值时回落到环境变量默认值。
  */
-export function activeDetailCacheDays(): number {
+export function detailCacheDaysOf(libraryId: number): number {
   try {
     const row = getMetaDb()
-      .prepare(`SELECT detail_cache_days FROM libraries WHERE active = 1 LIMIT 1`)
-      .get() as { detail_cache_days: number } | undefined
+      .prepare(`SELECT detail_cache_days FROM libraries WHERE id = ? LIMIT 1`)
+      .get(libraryId) as { detail_cache_days: number } | undefined
     if (row && Number.isFinite(row.detail_cache_days) && row.detail_cache_days >= 0) {
       return Math.floor(row.detail_cache_days)
     }

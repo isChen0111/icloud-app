@@ -15,5 +15,6 @@
 | [0004](./0004-user-library-security.md) | 用户与库权限边界 | 库归属人、单活跃库、超管范围、单会话、无库级共享 |
 | [0005](./0005-performance-tradeoffs.md) | 性能优化原则与取舍 | 先测量后优化、并发预算、否决项与不做项 |
 | [0006](./0006-data-root-and-portable-release.md) | 数据根与绿色离线包 | `data-dir.txt`、便携运行、日志与密码重置后路 |
+| [0007](./0007-per-library-runtime-and-adaptive-resources.md) | 多库独立运行时与硬件自适应资源调度 | 移除单活跃库、显式库上下文、每库状态/watcher/队列、全局槽位与 AIMD 后台降载（取代 ADR-0004 中单活跃库部分） |
 
 历史决策明细（2026-09 至 2026-12-16 的逐条理由）保留在 `docs/archive/CONTEXT-项目上下文快照-2026-12-17-治理前.md` 第二节；与 ADR 冲突时以 ADR 与代码为准。

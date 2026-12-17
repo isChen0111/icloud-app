@@ -21,6 +21,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { cancelAllTasks } from '../api/client'
 import { toast } from '../stores/toast'
 import { useTaskStore } from '../stores/tasks'
+import { selectedLibraryId } from '../stores/librarySelection'
 import { useThemeStore } from '../stores/theme'
 import { useTopbarStatus } from '../composables/useTopbarStatus'
 import { useSuspectedDuplicates } from '../composables/useSuspectedDuplicates'
@@ -137,9 +138,12 @@ function closeUserMenuOnOutsideClick(): void {
 
 /* ---------------- 入口动作：本地关 UI，真正的活交给 App ---------------- */
 
-/** 当前库名与菜单 ✓ 同源（libraries），避免切库过程中「下拉名已是新库、✓ 还在旧库」 */
+/** 当前库名与菜单 ✓ 同源（libraries + 本浏览器选中库），避免切换过程中两侧不一致 */
 const currentLibraryName = computed(
-  () => props.libraries.find((l) => l.active)?.name ?? stats.value?.library?.name ?? '照片库',
+  () =>
+    props.libraries.find((l) => l.id === selectedLibraryId.value)?.name ??
+    stats.value?.library?.name ??
+    '照片库',
 )
 const switchingLibrary = computed(() => props.switchingLibraryId !== null)
 
@@ -632,13 +636,13 @@ onBeforeUnmount(() => {
           v-for="lib in libraries"
           :key="lib.id"
           class="lib-item"
-          :class="{ current: lib.active, switching: switchingLibraryId === lib.id }"
+          :class="{ current: lib.id === selectedLibraryId, switching: switchingLibraryId === lib.id }"
           type="button"
           role="menuitem"
           :disabled="switchingLibrary"
           @click="chooseLibrary(lib.id)"
         >
-          <span v-if="lib.active" class="lib-check" aria-hidden="true">✓</span>
+          <span v-if="lib.id === selectedLibraryId" class="lib-check" aria-hidden="true">✓</span>
           <span class="lib-item-name">{{ switchingLibraryId === lib.id ? '切换中…' : lib.name }}</span>
         </button>
         <div class="lib-menu-sep" aria-hidden="true" />

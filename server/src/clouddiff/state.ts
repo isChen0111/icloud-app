@@ -1,14 +1,10 @@
 /**
- * 云端对齐检查：内存任务状态
+ * 云端对齐检查：按库隔离的内存任务状态
  *
- * 为什么单独一个文件：`routes/libraries.ts`（切库守卫）与 `routes/auth.ts`、
- * `routes/sync.ts` 都要判断「有没有对比任务在跑」。如果把这个状态放进编排模块
- * （index.ts，会 import scanner / icloudpd / fs），那些守卫就会被拖进一条很重的
- * 依赖链，还容易形成环。这里只保留纯数据 + 两个纯函数。
- *
- * 与 syncState 一样是模块级单例：前端按库展示，但物理上同一时刻只有激活库能跑任务，
- * 所以单例不会串库；`libraryId` 字段用于前端判断「这个状态是不是本库的」。
+ * 2026-12-17 多库运行时：每个库独立维护一份对比状态；同库互斥，不同库由全局资源
+ * 调度器控制并发。业务代码仍通过上下文感知的 `cloudDiffState` 读写。
  */
+import { createScopedState, currentStateKey } from '../core/scopedState.js'
 
 export type CloudDiffStatus = 'idle' | 'running' | 'done' | 'error' | 'cancelled'
 
@@ -32,44 +28,58 @@ export interface CloudDiffState {
   pid: number | null
 }
 
-export const cloudDiffState: CloudDiffState = {
-  status: 'idle',
-  phase: 'idle',
-  libraryId: 0,
-  runId: null,
-  message: '',
-  cloudFiles: 0,
-  localFiles: 0,
-  startedAt: null,
-  finishedAt: null,
-  pid: null,
+function emptyCloudDiffState(libraryId: number): CloudDiffState {
+  return {
+    status: 'idle',
+    phase: 'idle',
+    libraryId,
+    runId: null,
+    message: '',
+    cloudFiles: 0,
+    localFiles: 0,
+    startedAt: null,
+    finishedAt: null,
+    pid: null,
+  }
 }
 
-/** 是否有任务在执行（running 才算；done/error 可以随时重跑） */
+const cloudDiffStates = createScopedState<CloudDiffState>(emptyCloudDiffState)
+
+/** 当前作用域库的对比状态（上下文感知 Proxy） */
+export const cloudDiffState: CloudDiffState = cloudDiffStates.proxy
+
+/** 显式取某库的对比状态（跨库查询用） */
+export function cloudDiffStateOf(libraryId: number): CloudDiffState {
+  return cloudDiffStates.get(libraryId)
+}
+
+/** 当前库是否有对比任务在执行（running 才算；done/error 可随时重跑） */
 export function isCloudDiffBusy(): boolean {
-  return cloudDiffState.status === 'running'
+  return cloudDiffStates.get(currentStateKey()).status === 'running'
 }
 
-/**
- * 任务是否已被取消。
- *
- * 写成函数而不是直接比较字段：编排函数里有多处「await 前查一次、await 后查一次」，
- * 直接比较会被 TS 的控制流分析判成「类型没有交集」（它不知道 await 期间字段会被改）。
- */
+/** 显式判断指定库是否对比忙碌（不依赖当前作用域） */
+export function isCloudDiffBusyFor(libraryId: number): boolean {
+  return cloudDiffStates.get(libraryId).status === 'running'
+}
+
+/** 显式判断指定库是否已取消 */
+export function isCloudDiffCancelledFor(libraryId: number): boolean {
+  return cloudDiffStates.get(libraryId).status === 'cancelled'
+}
+
+/** 当前库任务是否已被取消（函数形式避免 TS 对 await 前后字段的控制流窄化） */
 export function isCloudDiffCancelled(): boolean {
-  return cloudDiffState.status === 'cancelled'
+  return cloudDiffStates.get(currentStateKey()).status === 'cancelled'
 }
 
-/** 复位（新任务开始 / 取消后） */
+/** 复位当前作用域库的对比状态 */
 export function resetCloudDiffState(): void {
-  cloudDiffState.status = 'idle'
-  cloudDiffState.phase = 'idle'
-  cloudDiffState.libraryId = 0
-  cloudDiffState.runId = null
-  cloudDiffState.message = ''
-  cloudDiffState.cloudFiles = 0
-  cloudDiffState.localFiles = 0
-  cloudDiffState.startedAt = null
-  cloudDiffState.finishedAt = null
-  cloudDiffState.pid = null
+  const key = currentStateKey()
+  Object.assign(cloudDiffStates.get(key), emptyCloudDiffState(key))
+}
+
+/** 删除库时释放其状态对象 */
+export function disposeCloudDiffState(libraryId: number): void {
+  cloudDiffStates.clear(libraryId)
 }

@@ -31,6 +31,8 @@ export interface AuthSession {
   /** 完成/错误时的信息 */
   message: string
   cookieDir: string
+  /** 本次认证所属照片库 id（单交互会话，必须记住归属，避免归错库/删错库） */
+  libraryId?: number | null
 }
 
 /**
@@ -58,16 +60,43 @@ const POLL_INTERVAL_MS = 1000
 /** 认证超时（架构文档 §3.1.1） */
 const AUTH_TIMEOUT_MS = 10 * 60 * 1000
 
-/** 当前认证会话（同一时间只允许一个） */
+/** 当前认证会话（同一时间只允许一个：8080 端口是真实资源冲突） */
 let session: AuthSession | null = null
 let proc: ChildProcess | null = null
 let authTimer: NodeJS.Timeout | null = null
 let pollTimer: NodeJS.Timeout | null = null
 
 /** 新建认证会话（导出供单元测试设置 session） */
-export function newSession(cookieDir: string, stage: AuthStage, hint: string): AuthSession {
-  session = { stage, hint, message: '', cookieDir }
+export function newSession(
+  cookieDir: string,
+  stage: AuthStage,
+  hint: string,
+  libraryId: number | null = null,
+): AuthSession {
+  session = { stage, hint, message: '', cookieDir, libraryId }
   return session
+}
+
+/** 当前认证会话所属库 id；没有会话或会话未绑定库时返回 null */
+export function currentAuthLibraryId(): number | null {
+  return session?.libraryId ?? null
+}
+
+/** 认证会话是否处于「占用 8080 端口」的活跃阶段 */
+export function isAuthStageBusy(stage: AuthStage | undefined | null): boolean {
+  return stage === 'starting' || stage === 'waiting_password' || stage === 'waiting_code'
+}
+
+/** 当前（或指定）库是否有活跃认证：认证只阻塞所属库的操作，其他库照常 */
+export function isAuthBusyForLibrary(libraryId: number | null): boolean {
+  if (!session || !isAuthStageBusy(session.stage)) return false
+  if (libraryId === null || session.libraryId == null) return true
+  return session.libraryId === libraryId
+}
+
+/** 认证活跃中（任意库） */
+export function isAnyAuthBusy(): boolean {
+  return session !== null && isAuthStageBusy(session.stage)
 }
 
 /**
@@ -271,6 +300,8 @@ export interface StartAuthOptions {
    * 进程退出是认证结果的唯一权威时刻，写库必须挂在这里。
    */
   onSuccess?: () => void
+  /** 认证归属库 id：单交互会话记住它，切库不会停认证，也不会把状态写到别的库 */
+  libraryId?: number | null
 }
 
 /** 当前会话的成功回调（进程 exit 事件里取用） */
@@ -290,7 +321,7 @@ export function startAuth(username: string, cookieDir: string, options: StartAut
   cleanStaleSessionFiles(cookieDir)
   successHandler = options.onSuccess ?? null
   // starting = 内嵌认证服务尚未就绪：前端只展示「正在启动」，不出现密码/验证码输入框
-  const s = newSession(cookieDir, 'starting', '正在启动认证服务…')
+  const s = newSession(cookieDir, 'starting', '正在启动认证服务…', options.libraryId ?? null)
   session = s
 
   const args = [
@@ -488,6 +519,11 @@ export function authStatus(): AuthStatusView | null {
 export function stopAuth(): void {
   teardownAuthProcess()
   session = null
+}
+
+/** 删库时调用：只停止属于该库的认证会话，避免删掉目录后进程还在写 cookie */
+export function stopAuthForLibrary(libraryId: number): void {
+  if (session?.libraryId === libraryId) stopAuth()
 }
 
 /**

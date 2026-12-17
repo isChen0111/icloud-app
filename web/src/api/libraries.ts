@@ -1,5 +1,8 @@
 /**
- * 照片库域：列表、建库、切库、改配置、删库。
+ * 照片库域：列表、建库、改配置、删库。
+ *
+ * 多库运行时（2026-12-17）：切库是纯前端视图切换（见 stores/librarySelection.ts），
+ * 不再有后端 `PATCH /libraries/:id/active` 接口与全局激活库。
  */
 import type { LibrariesResult, LibraryInfo } from '../types'
 import { del, get, patch as patchJson, post } from './http.js'
@@ -11,14 +14,9 @@ export function fetchLibraries(): Promise<LibrariesResult> {
   return get<LibrariesResult>('/libraries')
 }
 
-/** 新建照片库并激活（首次引导「设置库名」步骤） */
+/** 新建照片库（不再自动激活任何库；选择打开由前端选中状态决定） */
 export function createLibrary(name: string): Promise<{ ok: boolean; library: LibraryInfo; note?: string }> {
   return post('/libraries', { name })
-}
-
-/** 切换激活库（热切换：停旧库资源 → 重扫新库） */
-export function switchLibrary(id: number): Promise<{ ok: boolean; activeId: number; unchanged?: boolean }> {
-  return patchJson(`/libraries/${id}/active`, {})
 }
 
 /** 更新单库参数：untilFound（增量连续 N 个已存在则停）/ recentLimit（0=全量不限）/ detailCacheDays（0=永不清理） */
@@ -40,7 +38,7 @@ export function updateLibraryConfig(
  *
  * 后端会拦三种情况（前端不预判，避免两边口径不一致）：
  *   - 409 `ALREADY_OWNER`：这个库本来就在目标名下；
- *   - 409 `LIBRARY_IS_MOUNTED`：它是当前激活库，要先在「照片库管理」里切走；
+ *   - 409 `LIBRARY_BUSY`：该库有任务/扫描在途，要先等待完成；
  *   - 409 `LIBRARY_NAME_TAKEN`：目标名下已有同名库，得先改名。
  */
 export function transferLibrary(
@@ -64,6 +62,6 @@ export function deleteLibrary(
   id: number,
   removePhotos: boolean,
   confirmImportLoss = false,
-): Promise<{ ok: boolean; activeId: number | null; remaining: number }> {
+): Promise<{ ok: boolean; removedId: number; remaining: number }> {
   return del(`/libraries/${id}`, { removePhotos, confirmImportLoss })
 }

@@ -99,7 +99,7 @@ export interface CloudEnv {
 /** 该库是否具备动云端的条件；不满足时返回给人看的原因 */
 export function cloudReady(): { ok: true } | { ok: false; reason: string; needAuth: boolean } {
   const lib = getCurrentLibrary()
-  if (!lib) return { ok: false, reason: '当前没有激活的照片库', needAuth: false }
+  if (!lib) return { ok: false, reason: '当前没有指定照片库', needAuth: false }
   if (!lib.account || lib.auth_status !== 'authed') {
     return {
       ok: false,

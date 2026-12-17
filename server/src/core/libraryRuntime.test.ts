@@ -1,20 +1,28 @@
 /**
- * LibraryRuntime 测试（阶段 3-3）
+ * LibraryRuntime 测试（多库架构重构）
  *
- * 钉住三件事：
- *   ① applyLibrary / resetLibrary 是唯一切换入口，路径口径与改造前一致（dbPath = cacheDir/library.db）
- *   ② config 的三个路径字段是**投影**，读写都落在同一份运行时状态上
- *   ③ 默认值（无库状态）与改造前 config 初值逐字一致，避免「没库时路径变了」这种隐性回归
+ * 钉住四件事：
+ *   ① 无库时路径与改造前 config 初值一致（dbPath = cacheDir/library.db）
+ *   ② libraryPathsOf 从库行派生四个路径，dbPath 跟着 cache 目录走
+ *   ③ runWithLibrary 绑定作用域；同步/异步续体都读到绑定库，互不串台
+ *   ④ 作用域结束（含异常）后自动回到无库 fallback，不泄漏到下一次执行
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { applyLibrary, libraryPaths, overridePathsForTest, resetLibrary } from './libraryRuntime.js'
+import {
+  inRequestScope,
+  libraryPaths,
+  libraryPathsOf,
+  overridePathsForTest,
+  resetPathsForTest,
+  runWithLibrary,
+} from './libraryRuntime.js'
 import { dataRoot } from './dataRoot.js'
 import { config } from '../config.js'
 
 test('runtime: 无库时是改造前的默认路径', () => {
-  resetLibrary()
+  resetPathsForTest()
   const p = libraryPaths()
   assert.equal(p.libraryId, null)
   assert.equal(p.root, dataRoot.photoLibDir)
@@ -22,14 +30,13 @@ test('runtime: 无库时是改造前的默认路径', () => {
   assert.equal(p.dbPath, path.join(dataRoot.cacheDir, 'library.db'))
 })
 
-test('runtime: 切库后四个路径都由库行派生，dbPath 跟着 cache 目录走', () => {
-  applyLibrary({
+test('runtime: libraryPathsOf 四个路径都由库行派生，dbPath 跟着 cache 目录走', () => {
+  const p = libraryPathsOf({
     id: 7,
     library_root: 'D:/PhotoLib/lib7',
     cache_dir: 'D:/PhotoLib/cache7',
     cookie_dir: 'D:/PhotoLib/cache7/cookies',
   })
-  const p = libraryPaths()
   assert.deepEqual(p, {
     libraryId: 7,
     root: 'D:/PhotoLib/lib7',
@@ -37,11 +44,10 @@ test('runtime: 切库后四个路径都由库行派生，dbPath 跟着 cache 目
     dbPath: path.join('D:/PhotoLib/cache7', 'library.db'),
     cookieDir: 'D:/PhotoLib/cache7/cookies',
   })
-  resetLibrary()
 })
 
-test('runtime: config 上不再有库路径字段（阶段 3-5 已拆掉投影）', () => {
-  // 投影是为了让 3-5 之前的老代码平稳过渡；现在老代码全迁完了，字段必须消失。
+test('runtime: config 上不再有库路径字段', () => {
+  // 投影是为了让老代码平稳过渡；现在老代码全迁完了，字段必须消失。
   // 留着它，下一个人写 `config.libraryRoot` 就会又造出一个「看起来能用」的旁路。
   const c = config as unknown as Record<string, unknown>
   assert.equal('libraryRoot' in c, false, 'config 不应再有 libraryRoot')
@@ -50,17 +56,52 @@ test('runtime: config 上不再有库路径字段（阶段 3-5 已拆掉投影�
 })
 
 test('runtime: overridePathsForTest 只改给定字段，其余保持', () => {
-  resetLibrary()
+  resetPathsForTest()
   overridePathsForTest({ root: '/tmp/libX' })
   assert.equal(libraryPaths().root, '/tmp/libX')
   assert.equal(libraryPaths().libraryId, null, '局部覆写不应动库 id')
-  resetLibrary()
+  resetPathsForTest()
+  assert.equal(libraryPaths().root, dataRoot.photoLibDir)
 })
 
-test('runtime: resetLibrary 回到无库状态（删掉最后一个库的场景）', () => {
-  applyLibrary({ id: 9, library_root: '/l9', cache_dir: '/c9', cookie_dir: '/c9/ck' })
-  assert.equal(libraryPaths().libraryId, 9)
-  resetLibrary()
+test('runtime: runWithLibrary 在同步回调内绑定，回调结束后不泄漏', () => {
+  resetPathsForTest()
+  const libA = libraryPathsOf({ id: 9, library_root: '/l9', cache_dir: '/c9', cookie_dir: '/c9/ck' })
+  assert.equal(inRequestScope(), false)
+  const inside = runWithLibrary(libA, () => {
+    assert.equal(inRequestScope(), true)
+    return libraryPaths()
+  })
+  assert.equal(inside.libraryId, 9)
+  assert.equal(inside.root, '/l9')
+  assert.equal(inRequestScope(), false, '回调结束后作用域自动失效')
   assert.equal(libraryPaths().libraryId, null)
-  assert.equal(libraryPaths().root, dataRoot.photoLibDir)
+})
+
+test('runtime: 异步并发执行各自绑定互不串台', async () => {
+  resetPathsForTest()
+  const libA = libraryPathsOf({ id: 1, library_root: '/la', cache_dir: '/ca', cookie_dir: '/ca/ck' })
+  const libB = libraryPathsOf({ id: 2, library_root: '/lb', cache_dir: '/cb', cookie_dir: '/cb/ck' })
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const runA = runWithLibrary(libA, async () => {
+    await sleep(20)
+    return libraryPaths().libraryId
+  })
+  const runB = runWithLibrary(libB, async () => {
+    await sleep(5)
+    return libraryPaths().libraryId
+  })
+  assert.deepEqual(await Promise.all([runA, runB]), [1, 2])
+  assert.equal(libraryPaths().libraryId, null)
+})
+
+test('runtime: 回调抛异常后作用域仍然清理', () => {
+  resetPathsForTest()
+  const libA = libraryPathsOf({ id: 3, library_root: '/l3', cache_dir: '/c3', cookie_dir: '/c3/ck' })
+  assert.throws(() =>
+    runWithLibrary(libA, () => {
+      throw new Error('boom')
+    }),
+  )
+  assert.equal(libraryPaths().libraryId, null)
 })

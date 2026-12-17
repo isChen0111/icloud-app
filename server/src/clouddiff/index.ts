@@ -13,7 +13,8 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { libraryPaths } from '../core/libraryRuntime.js'
+import { libraryPaths, libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { taskSlots, withTaskSlot } from '../core/resources.js'
 import { getDb } from '../db/index.js'
 import { getCurrentLibrary } from '../context.js'
 import type { LibraryRow } from '../db/libraries.js'
@@ -44,7 +45,7 @@ export interface StartResult {
 export function startCloudDiff(): StartResult {
   if (isCloudDiffBusy()) return { ok: false, message: '已有对比任务在执行，请等待完成或取消' }
   const lib = getCurrentLibrary()
-  if (!lib) return { ok: false, message: '当前没有激活的照片库' }
+  if (!lib) return { ok: false, message: '当前没有指定照片库' }
   if (!lib.account || lib.auth_status !== 'authed') {
     return {
       ok: false,
@@ -63,20 +64,30 @@ export function startCloudDiff(): StartResult {
 
   resetCloudDiffState()
   const runId = newRunId()
+  const paths = libraryPaths()
   cloudDiffState.status = 'running'
   cloudDiffState.phase = 'scanning'
   cloudDiffState.libraryId = lib.id
   cloudDiffState.runId = runId
-  cloudDiffState.message = '正在校准本地索引…'
+  cloudDiffState.message =
+    taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
+      ? '排队等待后台任务槽位…'
+      : '正在校准本地索引…'
   cloudDiffState.startedAt = new Date().toISOString()
 
-  void runJob(lib, runId).catch((err) => {
-    if (isCloudDiffCancelled()) return
-    cloudDiffState.status = 'error'
-    cloudDiffState.phase = 'idle'
-    cloudDiffState.message = `对比失败：${(err as Error).message}`
-    cloudDiffState.finishedAt = new Date().toISOString()
-  })
+  // 任务全程绑定在目标库作用域：其他库同时操作不会改变它读写哪个库/哪份状态；
+  // 槽位满时排队等待，不拒绝请求。
+  void withTaskSlot(() =>
+    runWithLibrary(paths, () =>
+      runJob(lib, runId).catch((err) => {
+        if (isCloudDiffCancelled()) return
+        cloudDiffState.status = 'error'
+        cloudDiffState.phase = 'idle'
+        cloudDiffState.message = `对比失败：${(err as Error).message}`
+        cloudDiffState.finishedAt = new Date().toISOString()
+      }),
+    ),
+  )
   return { ok: true, message: '已开始对比', runId }
 }
 
@@ -98,6 +109,7 @@ function probeDirOf(cacheDir: string, runId: string): string {
 
 /** 任务主体 */
 async function runJob(lib: LibraryRow, runId: string): Promise<void> {
+  if (isCloudDiffCancelled()) return
   const probeDir = probeDirOf(lib.cache_dir, runId)
   try {
     // ① 先对账：DB 与磁盘不一致时，任何对比结论都不可信

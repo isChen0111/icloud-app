@@ -17,6 +17,7 @@
  *   「拿 A 库的可迁移结论去删 B 库的文件」——这是本功能最不能出的错。
  */
 import type { VerdictKind } from './types.js'
+import { createScopedState, currentStateKey } from '../core/scopedState.js'
 
 /** 结论有效期（毫秒） */
 export const VERDICT_TTL_MS = 60 * 60 * 1000
@@ -109,5 +110,27 @@ export class VerdictStore {
   }
 }
 
-/** 进程内单例（同一时刻只有一个激活库能跑任务） */
-export const verdictStore = new VerdictStore()
+/** 每个库独立的结论仓库（assetId 是库内自增，跨库绝不能共用同一份缓存） */
+const verdictStores = createScopedState<VerdictStore>(() => new VerdictStore())
+
+/**
+ * 进程内按库单例（上下文感知 Proxy）。
+ * 同一次请求/任务通过 ALS 绑定到所属库，读写自然落到该库自己的 VerdictStore；
+ * 方法需要绑定真实实例，避免 Proxy 作为 this 访问不到私有字段。
+ */
+export const verdictStore: VerdictStore = new Proxy({} as VerdictStore, {
+  get(_t, prop) {
+    const store = verdictStores.get(currentStateKey())
+    const value = Reflect.get(store as object, prop)
+    return typeof value === 'function' ? value.bind(store) : value
+  },
+  set(_t, prop, value) {
+    const store = verdictStores.get(currentStateKey())
+    return Reflect.set(store as object, prop, value)
+  },
+})
+
+/** 删除库时释放其结论缓存 */
+export function disposeVerdictStore(libraryId: number): void {
+  verdictStores.clear(libraryId)
+}

@@ -26,6 +26,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchLibraries } from '../api/client'
 import { useTaskStore } from '../stores/tasks'
+import { selectedLibraryId } from '../stores/librarySelection'
 import type { LibraryInfo, SessionUser } from '../types'
 import StorageView from './StorageView.vue'
 import ModalShell from './base/ModalShell.vue'
@@ -93,7 +94,7 @@ const emit = defineEmits<{
   close: []
   'open-auth': [lib: { id: number; name: string; account: string | null }]
   'new-library': []
-  'library-deleted': [payload: { id: number; wasActive: boolean }]
+  'library-deleted': [payload: { id: number; wasSelected: boolean }]
   /**
    * 已切到另一个库：由 App 完成视图重建（photos 墙/搜索/选中/任务快照），本页不自己刷新。
    * 设置页只是「发起点」，重建责任必须留在 App——设置页卸载/重挂时不该影响照片墙。
@@ -110,8 +111,8 @@ const loading = ref(false)
 /** 设置面板的滚动容器：切库后卡片被重排到顶部，必须把它带回视野，否则动画发生在视口外 */
 const panelEl = ref<HTMLElement | null>(null)
 
-/** 当前激活库（两页标题上的「当前库」chip 与对齐检查入口都用它） */
-const activeLib = computed(() => libraries.value.find((l) => l.active) ?? null)
+/** 当前选中库（本浏览器视图状态；「当前库」chip 与对齐检查入口都用它） */
+const activeLib = computed(() => libraries.value.find((l) => l.id === selectedLibraryId.value) ?? null)
 const activeLibName = computed(() => activeLib.value?.name ?? '当前库')
 
 /**

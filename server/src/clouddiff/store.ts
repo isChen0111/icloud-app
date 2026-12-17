@@ -19,8 +19,8 @@ const log = createLogger('clouddiff')
 /** 保留最近多少份报告（按 runId 排序，旧的删掉） */
 const KEEP_REPORTS = 10
 
-/** 当前进程内「最近一次对比」的结果（重开窗口直接读它，避免反复读盘） */
-let activeReport: DiffReport | null = null
+/** 进程内「最近一次对比」结果，按库缓存目录隔离（多库可同时有各自报告） */
+const activeReports = new Map<string, DiffReport | null>()
 
 /** 报告目录（随库走；不传则取当前激活库的缓存目录） */
 export function reportDir(cacheDir: string = libraryPaths().cacheDir): string {
@@ -48,7 +48,7 @@ function writeJsonAtomic(file: string, data: unknown): void {
 /** 保存报告 + 只保留最近 KEEP_REPORTS 份 */
 export function saveReport(report: DiffReport, cacheDir: string = libraryPaths().cacheDir): void {
   writeJsonAtomic(path.join(reportDir(cacheDir), `${report.runId}.json`), report)
-  activeReport = report
+  activeReports.set(cacheDir, report)
   pruneReports(cacheDir)
 }
 
@@ -78,30 +78,34 @@ export function loadReport(runId: string): DiffReport | null {
 }
 
 /** 读最近一份报告（进程重启后恢复界面用） */
-export function loadLatestReport(): DiffReport | null {
+export function loadLatestReport(cacheDir: string = libraryPaths().cacheDir): DiffReport | null {
   try {
     const names = fs
-      .readdirSync(reportDir())
+      .readdirSync(reportDir(cacheDir))
       .filter((n) => n.endsWith('.json'))
       .sort()
     const latest = names[names.length - 1]
     if (!latest) return null
-    return JSON.parse(fs.readFileSync(path.join(reportDir(), latest), 'utf8')) as DiffReport
+    return JSON.parse(fs.readFileSync(path.join(reportDir(cacheDir), latest), 'utf8')) as DiffReport
   } catch {
     return null
   }
 }
 
-/** 当前报告（内存优先；没有则尝试读盘） */
-export function getActiveReport(): DiffReport | null {
-  return activeReport ?? (activeReport = loadLatestReport())
+/** 当前库的报告（内存优先；没有则尝试读盘） */
+export function getActiveReport(cacheDir: string = libraryPaths().cacheDir): DiffReport | null {
+  if (activeReports.has(cacheDir)) return activeReports.get(cacheDir) ?? null
+  const loaded = loadLatestReport(cacheDir)
+  activeReports.set(cacheDir, loaded)
+  return loaded
 }
 
-export function setActiveReport(report: DiffReport | null): void {
-  activeReport = report
+export function setActiveReport(report: DiffReport | null, cacheDir: string = libraryPaths().cacheDir): void {
+  activeReports.set(cacheDir, report)
 }
 
-/** 报告在库切换 / 删除库时要丢弃（路径变了，旧报告没有意义） */
-export function clearActiveReport(): void {
-  activeReport = null
+/** 报告在删除库时丢弃；不传 cacheDir 则清空全部（仅在明确需要全清时用） */
+export function clearActiveReport(cacheDir?: string): void {
+  if (cacheDir === undefined) activeReports.clear()
+  else activeReports.delete(cacheDir)
 }

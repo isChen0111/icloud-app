@@ -13,6 +13,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { config } from '../config.js'
 import { buildInventoryArgs } from './args.js'
+import { libraryPaths } from '../core/libraryRuntime.js'
 
 /** 清单超时：万级资产在 CN 区实测分钟级，15 分钟足够，超时视为失败而不是「云端空了」 */
 const INVENTORY_TIMEOUT_MS = 15 * 60_000
@@ -47,7 +48,12 @@ export interface CollectOptions {
   onProgress?: (count: number) => void
 }
 
-let activeProc: ChildProcess | null = null
+/** libraryId → 正在运行的清单进程；不同库的清单互不干扰 */
+const activeProcs = new Map<number, ChildProcess>()
+
+function scopeKey(): number {
+  return libraryPaths().libraryId ?? 0
+}
 
 /** 杀进程树（PyInstaller 打包的 exe 有真实子进程，只 kill 父进程会留下残骸） */
 function killTree(child: ChildProcess): void {
@@ -64,10 +70,10 @@ function killTree(child: ChildProcess): void {
   }
 }
 
-/** 取消正在跑的清单进程（用户点取消 / 服务收尾）。没有任务时是空操作。 */
-export function cancelInventory(): void {
-  const child = activeProc
-  activeProc = null
+/** 取消正在跑的清单进程（当前库或指定库）；没有任务时是空操作。 */
+export function cancelInventory(libraryId: number = scopeKey()): void {
+  const child = activeProcs.get(libraryId)
+  activeProcs.delete(libraryId)
   if (child && !child.killed) killTree(child)
 }
 
@@ -118,7 +124,8 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
       reject(new Error(`无法启动 icloudpd：${(err as Error).message}`))
       return
     }
-    activeProc = child
+    const ownerKey = scopeKey()
+    activeProcs.set(ownerKey, child)
 
     const files: CloudFile[] = []
     const unparsed: string[] = []
@@ -167,13 +174,13 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
 
     child.on('error', (err) => {
       clearTimeout(timer)
-      if (activeProc === child) activeProc = null
+      if (activeProcs.get(ownerKey) === child) activeProcs.delete(ownerKey)
       reject(new Error(`icloudpd 启动失败：${err.message}`))
     })
 
     child.on('close', (code) => {
       clearTimeout(timer)
-      if (activeProc === child) activeProc = null
+      if (activeProcs.get(ownerKey) === child) activeProcs.delete(ownerKey)
       // 最后一行可能没有换行符
       if (stdoutBuf.trim()) handleLine(stdoutBuf)
       resolve({ exitCode: code, files, stdoutLines, unparsed, stderr, timedOut })

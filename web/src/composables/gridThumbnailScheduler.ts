@@ -35,7 +35,7 @@ export const gridThumbnailSchedulerKey: InjectionKey<GridThumbnailScheduler> =
 export function createGridThumbnailScheduler(
   getScrollElement: () => HTMLElement | null,
   getPrefetchDistance: () => number,
-  maxConcurrentRequests = 8, // 默认与后端 config.thumbConcurrency 一致；GridScroller 启动后会从 /api/stats 校准
+  maxConcurrentRequests = 2, // 首帧保守值；GridScroller 会从 /api/stats 的 resources.client.thumbConcurrency 校准（min(后端交互预算, 6)）
 ): GridThumbnailScheduler {
   const pending = new Map<number, PendingThumbnail>()
   const active = new Map<number, PendingThumbnail>()

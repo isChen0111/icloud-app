@@ -103,6 +103,13 @@ for (const file of walk(serverSrc, (p) => p.endsWith('.ts') && !p.endsWith('.tes
   for (const m of text.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)/g)) runtimeEnv.add(m[1]);
   for (const m of text.matchAll(/process\.env\[['"]([A-Z][A-Z0-9_]+)['"]\]/g)) runtimeEnv.add(m[1]);
 }
+// 启动包装器在 spawn 子进程前读取/注入的环境变量同样属于运行时配置
+const runWrapper = path.join(root, 'server/scripts/run.mjs');
+if (fs.existsSync(runWrapper)) {
+  const text = fs.readFileSync(runWrapper, 'utf8');
+  for (const m of text.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)/g)) runtimeEnv.add(m[1]);
+  for (const m of text.matchAll(/process\.env\[['"]([A-Z][A-Z0-9_]+)['"]\]/g)) runtimeEnv.add(m[1]);
+}
 runtimeEnv.delete('NODE_TEST_CONTEXT'); // node:test 内部变量，不对外配置
 
 const envDocPath = path.join(root, 'docs/参考/配置与环境变量.md');

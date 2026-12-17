@@ -1,15 +1,14 @@
 /**
- * 照片库路由（P0 单活跃库模型）
+ * 照片库路由（多库运行时，2026-12-17 重构）
  *
  * GET   /api/libraries            ：库列表（account 打码，不泄露完整邮箱）
- * POST  /api/libraries {name}     ：新建库并激活（首次引导「设置库名」步骤）
- * PATCH /api/libraries/:id/active ：切换激活库（热切换：停 watcher → 清队列 → 关 DB
- *                                   → 覆写 config → 重开 DB → 重扫 → 启 watcher）
+ * POST  /api/libraries {name}     ：新建库（不再有全局激活语义）
+ * PATCH /api/libraries/:id/config ：更新单库同步/缓存配置
+ * POST  /api/libraries/:id/transfer：转移库归属（仅超管）
+ * DELETE /api/libraries/:id       ：删除库（只释放该库自己的运行时资源）
  *
- * 热切换保证（对应架构文档 §3.2.2）：
- *   1. 同步任务在跑/在等重试时拒绝切换（409），避免 icloudpd 进程写错库目录；
- *   2. 缩略图队列清空 + 进度复位，旧库任务不会串到新库；
- *   3. 现有路由持有 getDb() 代理，切库后自动指向新库连接，零改动。
+ * 切库已变为纯前端视图切换（浏览器本地状态 + plib_lib cookie 提示），
+ * 不再有服务端 PATCH /active / 停 watcher / 清队列 / 全局重扫。
  */
 import type { FastifyInstance } from 'fastify'
 import { positiveIdParams, z, type ZodTypeProvider } from '../core/validation.js'
@@ -18,26 +17,22 @@ import { createLogger } from '../core/logger.js'
 import {
   listLibraries,
   getLibraryById,
-  getActiveLibrary,
   createLibrary,
   findLibraryByName,
-  setActiveLibrary,
   transferLibraries,
   updateLibraryConfig,
   type LibraryRow,
 } from '../db/libraries.js'
-import { getCurrentLibrary } from '../context.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { countAssets, countAssetsCached, countCacheToken } from '../libraries/counts.js'
 import { createLibraryBody, libraryConfigBody } from '../libraries/schemas.js'
-import { switchToLibrary } from '../libraries/switchFlow.js'
 import { deleteLibraryFlow } from '../libraries/deleteFlow.js'
 import { assertIdle } from '../core/jobs.js'
 import { listLibraryIdsOf, listLibrariesOf } from '../db/libraries.js'
 import { requireSuper } from '../http/session.js'
-import { setLibraryCookie } from '../http/library-scope.js'
 import { getUserById } from '../core/registry/users.js'
+import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
 
 const log = createLogger('libraries')
 
@@ -49,7 +44,6 @@ function toPublic(row: LibraryRow) {
     authStatus: row.auth_status,
     lastSyncAt: row.last_sync_at,
     createdAt: row.created_at,
-    active: row.active === 1,
     libraryRoot: row.library_root,
     cacheDir: row.cache_dir,
     cookieDir: row.cookie_dir,
@@ -60,19 +54,14 @@ function toPublic(row: LibraryRow) {
 }
 
 /**
- * 库名解析器：`null` 表示「当前激活库」。
- *
- * 让路由注入而不是守卫自己查库：守卫要能纯函数单测（不碰 DB、不依赖真实 cache），
- * 一旦它自己去读 meta.db，测试就会读到你本机的库名，文案断言立刻碎掉。
+ * 库名解析器：按 id 查库名（任务状态里自带的 libraryId 优先）。
+ * 不再有「null 表示当前激活库」的回退——多库运行时没有全局激活库。
  */
 export type LibraryNameOf = (id: number | null) => string | null
 
-/** 生产环境用的解析器：按 id 查库名，id 为 null 取当前激活库 */
+/** 生产环境用的解析器：按 id 查库名 */
 export function busyLibraryName(id: number | null): string | null {
-  // 不要用 getCurrentLibrary()：它会读请求作用域，而 PATCH /api/libraries/:id/active
-  // 的作用域正是「要切过去的目标库」。守卫报错时任务其实跑在激活库上，用作用域会把
-  // 目标库名字安到正在执行的任务头上（实际是 A 在扫描，却提示 B 正在扫描）。
-  const lib = id != null ? getLibraryById(id) : getActiveLibrary()
+  const lib = id != null ? getLibraryById(id) : null
   return lib?.name ?? null
 }
 
@@ -84,26 +73,13 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/libraries', async (request, reply) => {
     const user = request.currentUser
-    // 阶段 4-C：库列表按「谁看得见」过滤。
-    //
-    // 改造前这里直接 `listLibraries()`，任何人都拿到全部库（含 libraryRoot / cacheDir /
-    // cookieDir 三个本地路径）。单用户时无所谓，加了账号体系后这就是一个口子：
-    // 局域网里一台未登录的设备，`curl /api/libraries` 就能得到所有库名与目录。
-    // 作用域钩子（http/library-scope.ts）只管「单个库的读与写」，列表接口不在它覆盖范围内——
-    // 这类「聚合了多个库」的接口必须自己过滤。
     if (!user) return sendError(reply, 401, '请先登录', 'UNAUTHENTICATED')
 
-    const current = getCurrentLibrary()
     // token 在循环外算一次：同一次响应里所有库共享同一份状态快照，口径一致
     const token = countCacheToken()
     // 这个接口的语义是「我的照片库」：超管也只看自己的。别人的库在
     // `/api/users/:id/libraries` 的管理视图里，两者不混（管理权 ≠ 浏览权）。
     const visible = new Set(listLibraryIdsOf(user.id))
-    // 自愈：旧版失败切库可能把 plib_lib 写成了非激活库；列表是前端刷新库状态的
-    // 权威入口，若真正的激活库属于本人，就顺手把 cookie 钉回去，避免 /api/stats
-    // 继续按脏 cookie 读另一个库。
-    const active = getActiveLibrary()
-    if (active && visible.has(active.id)) setLibraryCookie(reply, active.id)
     return {
       libraries: listLibraries()
         .filter((l) => visible.has(l.id))
@@ -112,82 +88,29 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
           return {
             ...pub,
             ...countAssetsCached(path.join(l.cache_dir, 'library.db'), token),
-            // 列表里只剩自己的库，cookie_dir 一律给。别人的库根本不会出现在这里，
-            // 超管要看也只能看到聚合数（见 /api/users/:id/libraries）。
             cookieDir: pub.cookieDir,
             ownedByMe: true,
           }
         }),
-      /**
-       * 激活库 id（S3 收窄）。
-       *
-       * `getCurrentLibrary()` 在 managed 场景下会返回**别人的**那一行（作用域登记了库行、
-       * 上下文没切）。若照旧回它的 id，超管打开自己的界面会看到一个不在自己列表里的
-       * `activeId`，前端顶栏与缩略图 URL 都会跟着串到别人的库上。
-       * 列表里没有它，就不该报它——回 null 让前端按「无可激活库」处理。
-       */
-      activeId: current && visible.has(current.id) ? current.id : null,
     }
   })
 
   typed.post('/api/libraries', { schema: { body: createLibraryBody } }, async (request, reply) => {
     const name = request.body.name ?? ''
-    // 库名「每用户唯一」，重名判断收窄到本用户名下。
-    //
-    // 归属必须是确定的人：`owner_user_id` 现在是 NOT NULL，已经没有
-    // 「先建个无主库、下次启动再认领」那条路了，所以身份缺失直接拒。
+    // 库名「每用户唯一」，重名判断收窄到本用户名下
     const ownerUserId = request.currentUser?.id
     if (!ownerUserId) return sendError(reply, 401, '请先登录', 'UNAUTHENTICATED')
     const existing = findLibraryByName(name, ownerUserId)
     if (existing) return sendError(reply, 409, '库名已存在', 'LIB_NAME_TAKEN')
 
-    // P2-7：首次建库（当前无库）会触发激活切换（停 watcher/清队列/关 DB），
-    // 与切库/删库同等需要过守卫，保持「写操作都过 guard」的一致契约。
-    const willActivate = listLibraries().length === 0
-    if (willActivate) {
-      const busy = assertIdle('switch', { nameOf: busyLibraryName })
-      if (busy) return reply.code(409).send({ error: busy })
-    }
-
     const lib = createLibrary(name, ownerUserId)
-    // 仅首次建库（无任何库、createLibrary 内部会激活）需要切换上下文启动扫描；
-    // 已有激活库时新建库不激活、不切换——主页面/下拉/设置中心的当前库保持不变
-    if (lib.active === 1) {
-      switchToLibrary(lib.id)
-    }
+    // 新库不激活、不切上下文：等前端选择打开它时，首次 owner 请求会触发懒初始化
     return reply.code(201).send({
       ok: true,
       library: toPublic(getLibraryById(lib.id)!),
-      note: lib.active === 1 ? '已创建并激活；照片墙已切换，浏览器将刷新' : '已创建；当前照片库保持不变',
+      note: '已创建，可在照片库管理中选择打开',
     })
   })
-
-  typed.patch(
-    '/api/libraries/:id/active',
-    { schema: { params: positiveIdParams } },
-    async (request, reply) => {
-      const { id } = request.params
-      const target = getLibraryById(id)
-      if (!target) return reply.code(404).send({ error: '库不存在' })
-      if (target.active === 1) {
-        setLibraryCookie(reply, id)
-        return reply.send({ ok: true, activeId: id, unchanged: true })
-      }
-
-      const busy = assertIdle('switch', { nameOf: busyLibraryName })
-      if (busy) {
-        // 切库被守卫拒绝时一定要把「上次看的库」钉回真正激活的库：否则浏览器里
-        // 残留的旧 cookie（或之前失败切库写进去的目标库）会让 /api/stats 继续读目标库，
-        // 界面出现「顶栏 A、统计 B、照片墙 B」的混合状态。
-        const active = getActiveLibrary()
-        if (active) setLibraryCookie(reply, active.id)
-        return reply.code(409).send({ error: busy })
-      }
-      switchToLibrary(id)
-      setLibraryCookie(reply, id)
-      return reply.send({ ok: true, activeId: id })
-    },
-  )
 
   /**
    * 更新单库同步参数：untilFound（增量：连续 N 个已存在则停，默认 20）
@@ -234,10 +157,9 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
    *   ① 仅超管。这是「把数据交给谁」的决定，普通用户不该能把库甩给别人；
    *   ② 目标账号必须存在（否则 404，别写出一个指向空气的归属）；
    *   ③ 已经归目标所有 → 409：静默成功会让前端以为「转过去了」而实际什么也没变；
-   *   ④ **当前激活库不许转**：挂载点（watcher、缩略图队列、各任务单例）还指着它，
-   *      转走之后超管自己的写操作会全部撞上 `LIBRARY_NOT_MOUNTED`，
-   *      而挂载点却挂在别人的库上——这类「半切换」只能靠切库恢复，不如直接拒绝并指路。
-   *      删库时能自动切走是因为那个库马上就不存在了；这里库还活着，没有「必须切」的理由。
+   *   ④ **目标库有任务在跑时拒绝（`LIBRARY_BUSY`）**：扫描/导入/同步/对齐/迁移进行中
+   *      变更归属会让任务状态的归属与访问权限出现窗口，直接 409 并提示等待或取消。
+   *      （多库运行时没有全局激活库/挂载点，不再有「激活库不许转」的限制。）
    *
    * 同名校验：目标名下有同名库时拒绝（`LIBRARY_NAME_TAKEN`）。库名是同一个人名下的
    * 唯一标签，两份同名库会让之后的删库、对齐、切换全部说不清在说哪一个。
@@ -265,14 +187,11 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
           'ALREADY_OWNER',
         )
       }
-      if (lib.active === 1) {
-        return sendError(
-          reply,
-          409,
-          `「${lib.name}」是当前激活库，请先在「照片库管理」里切换到其他库，再转移它。`,
-          'LIBRARY_IS_MOUNTED',
-        )
-      }
+      // 转移归属不移动任何磁盘文件；但若该库有任务正在执行/扫描，先拒绝避免归属变更期间写错状态
+      const busy = runWithLibrary(libraryPathsOf(lib), () =>
+        assertIdle('transfer', { nameOf: busyLibraryName }),
+      )
+      if (busy) return sendError(reply, 409, busy, 'LIBRARY_BUSY')
 
       const taken = listLibrariesOf(target.id).map((l) => l.name)
       if (taken.includes(lib.name)) {
@@ -315,14 +234,15 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
    * 等它跑完再返回 409 已经没有照片可救了。
    *
    * 约束：
-   *   - 同步任务执行中 → 409（防止删到正在写入的目录）
-   *   - 删除当前激活库 → 自动切到剩余库（id 最小）；删最后一个 → 回到无库状态
+   *   - 该库有任务/扫描在途 → 409（deleteFlow 内也会再校验一次）
+   *   - 删除最后一个库 → 正常删掉，无全局激活切换动作
    */
   typed.delete('/api/libraries/:id', { schema: { params: positiveIdParams } }, async (request, reply) => {
     const { id } = request.params
     const lib = getLibraryById(id)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
 
+    // 请求作用域已绑定到目标库（路径 :id 优先），assertIdle 看到的是该库自己的任务状态
     const busy = assertIdle('delete', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
 
