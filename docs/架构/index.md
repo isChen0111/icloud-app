@@ -105,7 +105,7 @@
 - **作用域纪律与默认回退**：`libraryPaths()` 在无 AsyncLocalStorage 作用域时回退到无库默认路径（只供 CLI/单测）；生产新增后台任务/定时器若忘记捕获 `LibraryPaths` 并用 `runWithLibrary` 绑定，可能静默操作默认路径而不是立即失败。后续可评估生产环境无作用域时直接 fail-fast。
 - **全局公平性与排队**：扫描槽位和 `taskSlots` 等全局槽位是 FIFO，不按用户或库做配额；一个大导入或同步可以长期占用唯一槽位，其他库任务排队。设计目标是「慢但不拒绝」，不是严格公平调度。
 - **删库清理是持续维护项**：新增按库状态、队列或外部进程时，必须同步接入 `libraries/deleteFlow.ts`（取消、等待在途任务、dispose）及 `core/jobs.ts` 的忙碌守卫，否则会留下状态残留或删目录竞态。
-- **启动方式与线程池**：`UV_THREADPOOL_SIZE` 必须在 Node 启动前设置，由 `server/scripts/run.mjs` 注入；绕过它直接启动入口会退回默认值，导致资源画像与实际 libuv 线程池不一致。
+- **启动方式与线程池**：`UV_THREADPOOL_SIZE` 必须在 Node 启动前设置，由 `server/scripts/run.mjs` 注入；绕过它直接启动入口会退回默认值（4），导致资源画像中的 `uvThreadpoolSize` 与实际线程池不一致。**已确认缺口（2026-12-18）**：离线包 `scripts/release/run-server.ps1` 直接执行 `node.exe server\dist\index.js`，未注入该变量；除非外部环境或 `server/.env` 显式设置，否则离线包实际使用默认值 4，待修。
 - **认证仍是全局单例**：iCloud 认证固定占用本机 8080 端口，同一时刻全局只允许一条认证会话（记录所属库）；这是外部进程的真实资源冲突，不能按库并行化。
 
 ## 全局安全边界

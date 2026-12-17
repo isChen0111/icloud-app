@@ -2,12 +2,12 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-18  
-> 对应代码范围/提交：`main` `d94a24a`（已推送 `origin/main`）；工作区有未提交文档改动（文档漂移同步 + 踩坑记录）  
+> 对应代码范围/提交：`main` `e393ca8`（本地提交，领先 `origin/main` 1 个提交）；工作区有未提交文档改动（风险优先级记录）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`（含新增 ADR-0007）、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 当前分支：`main`，与 `origin/main` 同步（`0e620fa`）；分支 `refactor/per-library-runtime` 已合并并清理。
+- 当前分支：`main`，本地 `e393ca8`（领先 `origin/main` 1 个提交）；分支 `refactor/per-library-runtime` 已合并并清理。
 - 已实现（代码 + 测试已绿）：
   - 彻底移除全局激活/挂载库：`meta.db` v9 删除 `libraries.active`，`libraryRuntime.ts` 只剩 `libraryPaths/libraryPathsOf/runWithLibrary`，删除 `switchFlow.ts` 与 `/api/libraries/:id/active`。
   - 每库独立运行时：连接按 `dbPath` 池化；watcher 每库 `WatcherSession`；扫描按库串行链 + 全局 `scanSlots`；`scanner/icloudpd/import/clouddiff/migrate/verdicts/queue` 状态与账本全部按 `libraryId` 分片；库首次 owner 请求经 `core/libraryLifecycle.ts` 懒初始化；删库独占锁 + 只释放目标库资源；`shutdown.ts` 逐个已激活库在其作用域内收尾。
@@ -20,7 +20,7 @@
 
 ## 二、进行中与下一步
 
-**当前任务：多库架构重构已完成验收、合并、推送并清理旧分支；当前在同步文档漂移（技术栈/使用指南/ADR 有效性标注/性能审查状态）。**
+**当前任务：多库架构重构已完成验收、合并；文档漂移已同步，多库边界与风险已写入 `docs/架构/index.md`；待排期处理优先风险。**
 
 **后续待办（按优先级）**
 
@@ -28,6 +28,7 @@
 2. 历史待办「性能审查阶段 A」见 `docs/性能审查与优化方案.md`，与本轮多库重构无关。
 3. 真实库 `lib1` 仅做只读浏览；任何破坏性测试继续使用临时副本或假库 7/8/9，`TestPhotoLib` 仅作只读源（基线清单在 `backups\test-baseline-20261218\TestPhotoLib.sha256`）。
 4. **架构级性能审查待办**：以多库架构消除切库扫描为教训，评估其它模块是否也存在「架构/流程制造不必要工作」的同类坑（重复扫描、重复刷新、重复计算、重复请求、无谓全量重建等），先消除不必要工作，再优化必要工作。
+5. **已确认待修**：离线包 `scripts/release/run-server.ps1` 未注入 `UV_THREADPOOL_SIZE`，直接 `node.exe server\dist\index.js` 会退回默认 4（高配机资源画像与真实线程池不一致）。修法需先在启动前按与 `run.mjs` 相同规则设置环境变量；属部署脚本修改，先出方案再动。
 
 ## 三、已确认的行为边界 / 阻塞
 
