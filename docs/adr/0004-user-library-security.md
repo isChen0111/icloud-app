@@ -1,6 +1,6 @@
 # ADR-0004：用户与库权限边界
 
-- 状态：已采纳（2026-12-17 校验；用户系统 S1–S6 与 S2' 已落地）
+- 状态：已采纳；**部分被 ADR-0007 取代（2026-12-17 多库独立运行时）**：单活跃库/全局挂载、`mountedLibraryPaths()`、写操作要求「当前挂载库」以及激活库删除/转移限制均已移除，写入只需该库 owner；账号模型、库归属、单会话、权限表、无库级共享继续有效（2026-12-18 校验）
 - 相关代码：`server/src/http/session.ts`、`server/src/http/library-scope.ts`、`server/src/core/libraryRuntime.ts`、`server/src/db/metaMigrations.ts`（v8）
 - 相关文档：`docs/archive/用户与权限模型-方案-2026-12-14.md`、`docs/archive/用户系统-去本机化与术语-方案-2026-12-14.md`
 

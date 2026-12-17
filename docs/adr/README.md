@@ -1,8 +1,8 @@
 # 架构决策记录（ADR）
 
 > 状态：现行  
-> 最后校验日期：2026-12-17  
-> 对应代码范围/提交：main `a185e9c`  
+> 最后校验日期：2026-12-18  
+> 对应代码范围/提交：main（多库独立运行时 + 硬件自适应资源调度）  
 > 唯一事实源声明：本目录是已拍板、长期有效决策的唯一事实源。模板固定四段：**背景 / 选项 / 决定 / 后果**；落定后不改正文，被推翻时新增一条并标注 `Supersedes ADR-xxxx`。
 
 ## 索引
@@ -10,9 +10,9 @@
 | 编号 | 标题 | 主题 |
 |---|---|---|
 | [0001](./0001-date-timezone-and-icloudpd.md) | 日期时间口径与 icloudpd 下载参数 | 日期模型、时区、`--set-exif-datetime`、不启用 `--xmp-sidecar` |
-| [0002](./0002-scan-manifest-and-watcher.md) | 扫描清单、热监听与扫描后刷新策略 | `media_manifest` 增量对账、watcher 调度、`assetsChanged` |
+| [0002](./0002-scan-manifest-and-watcher.md) | 扫描清单、热监听与扫描后刷新策略 | `media_manifest` 增量对账、watcher 调度、`assetsChanged`（切库扫描部分已由 0007 取代） |
 | [0003](./0003-clouddiff-and-delete-safety.md) | 云端对齐与删除安全边界 | 单向对齐、变更检测、两条删云端受控路径、保留对账 |
-| [0004](./0004-user-library-security.md) | 用户与库权限边界 | 库归属人、单活跃库、超管范围、单会话、无库级共享 |
+| [0004](./0004-user-library-security.md) | 用户与库权限边界 | 库归属人、超管范围、单会话、无库级共享（单活跃库部分已由 0007 取代） |
 | [0005](./0005-performance-tradeoffs.md) | 性能优化原则与取舍 | 先测量后优化、并发预算、否决项与不做项 |
 | [0006](./0006-data-root-and-portable-release.md) | 数据根与绿色离线包 | `data-dir.txt`、便携运行、日志与密码重置后路 |
 | [0007](./0007-per-library-runtime-and-adaptive-resources.md) | 多库独立运行时与硬件自适应资源调度 | 移除单活跃库、显式库上下文、每库状态/watcher/队列、全局槽位与 AIMD 后台降载（取代 ADR-0004 中单活跃库部分） |
