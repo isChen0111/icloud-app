@@ -25,7 +25,7 @@ import { version as appVersion } from '../../../package.json'
 
   <p class="about-intro">
     iCloud
-    同步先把云端照片在本机留一份；对齐检查清掉云端已删的残留；云端空间释放把占空间的大件搬进导入目录，腾出云端配额。三件事合起来是一个库，在照片墙上照常翻看。
+    同步先把云端照片在本机留一份；对齐检查用云端清单核对本地，可补下缺失项并清理云端已删的残留；云端空间释放把占空间的大件搬进本地导入目录，腾出云端配额。三件事合起来是一个库，在照片墙上照常翻看。
   </p>
 
   <div class="about-label">功能</div>
@@ -99,7 +99,7 @@ import { version as appVersion } from '../../../package.json'
       </svg>
       <div class="feat-body">
         <div class="feat-t">多照片库</div>
-        <div class="feat-d">各库独立目录与账号，家人各存各的</div>
+        <div class="feat-d">各库独立目录、连接与任务，切库不打断；本地账号与权限隔离</div>
       </div>
     </div>
     <div class="feat">
@@ -112,6 +112,19 @@ import { version as appVersion } from '../../../package.json'
         <div class="feat-d">自动按日期归置、补拍摄时间、配对实况</div>
       </div>
     </div>
+    <div class="feat">
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2.5 4.5a6 6 0 0 1 10.5-1.8" />
+        <path d="M13.5 2.5v3h-3" />
+        <path d="M13.5 11.5a6 6 0 0 1-10.5 1.8" />
+        <path d="M2.5 13.5v-3h3" />
+        <circle cx="8" cy="8" r="1.8" />
+      </svg>
+      <div class="feat-body">
+        <div class="feat-t">自动扫描与监听</div>
+        <div class="feat-d">目录变化自动增量入库；批量搬运时可暂停监听，预览先出、结束全量对账</div>
+      </div>
+    </div>
     <!-- 2026-12 新增：云端对齐检查与云端空间释放。排在最后，与上面「怎么把照片弄进来」
          形成「进来之后怎么核对、怎么腾空间」的收尾 -->
     <div class="feat">
@@ -121,7 +134,7 @@ import { version as appVersion } from '../../../package.json'
       </svg>
       <div class="feat-body">
         <div class="feat-t">云端对齐检查</div>
-        <div class="feat-d">用云端清单核对本地副本，补回缺失、清掉云端已删的残留</div>
+        <div class="feat-d">用云端清单核对本地，补下缺失、确认清理云端已删的残留</div>
       </div>
     </div>
     <div class="feat">
@@ -135,6 +148,16 @@ import { version as appVersion } from '../../../package.json'
         <div class="feat-d">按容量把云端视频搬回本机，校验通过后再删云端原片</div>
       </div>
     </div>
+    <div class="feat">
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+        <path d="M5.5 10.5V8M8 10.5V5.5M10.5 10.5V7" />
+      </svg>
+      <div class="feat-body">
+        <div class="feat-t">硬件自适应调度</div>
+        <div class="feat-d">按 CPU/内存分档限流；可见缩略图优先，后台并发随系统压力自动升降</div>
+      </div>
+    </div>
   </div>
 
   <div class="about-label">数据与隐私</div>
@@ -145,7 +168,11 @@ import { version as appVersion } from '../../../package.json'
     </li>
     <li>
       <svg class="pt-ico ok" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
-      无账号体系、无云端、无遥测
+      账号与权限也保存在本机，无遥测、无第三方统计
+    </li>
+    <li>
+      <svg class="pt-ico ok" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
+      仅在你主动同步或检查云端时直连 iCloud，不上传到第三方服务
     </li>
     <li>
       <svg class="pt-ico ok" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
