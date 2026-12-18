@@ -7,6 +7,7 @@
  * - 云端对齐检查 → `settings/CloudDiffTab.vue`
  * - 云端空间释放 → `StorageView.vue`（独立组件，早在阶段 4 之前就拆出去了）
  * - 用户与照片库 → `settings/UsersTab.vue`（仅超管可见；S4 由 views/AdminView.vue 迁入）
+ * - 详情大图缓存 → `settings/DetailCacheTab.vue`（2026-12-18 从库卡片折叠面板迁出）
  * - 关于 → `settings/AboutTab.vue`
  *
  * 外壳只做四件事：
@@ -33,6 +34,7 @@ import ModalShell from './base/ModalShell.vue'
 import LibsTab from './settings/LibsTab.vue'
 import CloudDiffTab from './settings/CloudDiffTab.vue'
 import UsersTab from './settings/UsersTab.vue'
+import DetailCacheTab from './settings/DetailCacheTab.vue'
 import AboutTab from './settings/AboutTab.vue'
 import { Z } from '../utils/layers'
 
@@ -102,7 +104,7 @@ const emit = defineEmits<{
   'library-switched': [payload: { id: number; name: string }]
 }>()
 
-type Tab = 'libs' | 'clouddiff' | 'storage' | 'users' | 'about'
+type Tab = 'libs' | 'clouddiff' | 'storage' | 'users' | 'thumbcache' | 'about'
 const tab = ref<Tab>('libs')
 /** 子页读写的同一份库列表（LibsTab 用 v-model 直接改，避免第二条数据通道） */
 const libraries = ref<LibraryInfo[]>([])
@@ -281,6 +283,14 @@ onBeforeUnmount(() => {
           </div>
           <button
             class="settings-nav-item"
+            :class="{ selected: tab === 'thumbcache' }"
+            type="button"
+            @click="selectTab('thumbcache')"
+          >
+            详情大图缓存
+          </button>
+          <button
+            class="settings-nav-item"
             :class="{ selected: tab === 'about' }"
             type="button"
             @click="selectTab('about')"
@@ -325,6 +335,10 @@ onBeforeUnmount(() => {
                删账号可能把库转到超管名下，所以 changed 时要重拉库列表——
                否则用户切到「照片库管理」会看不到刚转过来的库。 -->
           <UsersTab v-else-if="tab === 'users'" @libraries-changed="onDataChanged" />
+
+          <!-- 详情大图缓存：所有库一行一个，读当前占用 / 改保留期 / 立即清理。
+               保留期写在各自库的 detail_cache_days，所以直接复用外壳这份库列表。 -->
+          <DetailCacheTab v-else-if="tab === 'thumbcache'" v-model:libraries="libraries" />
 
           <AboutTab v-else />
         </div>
