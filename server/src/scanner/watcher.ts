@@ -16,9 +16,12 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import type Database from 'better-sqlite3'
 import chokidar from 'chokidar'
 import { config } from '../config.js'
+import { getDb } from '../db/index.js'
 import { isScanBusy, runScan, waitForScanIdle } from './index.js'
+import { manifestKey } from './manifest.js'
 import { createLogger } from '../core/logger.js'
 import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { WatcherScheduler, throttleWait } from './watcherScheduler.js'
@@ -108,6 +111,42 @@ export function isIgnoredRelativePath(relPath: string): boolean {
 }
 
 /**
+ * 判断文件 stat 与扫描清单里已登记的签名是否一致。
+ * mtime 与 collectMediaFiles 同口径（Math.trunc），否则小数点精度会让命中率变低。
+ */
+export function manifestSignatureMatches(
+  row: { size: number; mtime_ms: number } | undefined | null,
+  stat: { size: number; mtimeMs: number },
+): boolean {
+  return !!row && row.size === stat.size && row.mtime_ms === Math.trunc(stat.mtimeMs)
+}
+
+/**
+ * Windows 上生成缩略图会读取源文件并更新 LastAccessTime，fs.watch 把这上报为 `change`，
+ * 但文件内容签名（size + mtime）没有变化。若与扫描清单一致，说明只是只读访问，无需重扫。
+ *
+ * 清单缺失、路径越界、数据库未就绪或查询异常一律返回 false（保守触发扫描，不漏真实变化）。
+ * 导出供单测直接钉住签名口径与路径归一化。
+ */
+export function isReadOnlyAccessEvent(
+  db: Pick<Database.Database, 'prepare'>,
+  root: string,
+  absPath: string,
+  stat: { size: number; mtimeMs: number },
+): boolean {
+  try {
+    const rel = path.relative(root, absPath)
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false
+    const row = db
+      .prepare(`SELECT size, mtime_ms FROM media_manifest WHERE rel_path = ?`)
+      .get(manifestKey(rel)) as { size: number; mtime_ms: number } | undefined
+    return manifestSignatureMatches(row, stat)
+  } catch {
+    return false
+  }
+}
+
+/**
  * 单个照片库的监听会话。
  * 所有与监听相关的状态（句柄、调度器、代数、自删白名单、待稳定写入）都归属于会话实例，
  * 不再有跨库共享的可变模块变量。
@@ -186,6 +225,16 @@ class WatcherSession {
     this.scheduleSettlePoll(gen)
   }
 
+  private isReadOnlyAccess(absPath: string, st: fs.Stats): boolean {
+    return runWithLibrary(this.lib, () => {
+      try {
+        return isReadOnlyAccessEvent(getDb(), this.lib.root, absPath, st)
+      } catch {
+        return false
+      }
+    })
+  }
+
   /** 轮询待稳定文件：大小和 mtime 连续 WRITE_STABILITY_MS 不变才算写完 */
   private pollPendingWrites(gen: number): void {
     if (gen !== this.gen || !this.active || this.pendingWrites.size === 0) return
@@ -204,6 +253,7 @@ class WatcherSession {
         if (gen !== this.gen || !this.active) return
         const now = Date.now()
         let settledOrGone = false
+        let ignoredReadOnly = 0
         for (const { absPath, state, st } of results) {
           if (!this.pendingWrites.has(absPath)) continue
           if (!st) {
@@ -219,13 +269,19 @@ class WatcherSession {
           if (state.size === st.size && state.mtimeMs === st.mtimeMs) {
             if (now - state.lastChangedAt >= WRITE_STABILITY_MS) {
               this.pendingWrites.delete(absPath)
-              settledOrGone = true
+              if (this.isReadOnlyAccess(absPath, st)) ignoredReadOnly++
+              else settledOrGone = true
             }
           } else {
             state.size = st.size
             state.mtimeMs = st.mtimeMs
             state.lastChangedAt = now
           }
+        }
+        if (ignoredReadOnly > 0) {
+          log.debug(
+            `[watcher] 忽略 ${ignoredReadOnly} 个仅访问时间变化的事件（库 ${this.lib.libraryId ?? '?'}）`,
+          )
         }
         if (settledOrGone) this.markDirty(gen, 'file-settled')
         if (this.pendingWrites.size > 0) this.scheduleSettlePoll(gen)
@@ -315,6 +371,25 @@ class WatcherSession {
     }
   }
 
+  private handleChokidarChange(gen: number, root: string, filePath: string): void {
+    if (gen !== this.gen || !this.active) return
+    const absPath = path.resolve(root, filePath)
+    fs.promises.stat(absPath).then(
+      (st) => {
+        if (gen !== this.gen || !this.active) return
+        if (!st.isDirectory() && this.isReadOnlyAccess(absPath, st)) {
+          log.debug(`[watcher] 忽略仅访问时间变化的事件（库 ${this.lib.libraryId ?? '?'}）: ${absPath}`)
+          return
+        }
+        this.markDirty(gen, 'chokidar-event')
+      },
+      () => {
+        if (gen !== this.gen || !this.active) return
+        this.markDirty(gen, 'chokidar-event')
+      },
+    )
+  }
+
   private startChokidarWatcher(gen: number, root: string): WatcherHandle | null {
     try {
       const w = chokidar.watch(root, {
@@ -328,7 +403,7 @@ class WatcherSession {
         this.markDirty(gen, 'unlink')
       }
       w.on('add', onFsEvent)
-      w.on('change', onFsEvent)
+      w.on('change', (p: string) => this.handleChokidarChange(gen, root, p))
       w.on('unlink', onUnlinkEvent)
       w.on('unlinkDir', onUnlinkEvent)
       w.on('error', (err: unknown) => {

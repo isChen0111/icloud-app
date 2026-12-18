@@ -21,7 +21,7 @@
 - 自动扫描（启动/切库/watcher/导入）在清单可信且无差异时走无变化快速通道：跳过探测、入库、删除对账，仅做缩略图收尾。手动 `POST /api/scan` 强制全量重探；云端对齐校准与迁移定向校验回退显式要求完整对账。
 - 清单信任条件必须同时满足：上次完整成功、遍历完整、无 stat 失败、无 `SCAN_LIMIT` 截断、清单与 `assets` 覆盖一致、无空签名、无跳过不可读；任一不满足就完整重探并重建（失败方向是多扫不漏扫）。只有本轮成功且安全条件满足才事务替换并置 `complete=true`。
 - 删除资产只经 `deleteAssetById` 并同事务删清单行；`markAsImported` 同事务迁移清单键。
-- watcher：Windows/macOS 走 Node 原生递归 `fs.watch`（写入稳定等待、自删白名单、代际失效保留），Linux/原生失败保留 chokidar 兜底；调度抽为 `watcherScheduler.ts` 纯状态机（1500ms 防抖、5000ms 最大等待、单飞、扫描中 dirty 最多补一轮、等待 `waitForScanIdle()` 不轮询）。
+- watcher：Windows/macOS 走 Node 原生递归 `fs.watch`（写入稳定等待、自删白名单、代际失效保留），Linux/原生失败保留 chokidar 兜底；调度抽为 `watcherScheduler.ts` 纯状态机（1500ms 防抖、5000ms 最大等待、单飞、扫描中 dirty 最多补一轮、等待 `waitForScanIdle()` 不轮询）。`change` 事件稳定后与 `media_manifest` 的 `size + mtime_ms` 比对：一致视为只读访问（Windows 更新 `LastAccessTime`）直接忽略；无清单记录/签名变化/异常/删除则保守触发扫描。
 - 扫描不提供取消：扫描是删除对账的依据，中断会留下半轮状态；一键叫停只叫同步/导入/对齐/迁移。
 - 扫描进度阶段可见：收集阶段并发遍历 + `stat` 重叠（`walkDirPool` + PQueue），遍历中显示「正在遍历目录…」并在拿到候选总数后立即显示总数；扫描结果带 `assetsChanged`，前端只在扫描确实改动资产或失败时刷新照片墙，切库后的无变化检查不再二次刷新。
 - 同名同 size 同 mtime 原地覆盖由运行中的 watcher 或手动强制重探兜底；目录级增量扫描（watcher 事件带路径）属于后续阶段 C，不在本轮。

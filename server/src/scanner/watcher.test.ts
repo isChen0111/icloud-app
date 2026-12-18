@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import Database from 'better-sqlite3'
 import { libraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
 import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import {
@@ -17,6 +18,8 @@ import {
   currentWatcherGeneration,
   isIgnored,
   isIgnoredRelativePath,
+  isReadOnlyAccessEvent,
+  manifestSignatureMatches,
   markSelfUnlinks,
   normalizeWatchPath,
   selfUnlinkCount,
@@ -172,4 +175,70 @@ test('markSelfUnlinks：忽略空值、同一路径只占一个键，stopWatcher
 
   stopWatcher()
   assert.equal(selfUnlinkCount(), 0, '换库/停监听必须清空：跨库路径无意义，停久了也会误吞')
+})
+
+/**
+ * 只读访问误触发修复：
+ * Windows 生成缩略图读取源文件会更新 LastAccessTime，fs.watch 上报 change，
+ * 但 size + mtime 未变；与清单比对一致时应吞掉，不应触发全库扫描。
+ */
+test('manifestSignatureMatches：size 与截断后的 mtime 都一致才算只读访问', () => {
+  const stat = { size: 1234, mtimeMs: 1_700_000_000_000.987 }
+  assert.equal(manifestSignatureMatches({ size: 1234, mtime_ms: 1_700_000_000_000 }, stat), true)
+  assert.equal(manifestSignatureMatches({ size: 1233, mtime_ms: 1_700_000_000_000 }, stat), false)
+  assert.equal(manifestSignatureMatches({ size: 1234, mtime_ms: 1_699_999_999_999 }, stat), false)
+  assert.equal(manifestSignatureMatches(undefined, stat), false, '清单无记录按变化处理')
+  assert.equal(manifestSignatureMatches(null, stat), false)
+})
+
+test('isReadOnlyAccessEvent：清单签名一致才忽略；变化/新增/越界/查询失败一律保守触发扫描', (t) => {
+  const db = new Database(':memory:')
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE media_manifest (
+      rel_path TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      mtime_ms INTEGER NOT NULL
+    )
+  `)
+  const root = path.join(os.tmpdir(), 'icloud-watch-lib')
+  const absPath = path.join(root, 'icloud', '2025', '10', '11', 'IMG_4161.MOV')
+  db.prepare(`INSERT INTO media_manifest (rel_path, kind, size, mtime_ms) VALUES (?, ?, ?, ?)`).run(
+    'icloud/2025/10/11/IMG_4161.MOV',
+    'video',
+    41_000_000,
+    1_700_000_000_000,
+  )
+  const unchanged = { size: 41_000_000, mtimeMs: 1_700_000_000_000.8 }
+
+  assert.equal(isReadOnlyAccessEvent(db, root, absPath, unchanged), true, '仅访问时间变化应忽略')
+  assert.equal(
+    isReadOnlyAccessEvent(db, root, absPath, { size: 41_000_001, mtimeMs: unchanged.mtimeMs }),
+    false,
+    '大小变化应触发扫描',
+  )
+  assert.equal(
+    isReadOnlyAccessEvent(db, root, absPath, { size: unchanged.size, mtimeMs: unchanged.mtimeMs + 1 }),
+    false,
+    'mtime 变化应触发扫描',
+  )
+  assert.equal(
+    isReadOnlyAccessEvent(db, root, path.join(root, 'icloud', '2025', 'new.MOV'), unchanged),
+    false,
+    '清单无记录的新文件应触发扫描',
+  )
+  assert.equal(
+    isReadOnlyAccessEvent(db, path.join(os.tmpdir(), 'other-root'), absPath, unchanged),
+    false,
+    '路径不在库根下不应误判',
+  )
+
+  const emptyDb = new Database(':memory:')
+  t.after(() => emptyDb.close())
+  assert.equal(
+    isReadOnlyAccessEvent(emptyDb, root, absPath, unchanged),
+    false,
+    '清单表缺失/查询失败时保守触发扫描',
+  )
 })
