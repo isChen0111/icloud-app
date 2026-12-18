@@ -68,6 +68,8 @@ export function makeStats(patch: StatsPatch = {}): Stats {
     },
     sync: {
       status: 'idle',
+      phase: 'idle',
+      watcherPaused: false,
       libraryId: 1,
       kind: 'full',
       message: '',
@@ -94,6 +96,7 @@ export function makeStats(patch: StatsPatch = {}): Stats {
       failedCount: 0,
       failures: [],
       cancelRequested: false,
+      watcherPaused: false,
       startedAt: null,
       finishedAt: null,
       ...patch.import,

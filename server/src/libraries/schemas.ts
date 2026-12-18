@@ -38,4 +38,5 @@ export const libraryConfigBody = z.object({
     .int('detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）')
     .min(0, 'detailCacheDays 必须是不小于 0 的整数（0 = 永不自动清理）')
     .optional(),
+  pauseWatcherDuringTransfer: z.boolean({ message: 'pauseWatcherDuringTransfer 必须是布尔值' }).optional(),
 })

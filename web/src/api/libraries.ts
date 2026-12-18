@@ -19,13 +19,23 @@ export function createLibrary(name: string): Promise<{ ok: boolean; library: Lib
   return post('/libraries', { name })
 }
 
-/** 更新单库参数：untilFound（增量连续 N 个已存在则停）/ recentLimit（0=全量不限）/ detailCacheDays（0=永不清理） */
+/** 更新单库参数：untilFound（增量连续 N 个已存在则停）/ recentLimit（0=全量不限）/ detailCacheDays（0=永不清理）/ pauseWatcherDuringTransfer（搬运期间暂停目录监听） */
 export function updateLibraryConfig(
   id: number,
-  next: { untilFound?: number; recentLimit?: number; detailCacheDays?: number },
+  next: {
+    untilFound?: number
+    recentLimit?: number
+    detailCacheDays?: number
+    pauseWatcherDuringTransfer?: boolean
+  },
 ): Promise<{
   ok: boolean
-  config: { untilFound: number; recentLimit: number; detailCacheDays: number }
+  config: {
+    untilFound: number
+    recentLimit: number
+    detailCacheDays: number
+    pauseWatcherDuringTransfer: boolean
+  }
 }> {
   return patchJson(`/libraries/${id}/config`, next)
 }

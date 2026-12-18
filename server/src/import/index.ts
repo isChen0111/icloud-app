@@ -25,6 +25,7 @@ import {
 } from './state.js'
 import { stopWatcher, startWatcher } from '../scanner/watcher.js'
 import { runScan, scanProgress } from '../scanner/index.js'
+import { createAdaptivePreviewScan } from '../scanner/previewScan.js'
 import { config } from '../config.js'
 import { libraryImportDir, type LibraryRow } from '../db/libraries.js'
 import type { ImportFailure, ImportMode, ImportOptions } from './types.js'
@@ -50,75 +51,40 @@ function targetRootOf(lib: LibraryRow): string {
   return libraryImportDir(lib.library_root)
 }
 
-/**
- * 归置期间的周期扫描触发器（2026-11-03，为「边导边看」而加）。
- *
- * 目标：导入几万张时不必等归置全部结束才在照片墙看到第一张。
- *
- * 做法：每落位 N 个文件、且距上次派发超过 M 秒，派发一次 `runScan('import')`。
- * 为什么是「且」而不是「或」：只看文件数，快盘上会几秒触发一次、把照片墙反复重建；
- * 只看时间又会被「几个文件也要扫一轮全库」浪费。时间控节奏、文件数只防抖。
- *
- * 为什么 fire-and-forget 而不是 await：await 会让归置在每次触发点停顿一整轮全库扫描
- * （2 万库约 1~2 秒 × 几十次），导入总时长明显变长。扫描之间的互斥由 `runScan` 内部的
- * `scanChain` 保证，这里只需要一个单飞标记，避免把请求堆进链里。
- *
- * 丢轮不影响正确性：归置结束时还会 `await runScan()` 做最终对账，周期扫描只负责「早点看到」。
- * 失败也只记日志——周期扫描失败不该让整个导入变成 error。
- */
-function createPeriodicScanTrigger(): { onFileSettled: (processed: number) => void } {
-  let running = false
-  let lastDispatchAt = 0
-  let lastProcessed = 0
-  return {
-    onFileSettled(processed: number): void {
-      if (config.importScanEveryFiles <= 0) return // 0 = 关闭（也可用来在测试里关掉）
-      if (running) return
-      if (processed - lastProcessed < config.importScanEveryFiles) return
-      if (Date.now() - lastDispatchAt < config.importScanMinIntervalMs) return
-      // 已有扫描在跑（比如切库后的首扫）：跳过这轮，等下一次触发或结尾的全量扫描
-      if (scanProgress.status === 'scanning') return
-      running = true
-      lastDispatchAt = Date.now()
-      lastProcessed = processed
-      void runScan('import')
-        .catch((err: unknown) => {
-          log.warn('[import] 周期扫描失败（不影响导入）:', (err as Error).message)
-        })
-        .finally(() => {
-          running = false
-        })
-    },
-  }
-}
-
-/**
- * 核心流水线：停 watcher → 归置文件（期间按阈值周期扫描）→ 最终 runScan 落库 → 恢复 watcher。
- * 无论归置成功/失败/取消，都做一次最终 runScan（把已归置的文件全部入库），最后恢复 watcher。
- *
- * 终态归属（审查 C-06）：`status`/`finishedAt` 一律在这里、**在最终 runScan 之后**才写。
- * 归置结束就报「导入完成」是假完成——周期扫描最多只入库了一部分，前端一刷新可能还是空墙。
- * 中间这段用 `phase='scanning'` + 文案说明，前端据此继续轮询、隐藏取消按钮。
- *
- * 注意：周期扫描**不改** `importState.phase`，全程保持 `copying`。`phase === 'scanning'`
- * 在前端与 `requestImportCancel` 里都是「不可取消」的语义，归置期间必须仍可取消。
- */
-async function runImportPipeline(opts: ImportOptions, token: number): Promise<void> {
+async function runImportPipeline(opts: ImportOptions, token: number, pauseWatcher: boolean): Promise<void> {
   /** 是否仍持有令牌（被新任务接管后，收尾动作一律交给新任务） */
   const owns = (): boolean => token === currentImportToken()
   /** 归置阶段是否已经失败（失败终态优先，不被后面的扫描结果覆盖） */
   let copyFailed = false
+  /** 是否由本任务真的停掉了 watcher（关掉开关时不能误启别人正在用的监听） */
+  let stoppedWatcher = false
   /** 归置阶段的结果（cancelled + 终态文案），由下方统一写入 status */
   let pendingResult: ImportRunResult = { cancelled: false, message: '' }
 
   try {
-    stopWatcher()
+    if (pauseWatcher) {
+      stopWatcher()
+      stoppedWatcher = true
+      importState.watcherPaused = true
+    }
     try {
       // 清理上次中断残留的 .part（C-09 的原子写会留下残体）
       await cleanupPartFiles(opts.targetRoot)
-      // 触发器建在本次流水线闭包内：单飞标记随任务销毁，不会跨任务残留
-      const periodicScan = createPeriodicScanTrigger()
-      const result = await importDirectory(opts, token, periodicScan)
+      // 预览扫描触发器建在本次流水线闭包内：单飞标记随任务销毁，不会跨任务残留。
+      // 仅在 watcher 暂停时启用；watcher 开着时它自己会按落盘事件扫描，不再重复派发。
+      const periodicScan = pauseWatcher
+        ? createAdaptivePreviewScan({
+            source: 'import',
+            everyFiles: config.importScanEveryFiles,
+            minIntervalMs: config.importScanMinIntervalMs,
+            isScanBusy: () => scanProgress.status === 'scanning',
+            dispatch: () => runScan('import'),
+            onError: (err) => log.warn('[import] 周期扫描失败（不影响导入）:', (err as Error).message),
+          })
+        : null
+      const result = await importDirectory(opts, token, {
+        onFileSettled: (processed) => periodicScan?.onProgress(processed),
+      })
       if (!owns()) return
       // 阶段推进交给下方统一处理
       pendingResult = result
@@ -172,7 +138,8 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
       // isImportBusy()，导入与切库/删库全部被卡死，只能重启服务。
       if (importState.finishedAt == null) importState.finishedAt = new Date().toISOString()
       importState.phase = 'idle'
-      startWatcher()
+      importState.watcherPaused = false
+      if (stoppedWatcher) startWatcher()
     }
   }
 }
@@ -209,6 +176,7 @@ export function startLocalImport(
           source: 'local',
         },
         token,
+        lib.pause_watcher_during_transfer !== 0,
       ),
     )
     return { ok: true, message: '已启动导入' }
@@ -255,6 +223,7 @@ export function startUploadImport(
               trustedMtimePaths: mtimeInfo?.restored ?? [],
             },
             token,
+            lib.pause_watcher_during_transfer !== 0,
           ),
         )
       } finally {

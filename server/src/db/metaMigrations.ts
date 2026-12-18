@@ -370,6 +370,21 @@ function dropLibraryActiveColumn(db: Database.Database): void {
   db.exec(`ALTER TABLE libraries DROP COLUMN active`)
 }
 
+/**
+ * v10：同步/导入期间是否暂停目录监听（默认开启）。
+ *
+ * 把 watcher 与批量落盘解耦：停监听后由任务按自适应节奏做预览扫描，结束时兜底全量扫描；
+ * 关掉则保留旧行为，让 watcher 实时感知落盘文件。默认 1 兼顾性能与「边导边看」。
+ */
+function pauseWatcherDuringTransfer(db: Database.Database): void {
+  addColumnIfMissing(
+    db,
+    'libraries',
+    'pause_watcher_during_transfer',
+    'pause_watcher_during_transfer INTEGER NOT NULL DEFAULT 1',
+  )
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
@@ -380,6 +395,7 @@ export const META_MIGRATIONS: Migration[] = [
   { version: 7, name: 'rename-display-name-to-nickname', up: renameDisplayNameToNickname },
   { version: 8, name: 'password-is-default-flag', up: passwordIsDefaultFlag },
   { version: 9, name: 'drop-library-active-column', up: dropLibraryActiveColumn },
+  { version: 10, name: 'pause-watcher-during-transfer', up: pauseWatcherDuringTransfer },
 ]
 
 /** 打开 meta.db 时初始化 schema */

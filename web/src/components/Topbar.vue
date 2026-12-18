@@ -353,6 +353,7 @@ onBeforeUnmount(() => {
             <div style="position: relative; margin-top: 7px">
               <SyncButton
                 :busy="syncRunning"
+                :finalizing="stats?.sync.phase === 'finalizing'"
                 :picked="syncPick"
                 :locked="syncLocked"
                 :locked-hint="syncLockHint"
