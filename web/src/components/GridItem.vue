@@ -71,10 +71,10 @@ const placeholderBg = computed(() => {
  */
 const sourceBadge = computed<{ text: string; tip: string } | null>(() => {
   if (props.asset.provenance === 'migrated') {
-    return { text: '已迁出', tip: '从云端迁移到本机，云端原片已删除' }
+    return { text: '已迁出', tip: '从云端迁移到本地导入目录，云端原片已删除' }
   }
   if (props.asset.provenance === 'local') {
-    return { text: '仅本机', tip: '本机独有：其他设备导入或上传，从未上传到云端' }
+    return { text: '仅本机', tip: '仅存在于本地导入目录：其他设备导入或上传，从未上传到云端' }
   }
   return null
 })

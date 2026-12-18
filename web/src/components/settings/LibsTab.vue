@@ -798,9 +798,9 @@ onBeforeUnmount(() => {
         <span class="count-rest">{{ fmt(lib.photos) }} 张照片 · {{ fmt(lib.videos) }} 个视频</span>
       </div>
       <div class="lib-card-breakdown">
-        <span class="bd-key">云端目录 <code>icloud/</code></span>
+        <span class="bd-key">云端备份目录</span>
         <span>{{ countText(lib.icloud) }}</span>
-        <span class="bd-key">导入目录 <code>import/</code></span>
+        <span class="bd-key">本地导入目录</span>
         <span>{{ countText(lib.imported) }}</span>
       </div>
       <!-- 补绑 iCloud 之后同一张照片会在 icloud/ 与 import/ 各存一份，照片墙显示两遍。
@@ -809,7 +809,7 @@ onBeforeUnmount(() => {
         <span class="dup-key">疑似重复</span>
         <span class="dup-desc">
           <template v-if="dupCount > 0"
-            >{{ dupCount }} 项可能是同一张照片（云端与导入各一份，文件都还在）</template
+            >{{ dupCount }} 项可能是同一张照片（云端备份目录与本地导入目录各一份，文件都还在）</template
           >
           <template v-else>已处理 {{ dupHandled }} 项重复，可随时撤销</template>
         </span>
@@ -834,8 +834,8 @@ onBeforeUnmount(() => {
                 <path d="M8 4.9v.1" />
               </svg>
               <span class="hint-pop" role="tooltip">
-                <code>icloud/</code> 是云端目录，跟云端保持一致，云端删了它就跟着清；<code>import/</code>
-                是导入目录，迁移过来和其他来源的资源都放这里。要加自己的照片请用「导入」，直接复制进去会让日期取错、重复照片认不出来。
+                <code>icloud/</code> 是云端备份目录，随着云端保持同步；<code>import/</code>
+                是本地导入目录，迁移过来和其他来源的资源都放这里。要加自己的照片请用「导入」，直接复制进去会让日期取错、重复照片认不出来。
               </span>
             </span>
           </span>

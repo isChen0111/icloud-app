@@ -130,7 +130,7 @@ async function onDialogChanged(): Promise<void> {
     <ErrorBox :text="error" />
 
     <div class="sv-stat">
-      <span class="k">iCloud 视频</span>
+      <span class="k">云端备份目录 · 视频</span>
       <span class="v"
         >{{ icloudVideos.toLocaleString('zh-CN') }} 个<em v-if="icloudBytes > 0">
           · {{ formatBytes(icloudBytes) }}</em
@@ -138,12 +138,12 @@ async function onDialogChanged(): Promise<void> {
       >
     </div>
     <div class="sv-stat">
-      <span class="k">导入目录视频</span>
+      <span class="k">本地导入目录 · 视频</span>
       <span class="v">{{ importedVideos.toLocaleString('zh-CN') }} 个</span>
     </div>
 
     <div class="sv-entry">
-      <p>按容量从大到小挑，迁到导入目录后删除云端。</p>
+      <p>按容量从大到小挑，迁到本地导入目录后删除云端。</p>
       <button
         class="sv-btn primary"
         type="button"
@@ -206,7 +206,7 @@ async function onDialogChanged(): Promise<void> {
     <ul class="sv-rules">
       <li>只处理 iCloud 视频；实况照片的 MOV 不单独成行，天然排除</li>
       <li>单批最多 100 项；每批都要重新启动一次 iCloud 会话，一次多勾更划算</li>
-      <li>导入目录已有同名文件就停下，不改名、不覆盖</li>
+      <li>本地导入目录已有同名文件就停下，不改名、不覆盖</li>
     </ul>
 
     <VideoMigrateDialog
