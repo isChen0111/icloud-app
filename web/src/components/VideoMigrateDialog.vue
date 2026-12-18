@@ -175,7 +175,7 @@ const stageLabel = computed(() => {
   const s = run.value
   if (!s) return '正在启动 iCloud 会话…'
   if (s.phase === 'scanning') return '正在更新索引…'
-  if (s.phase === 'moving') return '正在搬到导入目录…'
+  if (s.phase === 'moving') return '正在搬到本地导入目录…'
   if (s.phase === 'deleting') {
     return (s.done ?? 0) === 0 ? '正在启动 iCloud 会话并核对云端…' : '正在删除云端原片…'
   }
@@ -421,7 +421,7 @@ void load()
       <header class="mv-head">
         <div>
           <h2>云端空间释放</h2>
-          <p>从 iCloud 视频里按容量挑选，删除云端原片，保留一份在本机导入目录。</p>
+          <p>从 iCloud 视频里按容量挑选，删除云端原片，保留一份在本地导入目录。</p>
         </div>
         <span v-if="props.libraryName" class="mv-lib" :title="`当前相册：${props.libraryName}`">
           <span class="mv-lib-dot" aria-hidden="true" />
@@ -536,7 +536,7 @@ void load()
                   <span class="c-name">
                     <span class="n">
                       {{ c.filename }}
-                      <i v-if="c.fixup" class="n-fixup" title="云端原片已删除，只需把本地这份搬进导入目录"
+                      <i v-if="c.fixup" class="n-fixup" title="云端原片已删除，只需把本地这份搬进本地导入目录"
                         >待补搬</i
                       >
                     </span>
@@ -603,7 +603,7 @@ void load()
                     </span>
                   </div>
                   <p v-if="hasTargetConflict" class="mv-issues-tip">
-                    目标已存在的项：确认两份是同一份后，<b>删掉导入目录那份、再重新预检</b>即可正常迁移；不删就保持两份。应用不会代你删。
+                    目标已存在的项：确认两份是同一份后，<b>删掉本地导入目录那份、再重新预检</b>即可正常迁移；不删就保持两份。应用不会代你删。
                   </p>
                 </div>
               </details>
@@ -659,7 +659,7 @@ void load()
             </div>
             <p class="mv-run-name">{{ stageLabel }}</p>
             <p v-if="detailLine" class="mv-run-msg">{{ detailLine }}</p>
-            <p class="mv-run-warn">删除云端后不可撤销，已删的条目会继续搬到导入目录。</p>
+            <p class="mv-run-warn">删除云端后不可撤销，已删的条目会继续搬到本地导入目录。</p>
           </div>
         </div>
       </template>
@@ -696,9 +696,9 @@ void load()
           <h3>迁移 {{ okIds.length }} 个视频？</h3>
           <ul>
             <li>将删除 iCloud 上的 {{ okIds.length }} 个原片，合计 {{ formatBytes(okBytes) }}</li>
-            <li>删的是<b>云端</b>那一份；本机这份搬进导入目录后继续保留，随时能看</li>
-            <li>搬到本机 <b>导入目录</b> 的拍摄日期子目录，文件名与拍摄时间不变</li>
-            <li>导入目录里的现有文件不会被覆盖或改名</li>
+            <li>删的是<b>云端</b>那一份；本机这份搬进本地导入目录后继续保留，随时能看</li>
+            <li>搬到本机 <b>本地导入目录</b> 的拍摄日期子目录，文件名与拍摄时间不变</li>
+            <li>本地导入目录里的现有文件不会被覆盖或改名</li>
             <li v-if="selected.length - okIds.length > 0">
               另有 <b>{{ selected.length - okIds.length }}</b> 项需处理，本次不迁移
             </li>

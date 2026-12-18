@@ -344,18 +344,18 @@ function onKeydown(e: KeyboardEvent): void {
         <button
           type="button"
           :class="{ on: filterStore.source === 'icloud' }"
-          title="只显示从 iCloud 同步下载的照片（icloud 目录）"
+          title="只显示云端备份目录（icloud/）里的照片"
           @click="filterStore.setSource('icloud')"
         >
-          iCloud
+          云端备份
         </button>
         <button
           type="button"
           :class="{ on: filterStore.source === 'import' }"
-          title="只显示通过「导入本地目录」加入的照片（import 目录）"
+          title="只显示本地导入目录（import/）里的照片"
           @click="filterStore.setSource('import')"
         >
-          导入
+          本地导入
         </button>
       </div>
       <!-- 类型筛选：与来源是 AND 联动（如「iCloud + 实况」= 云端的实况照片）。

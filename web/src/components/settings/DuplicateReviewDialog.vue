@@ -115,7 +115,7 @@ const recheck = (pair: DuplicatePair) => run(pair.dupId, () => unignoreDuplicate
 
 function pathHint(p: string): string {
   // 两种情况都可能：保留云端那份时，导入那份是 dup；反过来保留导入那份时，dup 是云端那份
-  return p.startsWith('import/') || p.startsWith('import\\') ? '导入目录 import/' : '云端目录 icloud/'
+  return p.startsWith('import/') || p.startsWith('import\\') ? '本地导入目录 import/' : '云端备份目录 icloud/'
 }
 
 /**
@@ -219,7 +219,7 @@ onMounted(load)
 
         <template v-else-if="tab === 'pending'">
           <p v-if="pending.length === 0" class="dup-empty">
-            没有待确认的重复项。补绑 iCloud 并同步之后，这里会列出「导入目录里已经有一份」的照片。
+            没有待确认的重复项。补绑 iCloud 并同步之后，这里会列出「本地导入目录里已经有一份」的照片。
           </p>
           <article v-for="pair in pending" :key="pair.dupId" class="dup-item">
             <div class="dup-pair">
