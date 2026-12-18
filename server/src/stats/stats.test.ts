@@ -33,7 +33,7 @@ interface Harness {
     writeCalls: number
     written: string
     assetCount: number
-    runId: number
+    dataVersion: number
   }
 }
 
@@ -49,14 +49,14 @@ function makeHarness(overrides: Partial<SizeCacheDeps> = {}): Harness {
     writeCalls: 0,
     written: '',
     assetCount: 10,
-    runId: 1,
+    dataVersion: 1,
   }
   const deps: SizeCacheDeps = {
     contextKey: () => state.key,
     libraryRoot: () => state.root,
     cachePath: () => `${state.root}/stats.json`,
     countAssets: () => state.assetCount,
-    scanRunId: () => state.runId,
+    dataVersion: () => state.dataVersion,
     isQuiet: () => state.quiet,
     walk: async () => {
       state.walkCalls += 1
@@ -152,7 +152,7 @@ test('sizeCache：切库后重新读新库自己的 stats.json', async () => {
       libraryRoot: 'R:/lib1',
       totalBytes: 111,
       assetCount: 1,
-      scanRunId: 1,
+      dataVersion: 1,
     }),
   )
   state.files.set(
@@ -161,7 +161,7 @@ test('sizeCache：切库后重新读新库自己的 stats.json', async () => {
       libraryRoot: 'R:/lib2',
       totalBytes: 222,
       assetCount: 2,
-      scanRunId: 1,
+      dataVersion: 1,
     }),
   )
 
@@ -181,7 +181,7 @@ test('sizeCache：磁盘缓存 libraryRoot 与当前库不符 → 不采用', ()
       libraryRoot: 'R:/other-lib',
       totalBytes: 777,
       assetCount: 10,
-      scanRunId: 1,
+      dataVersion: 1,
     }),
   )
   const cache = createSizeCache(deps)
@@ -206,6 +206,42 @@ test('sizeCache：数据过期期间返回旧值，算完后才更新', async ()
   assert.equal(cache.bytes, 1024, '计算是异步的，同步时刻仍应读旧值')
   await tick()
   assert.equal(cache.bytes, 2048, '算完后切到新值')
+})
+
+test('sizeCache：dataVersion 变化但资产数不变 → 标记过期并重算（覆盖同名文件被修正）', async () => {
+  const { deps, state } = makeHarness()
+  const cache = createSizeCache(deps)
+  cache.ensure()
+  await tick()
+  assert.equal(cache.bytes, 1024)
+
+  state.dataVersion = 2
+  state.walkBytes = 4096
+  cache.touch(10)
+  assert.equal(cache.bytes, 1024, '过期期间仍返回旧值')
+  cache.ensure()
+  await tick()
+  assert.equal(state.walkCalls, 2)
+  assert.equal(cache.bytes, 4096)
+})
+
+test('sizeCache：重启后 dataVersion 与库一致时直接复用 stats.json，不重走磁盘', async () => {
+  const first = makeHarness()
+  const cache1 = createSizeCache(first.deps)
+  cache1.ensure()
+  await tick()
+  assert.equal(first.state.walkCalls, 1)
+  const persisted = first.state.files.get('R:/lib1/stats.json')
+  assert.ok(persisted)
+
+  // 模拟服务重启：新实例 + 同样的持久化文件与未变的数据版本
+  const second = makeHarness({ exists: () => true, readFile: () => persisted })
+  const cache2 = createSizeCache(second.deps)
+  assert.equal(cache2.bytes, 1024)
+  cache2.touch(10)
+  cache2.ensure()
+  await tick()
+  assert.equal(second.state.walkCalls, 0, 'dataVersion 未变的重启不应重新遍历整库')
 })
 
 test('sizeCache：同一时刻只有一个遍历在跑（单飞）', async () => {

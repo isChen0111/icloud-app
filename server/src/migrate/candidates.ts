@@ -15,6 +15,7 @@ import { dateToDir } from '../import/conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
 import { getLedgerSnapshot, type LedgerSnapshot } from './store.js'
 import { moveManifestEntry } from '../scanner/manifest.js'
+import { bumpDataVersion } from '../db/dataVersion.js'
 import type { CandidatePage, MigrateCandidate, MigrateProgress } from './types.js'
 
 /** 单批硬上限（用户定：100） */
@@ -206,6 +207,7 @@ export function markAsImported(id: number, relTarget: string): void {
     db.prepare(`UPDATE assets SET file_path = ?, source = 'import' WHERE id = ?`).run(relTarget, id)
     // 文件已 rename 到新路径：清单键同步迁移，否则下一次自动扫描会把这次迁移误判为文件变化
     if (old) moveManifestEntry(db, old.file_path, relTarget)
+    bumpDataVersion(db)
   })
   tx()
 }

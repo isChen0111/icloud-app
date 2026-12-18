@@ -19,6 +19,7 @@
  * 但**不允许链式**（A 指向 B，B 又指向 C），否则「隐藏」的传递语义会变得不可解释。
  */
 import type Database from 'better-sqlite3'
+import { bumpDataVersion } from '../db/dataVersion.js'
 
 /** 一条重复候选 */
 export interface DuplicatePair {
@@ -205,11 +206,13 @@ export function markDuplicate(db: Database.Database, id: number, keepId: number)
   }
 
   db.prepare(`UPDATE assets SET dup_of = ? WHERE id = ?`).run(keepId, id)
+  bumpDataVersion(db)
 }
 
 /** 解除标记（照片墙立刻恢复显示）。返回是否真的改动了行 */
 export function unmarkDuplicate(db: Database.Database, id: number): boolean {
   const info = db.prepare(`UPDATE assets SET dup_of = NULL WHERE id = ?`).run(id)
+  if (info.changes > 0) bumpDataVersion(db)
   return info.changes > 0
 }
 
@@ -222,11 +225,14 @@ export function ignoreDuplicate(db: Database.Database, id: number): void {
   const row = db.prepare(`SELECT id FROM assets WHERE id = ?`).get(id) as { id: number } | undefined
   if (!row) throw new DuplicateMarkError(`资产 ${id} 不存在`, 'NOT_FOUND')
   db.prepare(`UPDATE assets SET dup_ignored = 1 WHERE id = ?`).run(id)
+  bumpDataVersion(db)
 }
 
 /** 取消「不是重复」的判断（重新列回待确认）。返回是否真的改动了行 */
 export function unignoreDuplicate(db: Database.Database, id: number): boolean {
-  return db.prepare(`UPDATE assets SET dup_ignored = 0 WHERE id = ?`).run(id).changes > 0
+  const info = db.prepare(`UPDATE assets SET dup_ignored = 0 WHERE id = ?`).run(id)
+  if (info.changes > 0) bumpDataVersion(db)
+  return info.changes > 0
 }
 
 /**
@@ -237,5 +243,6 @@ export function clearMarksPointingTo(db: Database.Database, ids: number[]): numb
   if (ids.length === 0) return 0
   const placeholders = ids.map(() => '?').join(', ')
   const info = db.prepare(`UPDATE assets SET dup_of = NULL WHERE dup_of IN (${placeholders})`).run(...ids)
+  if (info.changes > 0) bumpDataVersion(db)
   return info.changes
 }

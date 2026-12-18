@@ -680,16 +680,15 @@ watch(activeLibraryId, () => {
 })
 
 /**
- * 扫描换了轮次或刚跑完：可能带出新的「同一张照片两个路径」，计数必须重取。
- *
- * 不重取的后果是入口骗人：用户按提示复制一张到 `import/` 再扫描，页面上什么都不变，
- * 只有关掉设置页重开才看得到 —— 而这正是第一次用这个功能的路径。
- * 300ms 防抖与库列表刷新同源：扫描收尾会连着触发几次状态跳变（含自动接的落库扫描）。
+ * 资产数据版本变化：可能带出新的「同一张照片两个路径」（扫描入库/删除/标记），
+ * 计数必须重取。只看 dataVersion、不看 scan.status/runId —— 扫描开始或无变化检查
+ * 不会让版本变化，避免同一轮扫描前后各请求一次全库重复评审。
+ * 300ms 防抖与库列表刷新同源：扫描收尾会连着触发几次状态跳变。
  */
 const scanSignature = computed(() => {
   const s = tasks.stats
   if (!s) return ''
-  return `${s.scan.runId}|${s.scan.status}`
+  return `${s.dataVersion}`
 })
 let dupTimer: number | undefined
 watch(scanSignature, (next, prev) => {

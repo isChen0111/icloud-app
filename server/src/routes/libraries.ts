@@ -84,10 +84,11 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
         .filter((l) => visible.has(l.id))
         .map((l) => {
           const pub = toPublic(l)
-          const token = countCacheToken(l.id)
+          const dbPath = path.join(l.cache_dir, 'library.db')
+          const token = countCacheToken(l.id, dbPath)
           return {
             ...pub,
-            ...countAssetsCached(path.join(l.cache_dir, 'library.db'), token),
+            ...countAssetsCached(dbPath, token),
             cookieDir: pub.cookieDir,
             ownedByMe: true,
           }

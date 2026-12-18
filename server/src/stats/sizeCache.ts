@@ -32,8 +32,8 @@ export interface SizeCacheEntry {
   totalBytes: number
   /** 计算时的资产数（判断是否过期） */
   assetCount: number
-  /** 计算时的扫描轮次（判断是否过期） */
-  scanRunId: number
+  /** 计算时的资产数据版本（只在真实数据变化时递增，跨重启保持） */
+  dataVersion: number
   /** 计算时刻（排查用；当前不参与失效判断） */
   computedAt: number
 }
@@ -47,8 +47,8 @@ export interface SizeCacheDeps {
   cachePath: () => string
   /** 当前库的资产总数 */
   countAssets: () => number
-  /** 当前扫描轮次 */
-  scanRunId: () => number
+  /** 当前库的资产数据版本（真实变更信号；普通无变化扫描不自增） */
+  dataVersion: () => number
   /** 是否有任务在跑（扫描 / 导入 / 同步）；true 期间不做整库遍历 */
   isQuiet: () => boolean
   /** 遍历目录累加文件字节数；shouldAbort() 为 true 时应尽快返回 */
@@ -89,13 +89,13 @@ export function createSizeCache(deps: SizeCacheDeps): SizeCache {
         data.libraryRoot === deps.libraryRoot() &&
         typeof data.totalBytes === 'number' &&
         typeof data.assetCount === 'number' &&
-        typeof data.scanRunId === 'number'
+        typeof data.dataVersion === 'number'
       if (!valid) return
       cache = {
         libraryRoot: data.libraryRoot as string,
         totalBytes: data.totalBytes as number,
         assetCount: data.assetCount as number,
-        scanRunId: data.scanRunId as number,
+        dataVersion: data.dataVersion as number,
         computedAt: typeof data.computedAt === 'number' ? data.computedAt : deps.now(),
       }
       dirty = false
@@ -128,12 +128,12 @@ export function createSizeCache(deps: SizeCacheDeps): SizeCache {
         return
       }
       const assetCount = deps.countAssets()
-      const scanRunId = deps.scanRunId()
+      const dataVersion = deps.dataVersion()
       const entry: SizeCacheEntry = {
         libraryRoot: root,
         totalBytes: bytes,
         assetCount,
-        scanRunId,
+        dataVersion,
         computedAt: deps.now(),
       }
       cache = entry
@@ -154,8 +154,8 @@ export function createSizeCache(deps: SizeCacheDeps): SizeCache {
         dirty = true
         return
       }
-      // 资产数变了，或扫描轮次变了（重扫可能改了文件内容）→ 标记待重算
-      if (cache.assetCount !== assetTotal || cache.scanRunId !== deps.scanRunId()) dirty = true
+      // 资产数变了，或资产数据版本变了（内容/删除/标记变化）→ 标记待重算
+      if (cache.assetCount !== assetTotal || cache.dataVersion !== deps.dataVersion()) dirty = true
     },
 
     ensure(): void {

@@ -12,8 +12,8 @@
  *      真正收尾（含随后那次扫描）要等流水线退出循环，此时掉回空闲档会看不到进度；
  *   ③ **写回不被覆盖**：动作返回值写回后，期间发出、之后才到的旧快照必须丢弃，
  *      并很快补拉一次（300ms）；
- *   ④ **扫描基线与库切换**：热切换库后首个终态快照要重建照片墙，同一库同一 runId
- *      不许重复重建。
+ *   ④ **数据版本与库切换**：切库后首个快照不重建照片墙；只有持久化 dataVersion
+ *      真正变化才刷新照片墙（无变化扫描仅 runId 递增不刷新）。
  *
  * 测法：mock 掉 `api/client`，用真实 store 的公开方法驱动；定时器全部用假时间，
  * 断言「过多久调了一次」而不是「等一会儿看有没有调」—— 后者在 CI 上会飘。
@@ -43,6 +43,7 @@ import {
   OFFLINE_SLOW_AFTER,
   useTaskStore,
 } from '../stores/tasks'
+import { useAssetStore } from '../stores/assets'
 import { makeStats } from '../test/fixtures'
 
 const mockFetchStats = vi.mocked(fetchStats)
@@ -267,67 +268,126 @@ describe('扫描基线与库切换', () => {
   const libA = { id: 1, name: 'A', account: null, authStatus: 'authed' as const, lastSyncAt: null }
   const libB = { id: 2, name: 'B', account: null, authStatus: 'authed' as const, lastSyncAt: null }
 
-  it('冷启动首份终态快照 → 建一屏；同一库同一 runId 不重复重建照片墙', async () => {
-    await load(makeStats({ library: libA }))
+  it('冷启动首份终态快照 → 建一屏；同一库同一 dataVersion 不重复重建照片墙', async () => {
+    await load(makeStats({ library: libA, dataVersion: 1 }))
     const afterFirst = mockFetchAssets.mock.calls.length
     expect(afterFirst).toBeGreaterThan(0) // 冷启动首份终态快照 → 建一屏
 
-    await load(makeStats({ library: libA }))
-    expect(mockFetchAssets.mock.calls.length).toBe(afterFirst) // runId 没变，不重建
+    await load(makeStats({ library: libA, dataVersion: 1 }))
+    expect(mockFetchAssets.mock.calls.length).toBe(afterFirst) // 版本没变，不重建
   })
 
   it('切库后扫描无变化：终态不再二次刷新照片墙', async () => {
-    await load(makeStats({ library: libA }))
+    await load(makeStats({ library: libA, dataVersion: 1 }))
     const before = mockFetchAssets.mock.calls.length
 
-    // 热切换库：新库先处于 scanning；无变化快速检查结束仍为 done，assetsChanged=false
-    await load(makeStats({ library: libB, scan: { status: 'scanning', runId: 2, libraryId: 2 } }))
+    // 热切换库：新库先处于 scanning；无变化快速检查结束仍为 done，dataVersion 不变
+    await load(
+      makeStats({ library: libB, dataVersion: 1, scan: { status: 'scanning', runId: 2, libraryId: 2 } }),
+    )
     await load(
       makeStats({
         library: libB,
         assets: 2,
+        dataVersion: 1,
         scan: { status: 'done', runId: 2, libraryId: 2, assetsChanged: false },
       }),
     )
     expect(mockFetchAssets.mock.calls.length).toBe(before)
   })
 
-  it('切库后第一份快照就是无变化终态，也不当成冷启动再刷新', async () => {
-    await load(makeStats({ library: libA }))
+  it('切库后第一份快照就是终态，且新库 dataVersion 与旧库不同，也不当成冷启动再刷新', async () => {
+    await load(makeStats({ library: libA, dataVersion: 1 }))
     const before = mockFetchAssets.mock.calls.length
 
-    // runId 可能恰好相同（新库第一次扫描就是从 1 起），但前端已经通过切库流程重建过照片墙
     await load(
       makeStats({
         library: libB,
+        dataVersion: 42,
         scan: { status: 'done', runId: 1, libraryId: 2, assetsChanged: false },
       }),
     )
     expect(mockFetchAssets.mock.calls.length).toBe(before)
   })
 
-  it('扫描确实改了资产（assetsChanged=true）→ 刷新照片墙；后续无变化扫描不再刷新', async () => {
-    await load(makeStats({ library: libA }))
+  it('扫描无变化但 runId 递增、dataVersion 不变 → 不刷新照片墙', async () => {
+    await load(makeStats({ library: libA, dataVersion: 5 }))
     const before = mockFetchAssets.mock.calls.length
 
-    await load(makeStats({ scan: { status: 'scanning', runId: 2, libraryId: 1 } }))
+    await load(
+      makeStats({ library: libA, dataVersion: 5, scan: { status: 'scanning', runId: 9, libraryId: 1 } }),
+    )
+    await load(
+      makeStats({
+        library: libA,
+        dataVersion: 5,
+        scan: { status: 'done', runId: 9, libraryId: 1, assetsChanged: false },
+      }),
+    )
+    expect(mockFetchAssets.mock.calls.length).toBe(before)
+  })
+
+  it('扫描改了资产（dataVersion 递增）→ 结束刷新照片墙；后续无变化扫描不再刷新', async () => {
+    await load(makeStats({ library: libA, dataVersion: 1 }))
+    const before = mockFetchAssets.mock.calls.length
+
+    await load(makeStats({ dataVersion: 1, scan: { status: 'scanning', runId: 2, libraryId: 1 } }))
     await load(
       makeStats({
         assets: 3,
+        dataVersion: 2,
         scan: { status: 'done', runId: 2, libraryId: 1, assetsChanged: true },
       }),
     )
     expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
 
     const afterChanged = mockFetchAssets.mock.calls.length
-    await load(makeStats({ scan: { status: 'scanning', runId: 3, libraryId: 1 } }))
+    await load(makeStats({ dataVersion: 2, scan: { status: 'scanning', runId: 3, libraryId: 1 } }))
     await load(
       makeStats({
         assets: 3,
+        dataVersion: 2,
         scan: { status: 'done', runId: 3, libraryId: 1, assetsChanged: false },
       }),
     )
     expect(mockFetchAssets.mock.calls.length).toBe(afterChanged)
+  })
+
+  it('非扫描状态下 dataVersion 变化（删除照片/标记重复/迁移改行）也会刷新', async () => {
+    await load(makeStats({ library: libA, dataVersion: 1 }))
+    const before = mockFetchAssets.mock.calls.length
+
+    await load(makeStats({ library: libA, dataVersion: 2, scan: { status: 'done', runId: 1, libraryId: 1 } }))
+    expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
+  })
+
+  it('扫描进行中 dataVersion 变了且照片墙非空：不中途刷，扫描结束后补刷一次', async () => {
+    await load(makeStats({ library: libA, dataVersion: 1, assets: 10 }))
+    await Promise.resolve()
+    await Promise.resolve()
+    // 模拟照片墙已有一屏内容（默认 mock 返回空，totalCount 会是 0）
+    useAssetStore().months = [{ ym: '2026-12', label: '2026年12月', count: 10, offset: 0 }]
+    const before = mockFetchAssets.mock.calls.length
+
+    await load(
+      makeStats({
+        library: libA,
+        dataVersion: 2,
+        assets: 11,
+        scan: { status: 'scanning', runId: 2, libraryId: 1 },
+      }),
+    )
+    expect(mockFetchAssets.mock.calls.length).toBe(before)
+
+    await load(
+      makeStats({
+        library: libA,
+        dataVersion: 2,
+        assets: 11,
+        scan: { status: 'done', runId: 2, libraryId: 1 },
+      }),
+    )
+    expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
   })
 
   it('扫描进行中已入库一批、照片墙还空着 → 先出一屏', async () => {

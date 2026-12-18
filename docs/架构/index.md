@@ -89,7 +89,7 @@
 - **扫描删除对账保守**：遍历完整、无 `SCAN_LIMIT`、无空库可疑、配对完成才清理孤儿；扫描不可取消（半轮状态会破坏下一轮对账依据）。
 - **迁移账本只追加**：`schema_migrations` 已落账版本不改；新库与升级库 schema 必须一致；`meta.db` 每日 `VACUUM INTO` 备份。
 - **时间口径统一**：排序用 `taken_at_utc`，显示与按月分组用 `taken_at_local` + `tz_offset_minutes`；旧 `date_taken` 兼容已移除（`docs/adr/0001`）。
-- **状态与刷新**：轮询是唯一状态源；前端轮询当前选中的库（`?lib=`），扫描只有真正改动资产（`assetsChanged`）或出错才让前端刷新照片墙，切库后的无变化检查不二次刷新。
+- **状态与刷新**：轮询是唯一状态源；前端轮询当前选中的库（`?lib=`），只认每库持久化 `dataVersion` 的真实数据变更（见 ADR-0008）——无变化扫描（仅 `runId` 递增）不刷新照片墙，切库后的无变化检查不二次刷新；重复标记、非扫描态删除与迁移改行同样推进版本并触发刷新。
 - **全局资源调度**：`core/resources.ts` 启动时按 CPU/内存自动生成资源画像，统一推导缩略图总槽位/交互保留槽位/后台初始槽位、sharp 单图线程、ffmpeg 线程、重型解码并发、扫描并发与全局后台长任务槽位；过载时只降后台（AIMD 防抖恢复），交互保留槽位不参与降载，任务排队而非拒绝；自适应结果经 `/api/stats.resources` 暴露。
 - **删库独占与新增资源纪律**：删库先校验目标库当前无在跑任务（否则 409），再置删除中标记（该库后续请求 409 `LIBRARY_DELETING`），停 watcher、取消该库任务、等在途缩略图结束、关连接、清该库内存态后删除；不影响其他库。新增按库状态/队列/外部进程时，清理函数必须以 `dispose<X>(libraryId)` 导出并接入 `libraries/deleteFlow.ts`，忙碌判断同步登记到 `core/jobs.ts` 的 `BUSY` 表；`libraries/deleteFlow.guard.test.ts` 会扫描全部 `dispose*(libraryId)` 导出，漏接测试直接失败。
 

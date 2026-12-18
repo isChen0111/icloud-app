@@ -119,7 +119,8 @@ function libraryBytes(cacheDir: string): number {
 /** 管理台里的库行：只给聚合与状态，不给 cookie 目录、不给文件名 */
 function libraryView(lib: LibraryRow) {
   // token 按库取：管理台接口不走库作用域，且一次要展示不同用户的多个库
-  const counts = countAssetsCached(path.join(lib.cache_dir, 'library.db'), countCacheToken(lib.id))
+  const dbPath = path.join(lib.cache_dir, 'library.db')
+  const counts = countAssetsCached(dbPath, countCacheToken(lib.id, dbPath))
   return {
     totalBytes: libraryBytes(lib.cache_dir),
     id: lib.id,

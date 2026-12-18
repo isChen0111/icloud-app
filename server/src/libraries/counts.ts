@@ -12,6 +12,7 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import { importState, importStateOf } from '../import/state.js'
 import { scanProgress, scanProgressOf } from '../scanner/state.js'
+import { readDataVersionByPath } from '../db/dataVersion.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('libraries')
@@ -122,16 +123,19 @@ export function resetCountCache(): void {
 }
 
 /**
- * 构造缓存 token：把「会影响资产数」的离散状态位拼进来，任一变化即视为新 key。
+ * 构造缓存 token：把「会影响资产数」的信号拼进来，任一变化即视为新 key。
  *
  * 传 `libraryId` 时直接读该库自己的状态，不依赖请求作用域——库列表与管理台
- * 会一次展示多个库，不能在无作用域或别的库作用域里读代理状态。不传时保留
- * 「当前请求作用域」语义（单测便利）；无作用域会抛 LIBRARY_SCOPE_MISSING。
+ * 会一次展示多个库，不能在无作用域或别的库作用域里读代理状态。
+ * 传 `dbPath` 时把持久化 dataVersion 也带上：只有资产数据真实变化（含无变化扫描之外
+ * 的删除/重复标记/迁移）才会换 token；普通检查扫描不会让计数缓存白失效。
+ * 不传 `libraryId` 时保留「当前请求作用域」语义（单测便利）；无作用域会抛 LIBRARY_SCOPE_MISSING。
  */
-export function countCacheToken(libraryId?: number | null): string {
+export function countCacheToken(libraryId?: number | null, dbPath?: string): string {
   const scan = libraryId != null ? scanProgressOf(libraryId) : scanProgress
   const imp = libraryId != null ? importStateOf(libraryId) : importState
-  return `${scan.runId}:${scan.status}:${imp.status}`
+  const dataVersion = dbPath ? readDataVersionByPath(dbPath) : null
+  return `${scan.status}:${imp.status}${dataVersion === null ? '' : `:${dataVersion}`}`
 }
 
 /** 带缓存的库计数（导出供测试直接驱动，路由内部使用） */

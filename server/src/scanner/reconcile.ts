@@ -14,6 +14,7 @@ import type Database from 'better-sqlite3'
 import { getDb } from '../db/index.js'
 import { thumbCachePath } from '../pipeline/thumbnails.js'
 import { clearMarksPointingTo } from '../assets/duplicates.js'
+import { bumpDataVersion } from '../db/dataVersion.js'
 import { createLogger } from '../core/logger.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import type { WalkResult } from '../core/fsWalk.js'
@@ -96,12 +97,14 @@ export function deleteAssetById(id: number, cacheDir?: string): void {
   const row = db.prepare(`SELECT file_path, live_video FROM assets WHERE id = ?`).get(id) as
     { file_path: string; live_video: string | null } | undefined
   // 先清标记再删行：顺序反过来就查不到「刚才还指着它的是谁」了
-  clearMarksPointingTo(db, [id])
+  const clearedMarks = clearMarksPointingTo(db, [id])
   for (const size of ['grid', 'detail'] as const) {
     fs.rmSync(thumbCachePath(size, id, cacheDir), { force: true })
   }
   db.prepare(`DELETE FROM assets_fts WHERE rowid = ?`).run(id)
-  db.prepare(`DELETE FROM assets WHERE id = ?`).run(id)
+  const deleted = db.prepare(`DELETE FROM assets WHERE id = ?`).run(id).changes
+  // 删除入口唯一：删掉一行或解除了指向它的重复标记，都算资产数据变化
+  if (deleted > 0 || clearedMarks > 0) bumpDataVersion(db)
   if (row) deleteManifestPaths(db, [row.file_path, row.live_video])
 }
 
