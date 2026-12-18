@@ -10,8 +10,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import { importState } from '../import/state.js'
-import { scanProgress } from '../scanner/state.js'
+import { importState, importStateOf } from '../import/state.js'
+import { scanProgress, scanProgressOf } from '../scanner/state.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('libraries')
@@ -121,9 +121,17 @@ export function resetCountCache(): void {
   countCache.clear()
 }
 
-/** 构造缓存 token：把「会影响资产数」的离散状态位拼进来，任一变化即视为新 key */
-export function countCacheToken(): string {
-  return `${scanProgress.runId}:${scanProgress.status}:${importState.status}`
+/**
+ * 构造缓存 token：把「会影响资产数」的离散状态位拼进来，任一变化即视为新 key。
+ *
+ * 传 `libraryId` 时直接读该库自己的状态，不依赖请求作用域——库列表与管理台
+ * 会一次展示多个库，不能在无作用域或别的库作用域里读代理状态。不传时保留
+ * 「当前请求作用域」语义（单测便利）；无作用域会抛 LIBRARY_SCOPE_MISSING。
+ */
+export function countCacheToken(libraryId?: number | null): string {
+  const scan = libraryId != null ? scanProgressOf(libraryId) : scanProgress
+  const imp = libraryId != null ? importStateOf(libraryId) : importState
+  return `${scan.runId}:${scan.status}:${imp.status}`
 }
 
 /** 带缓存的库计数（导出供测试直接驱动，路由内部使用） */

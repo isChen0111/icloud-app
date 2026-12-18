@@ -6,12 +6,12 @@
  * awaitWriteFinish 与真实扫描，跑起来会污染全局 config/db，不适合放单测；
  * 那部分靠手工验证：切库时后端日志不应出现对新库的 [watcher] 全量扫描。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { libraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
+import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import {
   consumeSelfUnlink,
   currentWatcherGeneration,
@@ -33,10 +33,11 @@ function waitHandleRelease(): Promise<void> {
 
 test('startWatcher 开启新会话，stopWatcher 递增代数作废旧会话（R-11）', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-watch-'))
-  const prevRoot = libraryPaths().root
+  const lib = libraryPaths()
+  const prevRoot = lib.root
 
   t.after(async () => {
-    stopWatcher()
+    runWithLibrary(lib, () => stopWatcher())
     overridePathsForTest({ root: prevRoot })
     await waitHandleRelease()
     fs.rmSync(dir, { recursive: true, force: true })
@@ -65,10 +66,11 @@ test('startWatcher 开启新会话，stopWatcher 递增代数作废旧会话（R
 
 test('重复 startWatcher 不新开会话（幂等，避免多个 watcher 抢同一目录）', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-watch-'))
-  const prevRoot = libraryPaths().root
+  const lib = libraryPaths()
+  const prevRoot = lib.root
 
   t.after(async () => {
-    stopWatcher()
+    runWithLibrary(lib, () => stopWatcher())
     overridePathsForTest({ root: prevRoot })
     await waitHandleRelease()
     fs.rmSync(dir, { recursive: true, force: true })

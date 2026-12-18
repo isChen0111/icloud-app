@@ -4,7 +4,7 @@
  * 只测纯 IO 逻辑（不碰 DB / 路由）：淘汰判据是 mtime，任何一条判错都会造成
  * 「用户天天看的照片被删了还得重新解码」或者「该清的永远不清」。
  */
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'

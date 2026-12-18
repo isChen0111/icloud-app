@@ -75,16 +75,16 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     const user = request.currentUser
     if (!user) return sendError(reply, 401, '请先登录', 'UNAUTHENTICATED')
 
-    // token 在循环外算一次：同一次响应里所有库共享同一份状态快照，口径一致
-    const token = countCacheToken()
     // 这个接口的语义是「我的照片库」：超管也只看自己的。别人的库在
     // `/api/users/:id/libraries` 的管理视图里，两者不混（管理权 ≠ 浏览权）。
+    // 计数 token 必须按库取：零库用户请求本接口时没有请求作用域，不能读当前库状态代理。
     const visible = new Set(listLibraryIdsOf(user.id))
     return {
       libraries: listLibraries()
         .filter((l) => visible.has(l.id))
         .map((l) => {
           const pub = toPublic(l)
+          const token = countCacheToken(l.id)
           return {
             ...pub,
             ...countAssetsCached(path.join(l.cache_dir, 'library.db'), token),

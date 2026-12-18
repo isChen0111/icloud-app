@@ -6,7 +6,7 @@
  * 其状态来源 syncState（icloudpd/state.ts 单例）与 scanProgress（scanner/state.ts）
  * 均为模块级导出对象，测试直接改写状态验证 409 文案与放行分支。
  */
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -17,8 +17,8 @@ import { syncState, resetSyncState } from '../icloudpd/state.js'
 import { cloudDiffState, resetCloudDiffState } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
 import { assertIdle } from '../core/jobs.js'
-import { importState, resetImportState } from '../import/state.js'
-import { scanProgress } from '../scanner/state.js'
+import { importState, importStateOf, resetImportState } from '../import/state.js'
+import { scanProgress, scanProgressOf } from '../scanner/state.js'
 import { newSession, authStatus, stopAuth, stopAuthForLibrary } from '../icloudpd/auth.js'
 
 function resetBusyState(): void {
@@ -328,6 +328,27 @@ test('countCacheToken：包含扫描轮次/扫描状态/导入状态', () => {
   resetBusyState()
   scanProgress.runId = 0
   importState.status = 'idle'
+})
+
+test('countCacheToken(libraryId)：按显式库 id 取该库状态，不读当前作用域代理', () => {
+  const scanA = scanProgressOf(901)
+  const impA = importStateOf(901)
+  const scanB = scanProgressOf(902)
+  try {
+    scanA.runId = 3
+    scanA.status = 'scanning'
+    impA.status = 'running'
+    scanB.runId = 9
+    scanB.status = 'idle'
+    assert.equal(countCacheToken(901), '3:scanning:running')
+    assert.equal(countCacheToken(902), '9:idle:idle')
+  } finally {
+    scanA.runId = 0
+    scanA.status = 'idle'
+    impA.status = 'idle'
+    scanB.runId = 0
+    scanB.status = 'idle'
+  }
 })
 
 /* ============ 审查 C-15：删库只停该库的认证会话 ============ */

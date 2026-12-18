@@ -1,11 +1,10 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan, scanProgress } from './index.js'
 import { deleteAssetById } from './reconcile.js'
@@ -13,9 +12,9 @@ import { readManifestHeader, readMediaManifest } from './manifest.js'
 import { markAsImported } from '../migrate/candidates.js'
 
 const originalConfig = {
-  root: libraryPaths().root,
-  cacheDir: libraryPaths().cacheDir,
-  dbPath: libraryPaths().dbPath,
+  root: initialTestLibraryPaths().root,
+  cacheDir: initialTestLibraryPaths().cacheDir,
+  dbPath: initialTestLibraryPaths().dbPath,
   scanLimit: config.scanLimit,
 }
 

@@ -6,12 +6,11 @@
  *   ② 「已处理」只影响提醒，不改任何资产口径；
  *   ③ 坏文件（半截 JSON）不会让整个功能不可用。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import type { MigrateBatch, MigrateLedgerEntry } from './types.js'
 import {
   collectMoveFixups,

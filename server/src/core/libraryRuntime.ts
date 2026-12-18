@@ -1,16 +1,16 @@
 /**
- * 照片库运行时上下文（2026-12-17 多库架构重构）
+ * 照片库运行时上下文（2026-12-17 多库架构重构；2026-12-18 移除测试默认回退）
  *
- * 旧实现维护一个全局 `current` 作为「当前激活库」，所有请求/任务都读它；
+ * 旧单库实现维护一个全局 `current` 作为「当前激活库」，所有请求/任务都读它；
  * 多用户同时用不同库时，切库会改全局状态，导致任务被冲掉、路径串库。
  *
  * 新模型：
  *   - **没有全局激活库**。每个 HTTP 请求 / 后台任务在进入时用显式库 id 校验归属后，
  *     通过 `runWithLibrary(paths, fn)`（AsyncLocalStorage.run）绑定本次执行的库；
- *   - 模块内读路径一律 `libraryPaths()`，它只读 ALS 作用域；生产路径不存在「兜底到
- *     全局当前库」的分支；
- *   - 无作用域（CLI 单库模式 / 单元测试直接构造临时目录）时使用 `fallback` 默认路径，
- *     由 `overridePathsForTest` 显式设置，避免把测试隔离逻辑和生产回退混在一起。
+ *   - 模块内读路径一律 `libraryPaths()`，只读 ALS 作用域；没有作用域直接抛
+ *     `LIBRARY_SCOPE_MISSING`，不存在任何默认路径、测试环境变量分支或 fallback；
+ *   - 测试通过 `src/test-utils/libraryScope.ts`（仅测试编译，不进生产构建）建立测试作用域，
+ *     生产 `libraryRuntime.ts` 不感知测试。
  *
  * 为什么用 run 而不是 enterWith：
  *   Node 官方文档明确建议优先使用 `run()`（作用域在有界回调内自动失效）；
@@ -19,9 +19,8 @@
  */
 import path from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { dataRoot } from './dataRoot.js'
 
-/** 某一次执行绑定的库路径集合。`libraryId = null` 仅用于无库的测试/CLI 默认环境 */
+/** 某一次执行绑定的库路径集合 */
 export interface LibraryPaths {
   libraryId: number | null
   /** 照片库根目录（`.../PhotoLib/lib1`） */
@@ -34,27 +33,24 @@ export interface LibraryPaths {
   cookieDir: string
 }
 
-/** 无库时的默认路径（与改造前 config 初值一致） */
-function defaults(): LibraryPaths {
-  const cacheDir = dataRoot.cacheDir
-  return {
-    libraryId: null,
-    root: dataRoot.photoLibDir,
-    cacheDir,
-    dbPath: path.join(cacheDir, 'library.db'),
-    cookieDir: '',
-  }
-}
-
-/** 只在无 ALS 作用的 CLI/单测场景使用的默认路径；生产请求必须显式绑定 */
-let fallback: LibraryPaths = defaults()
-
 /** 库作用域（请求与后台任务共用同一个 ALS 实例，子任务自动继承父任务的库） */
 const scope = new AsyncLocalStorage<LibraryPaths>()
 
+/** 非测试运行时漏绑库作用域的明确错误（不让它静默写默认路径） */
+export class LibraryScopeMissingError extends Error {
+  readonly code = 'LIBRARY_SCOPE_MISSING'
+
+  constructor() {
+    super('当前执行没有绑定照片库上下文：请求/后台任务必须通过 runWithLibrary 绑定，CLI 请显式传入 libraryPathsOf(lib)')
+    this.name = 'LibraryScopeMissingError'
+  }
+}
+
 /** 当前执行所属库的路径（唯一事实来源） */
 export function libraryPaths(): LibraryPaths {
-  return scope.getStore() ?? fallback
+  const scoped = scope.getStore()
+  if (scoped) return scoped
+  throw new LibraryScopeMissingError()
 }
 
 /** 从注册表行构造路径集合（纯函数） */
@@ -87,14 +83,4 @@ export function runWithLibrary<T>(paths: LibraryPaths, fn: () => T): T {
 /** 当前是否已绑定到某个库（诊断与测试用） */
 export function inRequestScope(): boolean {
   return scope.getStore() !== undefined
-}
-
-/** 测试专用：覆写无作用域时的默认路径（生产请求作用域不读它） */
-export function overridePathsForTest(patch: Partial<LibraryPaths>): void {
-  fallback = { ...fallback, ...patch }
-}
-
-/** 测试专用：恢复默认 fallback */
-export function resetPathsForTest(): void {
-  fallback = defaults()
 }

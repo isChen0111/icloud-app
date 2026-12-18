@@ -6,7 +6,7 @@
  *      下次扫描以新 id 复活（用户的忽略/失败状态丢失）
  *   ② 扫描 / 同步在途时 DELETE 一律 409，避免与删除对账、icloudpd 写盘互相踩
  */
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import { unlinkAssetFiles, filterDeletable, selectDeletable } from '../assets/fileOps.js'
 import { resolveProvenance } from '../assets/dto.js'

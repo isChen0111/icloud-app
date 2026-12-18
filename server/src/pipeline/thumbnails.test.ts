@@ -12,21 +12,20 @@
  * 在 A 库发起生成后**同一个 tick 内**把 config 切到 B —— 此时 generate 正卡在
  * sharp 编码的 await 上，切库必然发生在写库之前。断言 B 库那行纹丝不动。
  */
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
-import { libraryPaths, overridePathsForTest } from '../core/libraryRuntime.js'
+import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { ensureThumbnail } from './thumbnails.js'
 
-/** 用例期间改写运行时路径（core/libraryRuntime），结束后恢复成进程启动时的值 */
+/** 用例期间改写测试作用域路径，结束后恢复成初始值 */
 const originalConfig = {
-  root: libraryPaths().root,
-  cacheDir: libraryPaths().cacheDir,
-  dbPath: libraryPaths().dbPath,
+  root: initialTestLibraryPaths().root,
+  cacheDir: initialTestLibraryPaths().cacheDir,
+  dbPath: initialTestLibraryPaths().dbPath,
 }
 
 interface Lib {

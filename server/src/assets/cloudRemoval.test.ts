@@ -8,7 +8,7 @@
  * 判定契约（与 cloudRemoval.ts 文件头一致）：
  *   失败的行由 `(line N)` 指出，成功的行不带行号 → 成功 = 全部行 − 失败行。
  */
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -318,7 +318,7 @@ test('cloudReady：无库 / 未链接 / 已过期 / 缺 cookie 四种拒绝原�
   closeMetaDb()
   config.metaDbPath = path.join(dir, 'meta.db')
   try {
-    // ① 没有指定照片库（无请求作用域且无库）
+    // ① 当前作用域内没有关联库（libraryId=null）
     assert.deepEqual(cloudReady(), { ok: false, reason: '当前没有指定照片库', needAuth: false })
 
     const meta = getMetaDb()

@@ -10,7 +10,7 @@
  * 现在：`runToken` 决定「谁有资格写状态」，`cancelRequested` 只作信号不改 status，
  * `isImportBusy()` 覆盖「已请求取消、流水线尚未收尾」的过渡期。
  */
-import test from 'node:test'
+import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import {
   importState,
