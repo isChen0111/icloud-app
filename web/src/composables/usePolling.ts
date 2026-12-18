@@ -22,8 +22,8 @@
 import { onScopeDispose, ref, type Ref } from 'vue'
 
 export interface PollingOptions {
-  /** 间隔毫秒，默认 1000 */
-  interval?: number
+  /** 间隔毫秒（默认 1000）；可传函数在每轮重新计算，用于按任务状态自适应降频/升频 */
+  interval?: number | (() => number)
   /** start 后是否立刻执行一轮（默认 true；false 时等第一个间隔） */
   immediate?: boolean
   /** 每次任务抛错时回调，便于调用方只对「连续失败」做提示 */
@@ -60,9 +60,14 @@ export function usePolling(
     }
   }
 
+  function nextDelay(): number {
+    const raw = typeof interval === 'function' ? interval() : interval
+    return Number.isFinite(raw) && raw >= 0 ? raw : 1000
+  }
+
   function schedule(gen: number): void {
     if (gen !== generation || !active.value) return
-    timer = window.setTimeout(() => void tick(gen), interval)
+    timer = window.setTimeout(() => void tick(gen), nextDelay())
   }
 
   async function tick(gen: number): Promise<void> {

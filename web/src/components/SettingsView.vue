@@ -304,6 +304,7 @@ onBeforeUnmount(() => {
             v-else-if="tab === 'storage'"
             :library-epoch="libraryEpoch ?? 0"
             :library-name="activeLibName"
+            :libraries="libraries"
             @changed="onDataChanged"
           />
 
