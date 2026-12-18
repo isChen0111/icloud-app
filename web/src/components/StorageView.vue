@@ -9,8 +9,8 @@
  * 库作用域：整页只对「当前激活库」有意义。切库时由父组件递增 libraryEpoch，
  * 这里 watch 到变化就重新拉一遍 —— 不做本地快照，避免出现「以为在操作 B 库」。
  *
- * 详情大图缓存的治理**不在本页**：那是本机派生文件、跟云端空间无关，按库参数
- * 归到「照片库管理 › 库卡片 › 详情大图缓存」（2026-12-09 迁出）。
+ * 详情大图缓存的治理**不在本页**：那是本机派生文件、跟云端空间无关，
+ * 归到设置中心「应用 › 详情大图缓存」独立页（2026-12-09 从本页迁出，2026-12-18 从库卡片再迁到导航页）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { fetchMigrateState, moveMigrateFixups } from '../api/client'
@@ -76,7 +76,7 @@ async function runFixups(): Promise<void> {
   }
 }
 
-/* ============ 详情大图缓存（已迁到照片库管理页，本页不再持有） ============ */
+/* ============ 详情大图缓存（已迁到「应用 › 详情大图缓存」独立页，本页不持有） ============ */
 
 async function loadStatus(): Promise<void> {
   try {
