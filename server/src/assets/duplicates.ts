@@ -19,7 +19,34 @@
  * 但**不允许链式**（A 指向 B，B 又指向 C），否则「隐藏」的传递语义会变得不可解释。
  */
 import type Database from 'better-sqlite3'
-import { bumpDataVersion } from '../db/dataVersion.js'
+import path from 'node:path'
+import { bumpDataVersion, getDataVersion } from '../db/dataVersion.js'
+
+/** 重复评审缓存专用版本：与 dataVersion 分开记录，未来 duplicate 写操作若不再影响照片墙，缓存仍能失效 */
+export const DUP_REVIEW_REVISION_KEY = 'dup_review_revision'
+
+/** 读取重复标记版本（旧库/表不存在时视为 0） */
+export function getDuplicateReviewRevision(db: Database.Database): number {
+  try {
+    const row = db.prepare(`SELECT value FROM app_meta WHERE key = ?`).get(DUP_REVIEW_REVISION_KEY) as
+      { value: string } | undefined
+    const version = row ? Number.parseInt(row.value, 10) : 0
+    return Number.isFinite(version) && version >= 0 ? version : 0
+  } catch {
+    return 0
+  }
+}
+
+function bumpDuplicateReviewRevision(db: Database.Database): number {
+  db.exec(`CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+  const info = db
+    .prepare(`UPDATE app_meta SET value = CAST(value AS INTEGER) + 1 WHERE key = ?`)
+    .run(DUP_REVIEW_REVISION_KEY)
+  if (info.changes === 0) {
+    db.prepare(`INSERT INTO app_meta (key, value) VALUES (?, '1')`).run(DUP_REVIEW_REVISION_KEY)
+  }
+  return getDuplicateReviewRevision(db)
+}
 
 /** 一条重复候选 */
 export interface DuplicatePair {
@@ -185,6 +212,57 @@ export function reviewDuplicates(db: Database.Database): DuplicateReview {
   }
 }
 
+interface ReviewCacheEntry {
+  dataVersion: number
+  dupRevision: number
+  review: DuplicateReview
+}
+
+/** 每个库只保留最近一份评审结果（key 为库数据库路径，限额天然等于库数量） */
+const reviewCache = new Map<string, ReviewCacheEntry>()
+
+function dbPathKey(db: Database.Database): string | null {
+  const name = db.name
+  if (!name || name === ':memory:') return null
+  const resolved = path.resolve(name)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/**
+ * 带缓存的重复评审：数据版本与重复标记版本都没变时直接复用上一次结果。
+ *
+ * 这是全库自连接（import × icloud 按文件名/时间、实况 UUID 匹配）的昂贵查询，
+ * 但顶栏提示、设置页卡片、重复弹窗都在看同一份库数据；缓存后一次扫描收尾只会算一遍，
+ * 扫描开始/进行中与各页面分别打开都不再重复计算。写操作全部会刷新两个版本号，
+ * 因此不存在读到旧列表的窗口。
+ */
+export function reviewDuplicatesCached(db: Database.Database): DuplicateReview {
+  const key = dbPathKey(db)
+  if (!key) return reviewDuplicates(db)
+  const dataVersion = getDataVersion(db)
+  const dupRevision = getDuplicateReviewRevision(db)
+  const hit = reviewCache.get(key)
+  if (hit && hit.dataVersion === dataVersion && hit.dupRevision === dupRevision) return hit.review
+  const review = reviewDuplicates(db)
+  reviewCache.set(key, { dataVersion, dupRevision, review })
+  return review
+}
+
+/** 删除/重建库时清掉对应缓存；不传路径则清空全部（测试隔离） */
+export function clearDuplicateReviewCache(dbPath?: string): void {
+  if (dbPath === undefined) {
+    reviewCache.clear()
+    return
+  }
+  const resolved = path.resolve(dbPath)
+  reviewCache.delete(process.platform === 'win32' ? resolved.toLowerCase() : resolved)
+}
+
+function bumpDuplicateState(db: Database.Database): void {
+  bumpDataVersion(db)
+  bumpDuplicateReviewRevision(db)
+}
+
 /**
  * 把 `id` 标为 `keepId` 的重复项。
  *
@@ -206,13 +284,13 @@ export function markDuplicate(db: Database.Database, id: number, keepId: number)
   }
 
   db.prepare(`UPDATE assets SET dup_of = ? WHERE id = ?`).run(keepId, id)
-  bumpDataVersion(db)
+  bumpDuplicateState(db)
 }
 
 /** 解除标记（照片墙立刻恢复显示）。返回是否真的改动了行 */
 export function unmarkDuplicate(db: Database.Database, id: number): boolean {
   const info = db.prepare(`UPDATE assets SET dup_of = NULL WHERE id = ?`).run(id)
-  if (info.changes > 0) bumpDataVersion(db)
+  if (info.changes > 0) bumpDuplicateState(db)
   return info.changes > 0
 }
 
@@ -225,13 +303,13 @@ export function ignoreDuplicate(db: Database.Database, id: number): void {
   const row = db.prepare(`SELECT id FROM assets WHERE id = ?`).get(id) as { id: number } | undefined
   if (!row) throw new DuplicateMarkError(`资产 ${id} 不存在`, 'NOT_FOUND')
   db.prepare(`UPDATE assets SET dup_ignored = 1 WHERE id = ?`).run(id)
-  bumpDataVersion(db)
+  bumpDuplicateState(db)
 }
 
 /** 取消「不是重复」的判断（重新列回待确认）。返回是否真的改动了行 */
 export function unignoreDuplicate(db: Database.Database, id: number): boolean {
   const info = db.prepare(`UPDATE assets SET dup_ignored = 0 WHERE id = ?`).run(id)
-  if (info.changes > 0) bumpDataVersion(db)
+  if (info.changes > 0) bumpDuplicateState(db)
   return info.changes > 0
 }
 
@@ -243,6 +321,6 @@ export function clearMarksPointingTo(db: Database.Database, ids: number[]): numb
   if (ids.length === 0) return 0
   const placeholders = ids.map(() => '?').join(', ')
   const info = db.prepare(`UPDATE assets SET dup_of = NULL WHERE dup_of IN (${placeholders})`).run(...ids)
-  if (info.changes > 0) bumpDataVersion(db)
+  if (info.changes > 0) bumpDuplicateState(db)
   return info.changes
 }

@@ -23,7 +23,6 @@ import {
   updateLibraryConfig,
   fetchDetailCacheStats,
   cleanupDetailCache,
-  fetchDuplicates,
 } from '../../api/client'
 import { selectedLibraryId, setSelectedLibrary } from '../../stores/librarySelection'
 import { formatBytes } from '../../utils/format'
@@ -39,7 +38,8 @@ import {
   libAuthTone,
 } from '../../utils/libAuth'
 import { useTaskStore } from '../../stores/tasks'
-import type { LibraryInfo, SourceCounts } from '../../types'
+import { useSuspectedDuplicates } from '../../composables/useSuspectedDuplicates'
+import type { DuplicateCountSummary, LibraryInfo, SourceCounts } from '../../types'
 import SyncButton from '../SyncButton.vue'
 import ImportDialog from '../ImportDialog.vue'
 import DuplicateReviewDialog from './DuplicateReviewDialog.vue'
@@ -678,72 +678,30 @@ function deleteFromMenu(lib: LibraryInfo): void {
  * 只对**当前库**取一次计数：`/api/duplicates` 走库作用域，非激活库没有「它的重复项」
  * 这个说法（后端写操作也要求先切过去）。没有候选时不渲染那一行 —— 空入口是噪音。
  */
+/**
+ * 只对**当前库**取计数：与顶栏共用 `useSuspectedDuplicates`（Pinia 单例状态），
+ * 走轻量 `/api/duplicates/counts`，不再自己拉全量列表或在扫描后重复请求。
+ * 换库清零、dataVersion 变化重取都由共享 store 的 watcher 统一处理。
+ */
 const dupOpen = ref(false)
-const dupCount = ref(0)
-/** 已处理（隐藏 / 判为不重复）的数量：全处理完入口不能跟着消失，否则撤销无门 */
-const dupHandled = ref(0)
+const {
+  count: dupCount,
+  handled: dupHandled,
+  ensureLoaded: ensureDuplicateCount,
+  applyCounts: applyDuplicateCounts,
+} = useSuspectedDuplicates()
 const dupTotal = computed(() => dupCount.value + dupHandled.value)
 
-const activeLibraryId = computed(() => selectedLibraryId.value)
-
-async function loadDuplicateCount(): Promise<void> {
-  if (activeLibraryId.value === null) {
-    dupCount.value = 0
-    dupHandled.value = 0
-    return
-  }
-  try {
-    const res = await fetchDuplicates(activeLibraryId.value)
-    dupCount.value = res.suspectedCount
-    dupHandled.value = res.resolvedCount + res.ignoredCount
-  } catch {
-    // 读不到就当没有：这一行是提示，不该在设置页弹错误条（真出问题在弹窗里会说）
-    dupCount.value = 0
-    dupHandled.value = 0
-  }
-}
-
-watch(activeLibraryId, () => {
-  dupCount.value = 0
-  dupHandled.value = 0
-  void loadDuplicateCount()
-})
-
-/**
- * 资产数据版本变化：可能带出新的「同一张照片两个路径」（扫描入库/删除/标记），
- * 计数必须重取。只看 dataVersion、不看 scan.status/runId —— 扫描开始或无变化检查
- * 不会让版本变化，避免同一轮扫描前后各请求一次全库重复评审。
- * 300ms 防抖与库列表刷新同源：扫描收尾会连着触发几次状态跳变。
- */
-const scanSignature = computed(() => {
-  const s = tasks.stats
-  if (!s) return ''
-  return `${s.dataVersion}`
-})
-let dupTimer: number | undefined
-watch(scanSignature, (next, prev) => {
-  // 首次快照不算变化：onMounted 已经主动拉过一次
-  if (!next || !prev || next === prev) return
-  window.clearTimeout(dupTimer)
-  dupTimer = window.setTimeout(() => void loadDuplicateCount(), 300)
-})
-
-function onDuplicatesChanged(counts: {
-  suspectedCount: number
-  resolvedCount: number
-  ignoredCount: number
-}): void {
-  dupCount.value = counts.suspectedCount
-  dupHandled.value = counts.resolvedCount + counts.ignoredCount
+function onDuplicatesChanged(counts: DuplicateCountSummary): void {
+  applyDuplicateCounts(counts)
 }
 
 onMounted(() => {
   window.addEventListener('click', closeMenu)
-  void loadDuplicateCount()
+  ensureDuplicateCount()
 })
 onBeforeUnmount(() => {
   window.clearTimeout(pulseTimer)
-  window.clearTimeout(dupTimer)
   window.removeEventListener('click', closeMenu)
 })
 </script>

@@ -26,7 +26,7 @@
 | 月份/统计/环境 | `routes/stats.ts`、`routes/env.ts` | `GET /api/dates?source=&type=`、`GET /api/stats`、`GET /api/env`（`{ localAccess }`） |
 | 媒体与缓存 | `routes/thumb.ts`、`routes/video.ts`、`routes/thumbCache.ts`、`routes/thumbnail-errors.ts` | `GET /api/thumb/:id?size=grid|detail&rev=&lib=`、`GET /api/video/:id/stream`（Range）、`GET /api/video/:id/poster`、`GET /api/thumb-cache/detail`、`POST /api/thumb-cache/detail/cleanup`、`GET /api/thumbnails/failed`、`POST /api/thumbnails/retry`、`POST /api/thumbnails/ignore` |
 | 扫描与任务 | `routes/stats.ts`、`routes/tasks.ts` | `POST /api/scan`（强制全量重探）、`POST /api/tasks/cancel-all`（只叫停同步/导入/对齐/迁移，扫描与认证不叫） |
-| 重复检测 | `routes/duplicates.ts` | `GET /api/duplicates`、`POST /api/duplicates/:id`、`DELETE /api/duplicates/:id`、`POST /api/duplicates/:id/ignore`、`DELETE /api/duplicates/:id/ignore` |
+| 重复检测 | `routes/duplicates.ts` | `GET /api/duplicates`、`GET /api/duplicates/counts`、`POST /api/duplicates/:id`、`DELETE /api/duplicates/:id`、`POST /api/duplicates/:id/ignore`、`DELETE /api/duplicates/:id/ignore` |
 | iCloud 认证与同步 | `routes/auth.ts`、`routes/sync.ts` | `POST /api/auth`、`POST /api/auth/input`、`POST /api/auth/cancel`、`GET /api/auth?libraryId=`（认证会话全局唯一且记住所属库）；`POST /api/library/:id/sync`、`GET /api/library/:id/sync`、`DELETE /api/library/:id/sync`（每库独立同步，同库互斥、跨库排队） |
 | 导入与上传 | `routes/import.ts` | `POST /api/libraries/:id/import/scan`（本机迁移，仅回环来源）、`POST /api/libraries/:id/import/upload`（multipart）、`GET /api/libraries/:id/import`、`DELETE /api/libraries/:id/import` |
 | 云端对齐 | `routes/clouddiff.ts` | `POST /api/clouddiff/scan`、`DELETE /api/clouddiff/scan`、`GET /api/clouddiff/state`、`GET /api/clouddiff/items`、`GET /api/clouddiff/ids`、`POST /api/clouddiff/apply`（`{ runId, ids }`） |

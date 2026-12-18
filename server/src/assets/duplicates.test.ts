@@ -5,19 +5,26 @@
  * SQL 的 join 语义，"看起来对"的 SQL 在真库里未必对（NULL 比较、source 派生、
  * 索引建没建）。用例覆盖的都是会直接导致「少看一张照片 / 多一条重复」的分支。
  */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
+import { bumpDataVersion } from '../db/dataVersion.js'
 import { initializeLibraryDb } from '../db/libraryMigrations.js'
 import {
   DuplicateMarkError,
+  clearDuplicateReviewCache,
   clearMarksPointingTo,
   findSuspectedDuplicates,
+  getDuplicateReviewRevision,
   ignoreDuplicate,
   listIgnoredDuplicates,
   listResolvedDuplicates,
   markDuplicate,
   reviewDuplicates,
+  reviewDuplicatesCached,
   unignoreDuplicate,
   unmarkDuplicate,
 } from './duplicates.js'
@@ -344,6 +351,64 @@ test('忽略不存在的资产 → NOT_FOUND', () => {
       () => ignoreDuplicate(db, 4242),
       (e: unknown) => e instanceof DuplicateMarkError && e.code === 'NOT_FOUND',
     )
+  } finally {
+    db.close()
+  }
+})
+
+test('重复评审缓存：版本未变复用同一份结果，重复标记/数据版本变化都会失效', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dup-cache-'))
+  const dbPath = path.join(dir, 'library.db')
+  const db = new Database(dbPath)
+  try {
+    initializeLibraryDb(db)
+    const cloud = insert(db, {
+      path: 'a/IMG_CACHE.HEIC',
+      filename: 'IMG_CACHE.HEIC',
+      dateTaken: T,
+      source: 'icloud',
+    })
+    const imported = insert(db, {
+      path: 'b/IMG_CACHE.HEIC',
+      filename: 'IMG_CACHE.HEIC',
+      dateTaken: T,
+      source: 'import',
+    })
+
+    const first = reviewDuplicatesCached(db)
+    assert.equal(first.items.length, 1)
+    assert.equal(reviewDuplicatesCached(db), first, '数据版本与重复标记版本都没变 → 直接命中缓存')
+
+    markDuplicate(db, imported, cloud)
+    assert.equal(getDuplicateReviewRevision(db), 1, '确认重复会推进重复标记版本')
+    const second = reviewDuplicatesCached(db)
+    assert.notEqual(second, first)
+    assert.equal(second.items.length, 0)
+    assert.equal(second.resolved.length, 1)
+
+    // 只变数据版本（例如扫描入库）也必须失效
+    bumpDataVersion(db)
+    const third = reviewDuplicatesCached(db)
+    assert.notEqual(third, second)
+
+    clearDuplicateReviewCache(dbPath)
+    assert.notEqual(reviewDuplicatesCached(db), third, '显式清缓存后重新计算')
+  } finally {
+    db.close()
+    clearDuplicateReviewCache(dbPath)
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('重复评审缓存：内存库跳过缓存（避免测试/临时库互相命中）', () => {
+  const db = libraryDb()
+  try {
+    insert(db, { path: 'a/IMG_M.HEIC', filename: 'IMG_M.HEIC', dateTaken: T, source: 'icloud' })
+    insert(db, { path: 'b/IMG_M.HEIC', filename: 'IMG_M.HEIC', dateTaken: T, source: 'import' })
+    const a = reviewDuplicatesCached(db)
+    const b = reviewDuplicatesCached(db)
+    assert.notEqual(a, b)
+    assert.equal(a.items.length, 1)
   } finally {
     db.close()
   }

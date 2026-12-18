@@ -20,7 +20,7 @@ import {
   DuplicateMarkError,
   ignoreDuplicate,
   markDuplicate,
-  reviewDuplicates,
+  reviewDuplicatesCached,
   unignoreDuplicate,
   unmarkDuplicate,
 } from '../assets/duplicates.js'
@@ -30,27 +30,23 @@ function parseId(raw: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null
 }
 
-/** 三个列表 + 两个计数：弹窗与库卡片入口共用同一份口径 */
-function summary(db: Database.Database) {
-  const { items, resolved, ignored } = reviewDuplicates(db)
+function countsOf(review: ReturnType<typeof reviewDuplicatesCached>) {
   return {
-    items,
-    resolved,
-    ignored,
-    suspectedCount: items.length,
-    resolvedCount: resolved.length,
-    ignoredCount: ignored.length,
+    suspectedCount: review.items.length,
+    resolvedCount: review.resolved.length,
+    ignoredCount: review.ignored.length,
   }
 }
 
-/** 写操作之后只回计数：列表重新拉一次比让后端拼一份新的更省事，也不会出现前后端各算一套 */
+/** 三个列表 + 两个计数：弹窗与库卡片入口共用同一份口径（缓存按数据版本/重复标记版本失效） */
+function summary(db: Database.Database) {
+  const review = reviewDuplicatesCached(db)
+  return { ...review, ...countsOf(review) }
+}
+
+/** 只要计数：顶栏提示、设置页卡片走轻量接口，不序列化三段完整列表 */
 function counts(db: Database.Database) {
-  const { items, resolved, ignored } = reviewDuplicates(db)
-  return {
-    suspectedCount: items.length,
-    resolvedCount: resolved.length,
-    ignoredCount: ignored.length,
-  }
+  return countsOf(reviewDuplicatesCached(db))
 }
 
 export async function registerDuplicateRoutes(app: FastifyInstance): Promise<void> {
@@ -58,6 +54,10 @@ export async function registerDuplicateRoutes(app: FastifyInstance): Promise<voi
 
   app.get('/api/duplicates', async (_req, reply) => {
     return reply.send(summary(db))
+  })
+
+  app.get('/api/duplicates/counts', async (_req, reply) => {
+    return reply.send(counts(db))
   })
 
   app.post('/api/duplicates/:id', async (req, reply) => {

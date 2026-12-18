@@ -14,7 +14,7 @@ import type { Stats } from '../types'
 
 vi.mock('../api/client', () => ({
   fetchStats: vi.fn(),
-  fetchDuplicates: vi.fn(),
+  fetchDuplicateCounts: vi.fn(),
   fetchAssets: vi.fn(async () => ({ items: [], hasMore: false })),
   fetchDates: vi.fn(async () => ({ items: [] })),
   startSync: vi.fn(),
@@ -24,20 +24,17 @@ vi.mock('../api/client', () => ({
   setThumbLibrary: vi.fn(),
 }))
 
-import { fetchDuplicates, fetchStats } from '../api/client'
+import { fetchDuplicateCounts, fetchStats } from '../api/client'
 import { useTaskStore } from '../stores/tasks'
 import { useSuspectedDuplicates } from './useSuspectedDuplicates'
 import { makeStats } from '../test/fixtures'
 
 const mockFetchStats = vi.mocked(fetchStats)
-const mockFetchDuplicates = vi.mocked(fetchDuplicates)
+const mockFetchDuplicateCounts = vi.mocked(fetchDuplicateCounts)
 
 /** 一次干净的候选响应：只有 1 条待确认 */
-function dupReview(suspected: number, resolved = 0, ignored = 0) {
+function dupCounts(suspected: number, resolved = 0, ignored = 0) {
   return {
-    items: [],
-    resolved: [],
-    ignored: [],
     suspectedCount: suspected,
     resolvedCount: resolved,
     ignoredCount: ignored,
@@ -58,8 +55,8 @@ describe('useSuspectedDuplicates', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     mockFetchStats.mockReset()
-    mockFetchDuplicates.mockReset()
-    mockFetchDuplicates.mockResolvedValue(dupReview(1))
+    mockFetchDuplicateCounts.mockReset()
+    mockFetchDuplicateCounts.mockResolvedValue(dupCounts(1))
     scope = effectScope()
     hint = scope.run(() => useSuspectedDuplicates())!
   })
@@ -71,14 +68,14 @@ describe('useSuspectedDuplicates', () => {
   })
 
   it('还没有快照时不请求，也不显示', () => {
-    expect(mockFetchDuplicates).not.toHaveBeenCalled()
+    expect(mockFetchDuplicateCounts).not.toHaveBeenCalled()
     expect(hint.visible.value).toBe(false)
   })
 
   it('扫描进行中不取数（半截的计数会让人以为在长）', async () => {
     await load(makeStats({ dataVersion: 7, scan: { status: 'scanning', runId: 7 } }))
     await nextTick()
-    expect(mockFetchDuplicates).not.toHaveBeenCalled()
+    expect(mockFetchDuplicateCounts).not.toHaveBeenCalled()
     expect(hint.visible.value).toBe(false)
   })
 
@@ -86,7 +83,7 @@ describe('useSuspectedDuplicates', () => {
     await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     await nextTick()
-    expect(mockFetchDuplicates).toHaveBeenCalledTimes(1)
+    expect(mockFetchDuplicateCounts).toHaveBeenCalledTimes(1)
     expect(hint.count.value).toBe(1)
     expect(hint.visible.value).toBe(true)
   })
@@ -96,7 +93,7 @@ describe('useSuspectedDuplicates', () => {
     await nextTick()
     await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 8 } }))
     await nextTick()
-    expect(mockFetchDuplicates).toHaveBeenCalledTimes(1)
+    expect(mockFetchDuplicateCounts).toHaveBeenCalledTimes(1)
   })
 
   it('新的一轮扫描变化（dataVersion 变了）会重新取，哪怕上一轮已经处理完', async () => {
@@ -104,7 +101,7 @@ describe('useSuspectedDuplicates', () => {
     await nextTick()
     await load(makeStats({ dataVersion: 8, scan: { status: 'done', runId: 8 } }))
     await nextTick()
-    expect(mockFetchDuplicates).toHaveBeenCalledTimes(2)
+    expect(mockFetchDuplicateCounts).toHaveBeenCalledTimes(2)
   })
 
   it('扫描无变化（runId 变了但 dataVersion 不变）不重复取', async () => {
@@ -112,11 +109,11 @@ describe('useSuspectedDuplicates', () => {
     await nextTick()
     await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 8 } }))
     await nextTick()
-    expect(mockFetchDuplicates).toHaveBeenCalledTimes(1)
+    expect(mockFetchDuplicateCounts).toHaveBeenCalledTimes(1)
   })
 
   it('没有候选时不显示（0 条不是提示，是噪音）', async () => {
-    mockFetchDuplicates.mockResolvedValue(dupReview(0))
+    mockFetchDuplicateCounts.mockResolvedValue(dupCounts(0))
     await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     await nextTick()
@@ -156,7 +153,7 @@ describe('useSuspectedDuplicates', () => {
     expect(hint.visible.value).toBe(true)
 
     // 新库还没有候选：计数清零，提示消失
-    mockFetchDuplicates.mockResolvedValue(dupReview(0))
+    mockFetchDuplicateCounts.mockResolvedValue(dupCounts(0))
     await load(
       makeStats({
         dataVersion: 9,
@@ -171,7 +168,7 @@ describe('useSuspectedDuplicates', () => {
   })
 
   it('接口失败时静默：不显示、不抛错，等下一轮再说', async () => {
-    mockFetchDuplicates.mockRejectedValueOnce(new Error('boom'))
+    mockFetchDuplicateCounts.mockRejectedValueOnce(new Error('boom'))
     await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     await nextTick()
@@ -182,5 +179,61 @@ describe('useSuspectedDuplicates', () => {
     await nextTick()
     await nextTick()
     expect(hint.visible.value).toBe(true)
+  })
+})
+
+describe('疑似重复计数共享状态', () => {
+  afterEach(() => {
+    useTaskStore().stop()
+  })
+
+  it('顶栏与设置页拿到同一份状态，只发一条 counts 请求且不拉完整列表', async () => {
+    setActivePinia(createPinia())
+    mockFetchStats.mockReset()
+    mockFetchDuplicateCounts.mockReset()
+    mockFetchDuplicateCounts.mockResolvedValue(dupCounts(2, 1, 1))
+    const scope = effectScope()
+    const topbar = scope.run(() => useSuspectedDuplicates())!
+    const settings = scope.run(() => useSuspectedDuplicates())!
+
+    mockFetchStats.mockResolvedValueOnce(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
+    await useTaskStore().refresh({ force: true })
+    await nextTick()
+    await nextTick()
+
+    expect(mockFetchDuplicateCounts).toHaveBeenCalledTimes(1)
+    expect(mockFetchDuplicateCounts).toHaveBeenCalledWith(1)
+    expect(topbar.count.value).toBe(2)
+    expect(settings.count.value).toBe(2)
+    expect(settings.handled.value).toBe(2)
+    expect(topbar.visible.value).toBe(true)
+
+    // 设置页挂载时再 ensureLoaded：同一库同一版本不重复请求
+    settings.ensureLoaded()
+    await nextTick()
+    expect(mockFetchDuplicateCounts).toHaveBeenCalledTimes(1)
+    scope.stop()
+  })
+
+  it('弹窗返回的新计数立即同步到顶栏与设置页', async () => {
+    setActivePinia(createPinia())
+    mockFetchStats.mockReset()
+    mockFetchDuplicateCounts.mockReset()
+    mockFetchDuplicateCounts.mockResolvedValue(dupCounts(2))
+    const scope = effectScope()
+    const topbar = scope.run(() => useSuspectedDuplicates())!
+    const settings = scope.run(() => useSuspectedDuplicates())!
+
+    mockFetchStats.mockResolvedValueOnce(makeStats({ dataVersion: 7 }))
+    await useTaskStore().refresh({ force: true })
+    await nextTick()
+    await nextTick()
+
+    topbar.applyCounts({ suspectedCount: 0, resolvedCount: 2, ignoredCount: 1 })
+    expect(topbar.count.value).toBe(0)
+    expect(topbar.visible.value).toBe(false)
+    expect(settings.count.value).toBe(0)
+    expect(settings.handled.value).toBe(3)
+    scope.stop()
   })
 })
