@@ -739,14 +739,18 @@ export interface DuplicatePair {
   keepSource: 'icloud' | 'import'
 }
 
-/** `GET /api/duplicates`：待确认 / 已确认 / 已忽略三段 */
-export interface DuplicateReview {
-  items: DuplicatePair[]
-  resolved: DuplicatePair[]
-  ignored: DuplicatePair[]
+/** 重复项三个计数（轻量接口 `GET /api/duplicates/counts` 与写操作返回共用） */
+export interface DuplicateCountSummary {
   suspectedCount: number
   resolvedCount: number
   ignoredCount: number
+}
+
+/** `GET /api/duplicates`：待确认 / 已确认 / 已忽略三段 */
+export interface DuplicateReview extends DuplicateCountSummary {
+  items: DuplicatePair[]
+  resolved: DuplicatePair[]
+  ignored: DuplicatePair[]
 }
 
 /** 写操作的返回：只有计数，列表由调用方重新拉 */
