@@ -47,6 +47,14 @@ export const useAssetStore = defineStore('assets', () => {
   let monthsRequestSequence = 0
   let requestSequence = 0
   const activeRequests = new Map<number, number>()
+  /** 是否已成功拉过骨架（init 幂等：切回照片墙不重复请求 /api/dates） */
+  let initialized = false
+  /** 当前是否作为 GridScroller 的可见数据源（搜索态 / 其他页面 / KeepAlive 失活时为 false） */
+  let active = true
+  /** 隐藏期间收到数据变更刷新：只记脏，等重新可见时再拉日期和可视页 */
+  let hiddenDirty = false
+  /** 可视窗口的全局位置区间（GridScroller 虚拟行驱动；refresh 只重拉覆盖到的页） */
+  let visibleRange: { start: number; end: number } | null = null
 
   /**
    * 删除进行中的标记集合：这些 id **照常占用网格位置**，只是渲染成「删除中」的样子。
@@ -140,19 +148,30 @@ export const useAssetStore = defineStore('assets', () => {
   }
 
   /** 初始化：拉月份分组（全量骨架数据源，决定滚动条长度）→ 首屏数据。
-   * 由 GridScroller onMounted / 数据源切换时调用；幂等（已加载页跳过）。
-   * 照片墙与搜索结果共用同一入口（各自 store 实现同一接口）。 */
+   * 由 GridScroller onMounted / 数据源切换时调用；幂等（已初始化且未标脏时直接返回，
+   * 切回照片墙不会重复请求 /api/dates）。照片墙与搜索结果共用同一入口。 */
   async function init(): Promise<void> {
+    if (hiddenDirty) {
+      await refresh()
+      return
+    }
+    if (initialized) return
     const requestId = ++monthsRequestSequence
     try {
       const res = await fetchDates({ source: filterStore.apiSource, type: filterStore.apiType })
       if (requestId !== monthsRequestSequence) return
       initMonths(res.items)
+      initialized = true
     } catch {
       if (requestId !== monthsRequestSequence) return
       // 首次拉取失败时保留已有骨架，避免临时网络错误让缓存视图塌空。
     }
-    await loadFirstPage()
+    if (!initialized) {
+      await loadFirstPage()
+      return
+    }
+    const total = months.value.reduce((sum, m) => sum + m.count, 0)
+    for (const start of hotPageStarts(total)) ensureRange(start, start + PAGE)
   }
 
   /**
@@ -176,16 +195,66 @@ export const useAssetStore = defineStore('assets', () => {
     loading.value = false
     months.value = []
     pendingIds.value = new Set() // 换库了，旧库的隐藏 id 没有任何意义
+    initialized = false
+    hiddenDirty = false
+    visibleRange = null
   }
 
-  /** 扫描完成后刷新骨架和已缓存页，保留用户当前滚动位置。 */
+  /** 由 GridScroller 调用：当前是否作为可见数据源 */
+  function setActive(value: boolean): void {
+    active = value
+  }
+
+  /** 由 GridScroller 调用：记录当前可视窗口的全局位置区间 */
+  function setVisibleRange(start: number, end: number): void {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return
+    visibleRange = { start, end }
+  }
+
+  /**
+   * 本次刷新需要立即重拉的页起点：
+   *  - 只有可见视图才发请求（隐藏时由 refresh 标记 hiddenDirty，恢复可见再拉）；
+   *  - 只重拉当前可视窗口覆盖的页（含 overscan），其余页清掉后滚动到时由 ensureRange 按需重拉；
+   *  - 首屏/无可见窗口时兜底拉第 0 页（含空库：保持旧行为用 /api/assets 拿空结果）。
+   */
+  function hotPageStarts(total: number): number[] {
+    if (!active) return []
+    const starts = new Set<number>()
+    if (visibleRange) {
+      const from = Math.max(0, Math.floor(visibleRange.start / PAGE) * PAGE)
+      const to = Math.min(total, visibleRange.end)
+      for (let p = from; p < to; p += PAGE) starts.add(p)
+    }
+    if (starts.size === 0) starts.add(0)
+    return [...starts].filter((p) => p < total || (p === 0 && total === 0))
+  }
+
+  /**
+   * 数据变更后的增量刷新（取代旧版「收集所有已加载页 → 全清 → 全部重拉」）：
+   *   - 隐藏中（搜索态 / 设置页等）：只记 hiddenDirty，不请求 /api/dates 与分页；
+   *   - 可见中：拉最新月份骨架，清空旧位置流缓存，只立即重拉当前可视页；
+   *     其余页变为缺失状态，滚动到可视区时由 GridScroller 的 ensureRange 按需加载。
+   */
   async function refresh(): Promise<void> {
+    if (!active) {
+      hiddenDirty = true
+      // 作废隐藏前发出的在途分页响应，避免旧数据写回（页缓存保留到恢复可见时统一替换）
+      dataVersion++
+      activeRequests.clear()
+      pageLoading.clear()
+      loading.value = false
+      return
+    }
     const requestId = ++monthsRequestSequence
     const res = await fetchDates({ source: filterStore.apiSource, type: filterStore.apiType })
     if (requestId !== monthsRequestSequence) return
-    const ranges = new Set([...pages.keys(), ...pageLoading, ...activeRequests.keys()])
-    if (ranges.size === 0) ranges.add(0)
-
+    if (!active) {
+      // 请求途中切到搜索/其他页面：不要覆盖数据与 hiddenDirty，等恢复可见再统一刷新
+      hiddenDirty = true
+      return
+    }
+    hiddenDirty = false
+    initialized = true
     dataVersion++
     activeRequests.clear()
     pageLoading.clear()
@@ -193,12 +262,17 @@ export const useAssetStore = defineStore('assets', () => {
     failedAt.clear()
     pages.clear()
     loading.value = false
-
     initMonths(res.items)
     const total = res.items.reduce((sum, month) => sum + month.count, 0)
-    for (const start of ranges) {
-      if (start < total || (start === 0 && total === 0)) ensureRange(start, start + PAGE)
+    for (const start of hotPageStarts(total)) {
+      ensureRange(start, start + PAGE)
     }
+  }
+
+  /** 重新可见时由 GridScroller 调用：隐藏期间有数据变更则补一次刷新 */
+  function resume(): Promise<void> {
+    if (!active || !hiddenDirty) return Promise.resolve()
+    return refresh()
   }
 
   /** 删除成功后同步本地状态（调用方负责调 API 与清空选中，这里只做缓存一致性）：
@@ -328,7 +402,10 @@ export const useAssetStore = defineStore('assets', () => {
     loadFirstPage,
     init,
     refresh,
+    resume,
     reset,
+    setActive,
+    setVisibleRange,
     findByIds,
   }
 })

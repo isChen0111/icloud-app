@@ -160,6 +160,7 @@ watch(query, (q) => {
     return
   }
   debounceTimer = window.setTimeout(() => {
+    const alreadySearching = hasSearched.value
     hasSearched.value = true
     searchStore.setQuery(t)
     // 换关键词 = 同一数据源内重新查询，GridScroller 的数据源 watch 不会触发，
@@ -167,7 +168,10 @@ watch(query, (q) => {
     // 必须等 nextTick：props.dataSource 的切换在组件更新时生效，
     // 立刻调用可能还把滚动归零打到照片墙上（连带把它缓存的滚动位置写成 0）
     void nextTick(() => scroller.value?.scrollToTop())
-    void searchStore.init() // 重置缓存 + 拉第一页（响应带回 total/months）
+    // 首次进入搜索态：由 GridScroller 的 dataSource watch 统一调用 searchStore.init()
+    // （这里再调一次会并发发两条相同的 /api/search，前一条被序号守卫丢弃）；
+    // 已在搜索态换词时 props.dataSource 引用没变，watch 不触发，需要在这里初始化新结果。
+    if (alreadySearching) void searchStore.init()
   }, 300)
 })
 
