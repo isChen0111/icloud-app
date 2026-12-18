@@ -7,7 +7,8 @@
  * 成本控制是这一段唯一需要留意的地方：
  *   - 签名未变的已入库文件 → 直接用库里的 content_identifier，**零 IO**（稳态不开销）
  *   - 新增 / 内容变化的图片 → exifr 顺带取（MakerNote 就在同一个 EXIF 段里）
- *   - 新增 / 内容变化的视频 → ffprobe（219ms/个）；批量首扫走纯 JS 快路径（#5）
+ *   - 新增 / 内容变化的视频 → 优先纯 JS 快路径（MP4/MOV/M4V）；解析失败、关键字段缺失
+ *     或 L3 抽样熔断 → 退回 ffprobe（约 219ms/个）
  */
 import { readImageMeta, readVideoFullMeta, type VideoFullMeta, type VideoMeta } from '../metadata/index.js'
 import { readContentIdentifier } from '../metadata/exifWrite.js'
@@ -21,8 +22,25 @@ import type { ExistingMeta, ProbeCache, RawFile } from './types.js'
 
 const log = createLogger('scanner')
 
-/** 批量首扫启用纯 JS 快路径的待探测视频数阈值（#5）。低于此值（日常增量）一律走 ffprobe。 */
-const FAST_PATH_MIN_VIDEOS = 1000
+/** 纯 JS mp4Probe 支持的容器扩展名（大小写不敏感；其余视频格式直接 ffprobe） */
+const FAST_PATH_VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v'])
+
+/** 文件是否走纯 JS 快路径（只按扩展名判断，解析失败/字段缺失时函数内部再退 ffprobe） */
+export function isFastPathVideoFile(fileName: string): boolean {
+  const dot = fileName.lastIndexOf('.')
+  return dot > 0 && FAST_PATH_VIDEO_EXTS.has(fileName.slice(dot).toLowerCase())
+}
+
+/**
+ * 快路径结果是否足够完整：宽高、时长、ISO 拍摄时间四项核心字段缺一不可。
+ *
+ * 解析器只读 moov；遇到非标准文件可能只拿到一半字段（例如缺 tkhd 宽高或 mvhd 时间）。
+ * 这类残缺结果直接入库后扫描会按签名跳过，用户永远看不到缺失字段被补回，
+ * 因此宁可退一次 ffprobe 拿完整值。contentIdentifier 为空不算缺失（普通视频没有实况 UUID）。
+ */
+export function hasCompleteFastPathMeta(vm: VideoMeta): boolean {
+  return vm.width != null && vm.height != null && vm.duration != null && vm.creationTime != null
+}
 
 /**
  * ffprobe 读失败时的占位（全空）。
@@ -181,16 +199,6 @@ export async function probeAll(
   // 扫描中途切库后 scanProgress 会换成新库状态；旧探测段只更新属于自己的进度。
   const ownerLibraryId = scanProgress.libraryId
 
-  /**
-   * 批量/增量口径（#5）：批量首扫（待探测视频 >= FAST_PATH_MIN_VIDEOS）走纯 JS 快路径，
-   * 日常增量一律走 ffprobe。未来新格式（新 iOS 改 meta 写法）的文件根本不会碰到纯 JS
-   * 解析器，风险归零；增量只有几百个文件，ffprobe 本来就不慢。
-   */
-  const pendingVideoCount = files.filter(
-    (f) => f.kind === 'video' && !reusableCidOf(f, existingMeta, options).reusable,
-  ).length
-  const useFastPath = pendingVideoCount >= FAST_PATH_MIN_VIDEOS
-
   /** 图片「配对基名」集合（L2 判定是否存在同名静止帧） */
   const imageKeySet = buildImageKeySet(files)
 
@@ -235,7 +243,7 @@ export async function probeAll(
     cache.metaSource.set(f.relPath, 'ffprobe')
   }
 
-  /** 视频走纯 JS 快路径（#5），带 L1/L2/L3 三层防御；不通过即退回 ffprobe */
+  /** 视频走纯 JS 快路径（MP4/MOV/M4V 默认路径），带 L1/L2/L3 三层防御；不通过即退回 ffprobe */
   const probeVideoFast = async (f: RawFile): Promise<void> => {
     // L3 熔断：不一致率超 1% 后本轮剩余全部退回 ffprobe
     if (fastPathCircuitBroken) {
@@ -257,7 +265,9 @@ export async function probeAll(
     }
     // L1 自洽校验：UUID 形态错（解析错位）→ 整文件退回；其余越界只置 null
     const vm = validateProbe(p)
-    if (!vm) {
+    // 关键字段缺失（宽高/时长/拍摄时间）→ 半残结果不入库，退 ffprobe 拿完整值；
+    // ffprobe 也读不到时由 probeVideoViaFfprobe 记录到 ffprobeFailed 并明确告警
+    if (!vm || !hasCompleteFastPathMeta(vm)) {
       await probeVideoViaFfprobe(f)
       return
     }
@@ -265,8 +275,10 @@ export async function probeAll(
     cache.cidOf.set(f.relPath, vm.contentIdentifier)
     cache.metaSource.set(f.relPath, 'container')
     fastPathParsed++
-    // L3 抽样复核：每 200 个纯 JS 结果抽 1 个额外跑 ffprobe 四项对比
-    if (fastPathParsed % 200 === 0) {
+    // L3 抽样复核：每轮首个结果 + 之后每 200 个抽 1 个额外跑 ffprobe 四项对比。
+    // 增量扫描通常只有几个到几十个视频，保留「每轮首个」让解析器回归能在小批量里也被发现
+    // （单个视频）：多花的 219ms 与原先整批走 ffprobe 持平，不会更慢。
+    if (fastPathParsed === 1 || fastPathParsed % 200 === 0) {
       fastPathSampled++
       // `ffprobeTruth` 为 null = 这次 ffprobe 读不出东西（超时被 kill / 损坏），
       // **不代表纯 JS 结果错**，不参与不一致计数（原来的写法把这种情况算成不一致，
@@ -301,7 +313,7 @@ export async function probeAll(
       cache.cidOf.set(f.relPath, meta.contentIdentifier)
       return
     }
-    if (useFastPath) await probeVideoFast(f)
+    if (isFastPathVideoFile(f.fileName)) await probeVideoFast(f)
     else await probeVideoViaFfprobe(f)
   }
 

@@ -13,7 +13,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diffVideoMeta, ffprobeTruth } from './probe.js'
+import { diffVideoMeta, ffprobeTruth, hasCompleteFastPathMeta, isFastPathVideoFile } from './probe.js'
 import type { VideoFullMeta } from '../metadata/index.js'
 import type { VideoMeta } from '../metadata/index.js'
 
@@ -89,4 +89,26 @@ test('diffVideoMeta：一侧有值另一侧为空（解析漏读）→ 报出来
   const diff = diffVideoMeta(meta({ width: null, height: null }), meta())
   assert.equal(diff.length, 1)
   assert.match(diff[0]!, /尺寸 空 vs 2160x3840/)
+})
+
+test('isFastPathVideoFile：MP4/MOV/M4V 默认走纯 JS（大小写不敏感），其他格式走 ffprobe', () => {
+  assert.equal(isFastPathVideoFile('IMG_0001.MOV'), true)
+  assert.equal(isFastPathVideoFile('clip.mp4'), true)
+  assert.equal(isFastPathVideoFile('clip.M4V'), true)
+  assert.equal(isFastPathVideoFile('clip.mov'), true)
+  assert.equal(isFastPathVideoFile('clip.mkv'), false)
+  assert.equal(isFastPathVideoFile('clip.avi'), false)
+  assert.equal(isFastPathVideoFile('clip.webm'), false)
+  assert.equal(isFastPathVideoFile('noext'), false)
+  assert.equal(isFastPathVideoFile('.mp4'), false, '只有扩展名不算文件')
+})
+
+test('hasCompleteFastPathMeta：宽高/时长/拍摄时间缺一项就必须回退 ffprobe', () => {
+  assert.equal(hasCompleteFastPathMeta(meta()), true)
+  assert.equal(hasCompleteFastPathMeta(meta({ width: null })), false)
+  assert.equal(hasCompleteFastPathMeta(meta({ height: null })), false)
+  assert.equal(hasCompleteFastPathMeta(meta({ duration: null })), false)
+  assert.equal(hasCompleteFastPathMeta(meta({ creationTime: null })), false)
+  // 普通视频没有实况 UUID 是正常情况，不触发回退
+  assert.equal(hasCompleteFastPathMeta(meta({ contentIdentifier: null })), true)
 })
