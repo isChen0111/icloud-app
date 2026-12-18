@@ -112,21 +112,8 @@ import { version as appVersion } from '../../../package.json'
         <div class="feat-d">自动按日期归置、补拍摄时间、配对实况</div>
       </div>
     </div>
-    <div class="feat">
-      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M2.5 4.5a6 6 0 0 1 10.5-1.8" />
-        <path d="M13.5 2.5v3h-3" />
-        <path d="M13.5 11.5a6 6 0 0 1-10.5 1.8" />
-        <path d="M2.5 13.5v-3h3" />
-        <circle cx="8" cy="8" r="1.8" />
-      </svg>
-      <div class="feat-body">
-        <div class="feat-t">自动扫描与监听</div>
-        <div class="feat-d">目录变化自动增量入库；批量搬运时可暂停监听，预览先出、结束全量对账</div>
-      </div>
-    </div>
-    <!-- 2026-12 新增：云端对齐检查与云端空间释放。排在最后，与上面「怎么把照片弄进来」
-         形成「进来之后怎么核对、怎么腾空间」的收尾 -->
+    <!-- 2026-12 新增：云端对齐检查与云端空间释放。接在「怎么把照片弄进来」之后，
+         形成「进来之后怎么核对、怎么腾空间」的收尾，再往下是性能亮点 -->
     <div class="feat">
       <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
         <rect x="2" y="2.5" width="12" height="11" rx="2" />
@@ -146,6 +133,20 @@ import { version as appVersion } from '../../../package.json'
       <div class="feat-body">
         <div class="feat-t">云端空间释放</div>
         <div class="feat-d">按容量把云端视频搬回本机，校验通过后再删云端原片</div>
+      </div>
+    </div>
+    <!-- 性能亮点成对放一行：自动扫描与监听 + 硬件自适应调度 -->
+    <div class="feat">
+      <svg class="feat-ico" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2.5 4.5a6 6 0 0 1 10.5-1.8" />
+        <path d="M13.5 2.5v3h-3" />
+        <path d="M13.5 11.5a6 6 0 0 1-10.5 1.8" />
+        <path d="M2.5 13.5v-3h3" />
+        <circle cx="8" cy="8" r="1.8" />
+      </svg>
+      <div class="feat-body">
+        <div class="feat-t">自动扫描与监听</div>
+        <div class="feat-d">目录变化自动增量入库；批量搬运时可暂停监听，预览先出、结束全量对账</div>
       </div>
     </div>
     <div class="feat">
