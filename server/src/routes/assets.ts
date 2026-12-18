@@ -14,7 +14,7 @@ import { config } from '../config.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
 import { parseOffset } from '../utils/paging.js'
 import { type AssetSource, type AssetType, parseSourceParam, parseTypeParam } from '../utils/path.js'
-import { type AssetDetailRow, type AssetRow, toDto } from '../assets/dto.js'
+import { type AssetDetailRow, type AssetRow, movedIdsForRow, toDto, toDtoList } from '../assets/dto.js'
 import { decodeCursor, encodeCursor } from '../assets/cursor.js'
 import { endAssetDelete, parseDeleteBody, runAssetDelete, tryBeginAssetDelete } from '../assets/deleteFlow.js'
 import { isMigrateBusy } from '../migrate/state.js'
@@ -97,7 +97,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     const last = page[page.length - 1]
 
     return reply.send({
-      items: page.map(toDto),
+      items: toDtoList(page),
       offset, // 本页在全局倒序流中的起始位置（前端跳转后记录，供下一次续载定位）
       // 还有下一页时，用本页最后一条的位置编码游标（offset 跳页后同样无缝接续）
       nextCursor: hasMore && last ? encodeCursor(last.taken_at_utc, last.id) : null,
@@ -145,25 +145,25 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
 
     // 前一张 = 更新的一张；(UTC 时刻, id) 字典序更大。
     // 同时取邻居的 file_mtime：前端详情页预取/预热大图需要拼与详情一致的 rev URL。
+    // 行值比较与 OR 写法语义相同，但能直接走 idx_assets_taken_utc 的索引范围，
+    // 避免 MULTI-INDEX OR + 临时排序（EXPLAIN QUERY PLAN 已验证）。
     const rowSort = row.taken_at_utc
     const prev = db
       .prepare(
         `SELECT id, file_mtime FROM assets
-         WHERE ${filterCond}((${SORT_UTC} > ?) OR (${SORT_UTC} = ? AND id > ?))
+         WHERE ${filterCond}(${SORT_UTC}, id) > (?, ?)
          ORDER BY ${SORT_UTC} ASC, id ASC LIMIT 1`,
       )
-      .get(...filterArgs, rowSort, rowSort, row.id) as
-      { id: number; file_mtime: number | null } | undefined
+      .get(...filterArgs, rowSort, row.id) as { id: number; file_mtime: number | null } | undefined
 
     // 后一张 = 更旧的一张
     const next = db
       .prepare(
         `SELECT id, file_mtime FROM assets
-         WHERE ${filterCond}((${SORT_UTC} < ?) OR (${SORT_UTC} = ? AND id < ?))
+         WHERE ${filterCond}(${SORT_UTC}, id) < (?, ?)
          ORDER BY ${SORT_UTC} DESC, id DESC LIMIT 1`,
       )
-      .get(...filterArgs, rowSort, rowSort, row.id) as
-      { id: number; file_mtime: number | null } | undefined
+      .get(...filterArgs, rowSort, row.id) as { id: number; file_mtime: number | null } | undefined
 
     // 实况照片的播放视频相对路径（供前端拼 /api/video/stream）
     const liveVideo = row.live_video ?? null
@@ -178,13 +178,13 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       db
         .prepare(
           `SELECT COUNT(*) AS c FROM assets
-           WHERE ${filterCond}((${SORT_UTC} > ?) OR (${SORT_UTC} = ? AND id > ?))`,
+           WHERE ${filterCond}(${SORT_UTC}, id) > (?, ?)`,
         )
-        .get(...filterArgs, rowSort, rowSort, row.id) as { c: number }
+        .get(...filterArgs, rowSort, row.id) as { c: number }
     ).c
 
     return reply.send({
-      ...toDto(row),
+      ...toDto(row, movedIdsForRow(row)),
       liveVideo,
       prevId: prev?.id ?? null,
       nextId: next?.id ?? null,

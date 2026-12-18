@@ -59,7 +59,7 @@ export type Provenance = 'cloud' | 'migrated' | 'local'
  *
  * 台账那一半只在导入目录下才需要查：`icloud/` 里不可能有迁移产物（迁移是搬出去的）。
  */
-export function resolveProvenance(source: AssetSource, id: number, moved: Set<number>): Provenance {
+export function resolveProvenance(source: AssetSource, id: number, moved: ReadonlySet<number>): Provenance {
   if (source === 'icloud') return 'cloud'
   return moved.has(id) ? 'migrated' : 'local'
 }
@@ -91,8 +91,27 @@ export interface AssetDetailRow extends AssetRow {
   live_video: string | null
 }
 
-/** 输出给前端的资产结构（不含内部状态字段）；导出供 search 路由复用 */
-export function toDto(row: AssetRow): AssetDto {
+const EMPTY_MOVED_IDS: ReadonlySet<number> = new Set()
+
+/**
+ * 单行资产的迁移台账集合：只有 import 行才需要读台账，icloud 行直接返回空集合。
+ * 照片墙/搜索等批量场景请改用 `toDtoList()`，整页共享一次读取。
+ */
+export function movedIdsForRow(row: AssetRow): ReadonlySet<number> {
+  return row.source === 'import' ? getMovedIds() : EMPTY_MOVED_IDS
+}
+
+/** 批量转 DTO：整页最多取一次台账（且页内全是 icloud 行时完全不读） */
+export function toDtoList(rows: readonly AssetRow[]): AssetDto[] {
+  const movedIds = rows.some((r) => r.source === 'import') ? getMovedIds() : EMPTY_MOVED_IDS
+  return rows.map((row) => toDto(row, movedIds))
+}
+
+/**
+ * 输出给前端的资产结构（不含内部状态字段）；导出供 search 路由复用。
+ * `movedIds` 由调用方按请求取一次后传入，避免每行一次台账指纹读盘。
+ */
+export function toDto(row: AssetRow, movedIds: ReadonlySet<number>): AssetDto {
   const source: AssetSource = row.source === 'import' ? 'import' : 'icloud'
   return {
     id: row.id,
@@ -105,8 +124,7 @@ export function toDto(row: AssetRow): AssetDto {
     dateConfidence: row.date_confidence,
     tzOffsetMinutes: row.tz_offset_minutes,
     source,
-    // 台账读取走缓存（getMovedIds），每行只是一次 Set.has，不读盘
-    provenance: resolveProvenance(source, row.id, getMovedIds()),
+    provenance: resolveProvenance(source, row.id, movedIds),
     width: row.width,
     height: row.height,
     duration: row.duration,

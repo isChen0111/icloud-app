@@ -6,10 +6,14 @@
  *      下次扫描以新 id 复活（用户的忽略/失败状态丢失）
  *   ② 扫描 / 同步在途时 DELETE 一律 409，避免与删除对账、icloudpd 写盘互相踩
  */
-import { testInLibrary as test } from '../test-utils/libraryScope.js'
+import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { unlinkAssetFiles, filterDeletable, selectDeletable } from '../assets/fileOps.js'
-import { resolveProvenance } from '../assets/dto.js'
+import { resolveProvenance, toDto, toDtoList, type AssetRow } from '../assets/dto.js'
+import { newBatchId, writeBatch } from '../migrate/store.js'
 import { assertIdle } from '../core/jobs.js'
 import { scanProgress } from '../scanner/index.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
@@ -130,4 +134,69 @@ test('resolveProvenance：云端目录一律 cloud，导入目录按台账分 mi
   assert.equal(resolveProvenance('import', 11557, moved), 'migrated')
   // 导入目录 + 台账没有 → 从未上过云端（其他设备导入 / 上传）
   assert.equal(resolveProvenance('import', 12897, moved), 'local')
+})
+
+function assetRow(over: Partial<AssetRow> & { id: number }): AssetRow {
+  return {
+    type: 'photo',
+    filename: `IMG_${over.id}.HEIC`,
+    source: 'icloud',
+    width: 100,
+    height: 100,
+    duration: null,
+    orientation: 1,
+    gps_lat: null,
+    gps_lon: null,
+    file_mtime: 123,
+    taken_at_utc: '2026-01-01T00:00:00.000Z',
+    taken_at_local: '2026-01-01T08:00:00+08:00',
+    tz_offset_minutes: 480,
+    date_source: 'exif-datetime',
+    date_confidence: 'high',
+    date_precision: 'second',
+    date_raw: null,
+    ...over,
+  }
+}
+
+test('toDtoList：整页共享一次台账；import 按 migrated/local 区分，icloud 恒为 cloud', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assets-dto-'))
+  try {
+    overridePathsForTest({ cacheDir: dir })
+    fs.mkdirSync(path.join(dir, 'migrate-batches'), { recursive: true })
+    writeBatch({
+      batchId: newBatchId(),
+      libraryId: 1,
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      ackAt: null,
+      entries: [
+        {
+          id: 2,
+          filename: 'IMG_2.MOV',
+          size: 10,
+          dateTaken: '2026-01-01T08:00:00+08:00',
+          fromPath: 'icloud/2026/01/01/IMG_2.MOV',
+          toPath: 'import/2026/01/01/IMG_2.MOV',
+          cloudDeleted: true,
+          status: 'moved',
+          at: new Date().toISOString(),
+        },
+      ],
+    })
+
+    const items = toDtoList([
+      assetRow({ id: 1, source: 'icloud' }),
+      assetRow({ id: 2, source: 'import' }),
+      assetRow({ id: 3, source: 'import' }),
+    ])
+    assert.deepEqual(
+      items.map((i) => i.provenance),
+      ['cloud', 'migrated', 'local'],
+    )
+    // 单行入口与批量口径一致
+    assert.equal(toDto(assetRow({ id: 3, source: 'import' }), new Set([3])).provenance, 'migrated')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
