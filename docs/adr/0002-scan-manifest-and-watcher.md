@@ -2,7 +2,7 @@
 
 - 状态：已采纳；**部分被 ADR-0007 取代（2026-12-17 多库独立运行时）**：切换库不再触发扫描，本文关于「切库扫描 / 切库后无变化检查」的条款只适用于旧单活跃库模型；启动对账、watcher、导入、手动扫描的其余决定继续有效（2026-12-18 校验）
 - 相关代码：`server/src/scanner/`、`server/src/db/libraryMigrations.ts`（v7 `media_manifest`）、`web/src/stores/tasks.ts`
-- 相关文档：`docs/架构/01-后端与数据.md`、`docs/性能审查与优化方案.md`；历史设计记录见 `docs/archive/扫描机制重构设计-2026-12-17.md`
+- 相关文档：`docs/架构/01-后端与数据.md`、`docs/archive/性能审查与优化方案-2026-12-17.md`；历史设计记录见 `docs/archive/扫描机制重构设计-2026-12-17.md`
 
 ## 背景
 
