@@ -215,6 +215,25 @@ const rowVirtualizer = useVirtualizer({
   getItemKey: (index) => rows.value[index]?.key ?? index,
 })
 
+/**
+ * 可视（含 overscan）资产行 → 确保数据已加载，并把全局位置区间告诉数据源。
+ * 除了滚动时触发，也在数据源切换/刷新/KeepAlive 恢复后显式调用：
+ * 刷新只重拉可视页，若虚拟行索引恰好没变，单靠 watch 不会再次触发。
+ */
+function ensureVisibleRows(): void {
+  const data = props.dataSource
+  let start = Infinity
+  let end = -1
+  for (const v of rowVirtualizer.value?.getVirtualItems() ?? []) {
+    const r = rows.value[v.index]
+    if (!r || r.type !== 'asset') continue
+    data.ensureRange(r.start, r.end)
+    if (r.start < start) start = r.start
+    if (r.end > end) end = r.end
+  }
+  if (start < end) data.setVisibleRange?.(start, end)
+}
+
 /** 取某资产行的数据；未加载返回 null（模板渲染占位骨架） */
 function rowAssets(index: number): AssetDto[] | null {
   const r = rows.value[index]
@@ -229,12 +248,7 @@ function rowAssets(index: number): AssetDto[] | null {
  */
 watch(
   () => (rowVirtualizer.value?.getVirtualItems() ?? []).map((v) => v.index).join(','),
-  () => {
-    for (const v of rowVirtualizer.value?.getVirtualItems() ?? []) {
-      const r = rows.value[v.index]
-      if (r && r.type === 'asset') props.dataSource.ensureRange(r.start, r.end)
-    }
-  },
+  () => ensureVisibleRows(),
   { flush: 'post' },
 )
 
@@ -425,11 +439,15 @@ function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape') selectionStore.clearSelection()
 }
 onDeactivated(() => {
+  props.dataSource.setActive?.(false)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('pointerup', onWindowPointerUp)
   window.removeEventListener('pointercancel', onWindowPointerUp)
 })
 onActivated(() => {
+  props.dataSource.setActive?.(true)
+  // 失活期间若有数据变更，这里补一次增量刷新（无变更时是空操作）
+  void Promise.resolve(props.dataSource.resume?.()).catch(() => {})
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('pointerup', onWindowPointerUp)
   window.addEventListener('pointercancel', onWindowPointerUp)
@@ -440,7 +458,10 @@ onActivated(() => {
   // 先等一帧：DOM 重新插入 + ResizeObserver 把真实宽度写回后，
   // measure 用真实 rowHeight 重算 measurements，再派发 scroll 更新可视窗口，
   // 否则会用 deactivate 期间被污染的兜底行高（200px）测量 → 行与行重叠/间距异常
-  requestAnimationFrame(() => remeasureKeepingAnchor())
+  requestAnimationFrame(() => {
+    remeasureKeepingAnchor()
+    ensureVisibleRows()
+  })
 })
 
 /**
@@ -460,18 +481,26 @@ const scrollBySource = new WeakMap<GridDataSource, number>()
 watch(
   () => props.dataSource,
   (next, prev) => {
-    if (prev) scrollBySource.set(prev, savedScrollTop)
+    if (prev) {
+      prev.setActive?.(false)
+      scrollBySource.set(prev, savedScrollTop)
+    }
+    next.setActive?.(true)
     const restore = scrollBySource.get(next) ?? 0
     lastRange.value = ''
     dateNavOpen.value = false
     savedScrollTop = restore
     if (scrollEl.value) scrollEl.value.scrollTop = restore
-    void next.init().then(() => {
-      rowVirtualizer.value?.measure()
-      // 骨架重建后总高度变了，切换瞬间写的 scrollTop 可能已被浏览器截断 → measure 后再写一次
-      if (scrollEl.value && savedScrollTop > 0) scrollEl.value.scrollTop = savedScrollTop
-      scrollEl.value?.dispatchEvent(new Event('scroll'))
-    })
+    void next
+      .init()
+      .then(() => {
+        rowVirtualizer.value?.measure()
+        // 骨架重建后总高度变了，切换瞬间写的 scrollTop 可能已被浏览器截断 → measure 后再写一次
+        if (scrollEl.value && savedScrollTop > 0) scrollEl.value.scrollTop = savedScrollTop
+        scrollEl.value?.dispatchEvent(new Event('scroll'))
+        ensureVisibleRows()
+      })
+      .catch(() => {})
   },
 )
 
@@ -498,6 +527,7 @@ watch(
     requestAnimationFrame(() => {
       rowVirtualizer.value?.measure()
       scrollEl.value?.dispatchEvent(new Event('scroll'))
+      ensureVisibleRows()
     })
   },
   { deep: true, flush: 'post' },
@@ -507,11 +537,13 @@ onMounted(async () => {
   window.addEventListener('pointerup', onWindowPointerUp)
   window.addEventListener('pointercancel', onWindowPointerUp)
   observeWidth()
+  props.dataSource.setActive?.(true)
   // 数据源初始化（照片墙：/api/dates + 首屏；搜索：匹配集骨架 + 首屏）
-  await props.dataSource.init()
+  await props.dataSource.init().catch(() => {})
   // 关键：虚拟器在 setup 时初始化，当时滚动容器还没挂载（getScrollElement 返回 null），
   // 必须在元素就绪 + 数据就绪后手动 measure 一次，虚拟行才会填充
   rowVirtualizer.value.measure()
+  ensureVisibleRows()
 
   // 前端缩略图调度器并发上限以后端 /api/stats 的 thumbConcurrency 为准
   // （后端 config 是唯一来源，防止前后端两个"8"各自硬编码后漂移）

@@ -291,6 +291,14 @@ export interface GridDataSource {
   ensureRange(start: number, end: number): void
   /** 初始化：拉月份骨架 + 首屏数据（幂等） */
   init(): Promise<void>
+  /**
+   * 以下为可选生命周期钩子（照片墙 assets store 实现，搜索 store 可不实现）：
+   * 让数据源知道自己是当前可见视图以及视口落在哪些全局位置，刷新时只重拉可视页。
+   */
+  setActive?(active: boolean): void
+  setVisibleRange?(start: number, end: number): void
+  /** 重新可见时调用：隐藏期间若有数据变更，在这里补一次刷新 */
+  resume?(): Promise<void> | void
 }
 
 /** 缩略图档位 */

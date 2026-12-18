@@ -395,7 +395,7 @@ describe('扫描基线与库切换', () => {
     expect(mockFetchAssets).toHaveBeenCalled()
   })
 
-  it('缩略图并发上限以后端交互预算为准（默认 2；浏览器同源上限 6 封顶）', async () => {
+  it('缩略图并发上限以后端下发预算为准（默认 2；浏览器同源上限 6 封顶）', async () => {
     expect(store.thumbConcurrency).toBe(2)
     await load(makeStats({ thumbConcurrency: 3 }))
     expect(store.thumbConcurrency).toBe(3)
