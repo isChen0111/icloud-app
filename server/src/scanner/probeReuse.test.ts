@@ -1,5 +1,8 @@
 import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { probeAll } from './probe.js'
 import { manifestKey } from './manifest.js'
 import { scanProgress } from './state.js'
@@ -82,5 +85,53 @@ test('probeAll：首个文件完成即上报进度，不再等满 200 个', asyn
   } finally {
     scanProgress.scannedFiles = 0
     scanProgress.message = ''
+  }
+})
+
+/** 构造一个最小但字段完整的 ISO BMFF（moov/mvhd + trak/tkhd），只给 mp4Probe 解析用 */
+function minimalMp4(): Buffer {
+  const box = (type: string, ...parts: Buffer[]): Buffer => {
+    const body = Buffer.concat(parts)
+    const head = Buffer.alloc(8)
+    head.writeUInt32BE(8 + body.length, 0)
+    head.write(type, 4, 'latin1')
+    return Buffer.concat([head, body])
+  }
+  // mvhd v0：creation=2024-01-01 UTC（Mac 纪元秒）、timescale=600、duration=2400（4 秒）
+  const mvhd = Buffer.alloc(20)
+  mvhd.writeUInt32BE(1704067200 + 2082844800, 4)
+  mvhd.writeUInt32BE(600, 12)
+  mvhd.writeUInt32BE(2400, 16)
+  // tkhd v0：matrix 全 0（rotation=0），尾部 16.16 定点宽高 = 1920x1080
+  const tkhd = Buffer.alloc(84)
+  tkhd.writeUInt32BE(1920 * 65536, 76)
+  tkhd.writeUInt32BE(1080 * 65536, 80)
+  return box('moov', box('mvhd', mvhd), box('trak', box('tkhd', tkhd)))
+}
+
+test('probeAll：增量少量 MP4 也默认走纯 JS 快路径，字段完整时 metaSource=container', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-fast-path-'))
+  try {
+    const absPath = path.join(dir, 'clip.mp4')
+    fs.writeFileSync(absPath, minimalMp4())
+    const stat = fs.statSync(absPath)
+    const file: RawFile = {
+      relPath: 'import/clip.mp4',
+      absPath,
+      fileName: 'clip.mp4',
+      kind: 'video',
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+    }
+    const probe = await probeAll([file], new Map())
+    assert.equal(probe.metaSource.get(file.relPath), 'container')
+    const vm = probe.videoMeta.get(file.relPath)
+    assert.equal(vm?.width, 1920)
+    assert.equal(vm?.height, 1080)
+    assert.equal(vm?.duration, 4)
+    assert.equal(vm?.creationTime, '2024-01-01T00:00:00.000Z')
+    assert.equal(probe.cidOf.get(file.relPath), null)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
