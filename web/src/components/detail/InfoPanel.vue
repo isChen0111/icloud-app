@@ -9,6 +9,7 @@
  * 主题：全部走全局 CSS 变量（--bg-panel / --text-1/2/3 / --border / --bg-meta），
  * 浅色深色自动适配，无需额外判断。
  */
+import { computed } from 'vue'
 import ModalShell from '../base/ModalShell.vue'
 import { Z } from '../../utils/layers'
 import type { AssetInfo } from '../../types'
@@ -23,7 +24,7 @@ import {
   formatTakenFull,
 } from '../../utils/format'
 
-defineProps<{
+const props = defineProps<{
   /** 信息数据（由父组件拉取后传入；null = 加载中） */
   info: AssetInfo | null
   /** 是否正在加载 */
@@ -36,16 +37,14 @@ const emit = defineEmits<{ close: [] }>()
 const typeLabel: Record<string, string> = { photo: '照片', live: '实况照片', video: '视频' }
 
 /**
- * 「来源」一行的人话版本（三态与照片墙角标同一套判据）。
- *
- * 角标只能放三个字，这里能把「为什么」说全；措辞跟 README 的
- * 「云端目录跟云端走、导入目录不跟云端走」一致。
+ * 「来源」一行只标注目录归属：云端备份目录（icloud/）或本地导入目录（import/）。
+ * 用「备份目录」而不是「云端资源」，避免误解成文件还占着云端空间；只配图标，不加状态和说明。
  */
-const provenanceText: Record<string, string> = {
-  cloud: '云端目录 icloud/ · 与云端一致',
-  migrated: '导入目录 import/ · 已迁出云端',
-  local: '导入目录 import/ · 仅本机，云端没有',
-}
+const sourceMeta = computed(() =>
+  props.info?.source === 'icloud'
+    ? { label: '云端备份目录', tone: 'cloud' }
+    : { label: '本地导入目录', tone: 'local' },
+)
 
 /** 日期来源（信息面板透明化：让用户知道这个时间是 EXIF 还是文件时间兜底） */
 const dateSourceText: Record<string, string> = {
@@ -105,9 +104,38 @@ const confidenceText: Record<string, string> = {
             <dt>文件名</dt>
             <dd class="mono">{{ info.filename }}</dd>
           </div>
-          <div class="row">
+          <div class="row source-row">
             <dt>来源</dt>
-            <dd>{{ provenanceText[info.provenance] ?? info.provenance }}</dd>
+            <dd class="source-cell">
+              <span class="source-label">
+                <svg
+                  v-if="sourceMeta.tone === 'cloud'"
+                  class="source-icon"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4.5 12.5h7a2.5 2.5 0 0 0 .4-4.97A4 4 0 0 0 4.2 6.9 2.9 2.9 0 0 0 4.5 12.5Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg v-else class="source-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.2l1.3 1.5h5.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                {{ sourceMeta.label }}
+              </span>
+            </dd>
           </div>
           <template v-if="info.device">
             <div class="row">
@@ -280,6 +308,27 @@ const confidenceText: Record<string, string> = {
 .date-confidence {
   color: var(--text-3);
   font-size: 12px;
+}
+/* 来源行：仅图标 + 目录名 */
+.source-row {
+  align-items: center;
+}
+.source-cell {
+  display: flex;
+  justify-content: flex-end;
+}
+.source-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-1);
+}
+.source-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--text-2);
 }
 .mono {
   font-family: ui-monospace, 'SF Mono', Consolas, monospace;
