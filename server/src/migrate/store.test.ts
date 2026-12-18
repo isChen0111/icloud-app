@@ -16,6 +16,7 @@ import {
   collectMoveFixups,
   collectMovedIds,
   getFixups,
+  getLedgerSnapshot,
   getMovedIds,
   listBatches,
   listFixups,
@@ -184,6 +185,44 @@ test('同一 id 跨批次的最终状态才算数（补搬成功后 stuckCount �
   assert.equal(sum.movedCount, 1, '同一条视频只能算一次已迁移')
   assert.equal(sum.movedBytes, 100)
   assert.deepEqual([...getFixups().keys()], [])
+})
+
+test('台账快照：多个读取入口共享一次解析，外部新增台账/写入后自动刷新', () => {
+  const dir = useTempCache()
+  writeBatch(batch([entry({ id: 61 }), entry({ id: 62, status: 'failed', cloudDeleted: true })]))
+
+  const snap1 = getLedgerSnapshot()
+  assert.equal(getLedgerSnapshot(), snap1, '账本未变化时复用同一份快照')
+  assert.equal(listBatches(), snap1.batches)
+  assert.equal(getMovedIds(), snap1.movedIds)
+  assert.equal(getFixups(), snap1.fixups)
+  assert.equal(snap1.summary.movedCount, 1)
+  assert.equal(snap1.summary.stuckCount, 1)
+
+  // 绕过 writeBatch 手工放一份新批次（模拟迁移进程/用户手动拷贝）：目录指纹变化后必须重建
+  const external = batch([entry({ id: 63 })])
+  fs.mkdirSync(path.join(dir, 'migrate-batches'), { recursive: true })
+  fs.writeFileSync(
+    path.join(dir, 'migrate-batches', `${external.batchId}.json`),
+    JSON.stringify(external),
+    'utf8',
+  )
+  const snap2 = getLedgerSnapshot()
+  assert.notEqual(snap2, snap1)
+  assert.equal(snap2.batches.length, 2)
+  assert.deepEqual(
+    [...getMovedIds()].sort((a, b) => a - b),
+    [61, 63],
+  )
+
+  // writeBatch 清空快照：下一轮立刻看到新条目
+  writeBatch(batch([entry({ id: 64 })]))
+  const snap3 = getLedgerSnapshot()
+  assert.notEqual(snap3, snap2)
+  assert.deepEqual(
+    [...getMovedIds()].sort((a, b) => a - b),
+    [61, 63, 64],
+  )
 })
 
 test('listFixups：按容量降序、截断到 limit、给出合计字节', () => {

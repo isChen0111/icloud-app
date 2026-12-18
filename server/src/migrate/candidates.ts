@@ -13,7 +13,7 @@ import { getCurrentLibrary } from '../context.js'
 import { libraryImportDir } from '../db/libraries.js'
 import { dateToDir } from '../import/conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
-import { collectMovedIds, getFixups, summarizeLedger } from './store.js'
+import { getLedgerSnapshot, type LedgerSnapshot } from './store.js'
 import { moveManifestEntry } from '../scanner/manifest.js'
 import type { CandidatePage, MigrateCandidate, MigrateProgress } from './types.js'
 
@@ -58,12 +58,11 @@ export function icloudVideoTotals(): { count: number; bytes: number } {
   return { count: row.n, bytes: row.b }
 }
 
-export function buildProgress(): MigrateProgress {
+export function buildProgress(ledger: LedgerSnapshot = getLedgerSnapshot()): MigrateProgress {
   const totals = icloudVideoTotals()
-  const ledger = summarizeLedger()
   return {
-    movedCount: ledger.movedCount,
-    movedBytes: ledger.movedBytes,
+    movedCount: ledger.summary.movedCount,
+    movedBytes: ledger.summary.movedBytes,
     totalCount: totals.count,
     totalBytes: totals.bytes,
   }
@@ -117,11 +116,13 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
       .get() as { n: number }
   ).n
 
-  const movedIds = collectMovedIds()
+  // 整次候选查询共用一份台账快照：已迁移 id 与待补搬集合不再各解析一遍 JSON
+  const ledger = getLedgerSnapshot()
+  const movedIds = ledger.movedIds
   // 待补搬的条目看起来就是普通候选（source 仍是 icloud，文件还在原处），
   // 但它已经**没有云端原片**可删了。打上标记后前端才能说清楚「这条只要搬，不会再动云端」，
   // 否则用户会以为还要再删一次、或者预检报「云端未找到」时以为出了错。
-  const fixups = getFixups()
+  const fixups = ledger.fixups
   const items: MigrateCandidate[] = rows.map((r) => ({
     id: r.id,
     filename: r.filename,
@@ -144,7 +145,7 @@ export function listCandidates(opts: { minSize?: number; limit?: number }): Cand
     pageBytes: items.reduce((sum, i) => sum + i.size, 0),
     skippedNoDate,
     items,
-    progress: buildProgress(),
+    progress: buildProgress(ledger),
   }
 }
 

@@ -42,12 +42,13 @@ function writeJsonAtomic(file: string, data: unknown): void {
 }
 
 /**
- * `getMovedIds()` / `getFixups()` 的缓存（见对应函数）。
- * 按 cacheDir 分库缓存：多库同时浏览时不能互相覆盖；stamp 是台账目录指纹，
- * 手工改台账 / 进程重启等绕过 writeBatch 的变化也能被识别并刷新。
+ * 台账快照缓存（按 cacheDir 分库隔离）。
+ *
+ * 同一份目录快照同时派生 summary / movedIds / fixups，避免 `/api/migrate/state`
+ * 每 2 秒轮询时把全部批次 JSON 解析 3 遍；账本目录指纹变化（外部新增/删除文件）
+ * 或 `writeBatch()` 落盘后整体失效，下一次请求只重新读盘一次。
  */
-const movedCaches = new Map<string, { stamp: number; ids: Set<number> }>()
-const fixupCaches = new Map<string, { stamp: number; map: Map<number, MigrateLedgerEntry> }>()
+const ledgerSnapshots = new Map<string, LedgerSnapshot>()
 
 /**
  * 台账目录的「指纹」：目录 mtime + 文件个数。
@@ -57,9 +58,9 @@ const fixupCaches = new Map<string, { stamp: number; map: Map<number, MigrateLed
  * 不加这一层，进程内的缓存就会一直返回旧值 —— 表现为「明明有 N 条待补搬，界面显示 0 条」。
  * 一次 readdir 的 mtime 读取成本远低于逐份 JSON.parse，足够便宜。
  */
-function ledgerStamp(): number {
+function ledgerStamp(cacheDir: string = libraryPaths().cacheDir): number {
   try {
-    const dir = batchDir()
+    const dir = batchDir(cacheDir)
     const files = fs.readdirSync(dir).filter((n) => n.endsWith('.json')).length
     return fs.statSync(dir).mtimeMs + files
   } catch {
@@ -70,15 +71,14 @@ function ledgerStamp(): number {
 export function writeBatch(batch: MigrateBatch): void {
   if (!isValidBatchId(batch.batchId)) throw new Error(`非法批次 id：${batch.batchId}`)
   writeJsonAtomic(path.join(batchDir(), `${batch.batchId}.json`), batch)
-  // 有新条目落盘 → 「已迁出云端」与「待补搬」的集合都变了，让各库缓存下一次重新读
-  movedCaches.clear()
-  fixupCaches.clear()
+  // 有新条目落盘 → 批次列表与派生集合都变了，下一次请求重新读盘并派生一份新快照
+  ledgerSnapshots.clear()
 }
 
-export function readBatch(batchId: string): MigrateBatch | null {
+function readBatchAt(cacheDir: string, batchId: string): MigrateBatch | null {
   if (!isValidBatchId(batchId)) return null
   try {
-    const raw = fs.readFileSync(path.join(batchDir(), `${batchId}.json`), 'utf8')
+    const raw = fs.readFileSync(path.join(batchDir(cacheDir), `${batchId}.json`), 'utf8')
     const parsed = JSON.parse(raw) as MigrateBatch
     if (!Array.isArray(parsed.entries)) return null
     return parsed
@@ -87,12 +87,15 @@ export function readBatch(batchId: string): MigrateBatch | null {
   }
 }
 
-/** 全部批次（按时间倒序）。读不出来的文件直接跳过——半截台账不能让整个功能不可用。 */
-export function listBatches(): MigrateBatch[] {
+export function readBatch(batchId: string): MigrateBatch | null {
+  return readBatchAt(libraryPaths().cacheDir, batchId)
+}
+
+function readBatchesFromDisk(cacheDir: string): MigrateBatch[] {
   let names: string[] = []
   try {
     names = fs
-      .readdirSync(batchDir())
+      .readdirSync(batchDir(cacheDir))
       .filter((n) => n.endsWith('.json') && !n.endsWith('.tmp'))
       .map((n) => n.replace(/\.json$/, ''))
   } catch {
@@ -100,7 +103,7 @@ export function listBatches(): MigrateBatch[] {
   }
   const out: MigrateBatch[] = []
   for (const name of names) {
-    const batch = readBatch(name)
+    const batch = readBatchAt(cacheDir, name)
     if (batch) out.push(batch)
   }
   out.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))
@@ -118,7 +121,15 @@ export interface LedgerSummary {
   cloudDeletedCount: number
 }
 
-export function summarizeLedger(): LedgerSummary {
+export interface LedgerSnapshot {
+  stamp: number
+  batches: MigrateBatch[]
+  summary: LedgerSummary
+  movedIds: Set<number>
+  fixups: Map<number, MigrateLedgerEntry>
+}
+
+function summarizeBatches(batches: MigrateBatch[]): LedgerSummary {
   let movedCount = 0
   let movedBytes = 0
   let cloudDeletedCount = 0
@@ -127,7 +138,7 @@ export function summarizeLedger(): LedgerSummary {
   // 而 movedCount 会把同一条视频数两遍（「已迁移 X 个」比实际多）。
   const settled = new Set<number>()
   let stuckCount = 0
-  for (const batch of listBatches()) {
+  for (const batch of batches) {
     for (const e of batch.entries) {
       if (settled.has(e.id)) continue
       settled.add(e.id)
@@ -146,7 +157,7 @@ export function summarizeLedger(): LedgerSummary {
 }
 
 /**
- * 「云端已删、本地没搬」的补做表：apply 时这些 id 不再走云端步骤，只补搬迁。
+ * 「云端已删、本地没搬」的补做表（构造快照时一次算好）。
  *
  * 没有这张表，一次搬迁失败会让该视频永久卡住：云端已经没了，
  * 下次预检只会得到「云端未找到」，用户再也没法把它搬进 import/。
@@ -156,12 +167,12 @@ export function summarizeLedger(): LedgerSummary {
  * （台账是历史证据，不删改）。只看旧记录的话，补搬完成后红条永远消失不掉，
  * 用户会以为补搬没生效、反复去点。
  *
- * `listBatches()` 已按 startedAt 倒序，所以倒着遍历、每个 id 只取第一次见到的即可。
+ * `batches` 已按 startedAt 倒序，所以逛一遍、每个 id 只取第一次见到的即可。
  */
-export function collectMoveFixups(): Map<number, MigrateLedgerEntry> {
+function fixupsFromBatches(batches: MigrateBatch[]): Map<number, MigrateLedgerEntry> {
   const out = new Map<number, MigrateLedgerEntry>()
   const seen = new Set<number>()
-  for (const batch of listBatches()) {
+  for (const batch of batches) {
     for (const e of batch.entries) {
       if (seen.has(e.id)) continue
       seen.add(e.id)
@@ -172,49 +183,70 @@ export function collectMoveFixups(): Map<number, MigrateLedgerEntry> {
 }
 
 /** 已迁移过的资产 id（前端标「曾迁移」用；只取 moved，避免把失败项也标上） */
-export function collectMovedIds(): Set<number> {
+function movedIdsFromBatches(batches: MigrateBatch[]): Set<number> {
   const out = new Set<number>()
-  for (const batch of listBatches()) {
+  for (const batch of batches) {
     for (const e of batch.entries) if (e.status === 'moved') out.add(e.id)
   }
   return out
 }
 
-/**
- * 带缓存的 `collectMovedIds()`。
- *
- * 照片墙每滚一页、每开一次详情都要问「这条是不是从云端迁出来的」，而
- * `collectMovedIds()` 要把台账目录整个读一遍（readdir + 逐份 JSON.parse）。
- * 台账只在迁移执行时变，所以按库缓存；`writeBatch()` 会把它置空。
- */
-export function getMovedIds(): Set<number> {
-  const stamp = ledgerStamp()
-  const cacheDir = libraryPaths().cacheDir
-  const cached = movedCaches.get(cacheDir)
-  if (!cached || cached.stamp !== stamp) {
-    const ids = collectMovedIds()
-    movedCaches.set(cacheDir, { stamp, ids })
-    return ids
+function buildLedgerSnapshot(cacheDir: string, stamp: number): LedgerSnapshot {
+  const batches = readBatchesFromDisk(cacheDir)
+  return {
+    stamp,
+    batches,
+    summary: summarizeBatches(batches),
+    movedIds: movedIdsFromBatches(batches),
+    fixups: fixupsFromBatches(batches),
   }
-  return cached.ids
 }
 
 /**
- * 带缓存的 `collectMoveFixups()`。
- *
- * 为什么要缓存：候选列表每换一次筛选、每重开一次窗口都会读它，而台账目录可能已经
- * 攒了几百个批次文件。与 `getMovedIds()` 同一套失效条件（`writeBatch()` + 切库）。
+ * 当前库的台账快照：一次 checkpoint 只读一次目录、解析一次 JSON。
+ * 路由/候选列表在单次请求里应复用它，避免各取所需时重复校验指纹。
+ */
+export function getLedgerSnapshot(): LedgerSnapshot {
+  const cacheDir = libraryPaths().cacheDir
+  const stamp = ledgerStamp(cacheDir)
+  const cached = ledgerSnapshots.get(cacheDir)
+  if (cached && cached.stamp === stamp) return cached
+  const snapshot = buildLedgerSnapshot(cacheDir, stamp)
+  ledgerSnapshots.set(cacheDir, snapshot)
+  return snapshot
+}
+
+/** 全部批次（按时间倒序，来自缓存快照）。读不出来的文件直接跳过——半截台账不能让整个功能不可用。 */
+export function listBatches(): MigrateBatch[] {
+  return getLedgerSnapshot().batches
+}
+
+export function summarizeLedger(): LedgerSummary {
+  return { ...getLedgerSnapshot().summary }
+}
+
+export function collectMoveFixups(): Map<number, MigrateLedgerEntry> {
+  return new Map(getLedgerSnapshot().fixups)
+}
+
+export function collectMovedIds(): Set<number> {
+  return new Set(getLedgerSnapshot().movedIds)
+}
+
+/**
+ * 带缓存的已迁移 id 集合（照片墙 / 搜索按页共享，不必每行读盘）。
+ * 台账只在迁移执行时变，所以按库缓存；`writeBatch()` 会把它置空。
+ */
+export function getMovedIds(): Set<number> {
+  return getLedgerSnapshot().movedIds
+}
+
+/**
+ * 带缓存的待补搬集合（候选列表打「待补搬」标记用）。
+ * 与 `getMovedIds()` 共用同一份快照，失效条件完全一致（`writeBatch()` + 目录指纹）。
  */
 export function getFixups(): Map<number, MigrateLedgerEntry> {
-  const stamp = ledgerStamp()
-  const cacheDir = libraryPaths().cacheDir
-  const cached = fixupCaches.get(cacheDir)
-  if (!cached || cached.stamp !== stamp) {
-    const map = collectMoveFixups()
-    fixupCaches.set(cacheDir, { stamp, map })
-    return map
-  }
-  return cached.map
+  return getLedgerSnapshot().fixups
 }
 
 /** 待补搬条目的精简视图（给前端展示「哪几条卡住了」，不含路径细节） */
@@ -228,8 +260,10 @@ export interface FixupSummary {
   error?: string
 }
 
-export function listFixups(limit = 20): { total: number; totalBytes: number; items: FixupSummary[] } {
-  const fixups = getFixups()
+export function listFixups(
+  limit = 20,
+  fixups: ReadonlyMap<number, MigrateLedgerEntry> = getFixups(),
+): { total: number; totalBytes: number; items: FixupSummary[] } {
   let totalBytes = 0
   for (const e of fixups.values()) totalBytes += e.size
   const all = [...fixups.values()].sort((a, b) => b.size - a.size)
