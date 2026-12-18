@@ -119,8 +119,8 @@ export const useTaskStore = defineStore('tasks', () => {
   let sequence = 0
   /** 写回代数：任何本地写回 +1，用来识别「这份响应比我手里的旧」 */
   let stateEpoch = 0
-  /** 扫描基线：首轮只建立基线，不当成「扫描完成」 */
-  let baselineRunId: number | null = null
+  /** 照片墙已同步到的数据版本：null = 当前库基线尚未建立（冷启动/刚切库）；-1 = 上次刷新失败待重试 */
+  let baselineDataVersion: number | null = null
   let baselineStatus: Stats['scan']['status'] = 'idle'
   /**
    * 「这份响应比本地写回旧」时置位，交给本次请求的 finally 去排一次 300ms 补拉。
@@ -218,9 +218,9 @@ export const useTaskStore = defineStore('tasks', () => {
     // 删库后接管都会经过这条路；幂等，每次写一遍即可，不必比较是否变化。
     setThumbLibrary(next.library?.id ?? null)
 
-    // 后端热切换 / 删库后接管：库变了，扫描基线作废，
-    // 否则新库的第一个快照会被误判成「扫描完成」而触发一次无谓的照片墙重建
-    if (prev && prev.library?.id !== next.library?.id) baselineRunId = null
+    // 后端热切换 / 删库后接管：库变了，数据版本基线作废，
+    // 否则新库的第一个快照会被误判成「数据变了」而触发一次无谓的照片墙重建
+    if (prev && prev.library?.id !== next.library?.id) baselineDataVersion = null
 
     detectScanCompletion(next, prev === null)
     // 这一份快照可能刚显示出「有任务了」，把空闲档立刻提到活跃档
@@ -228,41 +228,51 @@ export const useTaskStore = defineStore('tasks', () => {
   }
 
   /**
-   * 扫描完成 → 刷新照片墙。
+   * 数据版本变化 → 刷新照片墙。
    * 这是原先耦合在 App 的 pollStats 里的副作用，移到「状态变化」处：
    * 它不该由「轮询到这个动作」触发，失败也不该像旧实现那样 return 掉基线推进。
    *
-   * 2026-12-17：终态不再无条件重建照片墙。稳态检查/切库后的无变化快速检查
-   * （`assetsChanged=false`）数据库内容没变，照片墙已经由切库重建/当前缓存正确展示，
-   * 再 refresh 会白白清空骨架和页缓存、造成肉眼可见的二次刷新。
-   * 仅当扫描确实改过资产（新增/修正/删除）才刷新；首次打开的空墙和扫描中途首批入库仍照旧兜底。
+   * 2026-12-17：终态不再无条件重建照片墙，改用持久化 dataVersion：
+   *   - 无变化快速检查/切库检查时版本没变，不刷新（避免肉眼可见的二次刷新）；
+   *   - 扫描入库、孤儿删除、单条删除、重复标记、迁移改行都会推进版本（即使扫描轮询
+   *     漏掉了扫描终态，下一次 /api/stats 也能补上刷新）；
+   *   - 扫描进行中版本变了但还不是空墙时，先不中途刷，等扫描结束后的快照再刷一次。
    */
   function detectScanCompletion(next: Stats, isFirstSnapshot: boolean): void {
-    const { runId, status, assetsChanged } = next.scan
+    const { status } = next.scan
     const galleryEmpty = assetStore.totalCount === 0
-    /** 本次扫描刚结束（runId 变了，或上一轮还在 scanning） */
-    const justFinished =
-      (status === 'done' || status === 'error') && (runId !== baselineRunId || baselineStatus === 'scanning')
+    const versionChanged = baselineDataVersion !== null && next.dataVersion !== baselineDataVersion
+    /** 本次扫描刚结束（上一轮还在 scanning） */
+    const justFinished = (status === 'done' || status === 'error') && baselineStatus === 'scanning'
     /** 扫描进行中已入库一批、照片墙还是空的 → 先出一屏，不必等扫描结束 */
     const needFirstScreen = status === 'scanning' && next.assets > 0 && galleryEmpty
     /**
      * 冷启动首份快照就是终态（后端先跑完扫描，前端才打开）。
-     * 必须限定「首次快照」：热切换库后的首个终态快照虽然也等于空基线，但前端已经
+     * 必须限定「首次快照」：热切换库后的首个快照虽然基线也是 null，但前端已经
      * 通过 applyLibrarySwitch 重建过照片墙，不能把它当冷启动再刷一次。
      */
     const firstBaseline =
-      isFirstSnapshot && baselineRunId === null && galleryEmpty && (status === 'done' || status === 'error')
+      isFirstSnapshot &&
+      baselineDataVersion === null &&
+      galleryEmpty &&
+      (status === 'done' || status === 'error')
 
-    baselineRunId = runId
+    const shouldRefresh =
+      needFirstScreen ||
+      firstBaseline ||
+      (versionChanged && status !== 'scanning') ||
+      (justFinished && status === 'error')
+    const prevBaseline = baselineDataVersion
+    // 扫描中版本变了但还没到刷新时机：保留旧基线，等扫描结束后的快照再触发一次
+    const deferWhileScanning = status === 'scanning' && versionChanged && !needFirstScreen
     baselineStatus = status
-    // 扫描失败前可能已经写入一部分数据，保守刷新；正常终态只认 assetsChanged
-    const finishedWithChange = justFinished && (assetsChanged || status === 'error')
-    if (!needFirstScreen && !firstBaseline && !finishedWithChange) return
+    if (!deferWhileScanning) baselineDataVersion = next.dataVersion
+    if (!shouldRefresh) return
 
     void assetStore.refresh().catch((err: unknown) => {
-      console.error('[tasks] 扫描后刷新照片墙失败:', err)
-      // 基线回退，下一轮重试（旧实现这里是 return，基线推进被静默跳过）
-      baselineRunId = null
+      console.error('[tasks] 数据变化后刷新照片墙失败:', err)
+      // 基线回退，下一轮重试；-1 表示冷启动基线丢失，下次快照必然视为变化
+      baselineDataVersion = prevBaseline ?? -1
       baselineStatus = 'scanning'
     })
   }

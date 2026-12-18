@@ -23,52 +23,52 @@ export function useSuspectedDuplicates() {
 
   const count = ref(0)
   const handled = ref(0)
-  /** 这批候选是在哪一轮扫描之后取到的；「知道了」只对这一轮有效 */
-  const runId = ref<number | null>(null)
-  const dismissedRun = ref<number | null>(null)
-  /** 已经取过数的扫描轮次：同一轮不重复请求（轮询里 status 会在 done 上停住） */
-  let fetchedRunId: number | null = null
+  /** 这批候选是在哪个数据版本之后取到的；「知道了」只对这个版本有效 */
+  const version = ref<number | null>(null)
+  const dismissedVersion = ref<number | null>(null)
+  /** 已经取过数的数据版本：版本不变不重复请求（轮询里 status 会在 done 上停住） */
+  let fetchedVersion: number | null = null
 
-  const visible = computed(() => count.value > 0 && dismissedRun.value !== runId.value)
+  const visible = computed(() => count.value > 0 && dismissedVersion.value !== version.value)
 
   function reset(): void {
     count.value = 0
     handled.value = 0
-    runId.value = null
-    dismissedRun.value = null
-    fetchedRunId = null
+    version.value = null
+    dismissedVersion.value = null
+    fetchedVersion = null
   }
 
-  async function refresh(currentRunId: number): Promise<void> {
+  async function refresh(currentVersion: number): Promise<void> {
     try {
       const res = await fetchDuplicates()
       count.value = res.suspectedCount
       handled.value = res.resolvedCount + res.ignoredCount
-      runId.value = currentRunId
+      version.value = currentVersion
     } catch {
       // 读不到就不提示：宁可少说一句，也不要让一条提示把顶栏变成报错现场
     }
   }
 
-  /** 用户点了「先不管」：本轮扫描的这批不再出现，下次扫出新候选还会再提示 */
+  /** 用户点了「先不管」：本数据版本的这批不再出现，下次数据变化带出新候选还会再提示 */
   function dismiss(): void {
-    dismissedRun.value = runId.value
+    dismissedVersion.value = version.value
   }
 
   watch(
     () => {
       const s = tasks.stats
       if (!s) return null
-      return { runId: s.scan.runId, status: s.scan.status, libraryId: s.library?.id ?? 0 }
+      return { dataVersion: s.dataVersion, status: s.scan.status, libraryId: s.library?.id ?? 0 }
     },
     (next, prev) => {
       if (!next) return
       // 换库：上一个库的候选立刻作废。留着会点进别人的库，对不上
       if (prev && next.libraryId !== prev.libraryId) reset()
       if (next.status === 'scanning') return
-      if (next.runId === fetchedRunId) return
-      fetchedRunId = next.runId
-      void refresh(next.runId)
+      if (next.dataVersion === fetchedVersion) return
+      fetchedVersion = next.dataVersion
+      void refresh(next.dataVersion)
     },
     { immediate: true },
   )

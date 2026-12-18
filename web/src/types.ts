@@ -125,6 +125,8 @@ export interface Stats {
   photos: number
   videos: number
   livePhotos: number
+  /** 资产数据版本：只在真实变更（入库/删除/标记重复/迁移改行）时递增，无变化扫描不变 */
+  dataVersion: number
   /** 库总体积（字节）。null = 后端正在后台计算（首次启动或任务刚结束，前端当前未消费） */
   totalBytes: number | null
   /** 库总体积（GB，1 位小数）。null 含义同上（前端当前未消费） */
@@ -147,7 +149,12 @@ export interface Stats {
       perJobThreads: number
     }
     heavy: { concurrency: number; ffmpegThreadsInteractive: number; ffmpegThreadsBackground: number }
-    scan: { maxConcurrent: number; walkConcurrency: number; statConcurrency: number; probeConcurrency: number }
+    scan: {
+      maxConcurrent: number
+      walkConcurrency: number
+      statConcurrency: number
+      probeConcurrency: number
+    }
     tasks: { maxConcurrent: number }
     client: { thumbConcurrency: number }
     overrides: string[]

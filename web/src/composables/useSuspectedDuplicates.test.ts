@@ -2,7 +2,8 @@
  * 顶栏「疑似重复」提示的取数逻辑（3.5-15 的可见性补丁）
  *
  * 守的是三件很容易做错的事：
- *   ① 只在**扫描收尾**取一次，不能跟着 1.5 秒轮询一直取（那是全库自连接）；
+ *   ① 只在**数据版本变化**时取一次，不能跟着 1.5 秒轮询一直取（那是全库自连接）；
+ *      无变化扫描只涨 runId 不涨 dataVersion，也不能重复取；
  *   ② 扫描进行中取到的数是半截的，不许显示；
  *   ③ 换库后上一个库的提示必须立刻消失，否则点进去是别人的库。
  */
@@ -75,14 +76,14 @@ describe('useSuspectedDuplicates', () => {
   })
 
   it('扫描进行中不取数（半截的计数会让人以为在长）', async () => {
-    await load(makeStats({ scan: { status: 'scanning', runId: 7 } }))
+    await load(makeStats({ dataVersion: 7, scan: { status: 'scanning', runId: 7 } }))
     await nextTick()
     expect(mockFetchDuplicates).not.toHaveBeenCalled()
     expect(hint.visible.value).toBe(false)
   })
 
   it('扫描收尾后取一次并显示条数', async () => {
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     await nextTick()
     expect(mockFetchDuplicates).toHaveBeenCalledTimes(1)
@@ -90,59 +91,79 @@ describe('useSuspectedDuplicates', () => {
     expect(hint.visible.value).toBe(true)
   })
 
-  it('同一轮扫描的后续轮询不再重复请求', async () => {
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+  it('同一数据版本的后续轮询不再重复请求', async () => {
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 8 } }))
     await nextTick()
     expect(mockFetchDuplicates).toHaveBeenCalledTimes(1)
   })
 
-  it('新的一轮扫描（runId 变了）会重新取，哪怕上一轮已经处理完', async () => {
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+  it('新的一轮扫描变化（dataVersion 变了）会重新取，哪怕上一轮已经处理完', async () => {
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
-    await load(makeStats({ scan: { status: 'done', runId: 8 } }))
+    await load(makeStats({ dataVersion: 8, scan: { status: 'done', runId: 8 } }))
     await nextTick()
     expect(mockFetchDuplicates).toHaveBeenCalledTimes(2)
   })
 
+  it('扫描无变化（runId 变了但 dataVersion 不变）不重复取', async () => {
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
+    await nextTick()
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 8 } }))
+    await nextTick()
+    expect(mockFetchDuplicates).toHaveBeenCalledTimes(1)
+  })
+
   it('没有候选时不显示（0 条不是提示，是噪音）', async () => {
     mockFetchDuplicates.mockResolvedValue(dupReview(0))
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     await nextTick()
     expect(hint.count.value).toBe(0)
     expect(hint.visible.value).toBe(false)
   })
 
-  it('点「先不处理」压掉本轮，但下一轮发现新候选还会再出现', async () => {
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+  it('点「先不处理」压掉本数据版本，但版本变化发现新候选还会再出现', async () => {
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     await nextTick()
     hint.dismiss()
     expect(hint.visible.value).toBe(false)
 
-    // 同一轮继续轮询：不许自己冒出来
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+    // 同一版本继续轮询：不许自己冒出来
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     expect(hint.visible.value).toBe(false)
 
-    // 下一轮扫出新候选：重新提示
-    await load(makeStats({ scan: { status: 'done', runId: 8 } }))
+    // 版本变化扫出新候选：重新提示
+    await load(makeStats({ dataVersion: 8, scan: { status: 'done', runId: 8 } }))
     await nextTick()
     await nextTick()
     expect(hint.visible.value).toBe(true)
   })
 
   it('换库后上一个库的提示立刻消失，并按新库重新取', async () => {
-    await load(makeStats({ scan: { status: 'done', runId: 7 }, library: { id: 2, name: '工作库' } as never }))
+    await load(
+      makeStats({
+        dataVersion: 7,
+        scan: { status: 'done', runId: 7 },
+        library: { id: 2, name: '工作库' } as never,
+      }),
+    )
     await nextTick()
     await nextTick()
     expect(hint.visible.value).toBe(true)
 
     // 新库还没有候选：计数清零，提示消失
     mockFetchDuplicates.mockResolvedValue(dupReview(0))
-    await load(makeStats({ scan: { status: 'done', runId: 9 }, library: { id: 3, name: '家庭库' } as never }))
+    await load(
+      makeStats({
+        dataVersion: 9,
+        scan: { status: 'done', runId: 9 },
+        library: { id: 3, name: '家庭库' } as never,
+      }),
+    )
     await nextTick()
     await nextTick()
     expect(hint.count.value).toBe(0)
@@ -151,13 +172,13 @@ describe('useSuspectedDuplicates', () => {
 
   it('接口失败时静默：不显示、不抛错，等下一轮再说', async () => {
     mockFetchDuplicates.mockRejectedValueOnce(new Error('boom'))
-    await load(makeStats({ scan: { status: 'done', runId: 7 } }))
+    await load(makeStats({ dataVersion: 7, scan: { status: 'done', runId: 7 } }))
     await nextTick()
     await nextTick()
     expect(hint.visible.value).toBe(false)
 
-    // 下一轮扫描还能正常提示（说明失败没把内部状态搞坏）
-    await load(makeStats({ scan: { status: 'done', runId: 8 } }))
+    // 数据版本变化后还能正常提示（说明失败没把内部状态搞坏）
+    await load(makeStats({ dataVersion: 8, scan: { status: 'done', runId: 8 } }))
     await nextTick()
     await nextTick()
     expect(hint.visible.value).toBe(true)

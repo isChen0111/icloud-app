@@ -36,6 +36,7 @@ import { pruneEmptyDirs, reconcileMissingAssets } from './reconcile.js'
 import { cleanOrphanThumbs } from './orphanThumbs.js'
 import { finishThumbnails } from './finalize.js'
 import { saveStoredFingerprint } from './fingerprint.js'
+import { bumpDataVersion } from '../db/dataVersion.js'
 import {
   diffManifest,
   hasManifestChanges,
@@ -331,7 +332,9 @@ async function scanLibrary(
     })
     // 本轮是否改过资产数据：新增/修正写入过行，或删除对账清掉了孤儿。
     // 前端扫描完成后只在确实改过数据时重建照片墙，无变化（尤其切库后的快速检查）不再二次刷新。
+    // 真实改动同时推进持久化 dataVersion（孤儿删除在 deleteAssetById 里已 bump）。
     scanProgress.assetsChanged = ingestResult.writtenCount > 0 || orphanCount > 0
+    if (ingestResult.writtenCount > 0) bumpDataVersion(db)
     pruneEmptyDirs(lib, traversal, reconcileSafe)
 
     // ⑥ 清孤儿缩略图（以⑤之后的有效 id 为准）

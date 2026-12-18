@@ -15,6 +15,7 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { closeDbFor } from '../db/index.js'
+import { invalidateDataVersionCache } from '../db/dataVersion.js'
 import { deleteLibrary, listLibraries, type LibraryRow } from '../db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
 import { closeWatcher, stopWatcher } from '../scanner/watcher.js'
@@ -79,6 +80,7 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       clearThumbnailQueue(lib.id)
       await waitForLibraryThumbnailIdle(lib.id)
       closeDbFor(paths.dbPath)
+      invalidateDataVersionCache(paths.dbPath)
       await closeWatcher(paths)
 
       // ③ 清理该库任务队列与内存状态（按 libraryId，不影响任何其他库）

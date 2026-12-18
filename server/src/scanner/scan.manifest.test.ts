@@ -4,12 +4,17 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
-import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
+import {
+  testInLibrary as test,
+  initialTestLibraryPaths,
+  overridePathsForTest,
+} from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan, scanProgress } from './index.js'
 import { deleteAssetById } from './reconcile.js'
 import { readManifestHeader, readMediaManifest } from './manifest.js'
 import { markAsImported } from '../migrate/candidates.js'
+import { getDataVersion } from '../db/dataVersion.js'
 
 const originalConfig = {
   root: initialTestLibraryPaths().root,
@@ -60,6 +65,8 @@ test('manifest 集成：第二次自动扫描无变化直接跳过，不写库',
     assert.equal(readMediaManifest(getDb()).size, 1)
     assert.equal(scanProgress.status, 'done')
     assert.equal(scanProgress.assetsChanged, true, '首轮入库有变化')
+    const versionAfterFirst = getDataVersion(getDb())
+    assert.ok(versionAfterFirst > 0, '真实入库推进 dataVersion')
 
     const before = (getDb().prepare(`SELECT total_changes() AS c`).get() as { c: number }).c
     await runScan('startup', { allowSkipUnchanged: true, enqueueThumbnails: false })
@@ -67,6 +74,7 @@ test('manifest 集成：第二次自动扫描无变化直接跳过，不写库',
     assert.equal(after, before, '无变化跳过不应写库')
     assert.equal(scanProgress.message, '照片库无变化，跳过扫描')
     assert.equal(scanProgress.assetsChanged, false, '无变化快速通道必须标记无改动，前端不重建照片墙')
+    assert.equal(getDataVersion(getDb()), versionAfterFirst, '无变化扫描不推进 dataVersion')
   } finally {
     teardown(env)
   }
@@ -134,9 +142,11 @@ test('manifest 集成：deleteAssetById 同步删除清单，下一次自动扫�
     await runScan('startup', { allowSkipUnchanged: true, enqueueThumbnails: false })
     const db = getDb()
     const row = db.prepare(`SELECT id FROM assets`).get() as { id: number }
+    const beforeDelete = getDataVersion(db)
     fs.rmSync(abs, { force: true })
     deleteAssetById(row.id)
     assert.equal(readMediaManifest(db).size, 0)
+    assert.ok(getDataVersion(db) > beforeDelete, '删除资产推进 dataVersion')
 
     await runScan('startup', { allowSkipUnchanged: true, enqueueThumbnails: false })
     assert.equal(scanProgress.message, '照片库无变化，跳过扫描')

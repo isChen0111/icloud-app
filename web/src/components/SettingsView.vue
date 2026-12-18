@@ -143,7 +143,7 @@ async function loadLibraries(): Promise<void> {
  * 旧实现每 5 秒调一次 /api/libraries，而后端要为**每个库**开一次只读 SQLite 连接
  * 跑 COUNT（含非激活库），纯粹是为了「解除启动中占位 + 跟上同步状态」。
  * 现在同步状态直接来自 tasks store，库列表只在「可能真的变了」时重拉：
- * 扫描轮次/状态、同步状态与归属、导入状态、激活库变化。
+ * 资产数据版本、同步状态与归属、导入状态、激活库变化。
  * 300ms 防抖是为了合并「导入结束 → 立刻触发全库扫描」这种连续跳变。
  */
 const taskSignature = computed(() => {
@@ -152,8 +152,7 @@ const taskSignature = computed(() => {
   return [
     s.library?.id ?? 0,
     s.library?.authStatus ?? '',
-    s.scan.runId,
-    s.scan.status,
+    s.dataVersion,
     s.sync.status,
     s.sync.libraryId,
     s.import.status,

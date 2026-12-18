@@ -13,6 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { countAssetsCached, countCacheToken, resetCountCache } from '../libraries/counts.js'
+import { bumpDataVersion, getDataVersion, resetDataVersionCacheForTest } from '../db/dataVersion.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
 import { cloudDiffState, resetCloudDiffState } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
@@ -312,22 +313,42 @@ test('countAssetsCached：resetCountCache 清空缓存后重算', () => {
   })
 })
 
-test('countCacheToken：包含扫描轮次/扫描状态/导入状态', () => {
+test('countCacheToken：包含数据版本/扫描状态/导入状态，runId 变化本身不换 token', () => {
   resetBusyState()
-  scanProgress.runId = 7
-  importState.status = 'running'
-  const token = countCacheToken()
-  assert.equal(token, '7:idle:running')
-  assert.match(token, /^7:idle:running$/)
+  resetCountCache()
+  resetDataVersionCacheForTest()
+  withTempDir((dir) => {
+    const dbPath = makeLibraryDb(dir)
+    const db = new Database(dbPath)
+    bumpDataVersion(db)
+    const v1 = getDataVersion(db)
+    db.close()
 
-  // 扫描结束（状态位变化）→ token 必然变化，无需等 TTL
-  scanProgress.status = 'done'
-  assert.notEqual(countCacheToken(), token)
+    scanProgress.runId = 7
+    scanProgress.status = 'idle'
+    importState.status = 'running'
+    const token = countCacheToken(undefined, dbPath)
+    assert.equal(token, `idle:running:${v1}`)
+
+    // 扫描轮次自增但数据版本未变：token 不变（无变化扫描不再让计数缓存失效）
+    scanProgress.runId = 8
+    assert.equal(countCacheToken(undefined, dbPath), token)
+
+    // 扫描状态变化 / 数据版本变化 → token 必然变化，无需等 TTL
+    scanProgress.status = 'done'
+    assert.notEqual(countCacheToken(undefined, dbPath), token)
+    scanProgress.status = 'idle'
+    const db2 = new Database(dbPath)
+    bumpDataVersion(db2)
+    db2.close()
+    assert.notEqual(countCacheToken(undefined, dbPath), token)
+  })
 
   // 收尾：不留全局单例脏状态给同文件其他用例
   resetBusyState()
   scanProgress.runId = 0
   importState.status = 'idle'
+  resetDataVersionCacheForTest()
 })
 
 test('countCacheToken(libraryId)：按显式库 id 取该库状态，不读当前作用域代理', () => {
@@ -340,8 +361,8 @@ test('countCacheToken(libraryId)：按显式库 id 取该库状态，不读当�
     impA.status = 'running'
     scanB.runId = 9
     scanB.status = 'idle'
-    assert.equal(countCacheToken(901), '3:scanning:running')
-    assert.equal(countCacheToken(902), '9:idle:idle')
+    assert.equal(countCacheToken(901), 'scanning:running')
+    assert.equal(countCacheToken(902), 'idle:idle')
   } finally {
     scanA.runId = 0
     scanA.status = 'idle'

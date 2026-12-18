@@ -36,6 +36,7 @@ import { getLibraryById } from '../db/libraries.js'
 import { currentUserOf } from '../http/session.js'
 import { scopeOf } from '../http/library-scope.js'
 import { createSizeCache } from '../stats/sizeCache.js'
+import { getDataVersion } from '../db/dataVersion.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 import { activeJob, type JobInfo } from '../core/jobs.js'
@@ -148,6 +149,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       photos: 0,
       videos: 0,
       livePhotos: 0,
+      dataVersion: 0,
       totalBytes: 0,
       totalSizeGB: 0,
       thumbQueue: 0,
@@ -227,7 +229,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     libraryRoot: () => libraryPaths().root,
     cachePath: statsCachePath,
     countAssets: () => (db.prepare(`SELECT COUNT(*) AS c FROM assets`).get() as { c: number }).c,
-    scanRunId: () => scanProgress.runId,
+    dataVersion: () => getDataVersion(db),
     isQuiet: () =>
       scanProgress.status !== 'scanning' &&
       // 用 isImportBusy 而不是比 status：取消后流水线仍在拷文件（cancelled 且未收尾），
@@ -271,7 +273,9 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     // 从 key 里去掉会让「标记一条重复」触发一次无意义的重算，且口径与 totalBytes 不一致
     const totalRows = (db.prepare(`SELECT COUNT(*) AS c FROM assets`).get() as { c: number }).c
 
-    // 资产数 / 扫描轮次变化只标记过期；真正重算要等没有任务在跑
+    // 资产数据版本：只在真实变更时递增、跨重启保持；前端/下游缓存用它判断是否刷新
+    const dataVersion = getDataVersion(db)
+    // 资产数 / 数据版本变化只标记过期；真正重算要等没有任务在跑
     sizeCache.touch(totalRows)
     sizeCache.ensure()
     const bytes = sizeCache.bytes
@@ -288,6 +292,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       photos: counts.photo,
       videos: counts.video,
       livePhotos: counts.live,
+      dataVersion,
       totalBytes: bytes, // null = 后台计算中（前端尚未消费该字段，可安全为 null）
       totalSizeGB: bytes === null ? null : Number((bytes / 1024 ** 3).toFixed(1)),
       thumbQueue: queueSize(),

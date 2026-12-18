@@ -18,6 +18,7 @@ export interface StatsPatch {
   task?: Stats['task']
   library?: Stats['library']
   assets?: number
+  dataVersion?: number
   thumbConcurrency?: number
   resources?: Stats['resources']
 }
@@ -28,6 +29,7 @@ export function makeStats(patch: StatsPatch = {}): Stats {
     photos: 0,
     videos: 0,
     livePhotos: 0,
+    dataVersion: patch.dataVersion ?? 1,
     totalBytes: null,
     totalSizeGB: null,
     thumbQueue: 0,
