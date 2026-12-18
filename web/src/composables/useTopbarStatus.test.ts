@@ -228,6 +228,47 @@ describe('useTopbarStatus', () => {
       )
       expect(bar.importCanCancel.value).toBe(true)
     })
+
+    it('暂停 watcher 时在进度说明里告知用户（期间定时刷新预览）', async () => {
+      await load(
+        makeStats({
+          import: {
+            status: 'running',
+            phase: 'copying',
+            totalFiles: 10,
+            processedFiles: 2,
+            watcherPaused: true,
+          },
+        }),
+      )
+      expect(bar.importCountText.value).toContain('已暂停目录监听，期间定时刷新预览')
+    })
+
+    it('同步暂停 watcher 时状态行同样告知；收尾阶段文案来自后端 message', async () => {
+      await load(
+        makeStats({
+          sync: {
+            status: 'running',
+            phase: 'downloading',
+            watcherPaused: true,
+            message: '已下载 12 项',
+          },
+        }),
+      )
+      expect(bar.syncDisplayText.value).toContain('已暂停目录监听，期间定时刷新预览')
+
+      await load(
+        makeStats({
+          sync: {
+            status: 'running',
+            phase: 'finalizing',
+            watcherPaused: true,
+            message: '正在整理已下载的照片…',
+          },
+        }),
+      )
+      expect(bar.syncDisplayText.value).toBe('正在整理已下载的照片…')
+    })
   })
 
   describe('同步按钮锁定与出口', () => {

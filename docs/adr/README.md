@@ -17,5 +17,6 @@
 | [0006](./0006-data-root-and-portable-release.md) | 数据根与绿色离线包 | `data-dir.txt`、便携运行、日志与密码重置后路 |
 | [0007](./0007-per-library-runtime-and-adaptive-resources.md) | 多库独立运行时与硬件自适应资源调度 | 移除单活跃库、显式库上下文、每库状态/watcher/队列、全局槽位与 AIMD 后台降载（取代 ADR-0004 中单活跃库部分） |
 | [0008](./0008-data-version-change-signal.md) | 用持久化 dataVersion 作为真实数据变更信号 | `app_meta.data_version` 仅真实变更递增、跨重启保持；体积/计数缓存、前端刷新、重复计数统一只认它（取代 ADR-0002/0005 中 `runId`/`assetsChanged` 刷新判定） |
+| [0009](./0009-transfer-watcher-pause-adaptive-preview.md) | 同步/导入期间暂停目录监听 + 自适应预览扫描 | 每库默认停 watcher + 自适应预览（首屏快、后续稀），收尾全量扫描并恢复监听；`libraries.pause_watcher_during_transfer` 可关 |
 
 历史决策明细（2026-09 至 2026-12-16 的逐条理由）保留在 `docs/archive/CONTEXT-项目上下文快照-2026-12-17-治理前.md` 第二节；与 ADR 冲突时以 ADR 与代码为准。

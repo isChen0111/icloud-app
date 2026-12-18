@@ -9,7 +9,7 @@ import { libraryPaths } from '../core/libraryRuntime.js'
 import { createScopedState, currentStateKey } from '../core/scopedState.js'
 
 /** 扫描触发来源 */
-export type ScanSource = 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 'import' | 'migrate'
+export type ScanSource = 'idle' | 'manual' | 'watcher' | 'startup' | 'switch' | 'import' | 'sync' | 'migrate'
 
 export interface ScanProgressState {
   status: 'idle' | 'scanning' | 'done' | 'error'

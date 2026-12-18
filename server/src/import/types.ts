@@ -84,6 +84,11 @@ export interface ImportProgress {
    * 「正在取消…」并禁用按钮，而不是让用户以为点击无效反复点。
    */
   cancelRequested: boolean
+  /**
+   * 搬运期间是否暂停了目录监听（由每库「高级/性能」设置决定，默认暂停）。
+   * 暂停时不会漏数据：期间按自适应节奏做预览扫描，结束时统一全量扫描后恢复监听。
+   */
+  watcherPaused: boolean
   startedAt: string | null
   finishedAt: string | null
 }

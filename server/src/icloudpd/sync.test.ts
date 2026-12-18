@@ -48,6 +48,7 @@ const lib: LibraryRow = {
   until_found: 20,
   recent_limit: 0,
   detail_cache_days: 90,
+  pause_watcher_during_transfer: 0,
   owner_user_id: 1,
 }
 
@@ -195,8 +196,8 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
   meta
     .prepare(
       `INSERT OR REPLACE INTO libraries
-         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, until_found, recent_limit, owner_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, until_found, recent_limit, owner_user_id, pause_watcher_during_transfer)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -211,6 +212,7 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
       row.until_found,
       row.recent_limit,
       row.owner_user_id ?? 1,
+      row.pause_watcher_during_transfer,
     )
   return row
 }

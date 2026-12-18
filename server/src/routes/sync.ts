@@ -17,6 +17,8 @@ import { isImportBusy } from '../import/state.js'
 function publicState(state: SyncTaskState) {
   return {
     status: state.status,
+    phase: state.phase,
+    watcherPaused: state.watcherPaused,
     libraryId: state.libraryId,
     kind: state.kind,
     message: state.message,

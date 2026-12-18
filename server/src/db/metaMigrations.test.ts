@@ -56,7 +56,13 @@ test('新建 meta.db：建出完整 libraries 表并记账', () => {
       applied: META_MIGRATIONS.map((m) => m.version),
     })
     const columns = columnsOf(db, 'libraries')
-    for (const name of ['until_found', 'recent_limit', 'detail_cache_days', 'owner_user_id']) {
+    for (const name of [
+      'until_found',
+      'recent_limit',
+      'detail_cache_days',
+      'owner_user_id',
+      'pause_watcher_during_transfer',
+    ]) {
       assert.ok(columns.includes(name), `libraries 应有列 ${name}`)
     }
     const tables = tablesOf(db)
@@ -127,7 +133,7 @@ test('v7：停在 v6 的老库把 display_name 改名 nickname，数据一行不
     ).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [7, 8, 9], '只补 v7/v8/v9')
+    assert.deepEqual(report.applied, [7, 8, 9, 10], '只补 v7/v8/v9/v10')
 
     const cols = columnsOf(db, 'users')
     assert.ok(cols.includes('nickname'), '列已改名')
@@ -158,15 +164,19 @@ test('老 meta.db：补三列，存量行取默认值（20 / 0 / DETAIL_CACHE_DA
     initializeMetaDb(db)
 
     const row = db
-      .prepare(`SELECT until_found, recent_limit, detail_cache_days FROM libraries WHERE id = 1`)
+      .prepare(
+        `SELECT until_found, recent_limit, detail_cache_days, pause_watcher_during_transfer FROM libraries WHERE id = 1`,
+      )
       .get() as {
       until_found: number
       recent_limit: number
       detail_cache_days: number
+      pause_watcher_during_transfer: number
     }
     assert.equal(row.until_found, 20)
     assert.equal(row.recent_limit, 0)
     assert.ok(row.detail_cache_days >= 0, '保留期默认值应来自 DETAIL_CACHE_DAYS（或缺省 90）')
+    assert.equal(row.pause_watcher_during_transfer, 1, '老库升级后默认暂停 watcher')
 
     // 幂等：再跑一次什么都不发生
     assert.deepEqual(initializeMetaDb(db).applied, [])
@@ -198,6 +208,7 @@ test('v2/v5：老库升级数据不丢，库名唯一性改「每用户」，无
     assert.equal(rows[0]!.library_root, '/a/p')
     assert.equal(rows[0]!.active, undefined, 'v9 应移除全局 active 列（多库模型不再有全局激活库）')
     assert.equal(rows[0]!.detail_cache_days, 90, '重建后默认值仍在')
+    assert.equal(rows[0]!.pause_watcher_during_transfer, 1, 'v10 默认暂停 watcher')
 
     // 有库、没用户 → v5 落一个占位超管并把库全归给它
     const admin = db.prepare(`SELECT id FROM users WHERE is_super = 1`).get() as { id: number } | undefined
@@ -255,7 +266,7 @@ test('v6：v4 落账后补建的唯一超管索引（幂等 + 收敛多条超管
     db.prepare(`UPDATE users SET is_super = 1 WHERE id IN (2, 3)`).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [6, 7, 8, 9], '只补尚未落账的版本，前面几版不重跑')
+    assert.deepEqual(report.applied, [6, 7, 8, 9, 10], '只补尚未落账的版本，前面几版不重跑')
 
     const indexes = (
       db.prepare(`SELECT name FROM sqlite_master WHERE type='index'`).all() as { name: string }[]
@@ -301,6 +312,7 @@ test('getMetaDb 接线：临时目录里的真实 meta.db 走同一条迁移并�
     assert.equal(rows.length, 1)
     assert.equal(rows[0].until_found, 20, '新建库的同步参数应取建表默认值')
     assert.equal(rows[0].detail_cache_days, 90, '未设 DETAIL_CACHE_DAYS 时默认 90 天')
+    assert.equal(rows[0].pause_watcher_during_transfer, 1, '新建库默认暂停 watcher')
   } finally {
     closeMetaDb()
     config.metaDbPath = original

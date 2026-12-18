@@ -199,6 +199,36 @@ async function saveConfig(lib: LibraryInfo): Promise<void> {
   }
 }
 
+/** 高级 / 性能面板（每库独立展开；目前只有搬运期间暂停 watcher 一项） */
+const advancedOpen = ref<number | null>(null)
+const advancedSaving = ref<number | null>(null)
+const advancedMsg = ref<Record<number, string>>({})
+
+function toggleAdvanced(lib: LibraryInfo): void {
+  advancedOpen.value = advancedOpen.value === lib.id ? null : lib.id
+}
+
+async function savePauseWatcher(lib: LibraryInfo, next: boolean): Promise<void> {
+  if (advancedSaving.value !== null) return
+  advancedSaving.value = lib.id
+  advancedMsg.value = { ...advancedMsg.value, [lib.id]: '' }
+  try {
+    await updateLibraryConfig(lib.id, { pauseWatcherDuringTransfer: next })
+    const idx = libraries.value.findIndex((l) => l.id === lib.id)
+    if (idx >= 0) {
+      libraries.value[idx] = { ...libraries.value[idx], pauseWatcherDuringTransfer: next }
+    }
+    advancedMsg.value = {
+      ...advancedMsg.value,
+      [lib.id]: next ? '已保存：搬运期间暂停监听，并定时刷新预览' : '已保存：搬运期间保留实时监听',
+    }
+  } catch (err) {
+    advancedMsg.value = { ...advancedMsg.value, [lib.id]: err instanceof Error ? err.message : String(err) }
+  } finally {
+    advancedSaving.value = null
+  }
+}
+
 function openDelete(lib: LibraryInfo): void {
   deleteTarget.value = lib
   // 安全默认值（R-21）：每次打开都从「不删照片副本」开始，删整库原片必须手动勾选 + 二次确认
@@ -895,6 +925,7 @@ onBeforeUnmount(() => {
         </button>
         <SyncButton
           :busy="thisLibBusy(lib.id)"
+          :finalizing="stats?.sync.libraryId === lib.id && stats?.sync.phase === 'finalizing'"
           :picked="pick[lib.id] ?? null"
           :disabled="otherBusy(lib.id)"
           :locked="authLocked(lib)"
@@ -1027,6 +1058,43 @@ onBeforeUnmount(() => {
             ><code>cookie 存于各库 cookies 目录，过期后在主界面/本页重新链接</code>
           </div>
         </div>
+      </div>
+
+      <!-- 高级 / 性能：默认开启「同步/导入期间暂停 watcher」，避免大量落盘时 watcher
+           反复 stat + 压出重复全库扫描；期间由自适应预览扫描先出首屏、后续稀疏，收尾做全量扫描 -->
+      <button
+        class="config-toggle"
+        type="button"
+        :aria-expanded="advancedOpen === lib.id"
+        title="批量同步/导入时的后台监听与扫描节奏"
+        @click="toggleAdvanced(lib)"
+      >
+        <span class="config-toggle-label">高级 / 性能</span>
+        <svg class="chev" :class="{ open: advancedOpen === lib.id }" viewBox="0 0 12 12" aria-hidden="true">
+          <path d="m3 4.5 3 3 3-3" />
+        </svg>
+        <span class="config-brief">
+          {{
+            lib.pauseWatcherDuringTransfer === false ? '搬运期间：实时监听' : '搬运期间：暂停监听 + 预览扫描'
+          }}
+        </span>
+      </button>
+      <div v-if="advancedOpen === lib.id" class="lib-config">
+        <label class="config-check-row">
+          <input
+            type="checkbox"
+            :checked="lib.pauseWatcherDuringTransfer !== false"
+            :disabled="advancedSaving === lib.id"
+            @change="savePauseWatcher(lib, ($event.target as HTMLInputElement).checked)"
+          />
+          <span>
+            <span class="config-edit-label">同步 / 导入期间暂停目录监听（推荐开启）</span>
+            <p class="config-hint">
+              批量下载或导入照片时暂时关闭文件监听，避免每张照片落盘都触发扫描。期间会先快速出一屏预览，随后扫描间隔逐步拉长，结束时统一做一次全量扫描并恢复监听。关闭后由文件监听实时发现新照片，大量写入时更耗性能。
+            </p>
+          </span>
+        </label>
+        <p v-if="advancedMsg[lib.id]" class="config-hint">{{ advancedMsg[lib.id] }}</p>
       </div>
 
       <!-- 详情大图缓存：本机派生文件，跟 iCloud 无关，所以放在库卡片而不是「云端空间释放」页。
@@ -1791,6 +1859,16 @@ onBeforeUnmount(() => {
 /* 只读参数区 */
 .config-readonly {
   padding-bottom: 4px;
+}
+.config-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.config-check-row input[type='checkbox'] {
+  margin-top: 2px;
+  flex-shrink: 0;
 }
 
 /* 详情大图缓存展开区：与 iCloud 同步设置共用 .lib-config 外壳，内部只需几行摘要 */

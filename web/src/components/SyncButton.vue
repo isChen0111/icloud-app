@@ -16,10 +16,17 @@
 -->
 <template>
   <div class="sync-btn-wrap">
-    <!-- 执行中：按钮回归操作本质，只显示「取消」；具体状态由按钮下方状态行展示 -->
-    <button v-if="busy" class="sync-btn cancel" type="button" @click="$emit('cancel')">
+    <!-- 执行中：按钮回归操作本质，只显示「取消」；具体状态由按钮下方状态行展示。
+         收尾阶段（下载已结束、正在做最终全量扫描）不可取消，按钮变灰显示「收尾中…」 -->
+    <button
+      v-if="busy"
+      class="sync-btn cancel"
+      type="button"
+      :disabled="finalizing"
+      @click="!finalizing && $emit('cancel')"
+    >
       <span class="spinner" />
-      <span>取消</span>
+      <span>{{ finalizing ? '收尾中…' : '取消' }}</span>
     </button>
     <div v-if="busy" class="sync-prog" aria-hidden="true" />
 
@@ -85,6 +92,8 @@ const props = withDefaults(
   defineProps<{
     /** 本库任务执行中（含 waiting_retry） */
     busy: boolean
+    /** 下载已结束，正在做收尾全量扫描并恢复监听（不可取消） */
+    finalizing?: boolean
     /** 已选待执行类型 */
     picked?: 'full' | 'inc' | null
     /** 仅视觉灰显（其他库任务占用），不禁用菜单点击 */
@@ -96,6 +105,7 @@ const props = withDefaults(
   }>(),
   {
     picked: null,
+    finalizing: false,
     disabled: false,
     locked: false,
     lockedHint: '请先登录 iCloud',
@@ -220,6 +230,14 @@ watch(
   border-color: #d05245;
   color: #fff;
   box-shadow: 0 2px 6px rgb(208 82 69 / 20%);
+}
+.sync-btn.cancel:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+  background: rgb(67 132 238 / 8%);
+  border-color: #4384ee;
+  color: #4384ee;
+  box-shadow: none;
 }
 .sync-btn.cancel .spinner {
   border-color: rgb(208 82 69 / 25%);

@@ -9,6 +9,10 @@ import { createScopedState, currentStateKey } from '../core/scopedState.js'
 export interface SyncTaskState {
   /** idle=无任务 | running=执行中 | waiting_retry=等待重试 | error | cancelled | done */
   status: 'idle' | 'running' | 'waiting_retry' | 'error' | 'cancelled' | 'done'
+  /** downloading=拉取/等待重试中 | finalizing=下载已结束，正在做最终全量扫描并恢复监听 */
+  phase: 'idle' | 'downloading' | 'finalizing'
+  /** 搬运期间是否暂停了目录监听（由每库「高级/性能」设置决定） */
+  watcherPaused: boolean
   libraryId: number
   kind: 'full' | 'inc'
   message: string
@@ -24,6 +28,8 @@ export interface SyncTaskState {
 function emptySyncState(libraryId: number): SyncTaskState {
   return {
     status: 'idle',
+    phase: 'idle',
+    watcherPaused: false,
     libraryId,
     kind: 'full',
     message: '',

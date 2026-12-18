@@ -39,6 +39,7 @@ function emptyImportState(libraryId: number): ImportProgress {
     failedCount: 0,
     failures: [],
     cancelRequested: false,
+    watcherPaused: false,
     startedAt: null,
     finishedAt: null,
   }

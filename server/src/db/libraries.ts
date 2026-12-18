@@ -38,6 +38,8 @@ export interface LibraryRow {
   recent_limit: number
   /** 详情大图缓存保留期（天）：超过 N 天没打开过就淘汰；0 = 永不自动清理 */
   detail_cache_days: number
+  /** 同步/导入期间暂停目录监听（1=暂停并改用自适应预览扫描，0=保留 watcher 实时监听） */
+  pause_watcher_during_transfer: number
   /**
    * 归属用户（阶段 3.5-A；2026-12-14 起 NOT NULL）。
    *
@@ -136,6 +138,7 @@ function toRow(row: Record<string, unknown>): LibraryRow {
     until_found: (row.until_found as number) ?? 20,
     recent_limit: (row.recent_limit as number) ?? 0,
     detail_cache_days: (row.detail_cache_days as number) ?? DETAIL_CACHE_DAYS_DEFAULT,
+    pause_watcher_during_transfer: (row.pause_watcher_during_transfer as number) ?? 1,
     owner_user_id: row.owner_user_id as number,
   }
 }
@@ -356,7 +359,12 @@ export function touchLibrarySync(id: number): void {
 /** 更新同步参数（until_found / recent_limit） */
 export function updateLibraryConfig(
   id: number,
-  patch: { untilFound?: number; recentLimit?: number; detailCacheDays?: number },
+  patch: {
+    untilFound?: number
+    recentLimit?: number
+    detailCacheDays?: number
+    pauseWatcherDuringTransfer?: boolean
+  },
 ): void {
   const sets: string[] = []
   const vals: unknown[] = []
@@ -367,6 +375,10 @@ export function updateLibraryConfig(
   if (patch.recentLimit !== undefined) {
     sets.push('recent_limit = ?')
     vals.push(Math.max(0, Math.floor(patch.recentLimit)))
+  }
+  if (patch.pauseWatcherDuringTransfer !== undefined) {
+    sets.push('pause_watcher_during_transfer = ?')
+    vals.push(patch.pauseWatcherDuringTransfer ? 1 : 0)
   }
   if (patch.detailCacheDays !== undefined) {
     sets.push('detail_cache_days = ?')

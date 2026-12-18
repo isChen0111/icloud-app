@@ -19,8 +19,15 @@ import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/lib
 import { syncStateOf } from './state.js'
 import { cookieExists, isAuthBusyForLibrary } from './auth.js'
 import { isCloudDiffBusyFor } from '../clouddiff/state.js'
-import { libraryPaths } from '../core/libraryRuntime.js'
+import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, resourceProfile } from '../core/resources.js'
+import { createAdaptivePreviewScan, type AdaptivePreviewScan } from '../scanner/previewScan.js'
+import { runScan } from '../scanner/index.js'
+import { scanProgressOf } from '../scanner/state.js'
+import { startWatcher, stopWatcher } from '../scanner/watcher.js'
+import { createLogger } from '../core/logger.js'
+
+const log = createLogger('sync')
 
 /** 索引未完成重试：等待 60s，最多 5 次（含首次后的 4 次） */
 const RETRY_WAIT_MS = 60_000
@@ -36,6 +43,14 @@ interface SyncRuntime {
   retries: number
   /** 已占用的全局后台长任务槽位释放函数（排队等待时为 null） */
   slotRelease: (() => void) | null
+  /** 任务绑定的库路径（异步回调里不依赖上下文，始终按库作用域派发扫描/恢复监听） */
+  paths: LibraryPaths | null
+  /** 本任务是否真的停掉了 watcher（开关关闭时不能误启/误停） */
+  pausedWatcher: boolean
+  /** 是否正在收尾（最终全量扫描 + 恢复监听），防止重入/重复派发 */
+  finalizing: boolean
+  /** 搬运期间的自适应预览扫描触发器（仅暂停 watcher 时存在） */
+  preview: AdaptivePreviewScan | null
 }
 
 /** libraryId → 同步运行时。测试无库作用域时可用 0 号槽位直接驱动状态机 */
@@ -44,7 +59,17 @@ const runtimes = new Map<number, SyncRuntime>()
 function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
   let rt = runtimes.get(libraryId)
   if (!rt) {
-    rt = { lib: lib ?? null, proc: null, retryTimer: null, retries: 0, slotRelease: null }
+    rt = {
+      lib: lib ?? null,
+      proc: null,
+      retryTimer: null,
+      retries: 0,
+      slotRelease: null,
+      paths: null,
+      pausedWatcher: false,
+      finalizing: false,
+      preview: null,
+    }
     runtimes.set(libraryId, rt)
   } else if (lib) {
     rt.lib = lib
@@ -161,6 +186,8 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
 
   // 复位该库状态
   state.status = 'running'
+  state.phase = 'downloading'
+  state.watcherPaused = false
   state.libraryId = lib.id
   state.kind = kind
   state.message = kind === 'full' ? '全量拉取开始…' : '增量同步开始…'
@@ -172,6 +199,10 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
 
   const rt = runtimeOf(lib.id, lib)
   rt.retries = 0
+  rt.paths = libraryPathsOf(lib)
+  rt.pausedWatcher = false
+  rt.finalizing = false
+  rt.preview = null
   spawnOnce(rt, lib, kind)
   return { ok: true, message: '已启动' }
 }
@@ -215,6 +246,28 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   if (kind === 'inc') args.push('--until-found', String(Math.max(1, lib.until_found || 20)))
   if (lib.recent_limit > 0) args.push('--recent', String(lib.recent_limit))
 
+  // 暂停目录监听：批量下载时 watcher 的 awaitWriteFinish 会反复 stat 每个文件、
+  // 并把扫描压成一串重复全库扫描。暂停后改用自适应预览扫描（首屏快、后续稀）+ 结束时全量扫描。
+  // 默认开启，可在「设置 → 照片库 → 高级/性能」按库关闭以保留实时监听。
+  if (!rt.pausedWatcher && lib.pause_watcher_during_transfer !== 0) {
+    const paths = rt.paths ?? libraryPathsOf(lib)
+    rt.paths = paths
+    runWithLibrary(paths, () => stopWatcher())
+    rt.pausedWatcher = true
+    state.watcherPaused = true
+    rt.preview = createAdaptivePreviewScan({
+      source: 'sync',
+      everyFiles: config.importScanEveryFiles,
+      minIntervalMs: config.importScanMinIntervalMs,
+      isScanBusy: () => scanProgressOf(lib.id).status === 'scanning',
+      dispatch: () =>
+        runWithLibrary(paths, async () => {
+          await runScan('sync')
+        }),
+      onError: (err) => log.warn('[sync] 预览扫描失败（不影响同步）:', (err as Error).message),
+    })
+  }
+
   const child = spawn(config.icloudpdExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   rt.proc = child
   state.pid = child.pid ?? null
@@ -234,15 +287,85 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   child.on('error', (err) => {
     // 归属校验：已被取消/被新任务取代的旧进程，它的 error 不得改写状态
     if (rt.proc !== child) return
-    const st = syncStateOf(lib.id)
-    st.status = 'error'
-    st.message = `无法启动 icloudpd：${err.message}`
-    st.finishedAt = new Date().toISOString()
     rt.proc = null
     releaseSyncSlot(rt)
+    const message = `无法启动 icloudpd：${err.message}`
+    if (rt.pausedWatcher) {
+      finalizeSync(rt, lib, { status: 'error', message })
+      return
+    }
+    const st = syncStateOf(lib.id)
+    st.status = 'error'
+    st.message = message
+    st.finishedAt = new Date().toISOString()
   })
 
   child.on('exit', (code) => handleSyncExit(code, lib, child))
+}
+
+type SyncOutcome = { status: 'done' | 'error' | 'cancelled'; message: string }
+
+/** 写入同步终态（不负责扫描/恢复监听）。仅由终态路径调用一次。 */
+function applySyncOutcome(
+  lib: LibraryRow,
+  state: ReturnType<typeof syncStateOf>,
+  outcome: SyncOutcome,
+): void {
+  state.status = outcome.status
+  state.message = outcome.message
+  state.finishedAt = new Date().toISOString()
+  state.pid = null
+  state.phase = 'idle'
+  state.watcherPaused = false
+  if (outcome.status === 'done') {
+    touchLibrarySync(lib.id)
+    updateLibraryAuth(lib.id, { auth_status: 'authed' })
+  }
+}
+
+/**
+ * 收尾（仅当本任务暂停过 watcher 时走这里）：
+ * 先按库作用域做最终全量扫描（把下载/取消/异常退出前落盘的文件全部入库），
+ * 再恢复 watcher，最后才写终态。期间保持 status='running' + phase='finalizing'，
+ * 所以任务仍占着库、不会被新同步/导入误插队，前端也会隐藏取消按钮并展示收尾文案。
+ */
+function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): void {
+  if (rt.finalizing) return
+  rt.finalizing = true
+  const state = syncStateOf(lib.id)
+  state.phase = 'finalizing'
+  state.message =
+    outcome.status === 'cancelled'
+      ? '已取消，正在整理已下载的照片…'
+      : outcome.status === 'error'
+        ? `${outcome.message}；正在整理已下载的照片…`
+        : '正在整理已下载的照片…'
+  rt.proc = null
+  releaseSyncSlot(rt)
+  const paths = rt.paths ?? libraryPathsOf(lib)
+  void runWithLibrary(paths, async () => {
+    try {
+      await runScan('sync')
+    } catch (err) {
+      log.warn('[sync] 收尾全量扫描失败:', (err as Error).message)
+    }
+  })
+    .catch((err: unknown) => {
+      log.warn('[sync] 收尾失败:', (err as Error).message)
+    })
+    .finally(() => {
+      // 已被销毁（删库）时不要恢复监听，也不要写状态
+      if (runtimes.get(lib.id) !== rt) return
+      try {
+        runWithLibrary(paths, () => startWatcher())
+      } catch (err) {
+        log.warn('[sync] 恢复目录监听失败:', (err as Error).message)
+      }
+      rt.pausedWatcher = false
+      rt.finalizing = false
+      rt.preview = null
+      applySyncOutcome(lib, state, outcome)
+    })
 }
 
 /**
@@ -259,18 +382,28 @@ export function handleSyncExit(code: number | null, lib: LibraryRow, child?: Chi
     releaseSyncSlot(rt)
   }
   const state = syncStateOf(lib.id)
+  if (rt?.finalizing) return
   if (state.status === 'cancelled') return
   if (state.status === 'waiting_retry') return
   if (state.status === 'error') return
   if (code === 0) {
+    if (rt?.pausedWatcher) {
+      finalizeSync(rt, lib, { status: 'done', message: '同步完成' })
+      return
+    }
     state.status = 'done'
     state.message = '同步完成'
     state.finishedAt = new Date().toISOString()
     touchLibrarySync(lib.id)
     updateLibraryAuth(lib.id, { auth_status: 'authed' })
   } else {
+    const message = `icloudpd 异常退出（code=${code}）。网络中断或会话失效时请重试（增量可续传）`
+    if (rt?.pausedWatcher) {
+      finalizeSync(rt, lib, { status: 'error', message })
+      return
+    }
     state.status = 'error'
-    state.message = `icloudpd 异常退出（code=${code}）。网络中断或会话失效时请重试（增量可续传）`
+    state.message = message
     state.finishedAt = new Date().toISOString()
   }
 }
@@ -292,6 +425,8 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
   if (/downloading\s+[a-z]:[\\/]/i.test(text)) {
     state.downloaded += 1
     state.message = `已下载 ${state.downloaded} 项`
+    // 暂停 watcher 时按自适应节奏做预览扫描：首屏快（少量文件+短间隔），后续逐次变稀
+    rt.preview?.onProgress(state.downloaded)
   } else if (/^downloading/i.test(text)) {
     state.message = '正在下载…'
   }
@@ -316,19 +451,32 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
         spawnOnce(rt, lib, st.kind)
       }, RETRY_WAIT_MS)
     } else {
-      state.status = 'error'
-      state.message = 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试'
-      state.finishedAt = new Date().toISOString()
-      if (rt.proc && !rt.proc.killed) killProcess(rt)
-      rt.proc = null
+      const message = 'iCloud 索引长时间未就绪（已重试 5 次），请稍后再试'
+      if (rt.pausedWatcher && rt.lib) {
+        if (rt.proc && !rt.proc.killed) killProcess(rt)
+        rt.proc = null
+        finalizeSync(rt, rt.lib, { status: 'error', message })
+      } else {
+        state.status = 'error'
+        state.message = message
+        state.finishedAt = new Date().toISOString()
+        if (rt.proc && !rt.proc.killed) killProcess(rt)
+        rt.proc = null
+      }
     }
   }
 
   // 会话失效（下载时偶尔直接输出）
   if (/authentication required|session.*expired|logged out|重新登录/i.test(text)) {
     updateLibraryAuth(rt.lib?.id ?? libraryId, { auth_status: 'expired' })
+    const message = 'iCloud 会话已过期，请重新链接后再同步'
+    if (rt.pausedWatcher && rt.lib) {
+      killProcess(rt)
+      finalizeSync(rt, rt.lib, { status: 'error', message })
+      return
+    }
     state.status = 'error'
-    state.message = 'iCloud 会话已过期，请重新链接后再同步'
+    state.message = message
     state.finishedAt = new Date().toISOString()
     killProcess(rt)
   }
@@ -339,6 +487,14 @@ export function cancelSync(libraryId?: number): void {
   const id = libraryId ?? currentId()
   const rt = runtimes.get(id)
   const state = syncStateOf(id)
+  if (rt?.finalizing) return
+  if (rt && rt.pausedWatcher && rt.lib && (state.status === 'running' || state.status === 'waiting_retry')) {
+    clearTimers(id)
+    killProcess(rt)
+    // 暂停过 watcher：不直接落 cancelled，先做收尾扫描并恢复监听，再写取消终态
+    finalizeSync(rt, rt.lib, { status: 'cancelled', message: '任务已取消' })
+    return
+  }
   if (rt) {
     clearTimers(id)
     killProcess(rt)
