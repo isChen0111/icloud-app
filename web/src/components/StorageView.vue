@@ -13,7 +13,7 @@
  * 归到「照片库管理 › 库卡片 › 详情大图缓存」（2026-12-09 迁出）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { fetchLibraries, fetchMigrateState, moveMigrateFixups } from '../api/client'
+import { fetchMigrateState, moveMigrateFixups } from '../api/client'
 import { formatBytes } from '../utils/format'
 import VideoMigrateDialog from './VideoMigrateDialog.vue'
 import ErrorBox from './base/ErrorBox.vue'
@@ -26,11 +26,13 @@ const props = defineProps<{
   libraryEpoch: number
   /** 库名（父组件从 stats 取，避免这里再拉一份） */
   libraryName: string
+  /** 库列表（设置中心外壳已持有并随 dataVersion 刷新，本页不再每 2 秒自己拉一份 /api/libraries） */
+  libraries: LibraryInfo[]
 }>()
 
 const emit = defineEmits<{ changed: [] }>()
 
-const lib = ref<LibraryInfo | null>(null)
+const lib = computed(() => props.libraries.find((l) => l.id === selectedLibraryId.value) ?? null)
 const status = ref<MigrateStatusResult | null>(null)
 const loading = ref(true)
 const error = ref('')
@@ -78,9 +80,7 @@ async function runFixups(): Promise<void> {
 
 async function loadStatus(): Promise<void> {
   try {
-    const [s, libs] = await Promise.all([fetchMigrateState(), fetchLibraries()])
-    status.value = s
-    lib.value = libs.libraries.find((l) => l.id === selectedLibraryId.value) ?? null
+    status.value = await fetchMigrateState()
     error.value = ''
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
@@ -90,11 +90,13 @@ async function loadStatus(): Promise<void> {
 }
 
 /**
- * 恒定轮询：本页的服务状态（缓存占用、迁移队列）没有「结束」这个状态，
- * 所以任务恒返回 void（= 继续），只在离开页面时随组件卸载自动停。
- * 间隔 2 秒而不是 1 秒：它读的是磁盘统计，变化以十秒计，1 秒只是白烧 IO。
+ * 自适应轮询：只拉迁移状态（库列表来自外壳 props，不再请求 /api/libraries）。
+ * 迁移进行中 2 秒一次看进度；空闲 5 秒一次即可——服务状态与磁盘占用变化以十秒计。
  */
-const polling = usePolling(loadStatus, { interval: 2000, immediate: false })
+const polling = usePolling(loadStatus, {
+  interval: () => (running.value ? 2000 : 5000),
+  immediate: false,
+})
 
 onMounted(async () => {
   await loadStatus()
@@ -106,7 +108,6 @@ watch(
   () => props.libraryEpoch,
   async () => {
     status.value = null
-    lib.value = null
     dialogOpen.value = false
     fixupMsg.value = ''
     await loadStatus()
