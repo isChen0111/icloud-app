@@ -139,9 +139,7 @@ export function detectResourceProfile(opts?: {
   // 缩略图总槽位：沿用经实测验证的「约半核数」口径，高配上限放宽到 8；
   // 每张图内部 sharp 线程默认 2（低核/小机器 1），两者相乘控制在可用核数附近。
   const defaultThumbTotal =
-    tier === 'high'
-      ? clamp(8, 2, 8)
-      : clamp(Math.floor(usableCores / 2), 2, tier === 'medium' ? 6 : 4)
+    tier === 'high' ? clamp(8, 2, 8) : clamp(Math.floor(usableCores / 2), 2, tier === 'medium' ? 6 : 4)
   const thumbTotalOverride = read('THUMB_CONCURRENCY')
   const thumbTotal = thumbTotalOverride ?? defaultThumbTotal
   if (thumbTotalOverride !== undefined) overrides.push(`THUMB_CONCURRENCY=${thumbTotalOverride}`)
@@ -185,10 +183,13 @@ export function detectResourceProfile(opts?: {
   const taskMaxConcurrent = taskOverride ?? defaultTaskConcurrent
   if (taskOverride !== undefined) overrides.push(`TASK_CONCURRENCY=${taskOverride}`)
 
-  // 前端并发预算 = 后端交互保留槽位（且不超过浏览器 HTTP/1.1 同源连接上限约 6）。
-  // 交互槽位是后端为可见缩略图预留的最高优先级容量，下发它而不是总槽位：
-  // 否则前端会一次打满总并发，把后台预热任务也挤进交互队列，失去「只降后台」的意义。
-  const clientThumbConcurrency = clamp(Math.min(interactive, 6), 1, 6)
+  // 前端并发预算 = 后端缩略图总槽位（上限 4，浏览器 HTTP/1.1 同源连接约 6：
+  // 给 /api/stats 轮询、视频流等其他请求留 2 个连接余量）。
+  // 不再下发 interactive 保留槽位（1~2）：那是后台与交互之间的后端优先级概念，
+  // 拿它限制前端会让低/中配每次只能同时加载 1~2 张缩略图，照片墙出图明显偏慢；
+  // 交互请求在后端始终最高优先，缓存命中已直出、不占队列，并发打满总槽位也不会
+  // 让后台越界（后台只能使用剩余槽位并由 AdaptiveBackgroundController 降载）。
+  const clientThumbConcurrency = clamp(Math.min(thumbTotal, 4), 1, 4)
 
   // libuv 线程池默认 4；按可用核数推导但不超过 16（内存/线程池上限经验值）
   const uvThreadpoolSize = clamp(Math.max(4, Math.floor(cpuCores * 2)), 4, 16)
@@ -378,7 +379,7 @@ export class AdaptiveBackgroundController {
     this.histogram = null
   }
 
- /** 供测试直接驱动一次采样（不依赖定时器） */
+  /** 供测试直接驱动一次采样（不依赖定时器） */
   observe(sample: AdaptiveSample, now = Date.now()): number {
     const next = nextBackgroundConcurrency(this.current, this.bounds, sample)
     if (next === this.current) {

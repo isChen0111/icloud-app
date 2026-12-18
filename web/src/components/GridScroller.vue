@@ -85,10 +85,10 @@ const thumbnailScheduler = createGridThumbnailScheduler(
 provide(gridThumbnailSchedulerKey, thumbnailScheduler)
 
 /**
- * 调度器并发上限跟随后端 config.thumbConcurrency（经 tasks store 的快照）。
+ * 调度器并发上限跟随后端 resources.client.thumbConcurrency（经 tasks store 的快照，上限 4）。
  * 旧实现在 onMounted 里单独 fetchStats 一次 —— 既与 App 的轮询重复请求，
  * 又只在挂载那一刻取一次，后端改配置后已挂载的页面永远不生效。
- * immediate：首帧可能还没有快照，此时用默认 8，第一份快照到达后自动校正。
+ * immediate：首帧可能还没有快照，此时用保守默认值 2，第一份快照到达后自动校正。
  */
 watch(
   () => taskStore.thumbConcurrency,

@@ -12,7 +12,7 @@
  *     就可能把 A 的缩略图发给 B。`private` 只禁中间缓存，浏览器自己的缓存照旧，
  *     看图的体验与流量都不变。
  */
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fs from 'node:fs'
 import { getCurrentLibrary } from '../context.js'
 import { getDb } from '../db/index.js'
@@ -38,10 +38,60 @@ function clientDisconnected(req: FastifyRequest): boolean {
   return req.raw.destroyed || req.raw.aborted
 }
 
-/** 简单 ETag：由文件信息生成（无需读内容） */
-function etagFor(filePath: string): string {
-  const st = fs.statSync(filePath)
-  return `"${st.size.toString(16)}-${st.mtimeMs.toString(16)}"`
+/** 可用的缓存文件信息：存在、是普通文件且非 0 字节 */
+function usableStat(filePath: string): fs.Stats | null {
+  try {
+    const st = fs.statSync(filePath)
+    return st.isFile() && st.size > 0 ? st : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 缓存命中直出：打开文件后 fstat 再算 ETag，避免「stat 后文件被清」造成 500。
+ * 返回 false 表示打开失败/文件已不可用（未写任何响应头），调用方可退回生成队列。
+ */
+function serveThumbFile(req: FastifyRequest, reply: FastifyReply, filePath: string): FastifyReply | null {
+  let fd: number
+  let fileStat: fs.Stats
+  try {
+    fd = fs.openSync(filePath, 'r')
+    fileStat = fs.fstatSync(fd)
+    if (!fileStat.isFile() || fileStat.size <= 0) {
+      fs.closeSync(fd)
+      return null
+    }
+  } catch {
+    return null
+  }
+  const etag = `"${fileStat.size.toString(16)}-${fileStat.mtimeMs.toString(16)}"`
+  if (req.headers['if-none-match'] === etag) {
+    fs.closeSync(fd)
+    return reply.code(304).send()
+  }
+  return reply
+    .header('Cache-Control', 'private, max-age=31536000')
+    .header('ETag', etag)
+    .type('image/webp')
+    .header('Content-Length', fileStat.size)
+    .send(fs.createReadStream(filePath, { fd, autoClose: true }))
+}
+
+/** 未命中缓存时进入交互队列生成（任务开始执行时客户端已断开则跳过生成） */
+async function generateViaQueue(
+  req: FastifyRequest,
+  assetId: number,
+  size: ThumbSize,
+): Promise<string | null> {
+  return runInteractiveThumbnail<string | null>(() => {
+    // F-02 轻量版：任务开始执行时客户端已断开 → 跳过生成，仅计数（快速滚动离屏请求）
+    if (clientDisconnected(req)) {
+      registerThumbnailCancelled()
+      return Promise.resolve(null)
+    }
+    return ensureThumbnail(assetId, size)
+  })
 }
 
 /**
@@ -86,33 +136,29 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
       { type: string; width: number | null; height: number | null } | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
 
-    // 命中已有 detail 缓存时刷新 mtime，表示「这张最近被打开过」。
-    // 只影响详情大图的淘汰判断（见 pipeline/detailCache.ts）：要是不刷新，mtime 就只是
-    // 「生成时刻」，一张天天看的旧照片也会被判成 90 天没打开而删掉。
-    // 放在 ensureThumbnail 之前，是为了只对「命中」生效：生成路径自己写文件，mtime 天然是新的。
-    // 一小时内重复命中不重复写盘（同一张图会被照片墙预取与详情页连着请求）。
-    // utimes 只改 mtime、不改 size，所以下面的 ETag 与 Content-Length 都不受影响。
-    if (size === 'detail') {
-      const hit = thumbCachePath('detail', assetId)
-      if (isCacheUsable(hit)) touchDetailCache(hit)
-    }
+    // 先看缓存是否可用：命中直接流式返回，不进入生成队列（P0-1）。
+    // 命中 detail 时刷新 mtime，表示「这张最近被打开过」——只影响详情大图的淘汰判断。
+    // 一小时内重复命中不重复写盘（同一张图会被照片墙预取与详情页连着请求）；
+    // utimes 只改 mtime、不改 size，且发生在打开文件算 ETag 之前，与旧行为一致。
+    const cachedPath = thumbCachePath(size, assetId)
+    const cachedStat = usableStat(cachedPath)
+    if (size === 'detail' && cachedStat) touchDetailCache(cachedPath)
 
-    // 懒生成（内部已处理"已存在则直接返回"）
-    const outPath = await runInteractiveThumbnail<string | null>(() => {
-      // F-02 轻量版：任务开始执行时客户端已断开 → 跳过生成，仅计数（快速滚动离屏请求）
-      if (clientDisconnected(req)) {
-        registerThumbnailCancelled()
-        return Promise.resolve(null)
+    let outPath: string
+    if (cachedStat) {
+      outPath = cachedPath
+    } else {
+      // 懒生成（未命中才排队；任务开始执行时客户端已断开则跳过，仅计数）
+      const generated = await generateViaQueue(req, assetId, size)
+      if (!generated || !isCacheUsable(generated)) {
+        // 断开与真失败区分：客户端已断开时静默结束，不算生成失败（不进失败清单）
+        if (clientDisconnected(req)) return reply.raw.end()
+        // 任务被取消/清理或资产已不在当前库，返回 404；否则是生成失败 500
+        const stillExists = db.prepare(`SELECT 1 FROM assets WHERE id = ?`).get(assetId)
+        if (!stillExists) return reply.code(404).send({ error: 'asset not found' })
+        return reply.code(500).send({ error: 'thumbnail generation failed' })
       }
-      return ensureThumbnail(assetId, size)
-    })
-    if (!outPath || !isCacheUsable(outPath)) {
-      // 断开与真失败区分：客户端已断开时静默结束，不算生成失败（不进失败清单）
-      if (clientDisconnected(req)) return reply.raw.end()
-      // 任务被取消/清理或资产已不在当前库，返回 404；否则是生成失败 500
-      const stillExists = db.prepare(`SELECT 1 FROM assets WHERE id = ?`).get(assetId)
-      if (!stillExists) return reply.code(404).send({ error: 'asset not found' })
-      return reply.code(500).send({ error: 'thumbnail generation failed' })
+      outPath = generated
     }
 
     // 若该资产至今没有尺寸信息，用原文件尺寸回填（宽高比占位用）。
@@ -126,26 +172,20 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
       await ensureSize(assetId)
     }
 
-    // 长缓存 + ETag 协商。
-    // 修复（审查 P2-*）：曾用 `max-age=31536000, immutable`——immutable 会让
-    // 浏览器连刷新都不重新验证，缩略图内容一旦因生成参数修复/缓存重建而变化
-    // （如 EXIF 方向修复），旧内容会被永久锁死。去掉 immutable：强缓存期间
-    // 零请求，刷新时走 if-none-match 协商（ETag 基于文件 mtime+size，内容变
-    // 则返回 200 新图），配合前端 thumbUrl 的 rev 版本参数（URL 变化强制
-    // 重新拉取）形成完整缓存失效链路。
-    //
-    // ⚠️ 必须紧跟在 ensureThumbnail 之后取：上面「刷新访问时间」会改 mtime，
-    // 晚一步取就会把每次详情的 ETag 都变成新的，客户端永远拿不到 304。
-    const etag = etagFor(outPath)
-    if (req.headers['if-none-match'] === etag) {
-      return reply.code(304).send()
+    // 长缓存 + ETag 协商（逻辑收口在 serveThumbFile：private / 1 年 / mtime+size 弱校验）。
+    // 缓存命中后文件可能刚好被清理任务删掉：此时 serveThumbFile 尚未写响应头，
+    // 退回生成队列重试一次，避免把并发清理变成 500。
+    const served = serveThumbFile(req, reply, outPath)
+    if (served) return served
+    const regenerated = await generateViaQueue(req, assetId, size)
+    if (regenerated) {
+      const retried = serveThumbFile(req, reply, regenerated)
+      if (retried) return retried
     }
-    return reply
-      .header('Cache-Control', 'private, max-age=31536000')
-      .header('ETag', etag)
-      .type('image/webp')
-      .header('Content-Length', fs.statSync(outPath).size)
-      .send(fs.createReadStream(outPath))
+    if (clientDisconnected(req)) return reply.raw.end()
+    const stillExists = db.prepare(`SELECT 1 FROM assets WHERE id = ?`).get(assetId)
+    if (!stillExists) return reply.code(404).send({ error: 'asset not found' })
+    return reply.code(500).send({ error: 'thumbnail generation failed' })
   })
 
   // 视频封面帧 = 视频缩略图（生成路径里对 video 自动走 ffmpeg 抽帧）
@@ -166,26 +206,32 @@ export async function registerThumbRoutes(app: FastifyInstance): Promise<void> {
     const row = db.prepare(`SELECT type FROM assets WHERE id = ?`).get(assetId) as
       { type: string } | undefined
     if (!row) return reply.code(404).send({ error: 'asset not found' })
-    const outPath = await runInteractiveThumbnail<string | null>(() => {
-      // F-02 轻量版：任务开始执行时客户端已断开 → 跳过抽帧，仅计数
-      if (clientDisconnected(req)) {
-        registerThumbnailCancelled()
-        return Promise.resolve(null)
+
+    const cachedPath = thumbCachePath(size, assetId)
+    const cachedStat = usableStat(cachedPath)
+    let outPath: string
+    if (cachedStat) {
+      outPath = cachedPath
+    } else {
+      const generated = await generateViaQueue(req, assetId, size)
+      if (!generated || !isCacheUsable(generated)) {
+        // 断开与真失败区分：客户端已断开时静默结束，不算封面生成失败
+        if (clientDisconnected(req)) return reply.raw.end()
+        return reply.code(404).send({ error: 'poster not found' })
       }
-      return ensureThumbnail(assetId, size)
-    })
-    if (!outPath || !isCacheUsable(outPath)) {
-      // 断开与真失败区分：客户端已断开时静默结束，不算封面生成失败
-      if (clientDisconnected(req)) return reply.raw.end()
-      return reply.code(404).send({ error: 'poster not found' })
+      outPath = generated
     }
-    // 长缓存 + ETag 协商（与缩略图同策略：封面内容修复后走 if-none-match 刷新）
-    const etag = etagFor(outPath)
-    if (req.headers['if-none-match'] === etag) return reply.code(304).send()
-    return reply
-      .header('Cache-Control', 'private, max-age=31536000')
-      .header('ETag', etag)
-      .type('image/webp')
-      .send(fs.createReadStream(outPath))
+
+    // 长缓存 + ETag 协商（与缩略图同策略：封面内容修复后走 if-none-match 刷新）；
+    // 命中文件若在打开前被清理，同样退回队列重生成一次。
+    const served = serveThumbFile(req, reply, outPath)
+    if (served) return served
+    const regenerated = await generateViaQueue(req, assetId, size)
+    if (regenerated) {
+      const retried = serveThumbFile(req, reply, regenerated)
+      if (retried) return retried
+    }
+    if (clientDisconnected(req)) return reply.raw.end()
+    return reply.code(404).send({ error: 'poster not found' })
   })
 }

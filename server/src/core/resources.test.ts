@@ -24,7 +24,7 @@ test('资源画像：低配（≤4核或≤8GB）→ 总槽位 2~4，交互保�
   assert.equal(p.thumb.backgroundInitial, p.thumb.total - p.thumb.interactive)
   assert.equal(p.tasks.maxConcurrent, 1)
   assert.equal(p.scan.maxConcurrent, 1)
-  assert.equal(p.client.thumbConcurrency, 1)
+  assert.equal(p.client.thumbConcurrency, p.thumb.total, '前端并发 = 总槽位（不超过 4）')
 })
 
 test('资源画像：中配（8核/16GB）→ medium，缩略图总槽位 2~6，preJob 线程 1~2', () => {
@@ -36,17 +36,18 @@ test('资源画像：中配（8核/16GB）→ medium，缩略图总槽位 2~6，
   assert.ok(p.thumb.perJobThreads >= 1 && p.thumb.perJobThreads <= 2)
   assert.equal(p.tasks.maxConcurrent, 2)
   assert.equal(p.heavy.concurrency, 2, '≥8核且≥16GB 允许 2 个重型解码')
-  // 前端预算 = 交互槽位，且最多 6
-  assert.equal(p.client.thumbConcurrency, p.thumb.interactive)
+  // 前端预算 = 总槽位（上限 4），不再等同于后端交互保留槽位
+  assert.equal(p.client.thumbConcurrency, p.thumb.total)
+  assert.ok(p.client.thumbConcurrency <= 4)
 })
 
-test('资源画像：高配（≥12核且≥32GB）→ high，缩略图上限 8，前端预算不超过 6', () => {
+test('资源画像：高配（≥12核且≥32GB）→ high，缩略图上限 8，前端预算不超过 4', () => {
   const p = detectResourceProfile({ cpuCores: 16, totalMemoryMb: 32768, env: {} })
   assert.equal(p.tier, 'high')
   assert.equal(p.thumb.total, 8)
   assert.equal(p.thumb.interactive, 2)
   assert.equal(p.thumb.backgroundInitial, 6)
-  assert.equal(p.client.thumbConcurrency, 2)
+  assert.equal(p.client.thumbConcurrency, 4, '高配总槽位 8，但前端上限 4（给其他请求留连接）')
   assert.ok(p.uvThreadpoolSize >= 4 && p.uvThreadpoolSize <= 16)
 })
 
@@ -59,13 +60,10 @@ test('环境变量覆盖：THUMB_CONCURRENCY / TASK_CONCURRENCY / RESOURCE_PROFI
   assert.equal(p.tier, 'high')
   assert.equal(p.thumb.total, 5)
   assert.equal(p.thumb.interactive, 2, '交互保留按覆盖后的总槽位推导')
+  assert.equal(p.client.thumbConcurrency, 4, '总槽位 5 仍被前端上限 4 钳制')
   assert.equal(p.thumb.backgroundInitial, 3)
   assert.equal(p.tasks.maxConcurrent, 4)
-  assert.deepEqual(p.overrides.sort(), [
-    'RESOURCE_PROFILE=high',
-    'TASK_CONCURRENCY=4',
-    'THUMB_CONCURRENCY=5',
-  ])
+  assert.deepEqual(p.overrides.sort(), ['RESOURCE_PROFILE=high', 'TASK_CONCURRENCY=4', 'THUMB_CONCURRENCY=5'])
 })
 
 test('边界：THUMB_CONCURRENCY=1 时如实不保留交互槽位，后台仍可用唯一槽位', () => {
