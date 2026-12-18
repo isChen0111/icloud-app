@@ -76,7 +76,7 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
 
     // 来源三态：与照片墙徽标同一套判据（列表 / 详情不能各说各话）
     const source = row.source === 'import' ? 'import' : 'icloud'
-    const provenance = resolveProvenance(source, row.id, getMovedIds())
+    const provenance = source === 'icloud' ? 'cloud' : resolveProvenance(source, row.id, getMovedIds())
 
     // 日期与照片墙/排序共用同一套 DB 解析结果（不再在信息面板实时重算一个可能不一致的日期）
     const dateFields = {

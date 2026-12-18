@@ -230,7 +230,6 @@ async function scanLibrary(
     const { files, statFailed, traversal, traversalComplete } = collected
 
     const db = getDb()
-    const existingMeta = loadExistingMeta(db)
 
     // 清单校验：只有上次完整成功、遍历完整、无 stat 失败、且与 assets 覆盖一致才可信任
     const manifestHeader = readManifestHeader(db)
@@ -292,6 +291,10 @@ async function scanLibrary(
         if (unchanged.has(key)) liveVideoCidHints.set(key, cid)
       }
     }
+    // 无变化快路径不需要逐行旧元数据：把全表读取推迟到确认要完整扫描之后再加载，
+    // 避免每次切库/周期检查即使零变化也先读一遍 22 列 × 全库。
+    const existingMeta = loadExistingMeta(db)
+
     // 探测阶段重新上报自己的进度（probed/probeTotal）：收集段把 scannedFiles
     // 走到了文件总数，这里必须归零，否则 probeAll 的第一次进度回写会从 1 开始倒退。
     scanProgress.scannedFiles = 0

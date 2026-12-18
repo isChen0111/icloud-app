@@ -22,7 +22,7 @@ import { cancelMigrate, precheckWithState, startApply, startMoveFixups } from '.
 import { verdictStore } from '../migrate/verdicts.js'
 import { isMigrateBusy, migrateState } from '../migrate/state.js'
 import { buildProgress, listCandidates, MAX_BATCH, MIN_SIZE_OPTIONS } from '../migrate/candidates.js'
-import { listBatches, listFixups, summarizeLedger } from '../migrate/store.js'
+import { getLedgerSnapshot, listFixups } from '../migrate/store.js'
 import { cookieExists } from '../icloudpd/auth.js'
 import { busyLibraryName } from './libraries.js'
 import { assertIdle } from '../core/jobs.js'
@@ -149,11 +149,12 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/migrate/state', async (_req, reply) => {
     const counts = verdictStore.counts()
-    const batches = listBatches()
-    const latest = batches[0] ?? null
+    // 一次请求共用同一份台账快照：批次/进度/汇总/补搬明细不再各自读盘解析
+    const ledger = getLedgerSnapshot()
+    const latest = ledger.batches[0] ?? null
     return reply.send({
       state: publicState(),
-      progress: buildProgress(),
+      progress: buildProgress(ledger),
       // 只给汇总：逐条结论走 /verdicts（StorageView 每 2 秒轮询 state，不该背这么大载荷）
       verdicts: {
         ok: counts.ok,
@@ -174,10 +175,9 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
             cloudOnly: latest.entries.filter((e) => e.cloudDeleted && e.status !== 'moved').length,
           }
         : null,
-      ledger: summarizeLedger(),
+      ledger: ledger.summary,
       // 待补搬的明细（前 20 条）：存储页红条要能说清「是哪几条」，而不是只给一个数字。
-      // 台账目录可能上百个批次文件，所以 store 层面按 cacheDir 做了缓存。
-      fixups: listFixups(20),
+      fixups: listFixups(20, ledger.fixups),
       canMigrate: canMigrateNow(),
       libraryId: getCurrentLibrary()?.id ?? 0,
     })

@@ -21,26 +21,28 @@ const log = createLogger('scanner')
  *                预热任务会被立即切断，不如直接不排队）
  */
 export function finishThumbnails(db: Database.Database, cacheDir: string, enqueue: boolean): void {
-  const pendingThumbs = db
-    .prepare(`SELECT id, file_path, type, live_video FROM assets WHERE thumb_status = 'pending'`)
-    .all() as { id: number; file_path: string; type: string; live_video: string | null }[]
+  const pendingThumbs = db.prepare(`SELECT id, type FROM assets WHERE thumb_status = 'pending'`).all() as {
+    id: number
+    type: string
+  }[]
   const reconcileDone = db.prepare(
     `UPDATE assets SET thumb_status='done', thumb_error=NULL WHERE id=? AND thumb_status='pending'`,
   )
   let reconciled = 0
+  // 只做一次全表 pending 查询：对账后剩下的就是真正缺缩略图、待入队的条目
+  const realPendingThumbs: { id: number; type: string }[] = []
   for (const r of pendingThumbs) {
     if (isCacheUsable(thumbCachePath('grid', r.id, cacheDir))) {
       reconcileDone.run(r.id)
       reconciled++
+    } else {
+      realPendingThumbs.push(r)
     }
   }
   if (reconciled > 0) {
     log.info(`[scan] 缓存对账：${reconciled} 个资产缩略图已存在，状态补记为 done（未入队）`)
   }
 
-  const realPendingThumbs = db
-    .prepare(`SELECT id, file_path, type FROM assets WHERE thumb_status = 'pending'`)
-    .all() as { id: number; file_path: string; type: string }[]
   if (!enqueue) {
     log.info(`[scan] 跳过缩略图预热入队（--no-thumbs）：${realPendingThumbs.length} 个待生成`)
     return

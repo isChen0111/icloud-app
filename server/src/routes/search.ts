@@ -25,7 +25,7 @@
 import type { FastifyInstance } from 'fastify'
 import { parseOffset } from '../utils/paging.js'
 import { getDb } from '../db/index.js'
-import { toDto, type AssetRow } from '../assets/dto.js'
+import { toDtoList, type AssetRow } from '../assets/dto.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 
@@ -240,6 +240,6 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
       }
     }
 
-    return reply.send({ query: q ?? '', total, months, items: rows.map(toDto), offset })
+    return reply.send({ query: q ?? '', total, months, items: toDtoList(rows), offset })
   })
 }
