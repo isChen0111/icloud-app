@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.10（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.11（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -310,6 +310,18 @@ section
 - **弹窗**：`min(420px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；字段输入框 32px 高 / 7px 圆角 / 白底描边，focus-visible 为 `--accent-strong` 边 + 15% 淡蓝外环；说明 11.5px / 1.6 / `--text-2`。
 - **删除确认与库去向**：告警文案用 8% `--danger` 浅底 + 22% 描边 + `--danger`；库去向块用 `--surface-soft` + `--border-soft` + 10px 圆角，库名用白底胶囊；确认按钮为危险按钮，取消为中性按钮。
 - 参考实现：`web/src/components/settings/UsersTab.vue`。
+
+### 5.19 照片库管理页
+
+- **页头与空态**：标题 15px / 700 + 说明 12px / `--text-2`；空态 `--text-3`，行内文字按钮用 `--accent`，hover 转 `--accent-strong` 并提供 2px `focus-visible` 外环。
+- **库卡片**：`--surface-card` + `--border-card` + 10px 圆角；当前库使用 `--accent-line` 描边、1px 淡蓝同心内环与极浅蓝渐变底，不再叠普通阴影；状态胶囊 20px 高 / 999px 圆角，当前 `--accent-soft` + `--accent-ink`，正常 / 告警 / 未激活分别用 `ok` / `warn` / 中性灰口径。
+- **卡片头部与菜单**：授权主操作使用 `.ui-btn.ui-btn-primary`，更多操作为 `.ui-btn.ui-btn-ghost` 方形图标按钮；下拉菜单 `--bg-panel` + `--border-card` + `--shadow`，hover 走 `--accent-soft`，危险项 hover 用 8% `--danger`。
+- **统计与目录信息**：总量 12px / 600 / `--text-2`，明细 11px；来源拆解用 1px `--border-card` 竖线 + 9px 缩进；路径行等宽字体 `--text-2`，标签 `--text-3`，复制按钮 22px 高轻量描边；提示气泡 `--bg-panel` + `--border-card` + `--shadow`，路径名保持 10.5px。
+- **动作栏与非激活态**：激活库动作栏顶部分隔 `--border-soft`，导入与同步按钮统一 `.ui-btn`；非激活库用 `--surface-soft` 底 + 1px 虚线 `--border-card`，切换按钮为 `.ui-btn.ui-btn-primary` 并右对齐，错误文案 `--danger`。
+- **同步配置与日志**：两块并级配置卡 `--bg-panel` + `--border-card` + 10px 圆角；输入框 28px 高，focus 为 `--accent-strong` 边 + 15% 淡蓝外环；开关 34×20、开启 `--accent`、滑块白底；运行日志改为浅色代码面板 `--surface-soft` + `--border-card` + `--text-2` 等宽字体，不再保留暗色终端底。
+- **删除确认弹窗**：`min(420px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；取消用 `.ui-btn`，危险操作为 `.ui-btn.ui-btn-danger`；激活态仍为描边，二次确认 armed 态改为 `--danger` 实心 + 白字并保留一次弹跳（减少动效下关闭）。
+- **窄屏**：`≤640px` 路径行标签独占一行、复制按钮不再强制右推，配置字段与输入框撑满整行，动作栏与弹窗操作按钮允许换行。
+- 参考实现：`web/src/components/settings/LibsTab.vue`。
 
 ---
 
