@@ -74,10 +74,12 @@ npm start                              # 打开 http://127.0.0.1:8899
 ### 校验与格式化
 
 ```bash
-bash scripts/check.sh                    # 提交前闸门：prettier → 守卫 → 后端 → 前端 → 构建
+bash scripts/check.sh                    # 提交前闸门：prettier → 文档校验 → 守卫 → 后端 typecheck/build/test → 前端 → 构建
 # Windows 用 Git Bash： & "C:\Program Files\Git\bin\bash.exe" scripts/check.sh
 npm run format / npm run format:check    # 仓库根执行；只覆盖代码，不含 docs/ 与 *.md
 ```
+
+推送到 GitHub 或提交 PR 后，`.github/workflows/ci.yml` 会在 `windows-latest` 上自动执行同一套闸门（Node 22，缓存 `server/vendor` 二进制），失败会在提交/PR 上标红。
 
 ## 文档地图
 

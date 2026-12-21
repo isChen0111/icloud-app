@@ -8,17 +8,16 @@
 #   1. Prettier 格式检查
 #   2. 文档校验（相对链接、行数上限、环境变量与路由清单漂移）
 #   3. 三条 grep 守卫——这三种退化用测试抓不到，但代码里一眼能看出来
-#   4. 后端 typecheck + 全量测试
+#   4. 后端 typecheck + build + 全量测试
 #   5. 前端 typecheck（vue-tsc）+ vitest
 #   6. 前端 build（打包能过，才算依赖图与样式都完整）
 #
-# 为什么不用 GitHub Actions：server 的 postinstall 要 PowerShell 下载 Windows 版
-# ffmpeg / icloudpd（HEIC 解码与同步的硬依赖），Linux runner 上 `npm ci` 直接失败；
-# 换 windows-latest 能跑，但每次要装两份二进制、跑十几分钟，而本仓库目前只有
-# 一个开发者在 Windows 上用——云端 CI 的收益不抵这个成本。等真需要多人协作时，
-# 直接把本脚本接到 `windows-latest` 上即可（`bash scripts/check.sh`）。
+# CI（.github/workflows/ci.yml）在 windows-latest 上运行同一脚本，本地与云端共用这一道闸门：
+# server 的 postinstall 要 PowerShell 下载 Windows 版 ffmpeg / icloudpd（HEIC 解码与同步的硬依赖），
+# Linux runner 上 `npm ci` 会直接失败；所以 CI 用 Windows runner，并缓存 server/vendor 避免每次重下。
+# 真需要多人协作或验证分支时，推送/PR 就会自动运行，不用改本地命令。
 #
-# 注意：脚本只检查不写文件。格式由 Prettier 约束（阶段 5-3 做过一次全仓格式化），
+# 注意：脚本只做校验与构建（构建产物在 dist/，已被 gitignore），不改源文件。格式由 Prettier 统一约束，
 # 这里放在最前面只做 --check：格式不对时几毫秒就能失败，不必等 typecheck 与构建。
 # 本地修格式：`npm run format`（仓库根，不是 server/ 或 web/）。
 
@@ -102,6 +101,13 @@ if (cd server && npm run typecheck --silent >/tmp/plib-check-server-tsc.log 2>&1
 else
   bad "typecheck 失败："
   tail -20 /tmp/plib-check-server-tsc.log | sed 's/^/      /'
+fi
+
+if (cd server && npm run build --silent >/tmp/plib-check-server-build.log 2>&1); then
+  ok "build（tsc -p tsconfig.build.json）"
+else
+  bad "build 失败："
+  tail -20 /tmp/plib-check-server-build.log | sed 's/^/      /'
 fi
 
 if (cd server && npm test --silent >/tmp/plib-check-server-test.log 2>&1); then

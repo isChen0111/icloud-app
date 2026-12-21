@@ -127,4 +127,4 @@
 | 踩坑/黑盒行为/实测 | `docs/参考/踩坑与实测.md` |
 | 历史过程文档 | `docs/archive/`（只读） |
 
-开发闸门 `scripts/check.sh` 五步：Prettier 检查 → 三条 grep 守卫（HTTP 出站口/组件只经 client/删资产行唯一入口）→ 后端 typecheck + 全量测试 → 前端 vue-tsc + vitest → 前端 build。`vue-tsc` 不解析模板表达式，构建步骤不可省；测试数量不写进文档，以命令输出为准。
+开发闸门 `scripts/check.sh`：Prettier 检查 → 文档校验 → 三条 grep 守卫（HTTP 出站口/组件只经 client/删资产行唯一入口）→ 后端 typecheck + build + 全量测试 → 前端 vue-tsc + vitest → 前端 build；推送到 GitHub 或 PR 后由 `.github/workflows/ci.yml` 在 `windows-latest` 上自动跑同一脚本。`vue-tsc` 不解析模板表达式，构建步骤不可省；测试数量不写进文档，以命令输出为准。
