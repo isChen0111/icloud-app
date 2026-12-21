@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.6（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.7（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -277,6 +277,17 @@ section
 - **待补搬 / 失败提示**：`--danger` 派生 8% 浅底 + 22% 描边 + 8px 圆角；提示句用 `--danger`，文件清单保持 `--text-1`，大小/错误/省略说明用 `--text-3`，避免整块红字降低可读性。
 - **规则说明**：浅卡片承载，10.5px / 1.65 / `--text-2`，不再用 `--text-3` 写多行说明；窄屏 `≤640px` 时摘要行改为标签在上、内容在下，待补搬操作换行。
 - 参考实现：`web/src/components/StorageView.vue`。
+
+### 5.17 操作窗口（云端对齐检查 / 空间释放）
+
+- **窗口外壳**：固定高度的大操作窗使用 `width: min(1040px, 96vw)`、`height: min(760px, 94vh)`、`14px` 圆角、`--bg-panel` 底、`1px --border-card` 描边、阴影 `0 20px 60px rgb(0 0 0 / 22%)`；内部按“头部 → 状态条 → 摘要 → 主体列表 / 预览 → 底部操作条”纵向分层，分隔线用 `--border-card`。
+- **顶部状态条**：默认 `--surface-soft` 底；运行中为 5% `--accent-strong` 混白；错误 / 告警用 `--warn-soft` + `--warn`；成功文字 `--ok`，失败文字 `--danger`；加载指示器使用 `--accent` 并在减少动效模式下停转。
+- **摘要卡**：四列 `minmax(0, 1fr)`、`--surface-card` + `--border-card` + 10px 圆角；可点击卡片 hover 为 35% accent 描边 + 纯白底，选中为 `--accent-line` + `--accent-soft`，数字用 `tabular-nums`；云端 / 本地 / 待确认数字分别用 `--accent-ink` / `--danger` / `--warn`。
+- **列表与预览**：表头 `--surface-soft` 底、10.5px / 600 / `--text-3`；行分隔 `--border-soft`，选中行 `--accent-soft`；缩略图 46px、8px 圆角、`--border-soft` 描边；预览侧说明块用 `--surface-soft` + `--border-soft` + `--text-2` 行高 1.55。
+- **底部操作条**：消息区占据剩余宽度（`min-width: 120px`）；按钮统一 26px / 7px 圆角 / 11px / 600；危险按钮用 `--danger` 40% 描边 + 红字，hover 8% 浅红底，不使用实心大红；运行中禁用保持透明与 loading 文案，不改变尺寸。
+- **二次确认**：`min(420px, 100%)` 卡片，`--border-card` + 14px 圆角 + 公共浮层阴影；事实清单用 `--surface-soft` + `--border-soft`；不可恢复提醒用 `--danger`；按钮与全站 26px / 7px 口径一致。
+- **窄屏**：`≤860px` 预览列隐藏、摘要降两列；`≤640px` 收紧左右内边距、隐藏次要日期标签、底部消息独占一行、操作按钮允许换行。
+- 参考实现：`web/src/components/CloudDiffDialog.vue`。
 
 ---
 
