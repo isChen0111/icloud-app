@@ -53,6 +53,7 @@
 | 查环境变量 / HTTP API | `docs/参考/配置与环境变量.md`、`docs/参考/API.md` | 由 `npm run docs:check` 校验；默认值/路由以代码为准 |
 | 接手当前任务/看下一步 | `docs/CONTEXT-项目上下文快照.md` | 唯一允许写「进行中状态」的地方 |
 | 查历史来龙去脉 | `docs/README.md` 索引、`docs/archive/` | archive 只读，不改原文 |
+| 改页面/组件视觉、抽公共样式 | `DESIGN.md`、`docs/架构/04-前端.md` | 前端视觉与组件规范唯一事实源；样板页 `web/src/components/settings/PerformanceTab.vue` |
 
 ## 禁区
 
