@@ -209,7 +209,9 @@ async function clean(lib: LibraryInfo): Promise<void> {
       </template>
     </span>
     <span class="dc-sum-note">{{ libraries.length }} 个照片库</span>
-    <button class="dc-refresh" type="button" :disabled="totals.loading" @click="loadAll">重新统计</button>
+    <button class="ui-btn dc-refresh" type="button" :disabled="totals.loading" @click="loadAll">
+      重新统计
+    </button>
   </div>
 
   <p v-if="libraries.length === 0" class="dc-empty">还没有照片库。</p>
@@ -248,7 +250,7 @@ async function clean(lib: LibraryInfo): Promise<void> {
 
       <span class="dc-actions">
         <button
-          class="dc-clean"
+          class="ui-btn dc-clean"
           type="button"
           :disabled="busyId !== null || rows[lib.id]?.loading"
           @click="clean(lib)"
@@ -311,35 +313,9 @@ async function clean(lib: LibraryInfo): Promise<void> {
   color: var(--text-3);
   font-size: 10.5px;
 }
+/* 刷新按钮：按钮外观由全局 .ui-btn 提供，这里只负责靠右对齐 */
 .dc-refresh {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
   margin-left: auto;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-.dc-refresh:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
-}
-.dc-refresh:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .dc-empty {
@@ -420,35 +396,6 @@ async function clean(lib: LibraryInfo): Promise<void> {
 .dc-actions {
   display: flex;
   justify-content: flex-end;
-}
-.dc-clean {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-.dc-clean:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
-}
-.dc-clean:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 /* 反馈行横跨整行，紧跟在它所属的库下面 */
 .dc-row-msg {

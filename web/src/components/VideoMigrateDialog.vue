@@ -459,8 +459,8 @@ void load()
         </ul>
         <p class="mv-hint">提示：去 iCloud 清空「最近删除」，空间才会释放。</p>
         <div class="mv-result-actions">
-          <button class="mv-btn" type="button" @click="close">关闭</button>
-          <button class="mv-btn primary" type="button" @click="nextBatch">继续下一批</button>
+          <button class="ui-btn" type="button" @click="close">关闭</button>
+          <button class="ui-btn ui-btn-primary" type="button" @click="nextBatch">继续下一批</button>
         </div>
       </div>
 
@@ -473,10 +473,15 @@ void load()
               <option v-for="opt in MIN_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </label>
-          <button class="mv-btn" type="button" :disabled="running || phase === 'checking'" @click="selectAll">
+          <button class="ui-btn" type="button" :disabled="running || phase === 'checking'" @click="selectAll">
             全选当前筛选
           </button>
-          <button v-if="selected.length > 0" class="mv-btn ghost" type="button" @click="clearSelection">
+          <button
+            v-if="selected.length > 0"
+            class="ui-btn ui-btn-ghost"
+            type="button"
+            @click="clearSelection"
+          >
             清空
           </button>
           <span class="mv-counter" :class="{ full: selected.length >= MAX }"
@@ -610,16 +615,21 @@ void load()
 
               <p v-if="error" class="mv-error">{{ error }}</p>
 
-              <button v-if="phase === 'running'" class="mv-btn block" type="button" @click="stopRun">
+              <button v-if="phase === 'running'" class="ui-btn block" type="button" @click="stopRun">
                 停止（当前项处理完生效）
               </button>
-              <button v-else-if="phase === 'checking'" class="mv-btn primary block" type="button" disabled>
+              <button
+                v-else-if="phase === 'checking'"
+                class="ui-btn ui-btn-primary block"
+                type="button"
+                disabled
+              >
                 正在核对云端… {{ elapsed }}s
               </button>
               <!-- 全部核对通过：直接给「开始迁移」，不必再点一次预检 -->
               <button
                 v-else-if="primaryAction === 'apply'"
-                class="mv-btn primary block"
+                class="ui-btn ui-btn-primary block"
                 type="button"
                 @click="askApply"
               >
@@ -627,14 +637,14 @@ void load()
               </button>
               <!-- 还有没核对的项：主按钮只核对新增的那些，已对过的绝不重跑 -->
               <template v-else-if="primaryAction === 'precheck'">
-                <button class="mv-btn primary block" type="button" @click="doPrecheck">
+                <button class="ui-btn ui-btn-primary block" type="button" @click="doPrecheck">
                   预检{{ unknownIds.length === selected.length ? '' : `新增的 ${unknownIds.length} 项` }}
                 </button>
-                <button v-if="okIds.length > 0" class="mv-btn block separate" type="button" @click="askApply">
+                <button v-if="okIds.length > 0" class="ui-btn block separate" type="button" @click="askApply">
                   只迁移已核对的 {{ okIds.length }} 项
                 </button>
               </template>
-              <button v-else class="mv-btn primary block" type="button" disabled>预检</button>
+              <button v-else class="ui-btn ui-btn-primary block" type="button" disabled>预检</button>
 
               <p v-if="phase === 'checking'" class="mv-note">
                 启动 iCloud 会话固定要 10 秒左右（与勾选条数无关），之后才逐条核对。
@@ -712,8 +722,8 @@ void load()
             我知道删除后需要自己去 iCloud 清空「最近删除」
           </label>
           <div class="mv-confirm-actions">
-            <button class="mv-btn" type="button" @click="confirmOpen = false">取消</button>
-            <button class="mv-btn primary" type="button" :disabled="!consent" @click="startApply">
+            <button class="ui-btn" type="button" @click="confirmOpen = false">取消</button>
+            <button class="ui-btn ui-btn-primary" type="button" :disabled="!consent" @click="startApply">
               开始迁移
             </button>
           </div>
@@ -1207,77 +1217,15 @@ void load()
   line-height: 1.55;
 }
 
-.mv-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    background 0.15s ease,
-    box-shadow 0.15s ease;
-}
-.mv-btn:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
-}
-.mv-btn:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.mv-btn:disabled {
-  cursor: not-allowed;
-  color: var(--text-3);
-  opacity: 0.6;
-  box-shadow: none;
-}
-.mv-btn.ghost {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-}
-.mv-btn.block {
+/* 按钮基础样式由全局 .ui-btn / .ui-btn-primary / .ui-btn-ghost 提供 */
+.block {
   width: 100%;
-  padding: 0 11px;
 }
 /* 主按钮下方并列的次要动作（只迁移已核对项）：拉开一点，避免被当成同一件事 */
-.mv-btn.separate {
+.separate {
   margin-top: 6px;
-  font-size: 11px;
   color: var(--text-3);
   box-shadow: none;
-}
-.mv-btn.primary {
-  border-color: color-mix(in srgb, var(--accent-strong) 40%, transparent);
-  background: color-mix(in srgb, var(--accent-strong) 8%, transparent);
-  color: var(--accent-ink);
-  box-shadow: none;
-}
-.mv-btn.primary:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent-strong) 55%, transparent);
-  background: color-mix(in srgb, var(--accent-strong) 15%, transparent);
-  color: var(--accent-ink);
-  box-shadow: none;
-}
-.mv-btn.primary:disabled {
-  background: var(--bg-field);
-  border-color: var(--border);
-  color: var(--text-3);
-  opacity: 0.6;
 }
 
 /* 执行中 */
@@ -1593,7 +1541,6 @@ void load()
   .mv-run-bar.indeterminate > i {
     animation: none;
   }
-  .mv-btn,
   .mv-row,
   .mv-run-bar > i {
     transition: none;

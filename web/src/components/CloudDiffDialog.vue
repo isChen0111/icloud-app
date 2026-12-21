@@ -558,7 +558,7 @@ onMounted(() => {
             <div v-if="loadingItems" class="cd-loading">加载中…</div>
             <button
               v-else-if="items.length > 0 && items.length < total"
-              class="cd-more"
+              class="ui-btn cd-more"
               type="button"
               @click="loadMore"
             >
@@ -652,7 +652,7 @@ onMounted(() => {
 
         <button
           v-if="!running"
-          class="cd-btn"
+          class="ui-btn"
           type="button"
           :disabled="starting || !active"
           @click="startCompare"
@@ -661,11 +661,11 @@ onMounted(() => {
         </button>
 
         <template v-if="group === 'localOnly' && !running">
-          <button class="cd-btn" type="button" :disabled="selectedCount === 0" @click="toggleSelectAll">
+          <button class="ui-btn" type="button" :disabled="selectedCount === 0" @click="toggleSelectAll">
             {{ selectedCount > 0 && selectedCount === total ? '取消全选' : `全选本组（${total}）` }}
           </button>
           <button
-            class="cd-btn danger"
+            class="ui-btn ui-btn-danger"
             type="button"
             :disabled="selectedCount === 0 || !integrity?.ok"
             :title="integrity?.ok ? '' : '结果不可信时禁止清理，请重新对比'"
@@ -703,10 +703,10 @@ onMounted(() => {
             删除后不可恢复，也不会进入系统回收站——删的是<b>本机</b>这一份（云端副本早就不在了）。确认这些照片确实不再需要再继续。
           </p>
           <div class="cd-confirm-btns">
-            <button class="cd-btn" type="button" :disabled="applying" @click="confirmApply = false">
+            <button class="ui-btn" type="button" :disabled="applying" @click="confirmApply = false">
               取消
             </button>
-            <button class="cd-btn danger" type="button" :disabled="applying" @click="confirmClean">
+            <button class="ui-btn ui-btn-danger" type="button" :disabled="applying" @click="confirmClean">
               {{ applying ? '正在删除…' : '确认删除' }}
             </button>
           </div>
@@ -1226,32 +1226,8 @@ onMounted(() => {
   font-size: 12px;
 }
 .cd-more {
-  display: block;
-  height: 26px;
+  display: flex;
   margin: 10px auto;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-.cd-more:hover {
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
-}
-.cd-more:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
 }
 .cd-err {
   margin: 10px 16px;
@@ -1276,54 +1252,6 @@ onMounted(() => {
 }
 .cd-actions-msg b {
   color: var(--text-1);
-}
-.cd-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 11px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    box-shadow 0.15s ease,
-    background 0.15s ease;
-}
-.cd-btn:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
-}
-.cd-btn:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.cd-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.cd-btn.danger {
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-  background: transparent;
-  color: var(--danger);
-  box-shadow: none;
-}
-.cd-btn.danger:hover:not(:disabled) {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-  color: var(--danger);
-  box-shadow: none;
 }
 
 .cd-confirm {
@@ -1419,9 +1347,7 @@ onMounted(() => {
   .cd-spinner {
     animation: none;
   }
-  .cd-cell.click,
-  .cd-more,
-  .cd-btn {
+  .cd-cell.click {
     transition: none;
   }
 }

@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.8（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.9（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -188,11 +188,13 @@ section
 
 ### 5.5 按钮
 
-- **普通按钮（中性）**：高度 26px、圆角 7px、白底 + `--border` 描边 + `--text-1` 字 + 极轻阴影；hover 边框与文字切蓝；disabled `opacity: 0.6`。
-- **主按钮**：只在一屏只有一个主操作时使用淡蓝底（`color-mix(in srgb, var(--accent-strong) 8%, transparent)`）+ 蓝边（`color-mix(in srgb, var(--accent-strong) 40%, transparent)`）+ 深蓝字 `var(--accent-ink)`；不要在一排按钮里给多个按钮同时上蓝色。
+- 全局按钮类定义在 `web/src/styles/ui.css`（`web/src/main.ts` 引入），页面与弹窗不再各自复制按钮基础样式。
+- **普通按钮 `.ui-btn`**：高度 26px、圆角 7px、`--bg-panel` 底 + `--border` 描边 + `--text-1` 字（11px / 600）+ 极轻阴影；hover 描边与文字切 `--accent-strong`；`focus-visible` 2px 外环；disabled `opacity: 0.6`。
+- **主按钮 `.ui-btn.ui-btn-primary`**：一屏只有一个主操作时使用淡蓝底（`color-mix(in srgb, var(--accent-strong) 8%, transparent)`）+ 蓝边（40%）+ 深蓝字 `var(--accent-ink)`；hover 底色加深到 15%；disabled 切回 `--bg-field` + `--text-3`。
+- **危险按钮 `.ui-btn.ui-btn-danger`**：红色 40% 描边 + `--danger` 字 + 透明底，hover 8% 浅红底；仅用于删除、清理等不可逆动作，并必须配合二次确认弹窗。
+- **次要无边框按钮 `.ui-btn.ui-btn-ghost`**：透明底无描边 + `--text-2` 字，hover 切 `--bg-hover` + `--text-1`，用于“清空选择”等低权重动作。
 - **文本链接按钮**：无边框、无底色，`--accent` 颜色 + 600 字重，用于“重试”等次级动作。
-- **危险操作按钮**：红色仅用于删除、清理等不可逆动作，并必须配合二次确认弹窗。
-- 按钮内图标 12px，`stroke-width: 2`，与文字间距 5px；运行中禁用按钮保持 `opacity: 1` 并通过 spinner 表达进度。
+- 按钮内图标由 `.ui-btn svg` 统一为 12px、`stroke-width: 2`、间距 5px；运行中禁用按钮保持 `opacity: 1` 并通过 spinner 表达进度。
 
 ### 5.6 状态徽标 / 胶囊（Pill & Badge）
 
@@ -386,6 +388,7 @@ section
 - [x] 迁移「云端对齐检查」页（`CloudDiffTab.vue`）：清掉 `--bad` 与硬编码蓝/琥珀/红，补充 `--danger` 全局 token；摘要条、三类结果清单、主次动作栏对齐本规范 §5.14，并补窄屏布局。
 - [x] 迁移「关于」页（`AboutTab.vue`）：清掉硬编码蓝/绿/琥珀，版本徽章、引言、功能网格与隐私清单改为浅卡片并统一字号，窄屏降为单列（§5.15）。
 - [x] 迁移「云端空间释放」页（`StorageView.vue`）：清掉实心蓝主按钮、`#b07400`、四种手写红与 `!important`；统计行合并为摘要卡，运行中/进度/待补搬/规则改为统一卡片与 `--danger` 派生色（§5.16）。
-- [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式（等 2~3 页出现稳定重复后再做）。
+- [x] 抽取公共操作按钮样式到 `web/src/styles/ui.css`（`.ui-btn` / `.ui-btn-primary` / `.ui-btn-danger` / `.ui-btn-ghost`），并在三张入口页与两个操作窗口中复用。
+- [ ] 抽取其余通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` 等到公共组件或公共样式（等更多页面稳定重复后再做）。
 - [ ] 按页面逐个迁移，每迁移一页补一次 `DESIGN.md` 的组件说明与差异记录；不改业务逻辑。
 - [ ] 统一其他设置页（库管理、用户与照片库）的卡片与按钮口径。

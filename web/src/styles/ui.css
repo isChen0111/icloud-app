@@ -1,0 +1,105 @@
+/**
+ * 全局操作按钮样式（DESIGN.md §5.5）
+ *
+ * 用法：
+ *   普通按钮 .ui-btn
+ *   淡蓝主按钮 .ui-btn.ui-btn-primary（一屏只保留一个主操作）
+ *   危险按钮 .ui-btn.ui-btn-danger（删除 / 清理等不可逆操作）
+ *   无边框次要按钮 .ui-btn.ui-btn-ghost
+ */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text-1);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.ui-btn:hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
+}
+.ui-btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+.ui-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.ui-btn svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ui-btn.ui-btn-primary {
+  border-color: color-mix(in srgb, var(--accent-strong) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-strong) 8%, transparent);
+  color: var(--accent-ink);
+}
+.ui-btn.ui-btn-primary:hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-strong) 15%, transparent);
+  color: var(--accent-ink);
+}
+.ui-btn.ui-btn-primary:disabled {
+  border-color: var(--border);
+  background: var(--bg-field);
+  color: var(--text-3);
+  box-shadow: none;
+}
+
+.ui-btn.ui-btn-danger {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  background: transparent;
+  color: var(--danger);
+  box-shadow: none;
+}
+.ui-btn.ui-btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+  box-shadow: none;
+}
+
+.ui-btn.ui-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+  box-shadow: none;
+}
+.ui-btn.ui-btn-ghost:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--bg-hover);
+  color: var(--text-1);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn {
+    transition: none;
+  }
+}
