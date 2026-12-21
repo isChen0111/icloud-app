@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.5（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.6（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -268,6 +268,16 @@ section
 - **页脚**：顶部 `--border-soft` 分隔，10.5px / `--text-3` / 1.65。
 - 参考实现：`web/src/components/settings/AboutTab.vue`。
 
+### 5.16 云端空间释放页
+
+- **摘要卡**：两行当前事实（云端备份目录视频数/容量、本地导入目录视频数）合并为一个 `--surface-soft` 卡 + `--border-card` + 10px 圆角；行间 `--border-soft`；标签 11.5px / `--text-2`，数值 12px / 650 / `--text-1`，数字用 `tabular-nums`。
+- **动作区**：说明 11.5px / 1.55 / `--text-2`；整页唯一主按钮（打开空间释放窗口）用淡蓝主按钮口径（8% `--accent-strong` 底 + 40% 描边 + `--accent-ink` 字），其余内联按钮用 26px / 7px 白底中性按钮；提示 10.5px / `--text-3`，警告 `--warn`。
+- **运行中提示条**：浅蓝底（5% `--accent-strong` 混 `--bg-panel`）+ 20% 混色描边 + 8px 圆角；6px 圆点 `--accent` 脉冲并遵循 `prefers-reduced-motion`。
+- **进度卡**：`--surface-card` + `--border-card` + 10px 圆角；标签 11px / `--text-2`，数值 600 / `--text-1`；进度条 6px、`--chart-idle` 底、`--accent` 填充，动效在减少动效模式关闭。
+- **待补搬 / 失败提示**：`--danger` 派生 8% 浅底 + 22% 描边 + 8px 圆角；提示句用 `--danger`，文件清单保持 `--text-1`，大小/错误/省略说明用 `--text-3`，避免整块红字降低可读性。
+- **规则说明**：浅卡片承载，10.5px / 1.65 / `--text-2`，不再用 `--text-3` 写多行说明；窄屏 `≤640px` 时摘要行改为标签在上、内容在下，待补搬操作换行。
+- 参考实现：`web/src/components/StorageView.vue`。
+
 ---
 
 ## 6. 页面骨架与信息优先级
@@ -354,6 +364,7 @@ section
 - [x] 迁移「详情大图缓存」页（`DetailCacheTab.vue`）为第一个页面样板：清掉不存在的 `--bg-soft` / 硬编码 `#4384ee` / `#b07400`，摘要条、表格、下拉框、行内按钮对齐公共 token 与本规范 §5.12。
 - [x] 迁移「云端对齐检查」页（`CloudDiffTab.vue`）：清掉 `--bad` 与硬编码蓝/琥珀/红，补充 `--danger` 全局 token；摘要条、三类结果清单、主次动作栏对齐本规范 §5.14，并补窄屏布局。
 - [x] 迁移「关于」页（`AboutTab.vue`）：清掉硬编码蓝/绿/琥珀，版本徽章、引言、功能网格与隐私清单改为浅卡片并统一字号，窄屏降为单列（§5.15）。
+- [x] 迁移「云端空间释放」页（`StorageView.vue`）：清掉实心蓝主按钮、`#b07400`、四种手写红与 `!important`；统计行合并为摘要卡，运行中/进度/待补搬/规则改为统一卡片与 `--danger` 派生色（§5.16）。
 - [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式（等 2~3 页出现稳定重复后再做）。
 - [ ] 按页面逐个迁移，每迁移一页补一次 `DESIGN.md` 的组件说明与差异记录；不改业务逻辑。
-- [ ] 统一其他设置页（库管理、用户与照片库、空间释放）的卡片与按钮口径。
+- [ ] 统一其他设置页（库管理、用户与照片库）的卡片与按钮口径。
