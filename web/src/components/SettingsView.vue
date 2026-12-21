@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
   height: min(600px, 90vh);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
@@ -392,15 +392,17 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 13px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
   flex-shrink: 0;
 }
 .settings-header strong {
   font-size: 14px;
+  font-weight: 700;
 }
 .settings-close {
   width: 26px;
   height: 26px;
+  padding: 0;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -410,8 +412,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .settings-close:hover {
-  background: var(--bg-field-hover);
+  background: var(--bg-hover);
   color: var(--text-1);
+}
+.settings-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 /* flex:1 必须写：窗口高度固定后，body 不拉伸就只有内容那么高，
    面板的 overflow:auto 永远不生效（内容溢出会顶出窗口而不是内部滚动） */
@@ -424,14 +430,14 @@ onBeforeUnmount(() => {
   margin: 12px 0 0;
   font-size: 11px;
   line-height: 1.6;
-  color: var(--text-3, #8a8f98);
+  color: var(--text-2);
 }
 
 .settings-nav {
   width: 170px;
   flex-shrink: 0;
   padding: 16px 12px;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-card);
   overflow: auto;
 }
 /* 分组标签：弱化为纯标题（与菜单项明显区分：小字、无按钮感） */
@@ -441,8 +447,7 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 0 10px;
   margin-bottom: 6px;
-  /* 分组标题用低饱和青灰：和灰色导航项、蓝色选中态都有区隔，又不会显得跳 */
-  color: #64748b;
+  color: var(--text-3);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.6px;
@@ -481,6 +486,10 @@ onBeforeUnmount(() => {
     background 0.15s,
     color 0.15s;
 }
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
 .settings-nav-pill {
   margin-left: auto;
   padding: 1px 5px;
@@ -493,8 +502,8 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .settings-nav-item.selected .settings-nav-pill {
-  background: var(--bg-active);
-  color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 /* 任务执行中的动态小图标：靠右显示，不改变导航项宽度和点击区域 */
 .settings-nav-busy {
@@ -519,6 +528,9 @@ onBeforeUnmount(() => {
     border-color: var(--accent);
     opacity: 0.65;
   }
+  .settings-nav-item {
+    transition: none;
+  }
 }
 /* hover 用中性底、选中用「左侧竖线 + 蓝字」：
    原来两者都是淡蓝色块（8% 与 12%），几乎分不清，两项挨着时还会连成一大块蓝色。 */
@@ -527,7 +539,7 @@ onBeforeUnmount(() => {
   color: var(--text-1);
 }
 .settings-nav-item.selected {
-  color: #4384ee;
+  color: var(--accent-ink);
   font-weight: 600;
 }
 .settings-nav-item.selected::before {
@@ -539,7 +551,7 @@ onBeforeUnmount(() => {
   height: 13px;
   margin-top: -6.5px;
   border-radius: 1px;
-  background: #4384ee;
+  background: var(--accent);
 }
 .settings-panel {
   flex: 1;
@@ -556,5 +568,31 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
   color: var(--text-2);
   font-size: 12px;
+}
+@media (max-width: 700px) {
+  .settings-body {
+    flex-direction: column;
+  }
+  .settings-nav {
+    display: flex;
+    gap: 4px;
+    width: 100%;
+    padding: 8px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-card);
+    overflow-x: auto;
+  }
+  .settings-nav-label {
+    display: none;
+  }
+  .settings-nav-item {
+    flex: 0 0 auto;
+    width: auto;
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+  .settings-panel {
+    padding: 14px;
+  }
 }
 </style>

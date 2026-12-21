@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.12（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.13（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -331,6 +331,15 @@ section
 - **新建照片库引导**：`min(480px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；步骤条当前项 `--accent-ink`、完成项 `--ok`；输入框 32px 与其它弹窗一致；来源卡片 `--surface-card` + `--border-card` + 10px 圆角，完成态为 `--ok` 浅底与描边；标签胶囊 999px 圆角；所有按钮改用 `.ui-btn`，进度/成功/告警色统一走 `--accent` / `--ok` / `--warn` / `--danger`。
 - **窄屏与动效**：弹窗在 `≤480px` / `≤560px` 收紧内边距并允许按钮换行；所有循环动画（spinner、进度条、脉冲）与过渡在减少动效模式下关闭。
 - 参考实现：`web/src/components/SyncButton.vue`、`web/src/components/ImportDialog.vue`、`web/src/components/settings/DuplicateReviewDialog.vue`、`web/src/components/OnboardingView.vue`。
+
+### 5.21 设置中心外壳与基础反馈
+
+- **设置窗口**：`min(880px, calc(100vw - 48px))`、`height: min(600px, 90vh)`、14px 圆角、`--border-card`、公共浮层阴影；头部 14px / 700 标题 + 26px 关闭按钮，关闭按钮 hover `--bg-hover`、focus-visible 2px `--accent-strong` 外环。
+- **左侧导航**：170px 宽、右侧 `--border-card` 分隔；分组标签用 `--text-3` / 10.5px / 700；导航项无底色、hover `--bg-field`、选中为 `--accent-ink` + 左侧 2px `--accent` 竖线，focus-visible 内描边；预设小胶囊在选中项内改用 `--accent-soft` + `--accent-ink`；运行中小图标使用 `--accent` 并在减少动效下停转。
+- **内容面板**：`padding: 18px 22px 24px`、`overflow: auto`、`min-width: 0`；窄屏 `≤700px` 左右结构改为上下结构，导航横向滚动并隐藏分组标题。
+- **基础反馈（ErrorBox）**：danger / warn / info 分别使用 `--danger` / `--warn` / `--text-2`；带框形态分别使用 28% `--danger` 描边 + 8% 浅底、`--warn-line` + `--warn-soft`、`--border-card` + `--surface-soft`，不再写死红 / 琥珀色。
+- **遮罩骨架（ModalShell）**：保持中性遮罩 `rgb(0 0 0 / 42%)` 与 24px 安全边距，不引入主题相关颜色；卡片外观仍由各弹窗按 §5.17~§5.20 约束。
+- 参考实现：`web/src/components/SettingsView.vue`、`web/src/components/base/ErrorBox.vue`、`web/src/components/base/ModalShell.vue`。
 
 ---
 

@@ -56,10 +56,10 @@ defineSlots<{ default?: () => unknown }>()
 
 /* 默认形态：只有颜色，不占版面 */
 .eb.danger {
-  color: #d05245;
+  color: var(--danger);
 }
 .eb.warn {
-  color: #b5751a;
+  color: var(--warn);
 }
 .eb.info {
   color: var(--text-2);
@@ -68,16 +68,16 @@ defineSlots<{ default?: () => unknown }>()
 /* 强调形态：给「读之前不该动手」的说明用 */
 .eb.boxed {
   padding: 9px 11px;
-  border: 1px solid rgb(208 82 69 / 28%);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
   border-radius: 9px;
-  background: rgb(208 82 69 / 8%);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .eb.boxed.warn {
-  border-color: rgb(181 117 26 / 28%);
-  background: rgb(181 117 26 / 8%);
+  border-color: var(--warn-line);
+  background: var(--warn-soft);
 }
 .eb.boxed.info {
-  border-color: var(--border);
-  background: var(--bg-field);
+  border-color: var(--border-card);
+  background: var(--surface-soft);
 }
 </style>
