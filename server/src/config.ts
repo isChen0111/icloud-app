@@ -13,7 +13,8 @@
  * 端口、vendor 二进制、调试开关等与库无关的参数仍支持环境变量覆盖。
  *
  * 2026-12-16 起「数据放哪」由 `core/dataRoot.ts` 统一决定：程序根下的 `data-dir.txt`
- * 可以把 cache 与 PhotoLib 整体挪到可写目录（绿色离线包用），没配置就是仓库内默认。
+ * 可以把数据根整体挪到可写目录（绿色离线包用）；没配置时默认 `<项目根>/data`，
+ * `cache/`、`PhotoLib/`、`logs/` 始终同级位于数据根下。
  */
 import path from 'node:path'
 import { dataRoot } from './core/dataRoot.js'

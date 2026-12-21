@@ -11,9 +11,8 @@
  * 断言的重点不是「库名回显对不对」，而是**库真的落库了、归属是这个请求的人**。
  *
  * 已知副作用：`createLibrary` 的照片根固定在 `<数据根>/PhotoLib/lib<id>`（项目约定，
- * 库目录程序独占；未配置数据根时数据根 = 仓库根）。测试会真的在 PhotoLib 下建一个空目录，
- * 因此建库前先记下已有目录、
- * 结束后**只删本次新增的那个**——`lib1/2/3` 是真实库目录，绝不能碰。
+ * 库目录程序独占；未配置数据根时默认 `<项目根>/data/PhotoLib`）。测试把 `dataRoot.photoLibDir`
+ * 临时指向自己的临时目录，避免在真实仓库 `data/` 或旧 `PhotoLib/` 下建任何目录。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -52,9 +51,11 @@ interface Harness {
 async function setup(): Promise<Harness> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'libcreate-'))
   const original = config.metaDbPath
+  const originalPhotoLib = dataRoot.photoLibDir
   closeMetaDb()
   resetCountCache()
   config.metaDbPath = path.join(tmp, 'meta.db')
+  dataRoot.photoLibDir = path.join(tmp, 'PhotoLib')
 
   const owner = bootstrapTestSuper()
   // 使用固定测试口令，不依赖外部环境配置。
@@ -83,7 +84,6 @@ async function setup(): Promise<Harness> {
   await app.ready()
 
   const photoLib = dataRoot.photoLibDir
-  const existingDirs = new Set(fs.existsSync(photoLib) ? fs.readdirSync(photoLib) : [])
 
   return {
     app,
@@ -92,13 +92,7 @@ async function setup(): Promise<Harness> {
     done: () => {
       closeMetaDb()
       config.metaDbPath = original
-      // 只清理「开工前不存在的库目录」。真实库目录（lib1/2/3）在这里必须原样留下，
-      // 无脑 rm 整个 PhotoLib 会直接删掉用户的照片库。
-      for (const name of fs.existsSync(photoLib) ? fs.readdirSync(photoLib) : []) {
-        if (existingDirs.has(name)) continue
-        if (!name.startsWith('lib')) continue
-        fs.rmSync(path.join(photoLib, name), { recursive: true, force: true })
-      }
+      dataRoot.photoLibDir = originalPhotoLib
       try {
         fs.rmSync(tmp, { recursive: true, force: true })
       } catch {

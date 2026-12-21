@@ -5,7 +5,7 @@
  * 1. 每个照片库独立一组路径：library_root（icloudpd 下载目标，文件夹结构 %Y/%m/%d 锁定）、
  *    cache_dir（缩略图/视频封面/该库 DB，路径 = 数据根/cache/lib<id>/）、cookie_dir（icloudpd 会话）。
  * 2. 目录与库名解耦：库名只是显示别名（meta.db），目录用稳定标识 lib<id>，
- *    照片统一放 <数据根>/PhotoLib/lib<id>，缓存统一放 <数据根>/cache/lib<id>（未配置数据根时就是项目根内）。
+ *    照片统一放 <数据根>/PhotoLib/lib<id>，缓存统一放 <数据根>/cache/lib<id>（未配置数据根时为 <项目根>/data）。
  * 3. **没有「全局激活库」**：每个库都可以被自己的 owner 同时访问，库的运行时（DB 连接、
  *    watcher、任务状态）按库独立维护；「上次看的库」只是浏览器本地偏好，不再写进 meta.db。
  * 4. 启动流程：无库时不隐式建库，前端走首次引导（新建库 → 链接 iCloud → 拉取）。

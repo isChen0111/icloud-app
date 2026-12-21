@@ -11,7 +11,7 @@
  *      会把 icloud/ 的原片搬进 import/，icloudpd 下次 --until-found 找不到，
  *      会重新全量下载。
  *   ③ 源目录 = 盘符根 / 包含库根的上层目录：扫全盘。最典型的是填成项目根
- *      F:\iPhone\icloud-app——server/cache 下的缩略图（jpg）和 node_modules 里的
+ *      F:\iPhone\icloud-app——数据根 cache 下的缩略图（jpg）和 node_modules 里的
  *      图片都在 IMAGE_EXTS 白名单内，会被当成照片一起导进照片墙。
  *
  * 只排除这三类「不可能正确」的输入。库外的合法源目录（如正式数据原位

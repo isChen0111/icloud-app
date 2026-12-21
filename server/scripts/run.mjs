@@ -10,14 +10,14 @@
  *
  * 运行模式：
  *   - dev：tsx watch 直接运行 src/index.ts（需 tsx，开发热更新用）
- *   - start / scan / admin:reset：运行 `npm run build` 生成的 dist 产物（不依赖 tsx）
+ *   - start / scan / admin:reset / migrate:data-root：运行 `npm run build` 生成的 dist 产物（不依赖 tsx）
  *     对应文件缺失时直接报错并提示先构建，不隐式退回源码运行。
  *
  * 推导公式与 src/core/resources.ts 的 uvThreadpoolSize 保持一致：
  *   clamp(max(4, 可用核数 * 2), 4, 16)
  * 可用核数优先 os.availableParallelism()（Node 官方推荐），回退 os.cpus().length。
  *
- * 用法：node scripts/run.mjs dev | start | scan [args...] | admin:reset
+ * 用法：node scripts/run.mjs dev | start | scan [args...] | admin:reset | migrate:data-root [args...]
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -98,8 +98,17 @@ switch (mode) {
       ...passthrough,
     ]
     break
+  case 'migrate:data-root':
+    args = [
+      '--env-file-if-exists=.env',
+      builtEntry(path.join('scripts', 'migrateDataRoot.js')),
+      ...passthrough,
+    ]
+    break
   default:
-    console.error(`[run] 未知模式：${mode}（支持 dev / start / scan / admin:reset）`)
+    console.error(
+      `[run] 未知模式：${mode}（支持 dev / start / scan / admin:reset / migrate:data-root）`,
+    )
     process.exit(2)
 }
 
