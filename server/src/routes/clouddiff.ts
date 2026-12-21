@@ -2,20 +2,21 @@
  * 云端对齐检查路由
  *
  * 端点一览：
- *   POST   /api/clouddiff/scan           启动对比（单任务，与同步/认证/导入/扫描互斥）
+ *   POST   /api/clouddiff/scan           启动对比（单任务，与同步/认证/导入/迁移/扫描互斥）
  *   GET    /api/clouddiff/state          任务状态 + 最近报告摘要（前端 1s 轮询）
  *   DELETE /api/clouddiff/scan           取消
  *   GET    /api/clouddiff/items          分组分页（cloudOnly / localOnly / review）
  *   GET    /api/clouddiff/ids            某组全部 id（「全选本组」用，避免前端逐页收集）
  *   POST   /api/clouddiff/apply          执行清理（服务端白名单 + size/mtime 复核，直接删本地副本）
  *
- * 所有写操作都先过 assertIdle：导入/同步/扫描在跑时一律 409。
+ * 所有写操作都先过互斥检查：导入/同步/迁移/扫描在跑时一律 409。
  */
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
 import { isSyncBusy } from '../icloudpd/sync.js'
 import { isAuthBusyForLibrary } from '../icloudpd/auth.js'
 import { isImportBusy } from '../import/state.js'
+import { isMigrateBusy } from '../migrate/state.js'
 import { scanProgress } from '../scanner/index.js'
 import { applyCleanup, cancelCloudDiff, startCloudDiff } from '../clouddiff/index.js'
 import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
@@ -63,6 +64,7 @@ function busyReason(includeSelf: boolean): string | null {
   if (isSyncBusy()) return '同步任务执行中，请先等待完成或取消'
   if (authBusy()) return '正在登录 iCloud，请先完成或取消登录'
   if (isImportBusy()) return '照片导入进行中，请等待完成或取消'
+  if (isMigrateBusy()) return '视频迁移执行中，请先等待完成或停止'
   if (scanProgress.status === 'scanning') return '照片库扫描进行中，请稍候'
   return null
 }
