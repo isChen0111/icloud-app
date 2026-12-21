@@ -273,8 +273,8 @@ onMounted(() => {
         </label>
         <ErrorBox :text="message" />
         <footer class="auth-actions">
-          <button class="action-button" type="button" :disabled="busy" @click="handleClose">取消</button>
-          <button class="action-button primary" type="submit" :disabled="busy">
+          <button class="ui-btn" type="button" :disabled="busy" @click="handleClose">取消</button>
+          <button class="ui-btn ui-btn-primary" type="submit" :disabled="busy">
             {{ busy ? '启动中…' : '开始链接' }}
           </button>
         </footer>
@@ -288,8 +288,8 @@ onMounted(() => {
         </div>
         <ErrorBox :text="message" />
         <footer class="auth-actions">
-          <button class="action-button" type="button" :disabled="busy" @click="handleClose">取消</button>
-          <button class="action-button primary" type="submit" :disabled="busy || started">
+          <button class="ui-btn" type="button" :disabled="busy" @click="handleClose">取消</button>
+          <button class="ui-btn ui-btn-primary" type="submit" :disabled="busy || started">
             {{ busy ? '启动中…' : '刷新链接' }}
           </button>
         </footer>
@@ -308,7 +308,7 @@ onMounted(() => {
             </div>
           </div>
           <footer class="auth-actions">
-            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">
+            <button class="ui-btn" type="button" :disabled="busy || submitting" @click="handleClose">
               取消
             </button>
           </footer>
@@ -325,7 +325,7 @@ onMounted(() => {
           </div>
           <!-- 校验中保留取消入口：后端若长时间无响应，用户至少能退出重来（不会留下孤儿进程） -->
           <footer class="auth-actions">
-            <button class="action-button" type="button" @click="handleClose">取消</button>
+            <button class="ui-btn" type="button" @click="handleClose">取消</button>
           </footer>
         </template>
 
@@ -339,7 +339,7 @@ onMounted(() => {
             <small>iCloud 会话 cookie 已保存到本机，可以开始同步照片了</small>
           </div>
           <footer class="auth-actions">
-            <button class="action-button primary" type="button" @click="finish">完成</button>
+            <button class="ui-btn ui-btn-primary" type="button" @click="finish">完成</button>
           </footer>
         </template>
 
@@ -356,7 +356,7 @@ onMounted(() => {
             <small>{{ message || '认证服务异常，请重试' }}</small>
           </div>
           <footer class="auth-actions">
-            <button class="action-button" type="button" @click="handleClose">关闭</button>
+            <button class="ui-btn" type="button" @click="handleClose">关闭</button>
           </footer>
         </template>
 
@@ -387,10 +387,10 @@ onMounted(() => {
             >
           </ErrorBox>
           <footer class="auth-actions">
-            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">
+            <button class="ui-btn" type="button" :disabled="busy || submitting" @click="handleClose">
               取消
             </button>
-            <button class="action-button primary" type="submit" :disabled="busy || submitting">
+            <button class="ui-btn ui-btn-primary" type="submit" :disabled="busy || submitting">
               提交密码
             </button>
           </footer>
@@ -419,10 +419,10 @@ onMounted(() => {
           </label>
           <ErrorBox :text="message" />
           <footer class="auth-actions">
-            <button class="action-button" type="button" :disabled="busy || submitting" @click="handleClose">
+            <button class="ui-btn" type="button" :disabled="busy || submitting" @click="handleClose">
               取消
             </button>
-            <button class="action-button primary" type="submit" :disabled="busy || submitting">
+            <button class="ui-btn ui-btn-primary" type="submit" :disabled="busy || submitting">
               确认验证码
             </button>
           </footer>
@@ -435,11 +435,11 @@ onMounted(() => {
 <style scoped>
 .auth-dialog {
   width: min(430px, 100%);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: 0 18px 54px rgb(0 0 0 / 28%);
+  box-shadow: var(--shadow);
 }
 .auth-dialog-header {
   display: flex;
@@ -447,7 +447,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 16px;
   padding: 19px 20px 14px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
 }
 .auth-dialog-header h2 {
   margin: 0 0 4px;
@@ -469,6 +469,14 @@ onMounted(() => {
   font-size: 21px;
   line-height: 1;
   cursor: pointer;
+}
+.dialog-close:hover:not(:disabled) {
+  background: var(--bg-field-hover);
+  color: var(--text-1);
+}
+.dialog-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .dialog-close:disabled {
   opacity: 0.5;
@@ -509,11 +517,11 @@ onMounted(() => {
   color: var(--text-3);
 }
 .auth-field input:focus {
-  border-color: #4384ee;
-  box-shadow: 0 0 0 3px rgb(67 132 238 / 14%);
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 14%, transparent);
 }
 .auth-field input:disabled {
-  background: #f5f6f8;
+  background: var(--bg-field);
   color: var(--text-3);
   cursor: wait;
 }
@@ -536,10 +544,10 @@ onMounted(() => {
   white-space: nowrap;
 }
 .auth-steps .as.on {
-  color: #4384ee;
+  color: var(--accent-strong);
 }
 .auth-steps .as.ok {
-  color: #2c9a61;
+  color: var(--ok);
 }
 .auth-steps .pill {
   display: inline-grid;
@@ -551,12 +559,12 @@ onMounted(() => {
   font-size: 10px;
 }
 .auth-steps .as.on .pill {
-  background: #4384ee;
-  color: #fff;
+  background: var(--accent-strong);
+  color: var(--bg-panel);
 }
 .auth-steps .as.ok .pill {
-  background: #2c9a61;
-  color: #fff;
+  background: var(--ok);
+  color: var(--bg-panel);
 }
 .auth-steps .ln {
   width: 26px;
@@ -567,9 +575,9 @@ onMounted(() => {
   display: grid;
   gap: 5px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 9px;
-  background: var(--bg-field);
+  background: var(--surface-card);
 }
 .auth-fixed-label {
   color: var(--text-2);
@@ -586,9 +594,9 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   padding: 11px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 10px;
-  background: var(--bg-field);
+  background: var(--surface-card);
 }
 .auth-stage-icon {
   display: inline-grid;
@@ -607,13 +615,13 @@ onMounted(() => {
   stroke-linejoin: round;
 }
 .auth-stage-icon .icon-cutout {
-  stroke: #fff !important;
+  stroke: var(--bg-panel);
 }
 .auth-stage-icon.ok {
-  color: #2c9a61;
+  color: var(--ok);
 }
 .auth-stage-icon.err {
-  color: #d05245;
+  color: var(--danger);
 }
 .auth-stage-copy {
   display: grid;
@@ -647,12 +655,12 @@ onMounted(() => {
   animation: auth-result-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
 .auth-result.ok .auth-result-icon {
-  background: rgb(44 154 97 / 12%);
-  color: #2c9a61;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .auth-result.err .auth-result-icon {
-  background: rgb(208 82 69 / 12%);
-  color: #d05245;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
 }
 .auth-result-icon svg {
   width: 26px;
@@ -688,25 +696,10 @@ onMounted(() => {
   gap: 8px;
   padding-top: 2px;
 }
-.action-button {
-  padding: 6px 11px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.action-button.primary {
-  border-color: #4384ee;
-  background: #4384ee;
-  color: #fff;
-}
-.action-button:disabled {
-  opacity: 0.55;
-  cursor: wait;
+.auth-actions .ui-btn {
+  height: 30px;
+  padding: 0 13px;
+  font-size: 12px;
 }
 .spinner {
   display: inline-block;
@@ -722,9 +715,12 @@ onMounted(() => {
     transform: rotate(360deg);
   }
 }
-@media (max-width: 480px) {
-  .auth-backdrop {
-    padding: 10px;
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+  .auth-result-icon {
+    animation: none;
   }
 }
 </style>

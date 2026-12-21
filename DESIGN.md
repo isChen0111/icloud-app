@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.14（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.15（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -341,6 +341,23 @@ section
 - **遮罩骨架（ModalShell）**：保持中性遮罩 `rgb(0 0 0 / 42%)` 与 24px 安全边距，不引入主题相关颜色；卡片外观仍由各弹窗按 §5.17~§5.20 约束。
 - 参考实现：`web/src/components/SettingsView.vue`、`web/src/components/base/ErrorBox.vue`、`web/src/components/base/ModalShell.vue`。
 
+### 5.22 主界面顶栏与资源状态浮层
+
+- **顶栏**：沿用 44px 高、`--bg-topbar` 毛玻璃底与 760px 窄屏单行布局；资源状态触发按钮 hover / 展开使用 `--accent-soft` + `--accent-ink`，状态色统一为 `--accent-strong`（进行中）、`--ok`（完成）、`--warn`（提醒）、`--danger`（错误）、`--text-3`（空闲）；`dup-hint` 继续使用 `--warn*` 令牌。
+- **资源状态浮层**：`410px` 宽、`--bg-panel` + `--border-card` + 公共浮层阴影；各行图标底色由对应语义色 12% `color-mix` 派生；进度条填充 `--accent-strong`；失败项 / 危险操作 `--danger`；同步提示圆点区分 `--accent-strong` / `--warn` / `--ok` / `--danger`；重新链接按钮使用 `--warn-bg` + `--warn-border` + `--warn`。
+- **右侧菜单**：照片库下拉、用户菜单统一 `--bg-panel` + `--border-card` + 公共浮层阴影与 11px 圆角；当前库使用 `--accent-soft` 底与 `--accent-strong` 勾选；危险菜单项使用 `--danger` 与 10% 浅红 hover；顶栏图标按钮 hover 为 `--accent-soft` + `--accent-ink`。
+- **交互状态**：所有顶栏触发按钮、菜单项、行内链接按钮补 `focus-visible` 2px `--accent-strong` 外环；`prefers-reduced-motion` 下关闭 spinner、脉冲圆点、进度过渡与图标缩放。
+- 参考实现：`web/src/components/Topbar.vue`。
+
+### 5.23 登录、认证与确认流程
+
+- **登录页**：`--bg-page` 全屏居中卡片，卡片 `--border-card` + `--shadow`；输入框 focus 为 `--accent-strong` 描边 + 14% 淡蓝外环；主操作复用 `.ui-btn.ui-btn-primary`，取消操作复用 `.ui-btn`，登录页按钮保留 38px 高与整行宽度。接管确认沿用同一对按钮，不新增第三种样式。
+- **认证弹窗**：`min(430px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；步骤条当前项 `--accent-strong`、完成项 `--ok`；输入框聚焦同上，禁用态 `--bg-field` + `--text-3`；结果态成功使用 `--ok-soft` + `--ok`，失败使用 `--danger` 派生浅底 + `--danger`；底部按钮统一 `.ui-btn` / `.ui-btn-primary`（30px 高），关闭按钮补 hover 与 focus-visible。
+- **修改密码弹窗**：`min(380px, 92vw)`、`--border-card` + `--shadow`（补上此前缺少的描边与阴影）；错误提示 `--danger`，底部按钮复用 `.ui-btn` 体系并保留 34px 高。
+- **二次确认 / 失败清单**：`ConfirmDialog` 图标 `--accent-soft` + `--accent-ink`，按钮 `.ui-btn` 等宽 36px；`ThumbFailuresDialog` 窗口 `--border-card` + `--shadow`，页签选中 `--accent-soft` + `--accent-ink`，行分隔 `--border-soft`，重试按钮 `.ui-btn.ui-btn-primary`。
+- **顶部浮层提示**：`App.vue` 的操作失败条统一 `--danger` 派生 30% 描边 + 顶栏底色混合，初始密码提示条统一 `--warn-border` + `--warn`；保持 fixed 浮层不参与布局流，并补 focus-visible 与减少动效。
+- 参考实现：`web/src/views/LoginView.vue`、`web/src/components/AuthDialog.vue`、`web/src/components/ChangePasswordDialog.vue`、`web/src/components/ConfirmDialog.vue`、`web/src/components/ThumbFailuresDialog.vue`、`web/src/App.vue`。
+
 ---
 
 ## 6. 页面骨架与信息优先级
@@ -430,5 +447,6 @@ section
 - [x] 迁移「云端空间释放」页（`StorageView.vue`）：清掉实心蓝主按钮、`#b07400`、四种手写红与 `!important`；统计行合并为摘要卡，运行中/进度/待补搬/规则改为统一卡片与 `--danger` 派生色（§5.16）。
 - [x] 抽取公共操作按钮样式到 `web/src/styles/ui.css`（`.ui-btn` / `.ui-btn-primary` / `.ui-btn-danger` / `.ui-btn-ghost`），并在三张入口页、两个操作窗口及设置中心组件中复用。
 - [x] 完成设置中心及其直接关联弹窗 / 子组件的视觉统一（2026-12-21，迁移计划见 `docs/设计/前端视觉统一迁移计划-2026-12-21.md`）：云端对齐检查窗口与空间释放窗口（§5.17）、用户与照片库页（§5.18）、照片库管理页（§5.19）、共享同步按钮 / 导入 / 疑似重复 / 新建照片库引导（§5.20）、设置外壳与基础反馈（§5.21）；设置范围内无硬编码语义色与深色主题遗留，仅保留中性阴影、遮罩与视频画布例外。
+- [x] 完成主界面外壳与认证流程视觉统一（2026-12-21，迁移计划见 `docs/设计/主界面视觉统一迁移计划-2026-12-21.md`）：顶栏与资源状态浮层 / 下拉菜单（§5.22）、登录页 / 认证弹窗 / 修改密码 / 二次确认 / 预览图失败清单 / 顶部浮层提示（§5.23）；上述文件无硬编码颜色与 `!important` 遗留。
 - [ ] 抽取其余通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` 等到公共组件或公共样式（等更多页面稳定重复后再做）。
-- [ ] 后续批次按同一规范迁移设置中心之外的页面：主界面外壳（`Topbar`、照片墙、登录 / 授权弹窗等）；每迁移一页补一次 `DESIGN.md` 说明，不改业务逻辑。
+- [ ] 后续批次按同一规范迁移照片墙与详情区：`GridScroller.vue`、`DetailView.vue`、`detail/InfoPanel.vue`、`detail/LivePhoto.vue`、`DeleteConfirm.vue`、`DateNavPanel.vue`、`ToastHost.vue`；每迁移一批补一次 `DESIGN.md` 说明，不改业务逻辑。

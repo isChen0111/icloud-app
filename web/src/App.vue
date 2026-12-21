@@ -8,17 +8,8 @@
  * - 启动时拉一次统计并自动开始首页加载
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  fetchLibraries,
-  setThumbLibrary,
-  fetchSession,
-  logout as logoutApi,
-} from './api/client'
-import {
-  selectedLibraryId,
-  setSelectedLibrary,
-  ensureSelectedLibrary,
-} from './stores/librarySelection'
+import { fetchLibraries, setThumbLibrary, fetchSession, logout as logoutApi } from './api/client'
+import { selectedLibraryId, setSelectedLibrary, ensureSelectedLibrary } from './stores/librarySelection'
 import { toast } from './stores/toast'
 import { useAssetStore } from './stores/assets'
 import { useSearchStore } from './stores/search'
@@ -652,15 +643,15 @@ onBeforeUnmount(() => {
   gap: 8px;
   max-width: min(620px, calc(100vw - 24px));
   padding: 9px 10px 9px 14px;
-  border: 1px solid rgb(208 82 69 / 30%);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
   border-radius: 10px;
   /* 兜底：不支持 color-mix 的浏览器直接用顶栏底色，仍可读 */
   background: var(--bg-topbar);
-  background: color-mix(in srgb, var(--bg-topbar) 92%, #d05245 8%);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 22%);
+  background: color-mix(in srgb, var(--bg-topbar) 92%, var(--danger) 8%);
+  box-shadow: var(--shadow);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  color: #d05245;
+  color: var(--danger);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -703,6 +694,13 @@ onBeforeUnmount(() => {
 .top-error-close:hover {
   opacity: 1;
 }
+.top-error-close:focus-visible,
+.initial-pwd-close:focus-visible,
+.initial-pwd-action:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 
 .view-host {
   flex: 1;
@@ -724,14 +722,14 @@ onBeforeUnmount(() => {
   gap: 10px;
   max-width: min(620px, calc(100vw - 24px));
   padding: 8px 10px 8px 14px;
-  border: 1px solid rgb(200 150 40 / 32%);
+  border: 1px solid var(--warn-border);
   border-radius: 10px;
   background: var(--bg-topbar);
-  background: color-mix(in srgb, var(--bg-topbar) 92%, #c89628 8%);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 22%);
+  background: color-mix(in srgb, var(--bg-topbar) 92%, var(--warn) 8%);
+  box-shadow: var(--shadow);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  color: #b8862a;
+  color: var(--warn);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -757,7 +755,7 @@ onBeforeUnmount(() => {
 }
 
 .initial-pwd-action:hover {
-  opacity: 1;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
 .initial-pwd-close {
@@ -779,6 +777,10 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .spinner {
     animation: none;
+  }
+  .toast-enter-active,
+  .toast-leave-active {
+    transition: none;
   }
 }
 </style>

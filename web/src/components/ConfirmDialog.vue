@@ -42,8 +42,10 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
       <h3 class="cd-title">{{ title }}</h3>
       <p v-if="desc" class="cd-desc">{{ desc }}</p>
       <div class="cd-actions">
-        <button class="cd-btn" type="button" @click="emit('cancel')">{{ cancelText }}</button>
-        <button class="cd-btn primary" type="button" @click="emit('confirm')">{{ confirmText }}</button>
+        <button class="ui-btn cd-btn" type="button" @click="emit('cancel')">{{ cancelText }}</button>
+        <button class="ui-btn ui-btn-primary cd-btn" type="button" @click="emit('confirm')">
+          {{ confirmText }}
+        </button>
       </div>
     </div>
   </ModalShell>
@@ -53,11 +55,11 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
 .cd-card {
   width: min(360px, 100%);
   padding: 22px 22px 18px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 24%);
+  box-shadow: var(--shadow);
   text-align: center;
   animation: cd-in 0.16s ease;
 }
@@ -78,8 +80,8 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
   margin: 0 auto 12px;
   place-items: center;
   border-radius: 50%;
-  background: rgb(67 132 238 / 12%);
-  color: #3577dc;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .cd-ico svg {
   width: 22px;
@@ -107,28 +109,12 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
 }
 .cd-btn {
   flex: 1;
-  padding: 8px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
+  height: 36px;
   font-size: 12.5px;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
 }
-.cd-btn:hover {
-  background: var(--bg-field-hover);
-}
-.cd-btn.primary {
-  border-color: #4384ee;
-  background: #4384ee;
-  color: #fff;
-}
-.cd-btn.primary:hover {
-  background: #3577dc;
-  border-color: #3577dc;
+@media (prefers-reduced-motion: reduce) {
+  .cd-card {
+    animation: none;
+  }
 }
 </style>
