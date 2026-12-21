@@ -745,7 +745,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .warn {
-  color: #ff9f0a;
+  color: var(--warn);
 }
 .resource-status {
   position: relative;
@@ -774,14 +774,14 @@ onBeforeUnmount(() => {
 }
 .status-trigger:hover,
 .status-trigger[aria-expanded='true'] {
-  background: rgb(67 132 238 / 8%);
-  color: #4384ee;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 .status-trigger.tone-done {
   color: var(--text-1);
 }
 .status-trigger.tone-warning {
-  color: #a87515;
+  color: var(--warn);
 }
 .status-summary {
   overflow: hidden;
@@ -810,7 +810,7 @@ onBeforeUnmount(() => {
   background: var(--border);
 }
 /* 待办提示（疑似重复）：橙色系而不是红色 —— 它不是错误，是一件还没做的小事。
-   颜色走 --warn* 令牌（写死 #a87515 在其它底色上会糊） */
+   颜色走 --warn* 令牌（写死 var(--warn) 在其它底色上会糊） */
 .dup-hint {
   display: inline-flex;
   align-items: center;
@@ -852,9 +852,24 @@ onBeforeUnmount(() => {
 }
 .dup-hint-x:focus-visible,
 .dup-hint-main:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-strong);
   outline-offset: 1px;
   border-radius: 6px;
+}
+.status-trigger:focus-visible,
+.user-trigger:focus-visible,
+.lib-trigger:focus-visible,
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+.row-action:focus-visible,
+.failure-link:focus-visible,
+.relink-btn:focus-visible,
+.user-menu-item:focus-visible,
+.lib-item:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
 }
 .status-icon,
 .popover-icon,
@@ -879,19 +894,19 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
 }
 .tone-active {
-  color: #4384ee;
+  color: var(--accent-strong);
 }
 .tone-idle {
   color: var(--text-3);
 }
 .tone-done {
-  color: #2c9a61;
+  color: var(--ok);
 }
 .tone-warning {
-  color: #c78a20;
+  color: var(--warn);
 }
 .tone-error {
-  color: #d05245;
+  color: var(--danger);
 }
 .tone-neutral {
   color: var(--text-3);
@@ -903,7 +918,7 @@ onBeforeUnmount(() => {
   stroke: currentColor;
 }
 .icon-cutout {
-  stroke: #fff !important;
+  stroke: var(--bg-panel);
 }
 .spinner {
   display: inline-block;
@@ -926,11 +941,11 @@ onBeforeUnmount(() => {
   left: 0;
   width: min(410px, calc(100vw - 24px));
   padding: 15px 16px 13px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 12px;
   background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: 0 12px 34px rgb(0 0 0 / 22%);
+  box-shadow: var(--shadow);
 }
 .popover-heading {
   display: flex;
@@ -960,7 +975,7 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 .heading-copy .error-message {
-  color: #d05245;
+  color: var(--danger);
   overflow-wrap: anywhere;
 }
 .popover-counts {
@@ -1006,10 +1021,10 @@ onBeforeUnmount(() => {
   width: max-content;
   max-width: min(270px, calc(100vw - 64px));
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 8px;
   background: var(--bg-panel);
-  box-shadow: 0 5px 18px rgb(0 0 0 / 16%);
+  box-shadow: var(--shadow);
   color: var(--text-1);
   content: attr(data-tooltip);
   font-size: 11px;
@@ -1030,7 +1045,7 @@ onBeforeUnmount(() => {
   transform: translateY(0);
 }
 .count-info:focus-visible {
-  outline: 2px solid #4384ee;
+  outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
 }
 .status-row {
@@ -1046,16 +1061,16 @@ onBeforeUnmount(() => {
   background: var(--bg-field);
 }
 .row-icon.tone-active {
-  background: rgb(67 132 238 / 12%);
+  background: color-mix(in srgb, var(--accent-strong) 12%, transparent);
 }
 .row-icon.tone-done {
-  background: rgb(44 154 97 / 12%);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
 .row-icon.tone-warning {
-  background: rgb(199 138 32 / 12%);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 .row-icon.tone-error {
-  background: rgb(208 82 69 / 12%);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 .row-copy {
   display: grid;
@@ -1090,7 +1105,7 @@ onBeforeUnmount(() => {
   width: 13px;
   height: 13px;
   fill: none;
-  stroke: #2c9a61;
+  stroke: var(--ok);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -1099,7 +1114,7 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #c78a20;
+  background: var(--warn);
 }
 /* 导入行的两个出口（查看详情 / 取消）。与进度条同样左缩进 37px，对齐行图标右侧文字 */
 .import-row-actions {
@@ -1112,7 +1127,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #4384ee;
+  color: var(--accent-strong);
   font: inherit;
   font-size: 10px;
   cursor: pointer;
@@ -1121,7 +1136,7 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 .row-action.danger {
-  color: #d05245;
+  color: var(--danger);
 }
 .row-action.muted {
   color: var(--text-3);
@@ -1167,7 +1182,7 @@ onBeforeUnmount(() => {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #4384ee;
+  background: var(--accent-strong);
   transition: width 0.35s ease;
 }
 .thumbnail-stats {
@@ -1185,7 +1200,7 @@ onBeforeUnmount(() => {
 }
 .thumbnail-stats .error-message,
 .thumbnail-stats .error-message b {
-  color: #d05245;
+  color: var(--danger);
 }
 /* F-02 队列指标行：与缩略图统计对齐（margin-left 37px），上边框虚线区分 */
 .queue-metrics {
@@ -1209,7 +1224,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #d05245;
+  color: var(--danger);
   font: inherit;
   cursor: pointer;
 }
@@ -1269,16 +1284,16 @@ onBeforeUnmount(() => {
   vertical-align: 1px;
 }
 .sync-note.info .sync-dot {
-  background: #4384ee;
+  background: var(--accent-strong);
 }
 .sync-note.warn .sync-dot {
-  background: #d97706;
+  background: var(--warn);
 }
 .sync-note.ok .sync-dot {
-  background: #16a34a;
+  background: var(--ok);
 }
 .sync-note.err .sync-dot {
-  background: #d05245;
+  background: var(--danger);
 }
 /* 进行中/等待时圆点 pulse 动画 */
 .sync-note.info .sync-dot,
@@ -1300,17 +1315,17 @@ onBeforeUnmount(() => {
 /* ===== P0 认证过期入口（同步按钮旁，仅 expired 显示） ===== */
 .relink-btn {
   padding: 3px 8px;
-  border: 1px solid #d9a13b;
+  border: 1px solid var(--warn-border);
   border-radius: 6px;
-  background: rgb(255 159 10 / 9%);
-  color: #a87515;
+  background: var(--warn-bg);
+  color: var(--warn);
   font: inherit;
   font-size: 10px;
   white-space: nowrap;
   cursor: pointer;
 }
 .relink-btn:hover {
-  background: rgb(255 159 10 / 16%);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
 }
 
 /* ===== P0 右上角库切换下拉 ===== */
@@ -1342,8 +1357,8 @@ onBeforeUnmount(() => {
 }
 .user-trigger:hover,
 .user-trigger[aria-expanded='true'] {
-  background: rgb(67 132 238 / 8%);
-  color: #4384ee;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 .user-menu {
   position: absolute;
@@ -1352,10 +1367,10 @@ onBeforeUnmount(() => {
   z-index: 40;
   width: 200px;
   padding: 6px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 11px;
   background: var(--bg-panel);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
+  box-shadow: var(--shadow);
 }
 .user-menu-head {
   display: flex;
@@ -1400,10 +1415,10 @@ onBeforeUnmount(() => {
   background: var(--bg-active);
 }
 .user-menu-item.danger {
-  color: #d05245;
+  color: var(--danger);
 }
 .user-menu-item.danger:hover {
-  background: rgb(208 82 69 / 10%);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 .lib-trigger {
   display: inline-flex;
@@ -1426,9 +1441,9 @@ onBeforeUnmount(() => {
 }
 .lib-trigger:hover,
 .lib-trigger[aria-expanded='true'] {
-  background: rgb(67 132 238 / 8%);
-  border-color: #4384ee;
-  color: #4384ee;
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
 }
 .lib-trigger:disabled {
   opacity: 0.75;
@@ -1465,10 +1480,10 @@ onBeforeUnmount(() => {
   z-index: 40;
   width: 210px;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 11px;
   background: var(--bg-panel);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
+  box-shadow: var(--shadow);
 }
 .lib-menu-label {
   padding: 4px 8px;
@@ -1495,7 +1510,7 @@ onBeforeUnmount(() => {
     color 0.15s;
 }
 .lib-item:hover {
-  color: #4384ee;
+  color: var(--accent-strong);
 }
 .lib-item:disabled {
   opacity: 0.7;
@@ -1505,14 +1520,14 @@ onBeforeUnmount(() => {
   color: var(--text-1);
 }
 .lib-item.switching {
-  color: #4384ee;
+  color: var(--accent-strong);
 }
 /* 当前库：蓝色浅底 + 蓝色 ✓（唯一带底色的项，避免双底色） */
 .lib-item.current {
-  background: rgb(67 132 238 / 10%);
+  background: var(--accent-soft);
 }
 .lib-check {
-  color: #4384ee;
+  color: var(--accent-strong);
   font-weight: 700;
   width: 14px;
   flex: 0 0 auto;
@@ -1524,10 +1539,10 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .lib-item.new {
-  color: #4384ee;
+  color: var(--accent-strong);
 }
 .lib-item.new:hover {
-  color: #356fd6;
+  color: var(--accent-ink);
 }
 .lib-plus {
   font-weight: 700;
@@ -1558,8 +1573,8 @@ onBeforeUnmount(() => {
     transform 0.15s;
 }
 .icon-btn:hover {
-  background: rgb(67 132 238 / 8%);
-  color: #4384ee;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
   transform: scale(1.05);
 }
 
@@ -1589,11 +1604,19 @@ onBeforeUnmount(() => {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
+  .spinner,
+  .sync-note.info .sync-dot,
+  .sync-note.warn .sync-dot {
     animation: none;
   }
-  .progress-track > span {
+  .status-chevron,
+  .lib-trigger .chev,
+  .progress-track > span,
+  .icon-btn {
     transition: none;
+  }
+  .icon-btn:hover {
+    transform: none;
   }
 }
 </style>
