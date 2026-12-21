@@ -9,6 +9,7 @@
   "description": "本地 iCloud 照片浏览器 · 后端（Node.js + Fastify + SQLite + sharp）",
   "scripts": {
     "dev": "node scripts/run.mjs dev",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node scripts/run.mjs start",
     "scan": "node scripts/run.mjs scan",
     "admin:reset": "node scripts/run.mjs admin:reset",

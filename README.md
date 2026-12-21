@@ -57,12 +57,15 @@ Set-Location .\server; npm run dev
 Set-Location .\web;    npm run dev    # 打开 http://localhost:5173
 ```
 
-生产模式（前端构建一次，由后端单端口托管）：
+生产模式（前端与后端都构建后运行编译产物，由后端单端口托管）：
 
 ```powershell
 Set-Location .\web;    npm run build
-Set-Location ..\server; npm start     # 打开 http://127.0.0.1:8899
+Set-Location ..\server; npm run build
+npm start                              # 打开 http://127.0.0.1:8899
 ```
+
+`npm start`、`npm run scan`、`npm run admin:reset` 均运行 `server/dist` 下的构建产物，不依赖 `tsx`；改过后端代码后需重新 `npm run build`。
 
 首次打开会进入管理员设置页（账号/昵称可预填，密码由用户自设，无公开默认口令），随后在引导中建库、链接 iCloud 或导入本地目录。
 

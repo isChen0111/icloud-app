@@ -1,5 +1,5 @@
 /**
- * 启动包装器：在 Node 进程启动前应用硬件自适应线程池预算。
+ * 启动包装器：在 Node 进程启动前应用硬件自适应线程池预算，并按模式选择运行源码或构建产物。
  *
  * 为什么需要单独一层：
  *   - UV_THREADPOOL_SIZE 必须在 libuv 线程池首次初始化之前进入进程环境变量，
@@ -7,6 +7,11 @@
  *   - 项目同时支持 Windows / macOS / Linux，npm script 里写 `UV_THREADPOOL_SIZE=8 node ...`
  *     在 Windows cmd 下不成立，也不方便按本机核数自动推导；
  *   - 这里只做「读 .env 中是否显式指定 → 否则按可用核数推导」然后 spawn 真正入口。
+ *
+ * 运行模式：
+ *   - dev：tsx watch 直接运行 src/index.ts（需 tsx，开发热更新用）
+ *   - start / scan / admin:reset：运行 `npm run build` 生成的 dist 产物（不依赖 tsx）
+ *     对应文件缺失时直接报错并提示先构建，不隐式退回源码运行。
  *
  * 推导公式与 src/core/resources.ts 的 uvThreadpoolSize 保持一致：
  *   clamp(max(4, 可用核数 * 2), 4, 16)
@@ -63,19 +68,35 @@ const uvSize = resolveUvThreadpoolSize()
 const env = { ...process.env, UV_THREADPOOL_SIZE: String(uvSize) }
 const tsxCli = path.join(serverRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 
+/** 构建产物入口：不存在时明确提示先 build，避免生产模式悄悄退回 tsx 转译源码 */
+function builtEntry(relPath) {
+  const entry = path.join(serverRoot, 'dist', relPath)
+  if (!fs.existsSync(entry)) {
+    console.error(
+      `[run] 缺少构建产物 server/dist/${relPath.replace(/\\/g, '/')}；请先在 server 目录执行 npm run build`,
+    )
+    process.exit(1)
+  }
+  return entry
+}
+
 let args
 switch (mode) {
   case 'dev':
     args = [tsxCli, 'watch', '--env-file-if-exists=.env', 'src/index.ts']
     break
   case 'start':
-    args = ['--env-file-if-exists=.env', '--import', 'tsx', 'src/index.ts']
+    args = ['--env-file-if-exists=.env', builtEntry('index.js')]
     break
   case 'scan':
-    args = ['--env-file-if-exists=.env', '--import', 'tsx', 'src/cli-scan.ts', ...passthrough]
+    args = ['--env-file-if-exists=.env', builtEntry('cli-scan.js'), ...passthrough]
     break
   case 'admin:reset':
-    args = ['--env-file-if-exists=.env', '--import', 'tsx', 'src/scripts/resetAdminPassword.ts', ...passthrough]
+    args = [
+      '--env-file-if-exists=.env',
+      builtEntry(path.join('scripts', 'resetAdminPassword.js')),
+      ...passthrough,
+    ]
     break
   default:
     console.error(`[run] 未知模式：${mode}（支持 dev / start / scan / admin:reset）`)

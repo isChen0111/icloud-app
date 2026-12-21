@@ -7,9 +7,10 @@
 
 ## 一、当前状态
 
-- 当前分支：`main`；`fix/clouddiff-guard-and-copy` 已验收合并并清理旧分支。
+- 当前分支：`chore/standardize-backend-build`（基于 `main` `295e548`）；另有 `chore/prettier-format`（`4769f12`）已做完全仓格式化待确认合并。
+- 本次待验收：后端构建/启动规范化——`server` 新增 `build` 脚本，`start` / `scan` / `admin:reset` 改跑 `server/dist` 构建产物（不依赖 `tsx`），`dev` 保留 `tsx watch`；`scripts/build-release.ps1` 复用 `npm run build`；相关文档同步。
 - 本次合并内容：对齐启动检查 `isMigrateBusy()`，与迁移互斥补齐为双向；对齐检查窗口、关于页与 `DESIGN.md` §5.14 文案统一为「云端独有仅展示、补下载走同步」。
-- 本地领先 `origin/main`（`origin/main` 仍在 `a07bf79`），尚未 push：`48ab66a` 文档校对、`2893749` 互斥修复、`7a2fa7d` 文案统一及本次合并提交。
+- 本地领先 `origin/main`（`origin/main` 仍在 `a07bf79`），尚未 push：`48ab66a` 文档校对、`2893749` 互斥修复、`7a2fa7d` 文案统一、`295e548` 合并提交及当前分支提交。
 - 多库独立运行时 + 弹性 QoS 资源调度 + 机器级性能预设已落地并推送：每库独立连接/watcher/状态/队列，库首次 owner 请求懒初始化；前端切库为纯前端视图切换；`core/resourceScheduler.ts` 以总计算预算 + 全共享弹性池 + 视口缩略图任务最高优先调度，自动 / 性能档不固定预留、保守档共享池上限少 1 格；性能预设 `auto` / `conservative` / `performance` 存 `meta.db` 的 `app_settings`（细节见 ADR-0010 与 `docs/参考/配置与环境变量.md`）。
 - 三批前端视觉统一已完成、经用户验收、合并 `main` 并推送 `origin/main`：设置中心（`2140a2c`）、主界面外壳与认证流程（`2fa5906`）、照片墙与详情区（`a07bf79`）；固定浅色单主题，公共 token 在 `web/index.html :root`，公共按钮在 `web/src/styles/ui.css`；三份迁移计划已按约定移入 `docs/archive/`；`DESIGN.md` §11 剩余“抽取通用结构样式（page-head / card 等）”已由用户确认跳过（2026-12-21），不再是待办。
 - 架构级性能优化本轮已收口（2026-12-18）：
@@ -21,7 +22,7 @@
 
 ## 二、进行中与下一步
 
-**当前无进行中的代码任务；`main` 可随时继续新需求。**
+**进行中：`chore/standardize-backend-build` 等待用户验收（后端生产运行改为先 build 再跑 dist）；`chore/prettier-format` 格式分支待确认合并。**
 
 后续待办（按优先级）：
 

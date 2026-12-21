@@ -81,12 +81,12 @@ Invoke-Checked -File 'npm.cmd' -Arguments @('run', 'build') -Cwd $webDir
 $webDist = Join-Path $webDir 'dist'
 if (-not (Test-Path (Join-Path $webDist 'index.html'))) { Fail '前端构建产物缺失：web\dist\index.html' }
 
-# ---------------------------------------------------------------- 2. 编译后端
-Step '2/7 编译后端（tsc -p tsconfig.build.json）'
+# ---------------------------------------------------------------- 2. 构建后端
+Step '2/7 构建后端（npm run build）'
 $serverDist = Join-Path $serverDir 'dist'
 if (Test-Path -LiteralPath $serverDist) { Remove-Item -LiteralPath $serverDist -Recurse -Force }
-Invoke-Checked -File 'npx.cmd' -Arguments @('tsc', '-p', 'tsconfig.build.json') -Cwd $serverDir
-if (-not (Test-Path (Join-Path $serverDist 'index.js'))) { Fail '后端编译产物缺失：server\dist\index.js' }
+Invoke-Checked -File 'npm.cmd' -Arguments @('run', 'build') -Cwd $serverDir
+if (-not (Test-Path (Join-Path $serverDist 'index.js'))) { Fail '后端构建产物缺失：server\dist\index.js' }
 
 # ---------------------------------------------------------------- 3. 准备暂存目录
 Step '3/7 准备暂存目录'
