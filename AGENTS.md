@@ -8,7 +8,7 @@
 
 ## 常用命令
 
-- 后端开发：`cd server && npm run dev`（`tsx watch`，改代码会自动重启并可能触发真实库迁移）；生产式启动：`npm start`
+- 后端开发：`cd server && npm run dev`（`tsx watch`，改代码会自动重启并可能触发真实库迁移）；生产运行：`cd server && npm run build` 后 `npm start`（运行 `server/dist/index.js`，不依赖 `tsx`；后续改代码需重新 build）
 - 前端开发：`cd web && npm run dev`（5173，Vite 绑 IPv6）
 - 后端校验：`cd server && npm run typecheck`、`npm test`
 - 前端校验：`cd web && npm run build`（含 `vue-tsc`）、`npm test`
@@ -16,7 +16,7 @@
 - 格式化：根目录 `npm run format` / `npm run format:check`（只覆盖代码，不含 `docs/` 与 `*.md`）
 - 架构文档站：根目录 `npm run docs:dev`（本地预览）、`npm run docs:build`（构建到 `docs/架构/.vitepress/dist/`）、`npm run docs:check`（文档链接/配置/API 一致性校验）
 - 绿色离线包：根目录 `npm run release`
-- 管理员重置：`cd server && npm run admin:reset`
+- 管理员重置：`cd server && npm run admin:reset`（运行构建产物，需先 `npm run build`）
 - 提交前按 `scripts/check.sh` 全绿（prettier → 文档校验 → 守卫 → 后端 typecheck/test → 前端 vue-tsc/vitest → 前端 build）
 
 ## 硬规则

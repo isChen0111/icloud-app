@@ -105,7 +105,7 @@
 - **作用域纪律与严格模式**：`libraryPaths()` 只读 AsyncLocalStorage 作用域；无作用域一律抛 `LIBRARY_SCOPE_MISSING`（2026-12-18 起），生产源码中没有任何默认路径、`NODE_TEST_CONTEXT` 分支或 fallback。测试专用辅助在 `server/src/test-utils/libraryScope.ts`（`tsconfig.build` 已排除，不进生产构建）：单测通过 `testInLibrary()` 把整条用例包进 `runWithLibrary()` 测试作用域。CLI 等无请求入口必须显式 `libraryPathsOf(lib)` 加 `runWithLibrary`；新增后台任务/定时器仍需绑定所属库，否则会立即报错。
 - **全局公平性与排队**：扫描槽位和 `taskSlots` 等全局槽位是 FIFO，不按用户或库做配额；一个大导入或同步可以长期占用唯一槽位，其他库任务排队。设计目标是「慢但不拒绝」，不是严格公平调度。
 - **删库清理是持续维护项**：新增按库状态、队列或外部进程时，必须按 `dispose<X>(libraryId)` 命名并同步接入 `libraries/deleteFlow.ts`（取消、等待在途任务、dispose）及 `core/jobs.ts` 的忙碌守卫，否则会留下状态残留或删目录竞态；`libraries/deleteFlow.guard.test.ts` 对 `dispose*(libraryId)` 导出和关键步骤做了静态守卫。
-- **启动方式与线程池**：`UV_THREADPOOL_SIZE` 必须在 Node 启动前设置；`server/scripts/run.mjs` 与离线包 `scripts/release/run-server.ps1` 都已按「外部环境变量 > `server/.env` > 按可用核数推导 `clamp(max(4, 核数 × 2), 4, 16)`」注入并在日志中输出实际值。自定义部署（Docker/systemd/自建脚本）若直接执行入口文件，仍需显式设置该变量或经 `run.mjs` 启动，否则会退回默认值 4，导致资源画像与实际 libuv 线程池不一致。
+- **启动方式与线程池**：`UV_THREADPOOL_SIZE` 必须在 Node 启动前设置；`server/scripts/run.mjs` 与离线包 `scripts/release/run-server.ps1` 都已按「外部环境变量 > `server/.env` > 按可用核数推导 `clamp(max(4, 核数 × 2), 4, 16)`」注入并在日志中输出实际值。自定义部署（Docker/systemd/自建脚本）若直接执行入口文件，仍需显式设置该变量或经 `run.mjs` 启动，否则会退回默认值 4，导致资源画像与实际 libuv 线程池不一致。源码入口的 `dev` 由 `tsx watch src/index.ts` 启动（仅开发用）；`start` / `scan` / `admin:reset` 只运行 `npm run build` 生成的 `server/dist` 产物，构建产物缺失时直接报错提示先构建。
 - **认证仍是全局单例**：iCloud 认证固定占用本机 8080 端口，同一时刻全局只允许一条认证会话（记录所属库）；这是外部进程的真实资源冲突，不能按库并行化。
 
 ## 全局安全边界
