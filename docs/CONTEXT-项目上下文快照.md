@@ -2,16 +2,16 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-22  
-> 对应代码范围/提交：`main` `94ce567`（CI 工作流与校验脚本落地；含绿色包首启目录选择与数据根迁移清理）  
+> 对应代码范围/提交：`main` `736b1eb`（CI 工作流落地并首次云端跑绿；含绿色包首启目录选择与数据根迁移清理）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 当前分支：`main`，无进行中的功能分支；CI 已合并（`8bef4c0` 实现、`94ce567` 合并）：新增 `.github/workflows/ci.yml`，在 `windows-latest`、Node 22 上安装依赖（缓存 `server/vendor` 二进制）并执行 `bash scripts/check.sh`；`scripts/check.sh` 已补后端 `npm run build` 并更新注释。本地闸门全绿（后端 692 项：689 通过 / 3 skip / 0 失败；前端 161 通过）。本轮快照提交后统一推送 `origin/main`。
+- 当前分支：`main`，无进行中的功能分支；CI 已合并并首次云端跑绿（`8bef4c0` 实现、`94ce567` 合并、`736b1eb` 收口）：`.github/workflows/ci.yml` 在 `windows-latest`、Node 22 上安装依赖（缓存 `server/vendor` 二进制）、将 runner 切到 `China Standard Time` 后执行 `bash scripts/check.sh`；`scripts/check.sh` 已补后端 `npm run build` 并更新注释。为适配干净 Windows runner 补了三处兼容：`server/package-lock.json` 的 `better-sqlite3` 条目保留 `"gypfile": false`（避免触发 `node-gyp` 找 Visual Studio）、`server/scripts/install-ffmpeg-full.ps1` 改用 .NET `ZipFile` 两参数解压（GitHub runner 上 `Expand-Archive` 会报 `ExtractToDirectory` 重载错误）、CI 固定系统时区为 `China Standard Time`（日期迁移测试按 +08:00 断言跨月边界）。最新远程运行 run `50874496112` 全绿；本地闸门全绿（后端 692 项：689 通过 / 3 skip / 0 失败；前端 161 通过）。
 - 之前完成：绿色包首次启动改为控制台菜单（`↑/↓` 选择，默认 `<程序根>\data`，选「指定目录...」后再弹简体中文文件夹窗口）；默认位置在 `data-dir.txt` 写相对路径 `data`，指定目录写 `<所选目录>\data`（所选目录本身叫 `data` 或已有 `PhotoLib`/`cache` 时直接沿用）；同步 `README.md`、`docs/参考/配置与环境变量.md`、`docs/参考/技术栈与运行环境.md`、`docs/绿色离线包使用说明.md`，重新生成绿色包 `release\iCloudPhoto-v0.1.0-win-x64.zip`。旧 `%LOCALAPPDATA%\iCloudPhoto` 预选路径已废弃。
 - 用户明确暂不做：源码模式 `start:log` / `dev:log`（当前源码运行仍只输出终端，文件日志由绿色包 `run-server.ps1` 写 `<数据根>/logs/server.log`）。
 - 之前已完成并验收：默认数据根统一为 `<项目根>/data/{PhotoLib,cache,logs}`（ADR-0011）；真实数据已迁移（4 个库 id 1/7/8/9）至 `data/PhotoLib/` + `data/cache/`，页面验收正常；迁移临时备份已清理，每日自动备份 `_bak/meta/` 保留；一次性迁移 CLI/守卫已按 ADR-0012 移除。
-- `origin/main` 在本次推送前为 `c3874f0`；本轮完成后推送本地 `main`（含 CI 合并 `94ce567` 与本快照提交），首次 GitHub Actions 运行结果在远程查看。
+- `origin/main` 当前为 `736b1eb`，与本地同步；本快照更新提交后再推送一次，远端 CI 会继续自动跑同一闸门。
 - 多库独立运行时 + 弹性 QoS 资源调度 + 机器级性能预设、三批前端视觉统一、架构级性能优化均已落地并曾推送；细节见 ADR-0007、ADR-0010 与 `docs/参考/配置与环境变量.md`。
 - 真实库状态：4 个库——id 1「我的相册」（真实数据，禁测试写入）、id 7「测试照片库」、id 8「相册」、id 9「w d」（后三个均为来自 `TestPhotoLib` 的假数据）。数据根已统一为 `data/`（照片 `data/PhotoLib/`，缓存与数据库 `data/cache/`，日志兜底目录 `data/logs/`）；当前代码 schema 基线 `meta.db v11` / `library.db v10`。
 
