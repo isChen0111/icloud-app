@@ -303,39 +303,42 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 .settings-sub {
-  margin-top: 3px;
+  margin-top: 4px;
   margin-bottom: 14px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 /* 内容页标题右侧的「当前库」限定语：不并进主标题（库名可改、可能很长） */
 .settings-title-chip {
   margin-left: 9px;
   font-size: 11px;
   font-weight: 400;
-  color: var(--text-3, #8a8f98);
+  color: var(--text-3);
   letter-spacing: 0.2px;
 }
 .settings-hint {
   margin: 12px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--text-3, #8a8f98);
+  font-size: 10.5px;
+  line-height: 1.65;
+  color: var(--text-3);
 }
 
 /* 最近一次对比摘要：一行读完「什么时候比的 / 两侧各多少 / 有没有差异 / 结果能不能用」。
- * 放在入口按钮上方，用户不必先打开检查窗口才知道该不该进去。 */
+ * 放在入口按钮上方，用户不必先打开检查窗口才知道该不该进去。
+ * 与详情大图缓存的合计条同一口径：浅底 + 卡片描边 + 10px 圆角。 */
 .cd-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 7px;
   margin: 0 0 12px;
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-soft);
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--text-2);
 }
 .cd-sum-dot {
@@ -343,13 +346,13 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--text-3, #8a8f98);
+  background: var(--text-3);
 }
 .cd-sum-dot.ok {
-  background: var(--ok, #30a46c);
+  background: var(--ok);
 }
 .cd-sum-dot.bad {
-  background: var(--bad, #d05245);
+  background: var(--danger);
 }
 .cd-sum-dot.busy {
   background: var(--accent);
@@ -361,7 +364,7 @@ onBeforeUnmount(() => {
   }
 }
 .cd-sum-sep {
-  color: var(--text-3, #8a8f98);
+  color: var(--text-3);
   opacity: 0.7;
 }
 /* 有差异的两项加粗：这是用户真正要找的信息 */
@@ -371,18 +374,18 @@ onBeforeUnmount(() => {
 }
 .cd-sum-result {
   margin-left: 2px;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 600;
 }
 .cd-sum-result.ok {
-  background: rgb(48 164 108 / 12%);
-  color: var(--ok, #30a46c);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .cd-sum-result.bad {
-  background: rgb(208 82 69 / 12%);
-  color: var(--bad, #d05245);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
 }
 @media (prefers-reduced-motion: reduce) {
   .cd-sum-dot.busy {
@@ -400,11 +403,9 @@ onBeforeUnmount(() => {
   margin: 0 0 16px;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 10px;
-  /* 只用描边、不铺底色：早先填了 bg-field（下沉灰），整块读起来像
-     「暂时不可用」的禁用区。这三行是能力说明，不是被禁用的控件。 */
-  background: transparent;
+  background: var(--surface-card);
   overflow: hidden;
 }
 .cd-facts li {
@@ -412,10 +413,10 @@ onBeforeUnmount(() => {
   grid-template-columns: 6px auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 10px;
-  padding: 11px 14px;
+  padding: 10px 14px;
 }
 .cd-facts li + li {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-soft);
 }
 /* 色点只做语义锚点（蓝=能补回、琥珀=能清掉、灰=只读），不参与文字层级 */
 .cd-dot {
@@ -424,13 +425,13 @@ onBeforeUnmount(() => {
   border-radius: 50%;
 }
 .cd-dot.add {
-  background: #4384ee;
+  background: var(--accent-strong);
 }
 .cd-dot.clean {
-  background: #d29a04;
+  background: var(--warn);
 }
 .cd-dot.hold {
-  background: var(--text-3, #8a8f98);
+  background: var(--text-3);
 }
 .cd-k {
   color: var(--text-1);
@@ -452,16 +453,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .cd-flag.add {
-  background: rgb(67 132 238 / 10%);
-  color: #4384ee;
+  background: color-mix(in srgb, var(--accent-strong) 10%, transparent);
+  color: var(--accent-ink);
 }
 .cd-flag.clean {
-  background: rgb(210 154 4 / 12%);
-  color: #b17f04;
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .cd-flag.hold {
-  border: 1px solid var(--border);
-  color: var(--text-3, #8a8f98);
+  border: 1px solid var(--border-card);
+  color: var(--text-3);
 }
 /* 动作行：发起（主）在左、看结果（次）在右，窄屏自然换行。
  * 主按钮用淡蓝底的理由见下方 .btn-ghost.lib-action.accent —— 整页只有这一个动作。 */
@@ -477,7 +478,7 @@ onBeforeUnmount(() => {
   margin: 8px 0 0;
   font-size: 11.5px;
   line-height: 1.5;
-  color: var(--bad, #d05245);
+  color: var(--danger);
 }
 /* 执行中的转圈：用 currentColor，主按钮是蓝字就转蓝圈。
  * 和 .lib-inactive-bar .spinner 同款，但去掉 margin-right —— 这里靠父级 gap 排版 */
@@ -520,7 +521,7 @@ onBeforeUnmount(() => {
   opacity: 0.45;
   cursor: not-allowed;
 }
-/* 动作栏按钮：白底 + 灰边 + 深色字 + 极轻阴影，尺寸对齐 SyncButton 的 .sync-btn。
+/* 动作栏按钮：白底 + 灰边 + 深色字 + 极轻阴影，尺寸对齐 DetailCacheTab 的行内按钮。
  * 淡蓝底只留给「发起对齐」这一颗（整页唯一动作），不与并排按钮抢主次。 */
 .btn-ghost.lib-action {
   display: inline-flex;
@@ -536,28 +537,35 @@ onBeforeUnmount(() => {
   font-weight: 600;
   white-space: nowrap;
   box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  transition: all 0.18s ease;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
-/* hover 也照抄 .sync-btn：只换边线和字色，底仍保持白 */
-.btn-ghost.lib-action:hover {
+/* hover 只换边线和字色，底仍保持白 */
+.btn-ghost.lib-action:hover:not(:disabled) {
   background: var(--bg-panel);
-  border-color: #4384ee;
-  color: #4384ee;
-  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
 }
 .btn-ghost.lib-action:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
-.btn-ghost.lib-action.accent {
-  border-color: rgb(67 132 238 / 40%);
-  background: rgb(67 132 238 / 8%);
-  color: #3577dc;
+.btn-ghost.lib-action:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
-.btn-ghost.lib-action.accent:hover {
-  border-color: #4384ee;
-  background: rgb(67 132 238 / 15%);
-  color: #2f6ed0;
+.btn-ghost.lib-action.accent {
+  border-color: color-mix(in srgb, var(--accent-strong) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-strong) 8%, transparent);
+  color: var(--accent-ink);
+}
+.btn-ghost.lib-action.accent:hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-strong) 15%, transparent);
+  color: var(--accent-ink);
 }
 /* 执行中的主按钮虽然 disabled，但不该被压暗：它表达的是「正在进行」，
  * 沿用 :disabled 的 0.6 透明度读起来像「这功能坏了/不可用」。转圈本身就说明不能点。 */
@@ -574,5 +582,16 @@ onBeforeUnmount(() => {
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* 窄屏下三类结果改为两行：类别与标签同行，说明文字落到下一行左对齐 */
+@media (max-width: 640px) {
+  .cd-facts li {
+    grid-template-columns: 6px minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .cd-v {
+    grid-column: 2 / -1;
+  }
 }
 </style>
