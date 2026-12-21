@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.1（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.2（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -47,23 +47,30 @@
 | `--detail-bg` | `#f5f5f7` | 详情 / 实况 / 视频查看区背景 |
 | `--detail-text-1/2` / `--detail-border` | `#1d1d1f` / `rgba(0, 0, 0, 0.55)` / `rgba(0, 0, 0, 0.12)` | 查看区文字与描边 |
 
-### 2.2 样板页语义色（当前在 `PerformanceTab.vue` 局部定义，待阶段二抽取）
+### 2.2 语义扩展令牌（全局公共，定义于 `web/index.html` `:root`）
 
-| 局部变量 | 值 | 用途 |
+| 全局 token | 值 | 用途 |
 |---|---|---|
-| `--pt-card` | `#fcfcfd` | 次级卡片表面（比纯白白一点，减少大片纯白刺眼） |
-| `--pt-soft` | `#f7f8fa` | 卡片内浅底区块 / 空态 / 提示条 |
-| `--pt-card-border` | `#e4e7ec` | 主卡片描边 |
-| `--pt-border-soft` | `#edf0f4` | 卡片内部分隔线与内层小卡片描边 |
-| `--pt-accent-soft` | `#eaf2ff` | 蓝色浅底：选中徽标、提示 chip、结论条 |
-| `--pt-accent-ink` | `#2e68c7` | 浅蓝底上的强调文字（比 `--accent` 更深，保证小字可读） |
-| `--pt-ok` / `--pt-ok-soft` | `#2d9d5f` / `#e9f7ef` | 健康、正常、完成状态 |
-| `--pt-warn-ink` / `--pt-warn-soft` / `--pt-warn-border` | `#a87515` / `#fff6e2` / `rgb(201 137 8 / 25%)` | 告警状态与提示条 |
-| `--pt-teal` | `#1d9a8a` | 图表/图例：照片库扫描 |
-| `--pt-violet` | `#7869dd` | 图表/图例：全库缩略图预热 |
-| `--pt-seg-idle` | `#e6ebf2` | 图表空槽位 |
-| `--pt-chip-bg` / `--pt-chip-selected` | `#eef2f8` / `#dfebfe` | 中性徽标 / 选中徽标 |
-| `--pt-metric-bg` / `--pt-metric-selected` | `#f1f4f8` / `#e5efff` | 指标小标签 / 选中指标小标签 |
+| `--surface-card` | `#fcfcfd` | 次级卡片表面（比纯白白一点，减少大片纯白刺眼） |
+| `--surface-card-hover` | `#ffffff` | 卡片 hover 表面 |
+| `--surface-soft` | `#f7f8fa` | 卡片内浅底区块 / 空态 / 提示条 |
+| `--border-card` | `#e4e7ec` | 主卡片描边 |
+| `--border-soft` | `#edf0f4` | 卡片内部分隔线与内层小卡片描边 |
+| `--accent-strong` | `#4384ee` | 选中态 / hover 强调蓝（导航选中、按钮 hover 边框与文字等） |
+| `--accent-soft` | `#eaf2ff` | 蓝色浅底：选中徽标、提示 chip、结论条 |
+| `--accent-ink` | `#2e68c7` | 浅蓝底上的强调文字（比 `--accent` 更深，保证小字可读） |
+| `--accent-line` | `rgb(67 132 238 / 55%)` | 选中卡片描边 |
+| `--ok` / `--ok-soft` | `#2d9d5f` / `#e9f7ef` | 健康、正常、完成状态 |
+| `--warn-soft` / `--warn-line` | `#fff6e2` / `rgb(201 137 8 / 25%)` | 告警提示条底色 / 描边；告警文字沿用全局 `--warn` |
+| `--chart-scan` | `#1d9a8a` | 图表/图例：照片库扫描 |
+| `--chart-background` | `#7869dd` | 图表/图例：全库缩略图预热 |
+| `--chart-idle` | `#e6ebf2` | 图表空槽位 |
+| `--chart-shared` | `#9db9ea` | 共享池占用段 |
+| `--chart-stripe-a` / `--chart-stripe-b` | `#e5b862` / `#f7e3b6` | 超出上限待消化斜纹（深/浅） |
+| `--chip-bg` / `--chip-selected` | `#eef2f8` / `#dfebfe` | 中性徽标 / 选中徽标 |
+| `--metric-bg` / `--metric-selected` | `#f1f4f8` / `#e5efff` | 指标小标签 / 选中指标小标签 |
+
+> 过渡说明：`PerformanceTab.vue` 的 `.pt-root` 暂时保留 `--pt-*` 旧变量名作为指向上述全局令牌的别名，确保样板页零视觉变化；新页面和新组件直接使用全局 token，不再新增 `--pt-*`。其他页面里遗留的硬编码颜色（如 `#4384ee`）在逐页迁移时替换为对应全局 token。
 
 ### 2.3 用色规则
 
@@ -315,7 +322,7 @@ section
 
 ## 11. 迁移待办（阶段二再动代码）
 
-- [ ] 将 `PerformanceTab.vue` 中 `--pt-*` 语义色抽取到公共位置（`web/index.html` 或公共样式文件），统一命名并供全站引用。
+- [x] 将 `PerformanceTab.vue` 中 `--pt-*` 语义色抽取到 `web/index.html` 的 `:root` 全局公共令牌；样板页暂以 `--pt-*` 别名过渡，视觉零变化。
 - [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式。
 - [ ] 按页面逐个迁移，每迁移一页补一次 `DESIGN.md` 的组件说明与差异记录；不改业务逻辑。
 - [ ] 统一其他设置页（库管理、云端对齐检查、空间释放、详情大图缓存、关于）的卡片与按钮口径。

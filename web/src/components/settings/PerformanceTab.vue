@@ -754,29 +754,31 @@ const advRows = computed(() => {
 
 <style scoped>
 .pt-root {
-  --pt-card: #fcfcfd;
-  --pt-soft: #f7f8fa;
-  --pt-card-border: #e4e7ec;
-  --pt-border-soft: #edf0f4;
-  --pt-accent-soft: #eaf2ff;
-  --pt-accent-ink: #2e68c7;
-  --pt-accent-line: rgb(67 132 238 / 55%);
-  --pt-ok: #2d9d5f;
-  --pt-ok-soft: #e9f7ef;
-  --pt-warn-ink: #a87515;
-  --pt-warn-soft: #fff6e2;
-  --pt-warn-border: rgb(201 137 8 / 25%);
-  --pt-teal: #1d9a8a;
-  --pt-violet: #7869dd;
-  --pt-seg-idle: #e6ebf2;
-  --pt-seg-shared: #9db9ea;
-  --pt-seg-stripe-a: #e5b862;
-  --pt-seg-stripe-b: #f7e3b6;
-  --pt-chip-bg: #eef2f8;
-  --pt-chip-selected: #dfebfe;
-  --pt-metric-bg: #f1f4f8;
-  --pt-metric-selected: #e5efff;
-  --pt-card-hover: #ffffff;
+  /* 过渡别名：色值定义已提升到 web/index.html 的全局公共令牌（DESIGN.md §2）。
+     保留 --pt-* 旧名指向全局令牌，避免一次性大量改动导致视觉回归；后续页面迁移时直接用全局名。 */
+  --pt-card: var(--surface-card);
+  --pt-card-hover: var(--surface-card-hover);
+  --pt-soft: var(--surface-soft);
+  --pt-card-border: var(--border-card);
+  --pt-border-soft: var(--border-soft);
+  --pt-accent-soft: var(--accent-soft);
+  --pt-accent-ink: var(--accent-ink);
+  --pt-accent-line: var(--accent-line);
+  --pt-ok: var(--ok);
+  --pt-ok-soft: var(--ok-soft);
+  --pt-warn-ink: var(--warn);
+  --pt-warn-soft: var(--warn-soft);
+  --pt-warn-border: var(--warn-line);
+  --pt-teal: var(--chart-scan);
+  --pt-violet: var(--chart-background);
+  --pt-seg-idle: var(--chart-idle);
+  --pt-seg-shared: var(--chart-shared);
+  --pt-seg-stripe-a: var(--chart-stripe-a);
+  --pt-seg-stripe-b: var(--chart-stripe-b);
+  --pt-chip-bg: var(--chip-bg);
+  --pt-chip-selected: var(--chip-selected);
+  --pt-metric-bg: var(--metric-bg);
+  --pt-metric-selected: var(--metric-selected);
   color: var(--text-1);
 }
 
