@@ -220,9 +220,10 @@ const confidenceText: Record<string, string> = {
 .panel {
   width: min(380px, 92vw);
   height: 100%;
+  border-left: 1px solid var(--border-card);
   background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.18);
+  box-shadow: -8px 0 32px color-mix(in srgb, var(--text-1) 18%, transparent);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -261,6 +262,10 @@ const confidenceText: Record<string, string> = {
 .close:hover {
   background: var(--bg-hover-strong);
 }
+.close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 .loading {
   padding: 40px 18px;
   text-align: center;
@@ -274,8 +279,8 @@ const confidenceText: Record<string, string> = {
   padding: 3px 10px;
   border-radius: 12px;
   font-size: 11px;
-  background: var(--bg-active);
-  color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .rows {
   margin: 0;
@@ -286,7 +291,7 @@ const confidenceText: Record<string, string> = {
   align-items: baseline;
   gap: 12px;
   padding: 9px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-soft);
 }
 .row:first-child {
   border-top: none;
@@ -358,5 +363,10 @@ const confidenceText: Record<string, string> = {
   font-size: 13px;
   color: var(--text-1);
   font-weight: 500;
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    animation: none;
+  }
 }
 </style>
