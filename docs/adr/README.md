@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 最后校验日期：2026-12-22
-> 对应代码范围/提交：main `cfbae2a`（含当前分支 `chore/remove-data-root-migration` 移除一次性迁移工具 ADR-0012）
+> 对应代码范围/提交：main `eba5235` 之后的绿色包首启目录选择改动（ADR-0013）
 > 唯一事实源声明：本目录是已拍板、长期有效决策的唯一事实源。模板固定四段：**背景 / 选项 / 决定 / 后果**；落定后不改正文，被推翻时新增一条并标注 `Supersedes ADR-xxxx`。
 
 ## 索引
@@ -21,5 +21,6 @@
 | [0010](./0010-elastic-qos-resource-scheduler.md) | 弹性 QoS 资源调度 | 总计算预算 + 全共享弹性池 + 交互优先（默认不固定保留，预留动态保留能力）+ 反馈自适应；重型解码优先级队列；`/api/stats.scheduler` 遥测与排队等待统计 |
 | [0011](./0011-unified-default-data-root.md) | 统一默认数据根为 `<项目根>/data` | 默认 `data/{PhotoLib,cache,logs}`、`migrate:data-root` 迁移脚本、启动旧布局守卫（取代 ADR-0006 中默认布局部分；一次性迁移脚本与守卫部分已由 0012 取代） |
 | [0012](./0012-remove-data-root-migration-tooling.md) | 移除一次性数据根迁移工具与旧布局启动守卫 | 删除 `migrate:data-root`、迁移模块与测试、旧布局检测与启动守卫，保留统一默认数据根（取代 ADR-0011 中迁移工具与守卫部分） |
+| [0013](./0013-release-first-run-data-dir.md) | 绿色包首次启动控制台选择数据目录 | 默认 `<程序根>/data`、指定目录追加 `data`、控制台 ↑/↓ 菜单与指定目录弹窗（补充 ADR-0006/0011 的首启流程） |
 
 历史决策明细（2026-09 至 2026-12-16 的逐条理由）保留在 `docs/archive/CONTEXT-项目上下文快照-2026-12-17-治理前.md` 第二节；与 ADR 冲突时以 ADR 与代码为准。
