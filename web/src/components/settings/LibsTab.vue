@@ -616,7 +616,7 @@ onBeforeUnmount(() => {
                未完登录是「继续登录」，过期是「重新登录」。已链接后的低频重登收进「更多」 -->
           <button
             v-if="libAuthAction(authState(lib))"
-            class="btn-ghost accent"
+            class="ui-btn ui-btn-primary"
             type="button"
             :title="authLockHint(lib)"
             @click="emit('open-auth', { id: lib.id, name: lib.name, account: lib.account })"
@@ -625,7 +625,7 @@ onBeforeUnmount(() => {
           </button>
           <div class="more-wrap">
             <button
-              class="btn-ghost more"
+              class="ui-btn ui-btn-ghost more"
               type="button"
               :aria-expanded="menuLibId === lib.id"
               aria-haspopup="menu"
@@ -745,7 +745,7 @@ onBeforeUnmount(() => {
            iCloud 接口只接受当前激活库，所以整条只对激活库渲染 -->
       <div v-if="isSelected(lib)" class="lib-sync-row">
         <button
-          class="btn-ghost lib-action import"
+          class="ui-btn import"
           type="button"
           title="导入本地照片目录（本机迁移 / 其他设备上传）"
           @click="openImport(lib)"
@@ -802,7 +802,7 @@ onBeforeUnmount(() => {
           </svg>
           <span class="inactive-text">未选中。切换到此库后可导入照片、同步 iCloud、做云端对齐检查</span>
           <button
-            class="btn-ghost switch"
+            class="ui-btn ui-btn-primary switch"
             type="button"
             :disabled="switchingId === lib.id"
             title="切换到这个照片库（纯界面切换，不会启动同步）"
@@ -868,7 +868,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="config-edit-actions">
               <button
-                class="btn-ghost primary"
+                class="ui-btn ui-btn-primary"
                 type="button"
                 :disabled="drafts[lib.id].saving"
                 @click="saveConfig(lib)"
@@ -998,9 +998,9 @@ onBeforeUnmount(() => {
       </p>
       <ErrorBox v-if="deleteError" :text="deleteError" />
       <footer class="delete-actions">
-        <button class="onboard-btn" type="button" @click="deleteTarget = null">取消</button>
+        <button class="ui-btn" type="button" @click="deleteTarget = null">取消</button>
         <button
-          class="onboard-btn danger"
+          class="ui-btn ui-btn-danger onboard-btn"
           :class="{ 'armed-wait': removePhotos && !photoConfirmArmed, armed: photoConfirmArmed }"
           type="button"
           :disabled="deleting"
@@ -1028,7 +1028,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 疑似重复：橙色系提示条，与「未链接」同族但更安静 —— 它不是错误，只是待办 */
+/* 疑似重复：琥珀色提示条 —— 它不是错误，只是待办 */
 .lib-card-dup {
   display: flex;
   flex-wrap: wrap;
@@ -1036,10 +1036,10 @@ onBeforeUnmount(() => {
   align-items: center;
   margin: 8px 0 2px;
   padding: 7px 10px;
-  font-size: 11.5px;
-  /* 走 --warn* 令牌：写死 rgba 在其它底色上会糊成一片 */
-  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
   border-radius: 8px;
+  background: var(--warn-soft);
+  font-size: 11.5px;
 }
 .dup-key {
   flex: none;
@@ -1062,51 +1062,55 @@ onBeforeUnmount(() => {
 }
 
 .settings-empty {
-  color: var(--text-2);
+  color: var(--text-3);
   font-size: 12px;
 }
 .settings-link {
+  padding: 0 2px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
-  color: #4384ee;
+  color: var(--accent);
   font: inherit;
-  font-size: 12px;
+  font-size: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
+.settings-link:hover {
+  color: var(--accent-strong);
+}
+.settings-link:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 
-/* 卡片底：设置面板本身也是 --bg-panel，若卡片同色就只剩一圈淡边，未激活库看着像
- * 裸边框而不是卡片。用 --bg-meta 的浅底纹托出卡片面，再加一层轻阴影与背景分层；
- * 当前库仍由下面的蓝色渐变底 + 蓝环强调，不会抢掉「当前」的辨识度。 */
+/* 标准浅卡片：--surface-card + --border-card；当前库用蓝色描边 + 淡蓝内环 + 极浅蓝渐变表达选中 */
 .lib-card {
   position: relative;
   margin-bottom: 10px;
   padding: 13px 15px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--bg-meta);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-card);
   transition:
     border-color 0.18s ease,
     box-shadow 0.18s ease,
     background 0.18s ease;
 }
-/* 当前库：一层描边 + 一层淡底，扫视时不用读文字就能定位。
- *
- * 曾用「左侧 3px 蓝色竖条」做纵向扫视锚点，但它必然歪：
- *   ① absolute 条的宽度只有 3px，而它声明的水平圆角是 10px —— CSS 规定相邻两个圆角
- *      半径之和超过边的长度时按比例等比缩小所有半径，3px 宽的条最终被压成 <2px 的
- *      圆角，渲染出来近乎直角，与卡片的 11px 圆角错位（左上/左下冒出方角）；
- *   ② 竖条贴在 border 内侧，于是左边 = 1px 边框 + 3px 条 = 4px，其余三边 1px，
- *      四边粗细不匀，整圈描边看起来是「歪」的。
- * 现在改成 box-shadow 同心环：外扩 1px 且完全跟随 border-radius，四边绝对等宽，
- * 视觉上把 1px 边框加厚到 2px，既有存在感又不会出现任何对齐问题。 */
+/* 当前库：同心环跟随圆角，四边等宽，不出现错位；底色只留很浅的蓝色引导 */
 .lib-card.current {
-  border-color: rgb(67 132 238 / 55%);
+  border-color: var(--accent-line);
   box-shadow:
-    0 0 0 1px rgb(67 132 238 / 28%),
-    0 3px 10px rgb(67 132 238 / 12%);
+    0 0 0 1px color-mix(in srgb, var(--accent-strong) 28%, transparent),
+    0 3px 10px color-mix(in srgb, var(--accent-strong) 10%, transparent);
   background:
-    linear-gradient(90deg, rgb(67 132 238 / 10%), rgb(67 132 238 / 3%) 52%, transparent 82%), var(--bg-panel);
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--accent-strong) 8%, transparent),
+      color-mix(in srgb, var(--accent-strong) 2%, transparent) 52%,
+      transparent 82%
+    ),
+    var(--surface-card-hover);
 }
 /* ── 切库动效 ────────────────────────────────────────────────
  * 只换文字时用户会以为没点动（2026-11-04 反馈）。位移交给 TransitionGroup 的 FLIP：
@@ -1151,11 +1155,11 @@ onBeforeUnmount(() => {
 @keyframes lib-swap-ring {
   0% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgb(67 132 238 / 45%);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-strong) 45%, transparent);
   }
   100% {
     opacity: 0;
-    box-shadow: 0 0 0 12px rgb(67 132 238 / 0%);
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent-strong) 0%, transparent);
   }
 }
 
@@ -1181,27 +1185,27 @@ onBeforeUnmount(() => {
 .pill {
   display: inline-flex;
   align-items: center;
-  height: 18px;
+  height: 20px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 999px;
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
 }
-/* 当前：蓝色实心胶囊，一眼识别激活库 */
+/* 当前：淡蓝底 + 深蓝字，与全局强调胶囊口径一致 */
 .pill.current {
-  background: #4384ee;
-  color: #fff;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .pill.ok {
-  background: rgb(44 154 97 / 12%);
-  color: #2c9a61;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .pill.warn {
-  background: rgb(255 159 10 / 14%);
-  color: #a87515;
+  background: var(--warn-soft);
+  color: var(--warn);
 }
-/* 未激活：中性灰。与蓝色「当前」成对，但比橙色「未链接」安静——
+/* 未激活：中性灰。与蓝色「当前」成对，但比琥珀色「未链接」安静——
    未激活只是「当前没在用」，不是需要处理的异常 */
 .pill.idle {
   background: var(--bg-field);
@@ -1218,22 +1222,15 @@ onBeforeUnmount(() => {
   position: relative;
   display: inline-flex;
 }
-.btn-ghost.more {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.more {
   width: 26px;
-  height: 24px;
   padding: 0;
-  color: var(--text-2);
 }
-.btn-ghost.more svg {
+.more svg {
   width: 14px;
   height: 14px;
   fill: currentColor;
-}
-.btn-ghost.more:hover {
-  color: var(--text-1);
+  stroke: none;
 }
 .more-menu {
   position: absolute;
@@ -1242,10 +1239,10 @@ onBeforeUnmount(() => {
   z-index: 40;
   min-width: 158px;
   padding: 4px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 9px;
   background: var(--bg-panel);
-  box-shadow: 0 10px 28px rgb(15 23 42 / 16%);
+  box-shadow: var(--shadow);
   animation: more-pop 0.12s ease;
 }
 @keyframes more-pop {
@@ -1274,6 +1271,10 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   cursor: pointer;
 }
+.more-menu button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
 .more-menu button svg {
   width: 13px;
   height: 13px;
@@ -1285,84 +1286,27 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
 }
 .more-menu button:hover {
-  background: rgb(67 132 238 / 9%);
-  color: #3577dc;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .more-menu button:hover svg {
-  stroke: #3577dc;
+  stroke: var(--accent-ink);
 }
 .more-menu button.danger {
-  color: #d05245;
+  color: var(--danger);
 }
 .more-menu button.danger svg {
-  stroke: #d05245;
+  stroke: var(--danger);
 }
 .more-menu button.danger:hover {
-  background: rgb(208 82 69 / 9%);
-  color: #d05245;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
 }
-.btn-ghost {
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.btn-ghost:hover {
-  background: var(--bg-field-hover);
-  color: var(--text-1);
-}
-/* 「切换照片库」：蓝色描边 + 图标，比灰描边的「刷新链接/删除」高一级，
-   但不用实心块——卡片里已有蓝色「当前」徽标，再加实心按钮会打架 */
-.btn-ghost.switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  border-color: #4384ee;
-  color: #4384ee;
-}
-.btn-ghost.switch:hover {
-  background: rgb(67 132 238 / 10%);
-  color: #4384ee;
-}
-.btn-ghost.switch:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.more-menu button.danger:hover svg {
+  stroke: var(--danger);
 }
 .switch-ico {
-  width: 12px;
-  height: 12px;
   flex-shrink: 0;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.btn-ghost:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-/* 「链接 iCloud」「导入」：把照片弄进来的两条路径，是卡片里最主要的动作。
-   淡蓝底 + 蓝字比灰描边高一级，又不用实心块——标题行已有蓝色「当前」胶囊，
-   两个实心按钮会互相打架。同时这两个按钮带 inline-flex 以容纳锁图标 */
-.btn-ghost.accent {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-color: rgb(67 132 238 / 40%);
-  background: rgb(67 132 238 / 8%);
-  color: #3577dc;
-  font-weight: 600;
-}
-.btn-ghost.accent:hover {
-  border-color: #4384ee;
-  background: rgb(67 132 238 / 15%);
-  color: #2f6ed0;
 }
 /* 信息列表：label 固定宽灰色，value 主色，扫读对齐 */
 .lib-card-meta {
@@ -1392,18 +1336,23 @@ onBeforeUnmount(() => {
 .meta-copy {
   margin-left: auto;
   flex: 0 0 auto;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-card);
+  border-radius: 6px;
   background: transparent;
   color: var(--text-3);
+  font: inherit;
   font-size: 10.5px;
-  line-height: 16px;
   cursor: pointer;
 }
 .meta-copy:hover {
-  border-color: #4384ee;
-  color: #4384ee;
+  border-color: var(--accent-strong);
+  color: var(--accent-ink);
+}
+.meta-copy:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 /* 目录说明：挂在「目录」二字旁的提示图标上，hover / 键盘聚焦时浮出气泡。
    不占一整行，也不与正文抢注意力 */
@@ -1427,7 +1376,7 @@ onBeforeUnmount(() => {
 }
 .hint-wrap:hover .hint-ico,
 .hint-wrap:focus-visible .hint-ico {
-  stroke: #4384ee;
+  stroke: var(--accent-strong);
 }
 /* 气泡里的路径名与正文同字号同档，只换等宽字体，避免 monospace 默认尺寸把行撑高 */
 .hint-pop code {
@@ -1443,10 +1392,10 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   width: 238px;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 8px;
   background: var(--bg-panel);
-  box-shadow: 0 8px 24px rgb(15 23 42 / 16%);
+  box-shadow: var(--shadow);
   color: var(--text-2);
   font-size: 11px;
   font-weight: 400;
@@ -1495,12 +1444,15 @@ onBeforeUnmount(() => {
   gap: 2px 12px;
   margin: 3px 0 0 1px;
   padding-left: 9px;
-  border-left: 1px solid var(--border);
-  color: var(--text-3);
+  border-left: 1px solid var(--border-card);
+  color: var(--text-2);
   font-size: 11px;
 }
 /* 标签里的路径：中文术语在前、实际目录名在后。路径同色同档，只是等宽，
  * 不另加底色——这里要的是「术语对应哪个目录」，不是强调路径本身 */
+.bd-key {
+  color: var(--text-3);
+}
 .bd-key code {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 10.5px;
@@ -1515,13 +1467,21 @@ onBeforeUnmount(() => {
   margin-top: 9px;
   padding: 3px 2px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
-  color: #4384ee;
+  color: var(--accent-ink);
   font: inherit;
   font-size: 11.5px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
+}
+.config-toggle:hover {
+  color: var(--accent-strong);
+}
+.config-toggle:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .config-toggle-label {
   flex-shrink: 0;
@@ -1562,7 +1522,7 @@ onBeforeUnmount(() => {
 /* 展开区内的两块同级设置卡片：统一样式，不嵌套、不互相包含 */
 .config-section {
   padding: 12px 14px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 10px;
   background: var(--bg-panel);
 }
@@ -1581,7 +1541,7 @@ onBeforeUnmount(() => {
   gap: 14px;
   padding-bottom: 10px;
   margin-bottom: 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
 }
 .config-edit-field {
   display: flex;
@@ -1591,7 +1551,7 @@ onBeforeUnmount(() => {
 }
 .config-edit-label {
   font-size: 11px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -1609,8 +1569,8 @@ onBeforeUnmount(() => {
 }
 .config-input:focus {
   outline: none;
-  border-color: #4384ee;
-  box-shadow: 0 0 0 2px rgb(67 132 238 / 15%);
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 15%, transparent);
 }
 .config-hint {
   margin: 0;
@@ -1623,19 +1583,6 @@ onBeforeUnmount(() => {
 .config-edit-actions {
   align-self: flex-end;
   padding-bottom: 1px;
-}
-.btn-ghost.primary {
-  height: 28px;
-  padding: 0 14px;
-  border-color: #4384ee;
-  color: #4384ee;
-}
-.btn-ghost.primary:hover {
-  background: rgb(67 132 238 / 10%);
-}
-.btn-ghost.primary:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 /* 只读参数区 */
 .config-readonly {
@@ -1653,11 +1600,12 @@ onBeforeUnmount(() => {
 }
 .config-section-title.config-switch-title {
   margin-bottom: 4px;
+  color: var(--text-1);
 }
 .config-switch-desc {
   margin: 0;
-  color: var(--text-3);
-  font-size: 10.5px;
+  color: var(--text-2);
+  font-size: 11px;
   line-height: 1.55;
 }
 .config-switch {
@@ -1668,20 +1616,20 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgb(148 163 184 / 50%);
+  background: color-mix(in srgb, var(--text-3) 38%, transparent);
   cursor: pointer;
   transition: background 0.18s ease;
 }
 .config-switch.on {
-  background: #4384ee;
+  background: var(--accent);
 }
 .config-switch:disabled {
-  opacity: 0.6;
-  cursor: default;
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .config-switch:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px rgb(67 132 238 / 25%);
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .config-switch-thumb {
   position: absolute;
@@ -1690,8 +1638,8 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 24%);
+  background: var(--bg-panel);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 22%);
   transition: transform 0.18s ease;
 }
 .config-switch.on .config-switch-thumb {
@@ -1699,7 +1647,7 @@ onBeforeUnmount(() => {
 }
 .config-flash {
   margin: 5px 0 0;
-  color: #2d9d5f;
+  color: var(--ok);
   font-size: 10.5px;
 }
 
@@ -1712,73 +1660,10 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border-soft);
 }
-/* 动作栏三个按钮共用一套外观：白底 + 灰边 + 深色字 + 极轻阴影。
- *
- * 为什么不再给「导入照片」「云端对齐检查」上淡蓝底（accent）：
- * 三个按钮并排时，蓝底蓝字 / 白底深字 / 白底蓝字三种写法各说各话，
- * 一眼看过去分不清谁是主谁是次，反倒显得零碎。统一成中性按钮后，
- * 这一行就是一个动作组，主次交给文案和位置去表达。
- *
- * 尺寸/圆角/字重/阴影全部对齐 SyncButton 的 .sync-btn，否则同步按钮切到
- * 「取消」态（min-width 64）时整行会有 1px 的高度跳动。 */
-.btn-ghost.lib-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  transition: all 0.18s ease;
-}
-/* hover 也照抄 .sync-btn：只换边线和字色，底仍保持白（.btn-ghost:hover 会给淡灰底，
- * 特异性低于本规则但属性会被继承，所以这里必须显式写回白底） */
-.btn-ghost.lib-action:hover {
-  background: var(--bg-panel);
-  border-color: #4384ee;
-  color: #4384ee;
-  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
-}
-.btn-ghost.lib-action:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-/* 入口页主动作「开始对齐检查」：这一页只有发起对比这一个动作，淡蓝底表达主次。
- * 它不在「导入 / 同步」那条三按钮行里，不违反上面「一行统一中性外观」的约定 ——
- * 那条说的是并排三颗按钮各上各的色会分不清主次，不是禁止单独一颗做主按钮。 */
-.btn-ghost.lib-action.accent {
-  border-color: rgb(67 132 238 / 40%);
-  background: rgb(67 132 238 / 8%);
-  color: #3577dc;
-}
-.btn-ghost.lib-action.accent:hover {
-  border-color: #4384ee;
-  background: rgb(67 132 238 / 15%);
-  color: #2f6ed0;
-}
-/* 执行中的主按钮虽然 disabled，但不该被压暗：它表达的是「正在进行」，
- * 沿用 :disabled 的 0.6 透明度读起来像「这功能坏了/不可用」。转圈本身就说明不能点。 */
-.btn-ghost.lib-action.running:disabled {
-  opacity: 1;
-  cursor: default;
-}
-.btn-ghost.lib-action svg {
-  width: 12px;
-  height: 12px;
+.lib-sync-row > .ui-btn {
   flex-shrink: 0;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 /* 非激活库：一条说明 + 一个出口。原先这里是「锁定同步按钮 + 一句说明 + 锁定导入按钮」，
    三个东西都在说同一件事（先切换），现在合并成一条 */
@@ -1787,9 +1672,9 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin-top: 10px;
   padding: 9px 11px;
-  border: 1px dashed var(--border);
+  border: 1px dashed var(--border-card);
   border-radius: 9px;
-  background: var(--bg-field);
+  background: var(--surface-soft);
 }
 .inactive-line {
   display: flex;
@@ -1799,7 +1684,7 @@ onBeforeUnmount(() => {
 }
 .inactive-err {
   margin: 0;
-  color: #d05245;
+  color: var(--danger);
   font-size: 11px;
   line-height: 1.5;
 }
@@ -1818,7 +1703,7 @@ onBeforeUnmount(() => {
   font-size: 11px;
   line-height: 1.5;
 }
-.inactive-line .btn-ghost.switch {
+.inactive-line .ui-btn.switch {
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -1851,6 +1736,7 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 3px 0;
   border: none;
+  border-radius: 4px;
   background: none;
   color: var(--text-2);
   font: inherit;
@@ -1860,6 +1746,10 @@ onBeforeUnmount(() => {
 }
 .lib-log-toggle:hover {
   color: var(--text-1);
+}
+.lib-log-toggle:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .lib-log-toggle .chev {
   width: 11px;
@@ -1880,12 +1770,12 @@ onBeforeUnmount(() => {
   max-height: 240px;
   overflow: auto;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 8px;
-  background: var(--bg-log, rgb(0 0 0 / 55%));
-  color: #9cdcfe;
+  background: var(--surface-soft);
+  color: var(--text-2);
   font:
-    11px/1.5 Consolas,
+    11px/1.55 Consolas,
     'Courier New',
     monospace;
   white-space: pre-wrap;
@@ -1900,7 +1790,7 @@ onBeforeUnmount(() => {
   align-items: center;
 }
 .sync-note.err {
-  color: var(--text-2);
+  color: var(--danger);
 }
 .sync-note.ok {
   color: var(--text-2);
@@ -1918,17 +1808,17 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .sync-note.info .sync-dot {
-  background: #4384ee;
+  background: var(--accent);
 }
 .sync-note.warn .sync-dot {
-  background: #d97706;
+  background: var(--warn);
   animation: sv-dot-pulse 1.6s ease-in-out infinite;
 }
 .sync-note.ok .sync-dot {
-  background: #16a34a;
+  background: var(--ok);
 }
 .sync-note.err .sync-dot {
-  background: #d05245;
+  background: var(--danger);
 }
 @keyframes sv-dot-pulse {
   0%,
@@ -1948,16 +1838,21 @@ onBeforeUnmount(() => {
   gap: 8px;
   width: 100%;
   padding: 13px 15px;
-  border: 1px dashed var(--border);
-  border-radius: 11px;
+  border: 1px dashed var(--border-card);
+  border-radius: 10px;
   background: transparent;
-  color: #4384ee;
+  color: var(--accent-ink);
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
 }
 .add-lib-btn:hover {
-  background: rgb(67 132 238 / 5%);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.add-lib-btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .add-lib-btn span {
   font-weight: 700;
@@ -1968,39 +1863,34 @@ onBeforeUnmount(() => {
   font-weight: 400;
 }
 
-.config-card {
-  padding: 13px 15px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--bg-panel);
-}
+/* 只读参数行（仍在「同步参数」卡片里） */
 .config-row {
   display: flex;
   gap: 12px;
-  padding: 6px 0;
-  font-size: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 11.5px;
+}
+.config-row:last-child {
+  border-bottom: none;
 }
 .config-key {
   flex: 0 0 90px;
-  color: #4384ee;
+  color: var(--text-2);
   font-weight: 600;
 }
 .config-row code {
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 11.5px;
-  word-break: break-all;
-}
-.config-note {
-  margin-top: 10px;
-  color: var(--text-3);
   font-size: 11px;
+  color: var(--text-2);
+  word-break: break-all;
 }
 
 /* 删除确认弹窗 */
 .delete-dialog {
   width: min(420px, 100%);
-  padding: 20px 22px 18px;
-  border: 1px solid var(--border);
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
@@ -2008,7 +1898,8 @@ onBeforeUnmount(() => {
 }
 .delete-dialog h3 {
   margin: 0 0 10px;
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 700;
 }
 .delete-warn {
   margin: 0 0 8px;
@@ -2028,9 +1919,9 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 9px;
-  background: var(--bg-field);
+  background: var(--surface-soft);
   font-size: 12px;
   color: var(--text-1);
   line-height: 1.55;
@@ -2038,6 +1929,11 @@ onBeforeUnmount(() => {
 }
 .delete-check input {
   margin-top: 2px;
+  accent-color: var(--accent);
+}
+.delete-check:has(input:focus-visible) {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .delete-check code {
   font-family: ui-monospace, Consolas, monospace;
@@ -2048,17 +1944,17 @@ onBeforeUnmount(() => {
 .delete-danger {
   margin: 8px 0 0;
   padding: 8px 10px;
-  border: 1px solid rgb(208 82 69 / 28%);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
   border-radius: 8px;
-  background: rgb(208 82 69 / 8%);
-  color: #d05245;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
   font-size: 11px;
   line-height: 1.6;
 }
-/* 进入二次确认：框线由淡红转实红、底色加深，与按钮的深红一起表达「已经进入下一步」 */
+/* 进入二次确认：框线由淡红转实红、底色加深，与按钮的实心红一起表达「已经进入下一步」 */
 .delete-danger.armed {
-  border-color: #d05245;
-  background: rgb(208 82 69 / 16%);
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 /*
  * 按来源分述的容器（S4）：上面一条讲「导入的照片会永久丢失」，下面一条讲
@@ -2078,9 +1974,9 @@ onBeforeUnmount(() => {
 .delete-safe-note {
   margin: 0;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-soft);
   border-radius: 8px;
-  background: var(--bg-field);
+  background: var(--surface-soft);
   color: var(--text-2);
   font-size: 11px;
   line-height: 1.6;
@@ -2088,47 +1984,26 @@ onBeforeUnmount(() => {
 .delete-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 9px;
+  gap: 8px;
   margin-top: 16px;
 }
-.onboard-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 7px 13px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.onboard-btn.danger {
-  border-color: #d05245;
-  background: #d05245;
-  color: #fff;
-}
-/* 预备态（勾选删副本后的第一次点击前）：描边而非实心，与最终确认拉开差异 */
-.onboard-btn.danger.armed-wait {
-  background: transparent;
-  color: #d05245;
-}
-.onboard-btn.danger.armed-wait:hover {
-  background: rgb(208 82 69 / 9%);
+/* 预备态（勾选删副本后的第一次点击前）：沿用 .ui-btn-danger 的淡红描边，
+   hover 时用 8% 红底提示可点 */
+.onboard-btn.armed-wait:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 /* 最终确认态：只把底色加深 + 弹跳一次。
    不再加 box-shadow 外光环——那圈半透明红外扩会和按钮自身的 1px 边框叠成「双层框」，很显脏 */
-.onboard-btn.armed {
-  background: #b83c30;
-  border-color: #b83c30;
+.ui-btn.ui-btn-danger.onboard-btn.armed {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--bg-panel);
   animation: armed-pop 0.32s ease-out;
 }
-.onboard-btn.armed:hover {
-  background: #a5342a;
-  border-color: #a5342a;
+.ui-btn.ui-btn-danger.onboard-btn.armed:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 86%, var(--text-1));
+  background: color-mix(in srgb, var(--danger) 86%, var(--text-1));
+  color: var(--bg-panel);
 }
 @keyframes armed-pop {
   0% {
@@ -2142,7 +2017,7 @@ onBeforeUnmount(() => {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .onboard-btn.armed {
+  .ui-btn.ui-btn-danger.onboard-btn.armed {
     animation: none;
   }
   /* 切库动效同样遵守系统设置：位移与脉冲全关，滚动改瞬时（switchTo 里按同一媒体查询决定） */
@@ -2154,19 +2029,72 @@ onBeforeUnmount(() => {
   .lib-card.swapped::after {
     animation: none;
   }
+  .sync-note.warn .sync-dot {
+    animation: none;
+  }
+  .config-toggle .chev,
+  .lib-log-toggle .chev,
+  .config-switch,
+  .config-switch-thumb,
+  .hint-ico,
+  .hint-pop,
+  .more-menu,
+  .lib-inactive-bar .spinner {
+    transition: none;
+    animation: none;
+  }
 }
 .armed-ico {
-  width: 12px;
-  height: 12px;
   flex-shrink: 0;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .onboard-btn:disabled {
   opacity: 0.55;
   cursor: wait;
+}
+@media (max-width: 640px) {
+  .lib-card {
+    padding: 12px;
+  }
+  .meta-row {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .meta-key {
+    flex-basis: 100%;
+  }
+  .meta-copy {
+    margin-left: 0;
+  }
+  .config-edit-row {
+    gap: 10px;
+  }
+  .config-edit-field {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .config-input,
+  .config-hint {
+    width: 100%;
+    max-width: none;
+  }
+  .config-hint {
+    min-height: 0;
+  }
+  .config-edit-actions {
+    width: 100%;
+  }
+  .config-edit-actions .ui-btn {
+    width: 100%;
+  }
+  .config-switch-row {
+    align-items: flex-start;
+  }
+  .add-lib-btn {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .delete-actions {
+    flex-wrap: wrap;
+  }
 }
 </style>

@@ -236,7 +236,7 @@ onBeforeUnmount(() => {
          「它在跑」——转圈 + 文案才说明任务在推进，取消另起一颗在旁边。 -->
     <button
       v-if="diffStarting || diffRunning"
-      class="btn-ghost lib-action accent running"
+      class="ui-btn ui-btn-primary running"
       type="button"
       disabled
       :title="diffMessage || '正在对齐检查…'"
@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
     </button>
     <button
       v-else
-      class="btn-ghost lib-action accent"
+      class="ui-btn ui-btn-primary"
       type="button"
       :disabled="!activeLib"
       :title="activeLib ? '读取云端清单并与本地 icloud/ 目录比对（只读，不改云端）' : '当前没有选中的照片库'"
@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
     </button>
     <button
       v-if="diffRunning"
-      class="btn-ghost lib-action"
+      class="ui-btn"
       type="button"
       title="中断本次对比（云端清单读取会停，本地不受影响）"
       @click="cancelDiffHere()"
@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
       取消
     </button>
     <button
-      class="btn-ghost lib-action"
+      class="ui-btn"
       type="button"
       :disabled="!activeLib"
       :title="activeLib ? '查看三类清单，勾选补下载或清理本地副本' : '当前没有选中的照片库'"
@@ -465,7 +465,7 @@ onBeforeUnmount(() => {
   color: var(--text-3);
 }
 /* 动作行：发起（主）在左、看结果（次）在右，窄屏自然换行。
- * 主按钮用淡蓝底的理由见下方 .btn-ghost.lib-action.accent —— 整页只有这一个动作。 */
+ * 主按钮用淡蓝底的理由见全局 .ui-btn-primary —— 整页只有这一个动作。 */
 .cd-actions {
   display: flex;
   align-items: center;
@@ -502,86 +502,12 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ---- 与库卡片页共用的按钮基类（scoped 不穿透，各页各留一份） ---- */
-.btn-ghost {
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.btn-ghost:hover {
-  background: var(--bg-field-hover);
-  color: var(--text-1);
-}
-.btn-ghost:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-/* 动作栏按钮：白底 + 灰边 + 深色字 + 极轻阴影，尺寸对齐 DetailCacheTab 的行内按钮。
- * 淡蓝底只留给「发起对齐」这一颗（整页唯一动作），不与并排按钮抢主次。 */
-.btn-ghost.lib-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-/* hover 只换边线和字色，底仍保持白 */
-.btn-ghost.lib-action:hover:not(:disabled) {
-  background: var(--bg-panel);
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
-}
-.btn-ghost.lib-action:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.btn-ghost.lib-action:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.btn-ghost.lib-action.accent {
-  border-color: color-mix(in srgb, var(--accent-strong) 40%, transparent);
-  background: color-mix(in srgb, var(--accent-strong) 8%, transparent);
-  color: var(--accent-ink);
-}
-.btn-ghost.lib-action.accent:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  background: color-mix(in srgb, var(--accent-strong) 15%, transparent);
-  color: var(--accent-ink);
-}
-/* 执行中的主按钮虽然 disabled，但不该被压暗：它表达的是「正在进行」，
+/* 动作栏按钮样式已抽到 web/src/styles/ui.css 的 .ui-btn / .ui-btn-primary。
+ * 执行中的主按钮虽然 disabled，但不该被压暗：它表达的是「正在进行」，
  * 沿用 :disabled 的 0.6 透明度读起来像「这功能坏了/不可用」。转圈本身就说明不能点。 */
-.btn-ghost.lib-action.running:disabled {
+.cd-actions .running:disabled {
   opacity: 1;
   cursor: default;
-}
-.btn-ghost.lib-action svg {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* 窄屏下三类结果改为两行：类别与标签同行，说明文字落到下一行左对齐 */

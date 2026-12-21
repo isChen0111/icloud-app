@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.6（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.14（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -188,11 +188,13 @@ section
 
 ### 5.5 按钮
 
-- **普通按钮（中性）**：高度 26px、圆角 7px、白底 + `--border` 描边 + `--text-1` 字 + 极轻阴影；hover 边框与文字切蓝；disabled `opacity: 0.6`。
-- **主按钮**：只在一屏只有一个主操作时使用淡蓝底（`color-mix(in srgb, var(--accent-strong) 8%, transparent)`）+ 蓝边（`color-mix(in srgb, var(--accent-strong) 40%, transparent)`）+ 深蓝字 `var(--accent-ink)`；不要在一排按钮里给多个按钮同时上蓝色。
+- 全局按钮类定义在 `web/src/styles/ui.css`（`web/src/main.ts` 引入），页面与弹窗不再各自复制按钮基础样式。
+- **普通按钮 `.ui-btn`**：高度 26px、圆角 7px、`--bg-panel` 底 + `--border` 描边 + `--text-1` 字（11px / 600）+ 极轻阴影；hover 描边与文字切 `--accent-strong`；`focus-visible` 2px 外环；disabled `opacity: 0.6`。
+- **主按钮 `.ui-btn.ui-btn-primary`**：一屏只有一个主操作时使用淡蓝底（`color-mix(in srgb, var(--accent-strong) 8%, transparent)`）+ 蓝边（40%）+ 深蓝字 `var(--accent-ink)`；hover 底色加深到 15%；disabled 切回 `--bg-field` + `--text-3`。
+- **危险按钮 `.ui-btn.ui-btn-danger`**：红色 40% 描边 + `--danger` 字 + 透明底，hover 8% 浅红底；仅用于删除、清理等不可逆动作，并必须配合二次确认弹窗。
+- **次要无边框按钮 `.ui-btn.ui-btn-ghost`**：透明底无描边 + `--text-2` 字，hover 切 `--bg-hover` + `--text-1`，用于“清空选择”等低权重动作。
 - **文本链接按钮**：无边框、无底色，`--accent` 颜色 + 600 字重，用于“重试”等次级动作。
-- **危险操作按钮**：红色仅用于删除、清理等不可逆动作，并必须配合二次确认弹窗。
-- 按钮内图标 12px，`stroke-width: 2`，与文字间距 5px；运行中禁用按钮保持 `opacity: 1` 并通过 spinner 表达进度。
+- 按钮内图标由 `.ui-btn svg` 统一为 12px、`stroke-width: 2`、间距 5px；运行中禁用按钮保持 `opacity: 1` 并通过 spinner 表达进度。
 
 ### 5.6 状态徽标 / 胶囊（Pill & Badge）
 
@@ -277,6 +279,67 @@ section
 - **待补搬 / 失败提示**：`--danger` 派生 8% 浅底 + 22% 描边 + 8px 圆角；提示句用 `--danger`，文件清单保持 `--text-1`，大小/错误/省略说明用 `--text-3`，避免整块红字降低可读性。
 - **规则说明**：浅卡片承载，10.5px / 1.65 / `--text-2`，不再用 `--text-3` 写多行说明；窄屏 `≤640px` 时摘要行改为标签在上、内容在下，待补搬操作换行。
 - 参考实现：`web/src/components/StorageView.vue`。
+
+### 5.17 操作窗口（云端对齐检查 / 空间释放）
+
+- **窗口外壳**：固定高度的大操作窗使用 `width: min(1040px, 96vw)`、`height: min(760px, 94vh)`、`14px` 圆角、`--bg-panel` 底、`1px --border-card` 描边、阴影 `0 20px 60px rgb(0 0 0 / 22%)`；内部按“头部 → 状态条 → 摘要 → 主体列表 / 预览 → 底部操作条”纵向分层，分隔线用 `--border-card`。
+- **顶部状态条**：默认 `--surface-soft` 底；运行中为 5% `--accent-strong` 混白；错误 / 告警用 `--warn-soft` + `--warn`；成功文字 `--ok`，失败文字 `--danger`；加载指示器使用 `--accent` 并在减少动效模式下停转。
+- **摘要卡**：四列 `minmax(0, 1fr)`、`--surface-card` + `--border-card` + 10px 圆角；可点击卡片 hover 为 35% accent 描边 + 纯白底，选中为 `--accent-line` + `--accent-soft`，数字用 `tabular-nums`；云端 / 本地 / 待确认数字分别用 `--accent-ink` / `--danger` / `--warn`。
+- **列表与预览**：表头 `--surface-soft` 底、10.5px / 600 / `--text-3`；行分隔 `--border-soft`，选中行 `--accent-soft`；缩略图 46px、8px 圆角、`--border-soft` 描边；预览侧说明块用 `--surface-soft` + `--border-soft` + `--text-2` 行高 1.55。
+- **底部操作条**：消息区占据剩余宽度（`min-width: 120px`）；按钮统一 26px / 7px 圆角 / 11px / 600；危险按钮用 `--danger` 40% 描边 + 红字，hover 8% 浅红底，不使用实心大红；运行中禁用保持透明与 loading 文案，不改变尺寸。
+- **二次确认**：`min(420px, 100%)` 卡片，`--border-card` + 14px 圆角 + 公共浮层阴影；事实清单用 `--surface-soft` + `--border-soft`；不可恢复提醒用 `--danger`；按钮与全站 26px / 7px 口径一致。
+- **窄屏**：`≤860px` 预览列隐藏、摘要降两列；`≤640px` 收紧左右内边距、隐藏次要日期标签、底部消息独占一行、操作按钮允许换行。
+- 参考实现：`web/src/components/CloudDiffDialog.vue`。
+
+#### 5.17.1 空间释放窗口补充
+
+- **筛选工具条**：下拉框与按钮统一 26px 高 / 7px 圆角；已选计数 `tabular-nums`，达到上限用 `--warn` + 600；次要解释用 10.5px `--text-3`。
+- **候选列表**：表头 `--surface-soft` + `--border-card`；行分隔 `--border-soft`，hover `--surface-soft`，选中 `--accent-soft`；缩略图 36px / 6px 圆角；待补搬标签与问题徽标统一用 `--danger` / `--warn` 浅底胶囊；右侧预览蒙层按钮使用中性黑蒙层 + 白图标。
+- **待迁移篮**：`--surface-card` 底，头部 `--surface-soft`，左右标签栏用 `--border-card` 分隔；移除按钮 hover 切 `--danger`；说明按 `--text-2` 表达，避免整块 `--text-3` 长文。
+- **运行与进度**：运行遮罩盖住整窗；卡片 `min(420px, calc(100% - 40px))`、14px 圆角、公共浮层阴影；进度条 6px、`--chart-idle` 底、`--accent` 填充；不确定进度用 34% 宽滑块（不再用 `!important` 覆盖内联宽度，改为不确定态不写内联 width）；旋转环在减少动效模式下停转。
+- **确认与预览**：确认卡片 `min(460px, calc(100% - 40px))`、14px 圆角 + `--border-card`；知情同意项必选，告警块 `--warn-soft` + `--warn-line` + `--warn`；视频预览层独立遮罩，视频画布可保留纯黑背景。
+- **窄屏**：`≤860px` 待迁移篮缩到 260px；`≤700px` 列表与待迁移篮上下排布、窗口留 12 / 24px 边距，待迁移篮最高 42%。
+- 参考实现：`web/src/components/VideoMigrateDialog.vue`。
+
+### 5.18 用户与照片库页
+
+- **页头**：标题 15px / 700 + 一行说明 12px / `--text-2`，右上「新建账号」使用 `.ui-btn.ui-btn-primary`；窄屏允许换行。
+- **用户列表**：每行 `--surface-card` + `--border-card` + 10px 圆角；整行可点击头部 hover `--surface-soft`，补 `focus-visible` 内描边；展开区顶部 `--border-soft`，左内边距 36px（窄屏收到 14px）。
+- **身份与状态**：自己 / 角色用中性胶囊 `--bg-meta` + `--text-2`，超管角色用 `--accent-soft` + `--accent-ink`；在线 `--ok`；初始密码用 10% `--danger` 浅底 + `--danger` 字。
+- **照片库行**：`--surface-soft` + `--border-soft` 描边 + 8px 圆角，允许换行；「转移」使用全局 `.ui-btn`，账号只有一个时按原逻辑禁用；「设置新密码」用中性按钮、「删除账号」用 `.ui-btn.ui-btn-danger`。
+- **弹窗**：`min(420px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；字段输入框 32px 高 / 7px 圆角 / 白底描边，focus-visible 为 `--accent-strong` 边 + 15% 淡蓝外环；说明 11.5px / 1.6 / `--text-2`。
+- **删除确认与库去向**：告警文案用 8% `--danger` 浅底 + 22% 描边 + `--danger`；库去向块用 `--surface-soft` + `--border-soft` + 10px 圆角，库名用白底胶囊；确认按钮为危险按钮，取消为中性按钮。
+- 参考实现：`web/src/components/settings/UsersTab.vue`。
+
+### 5.19 照片库管理页
+
+- **页头与空态**：标题 15px / 700 + 说明 12px / `--text-2`；空态 `--text-3`，行内文字按钮用 `--accent`，hover 转 `--accent-strong` 并提供 2px `focus-visible` 外环。
+- **库卡片**：`--surface-card` + `--border-card` + 10px 圆角；当前库使用 `--accent-line` 描边、1px 淡蓝同心内环与极浅蓝渐变底，不再叠普通阴影；状态胶囊 20px 高 / 999px 圆角，当前 `--accent-soft` + `--accent-ink`，正常 / 告警 / 未激活分别用 `ok` / `warn` / 中性灰口径。
+- **卡片头部与菜单**：授权主操作使用 `.ui-btn.ui-btn-primary`，更多操作为 `.ui-btn.ui-btn-ghost` 方形图标按钮；下拉菜单 `--bg-panel` + `--border-card` + `--shadow`，hover 走 `--accent-soft`，危险项 hover 用 8% `--danger`。
+- **统计与目录信息**：总量 12px / 600 / `--text-2`，明细 11px；来源拆解用 1px `--border-card` 竖线 + 9px 缩进；路径行等宽字体 `--text-2`，标签 `--text-3`，复制按钮 22px 高轻量描边；提示气泡 `--bg-panel` + `--border-card` + `--shadow`，路径名保持 10.5px。
+- **动作栏与非激活态**：激活库动作栏顶部分隔 `--border-soft`，导入与同步按钮统一 `.ui-btn`；非激活库用 `--surface-soft` 底 + 1px 虚线 `--border-card`，切换按钮为 `.ui-btn.ui-btn-primary` 并右对齐，错误文案 `--danger`。
+- **同步配置与日志**：两块并级配置卡 `--bg-panel` + `--border-card` + 10px 圆角；输入框 28px 高，focus 为 `--accent-strong` 边 + 15% 淡蓝外环；开关 34×20、开启 `--accent`、滑块白底；运行日志改为浅色代码面板 `--surface-soft` + `--border-card` + `--text-2` 等宽字体，不再保留暗色终端底。
+- **删除确认弹窗**：`min(420px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；取消用 `.ui-btn`，危险操作为 `.ui-btn.ui-btn-danger`；激活态仍为描边，二次确认 armed 态改为 `--danger` 实心 + 白字并保留一次弹跳（减少动效下关闭）。
+- **窄屏**：`≤640px` 路径行标签独占一行、复制按钮不再强制右推，配置字段与输入框撑满整行，动作栏与弹窗操作按钮允许换行。
+- 参考实现：`web/src/components/settings/LibsTab.vue`。
+
+### 5.20 库管理关联组件与弹窗
+
+- **共享同步按钮**：主按钮、已选待执行、执行中取消三态统一复用 `.ui-btn`（默认 / `.ui-btn-primary` / `.ui-btn-danger`）；保持 26px 高、`min-width: 138px`（取消态 64px）防跳动；执行中「收尾中…」禁用态保持淡蓝底与可读性，不做成灰暗禁用；菜单 `--bg-panel` + `--border-card` + `--shadow`，hover `--accent-soft`；行内进度条用 `--accent` 派生渐变。
+- **导入弹窗**：窗口 `min(468px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；分段页签选中 `--bg-panel` + `--accent-ink`；输入框 32px 高 / 7px 圆角，focus 为 `--accent-strong` 边 + 15% 淡蓝外环；文件夹选择虚线框用 `--accent-strong` 派生色，已选用 `--ok-soft` + `--ok`；进度条 `--chart-idle` 底 + `--accent` 填充；失败清单 `--surface-soft` 标题 + `--danger`；底部按钮统一 `.ui-btn` / `.ui-btn-primary`。
+- **疑似重复确认弹窗**：`min(720px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；页签选中 `--accent-soft` + `--accent-ink`；缩略图带 `--border-soft` 描边；成对操作全部中性 `.ui-btn`（「不是同一张」用 ghost），删除副本与内联确认的最终删除用 `.ui-btn.ui-btn-danger`；内联确认条为 8% `--danger` 浅底 + 22% 描边；成功提示用 `--ok-soft` + `--ok`。
+- **新建照片库引导**：`min(480px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；步骤条当前项 `--accent-ink`、完成项 `--ok`；输入框 32px 与其它弹窗一致；来源卡片 `--surface-card` + `--border-card` + 10px 圆角，完成态为 `--ok` 浅底与描边；标签胶囊 999px 圆角；所有按钮改用 `.ui-btn`，进度/成功/告警色统一走 `--accent` / `--ok` / `--warn` / `--danger`。
+- **窄屏与动效**：弹窗在 `≤480px` / `≤560px` 收紧内边距并允许按钮换行；所有循环动画（spinner、进度条、脉冲）与过渡在减少动效模式下关闭。
+- 参考实现：`web/src/components/SyncButton.vue`、`web/src/components/ImportDialog.vue`、`web/src/components/settings/DuplicateReviewDialog.vue`、`web/src/components/OnboardingView.vue`。
+
+### 5.21 设置中心外壳与基础反馈
+
+- **设置窗口**：`min(880px, calc(100vw - 48px))`、`height: min(600px, 90vh)`、14px 圆角、`--border-card`、公共浮层阴影；头部 14px / 700 标题 + 26px 关闭按钮，关闭按钮 hover `--bg-hover`、focus-visible 2px `--accent-strong` 外环。
+- **左侧导航**：170px 宽、右侧 `--border-card` 分隔；分组标签用 `--text-3` / 10.5px / 700；导航项无底色、hover `--bg-field`、选中为 `--accent-ink` + 左侧 2px `--accent` 竖线，focus-visible 内描边；预设小胶囊在选中项内改用 `--accent-soft` + `--accent-ink`；运行中小图标使用 `--accent` 并在减少动效下停转。
+- **内容面板**：`padding: 18px 22px 24px`、`overflow: auto`、`min-width: 0`；窄屏 `≤700px` 左右结构改为上下结构，导航横向滚动并隐藏分组标题。
+- **基础反馈（ErrorBox）**：danger / warn / info 分别使用 `--danger` / `--warn` / `--text-2`；带框形态分别使用 28% `--danger` 描边 + 8% 浅底、`--warn-line` + `--warn-soft`、`--border-card` + `--surface-soft`，不再写死红 / 琥珀色。
+- **遮罩骨架（ModalShell）**：保持中性遮罩 `rgb(0 0 0 / 42%)` 与 24px 安全边距，不引入主题相关颜色；卡片外观仍由各弹窗按 §5.17~§5.20 约束。
+- 参考实现：`web/src/components/SettingsView.vue`、`web/src/components/base/ErrorBox.vue`、`web/src/components/base/ModalShell.vue`。
 
 ---
 
@@ -365,6 +428,7 @@ section
 - [x] 迁移「云端对齐检查」页（`CloudDiffTab.vue`）：清掉 `--bad` 与硬编码蓝/琥珀/红，补充 `--danger` 全局 token；摘要条、三类结果清单、主次动作栏对齐本规范 §5.14，并补窄屏布局。
 - [x] 迁移「关于」页（`AboutTab.vue`）：清掉硬编码蓝/绿/琥珀，版本徽章、引言、功能网格与隐私清单改为浅卡片并统一字号，窄屏降为单列（§5.15）。
 - [x] 迁移「云端空间释放」页（`StorageView.vue`）：清掉实心蓝主按钮、`#b07400`、四种手写红与 `!important`；统计行合并为摘要卡，运行中/进度/待补搬/规则改为统一卡片与 `--danger` 派生色（§5.16）。
-- [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式（等 2~3 页出现稳定重复后再做）。
-- [ ] 按页面逐个迁移，每迁移一页补一次 `DESIGN.md` 的组件说明与差异记录；不改业务逻辑。
-- [ ] 统一其他设置页（库管理、用户与照片库）的卡片与按钮口径。
+- [x] 抽取公共操作按钮样式到 `web/src/styles/ui.css`（`.ui-btn` / `.ui-btn-primary` / `.ui-btn-danger` / `.ui-btn-ghost`），并在三张入口页、两个操作窗口及设置中心组件中复用。
+- [x] 完成设置中心及其直接关联弹窗 / 子组件的视觉统一（2026-12-21，迁移计划见 `docs/设计/前端视觉统一迁移计划-2026-12-21.md`）：云端对齐检查窗口与空间释放窗口（§5.17）、用户与照片库页（§5.18）、照片库管理页（§5.19）、共享同步按钮 / 导入 / 疑似重复 / 新建照片库引导（§5.20）、设置外壳与基础反馈（§5.21）；设置范围内无硬编码语义色与深色主题遗留，仅保留中性阴影、遮罩与视频画布例外。
+- [ ] 抽取其余通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` 等到公共组件或公共样式（等更多页面稳定重复后再做）。
+- [ ] 后续批次按同一规范迁移设置中心之外的页面：主界面外壳（`Topbar`、照片墙、登录 / 授权弹窗等）；每迁移一页补一次 `DESIGN.md` 说明，不改业务逻辑。

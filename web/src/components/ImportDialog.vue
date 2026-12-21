@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
         <footer v-if="!scanning" class="import-actions">
           <!-- 取消只是置信号：大文件可能正卡在拷贝中，收尾要等它回到循环顶部。
                这期间禁用按钮，避免用户以为没点上而反复点 -->
-          <button class="onboard-btn" type="button" :disabled="cancelling" @click="cancelRun">
+          <button class="ui-btn" type="button" :disabled="cancelling" @click="cancelRun">
             {{ cancelling ? '正在取消…' : '取消导入' }}
           </button>
         </footer>
@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
         </div>
         <p class="import-count">{{ uploadPct }}%</p>
         <footer class="import-actions">
-          <button class="onboard-btn" type="button" @click="cancelUploading">取消上传</button>
+          <button class="ui-btn" type="button" @click="cancelUploading">取消上传</button>
         </footer>
       </div>
 
@@ -347,7 +347,7 @@ onBeforeUnmount(() => {
           </ul>
         </div>
         <footer class="import-actions">
-          <button class="onboard-btn primary" type="button" @click="close">完成</button>
+          <button class="ui-btn ui-btn-primary" type="button" @click="close">完成</button>
         </footer>
       </div>
 
@@ -428,13 +428,13 @@ onBeforeUnmount(() => {
         <ErrorBox :text="error" />
 
         <footer class="import-actions">
-          <button class="onboard-btn" type="button" @click="close">取消</button>
-          <button v-if="mode === 'local'" class="onboard-btn primary" type="button" @click="startLocal">
+          <button class="ui-btn" type="button" @click="close">取消</button>
+          <button v-if="mode === 'local'" class="ui-btn ui-btn-primary" type="button" @click="startLocal">
             开始导入
           </button>
           <button
             v-else
-            class="onboard-btn primary"
+            class="ui-btn ui-btn-primary"
             type="button"
             :disabled="files.length === 0"
             @click="startUpload"
@@ -450,7 +450,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .import-dialog {
   width: min(468px, 100%);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
@@ -462,14 +462,16 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
 }
 .import-header strong {
   font-size: 14px;
+  font-weight: 700;
 }
 .import-close {
   width: 26px;
   height: 26px;
+  padding: 0;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -479,8 +481,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .import-close:hover {
-  background: var(--bg-field-hover);
+  background: var(--bg-hover);
   color: var(--text-1);
+}
+.import-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .import-body {
   display: grid;
@@ -515,6 +521,10 @@ onBeforeUnmount(() => {
 .import-tab:hover {
   color: var(--text-1);
 }
+.import-tab:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
 .import-tab:disabled {
   opacity: 0.4;
   cursor: not-allowed;
@@ -523,14 +533,14 @@ onBeforeUnmount(() => {
 .import-remote-note {
   margin: 0;
   padding: 1px 1px 0;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 11.5px;
   line-height: 1.5;
 }
 
 .import-tab.active {
   background: var(--bg-panel);
-  color: #3577dc;
+  color: var(--accent-ink);
   font-weight: 600;
   box-shadow: 0 1px 3px rgb(15 23 42 / 10%);
 }
@@ -550,14 +560,15 @@ onBeforeUnmount(() => {
 }
 .import-field input[type='text'] {
   width: 100%;
+  height: 32px;
   box-sizing: border-box;
-  padding: 9px 12px;
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--bg-panel);
   color: var(--text-1);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   outline: none;
   transition:
     border-color 0.15s ease,
@@ -567,8 +578,8 @@ onBeforeUnmount(() => {
   color: var(--text-3);
 }
 .import-field input[type='text']:focus {
-  border-color: #4384ee;
-  box-shadow: 0 0 0 3px rgb(67 132 238 / 14%);
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 15%, transparent);
 }
 .import-field small {
   color: var(--text-2);
@@ -585,10 +596,10 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 7px;
   padding: 10px 14px;
-  border: 1px dashed rgb(67 132 238 / 48%);
+  border: 1px dashed color-mix(in srgb, var(--accent-strong) 48%, transparent);
   border-radius: 9px;
-  background: rgb(67 132 238 / 5%);
-  color: #3577dc;
+  background: color-mix(in srgb, var(--accent-strong) 5%, transparent);
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -597,18 +608,22 @@ onBeforeUnmount(() => {
     background 0.15s ease;
 }
 .file-pick:hover {
-  border-color: #4384ee;
-  background: rgb(67 132 238 / 11%);
+  border-color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-strong) 11%, transparent);
+}
+.file-pick:focus-within {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .file-pick.picked {
   border-style: solid;
-  border-color: rgb(44 154 97 / 45%);
-  background: rgb(44 154 97 / 7%);
-  color: #2c9a61;
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .file-pick.picked:hover {
-  border-color: #2c9a61;
-  background: rgb(44 154 97 / 12%);
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
 .file-pick input[type='file'] {
   position: absolute;
@@ -635,9 +650,9 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 7px;
   padding: 8px 11px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 9px;
-  background: var(--bg-field);
+  background: var(--surface-soft);
   font-size: 11.5px;
 }
 .picked-ico {
@@ -645,7 +660,7 @@ onBeforeUnmount(() => {
   height: 13px;
   flex: 0 0 auto;
   fill: none;
-  stroke: #2c9a61;
+  stroke: var(--ok);
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -669,7 +684,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 9px;
   padding: 9px 11px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 9px;
   cursor: pointer;
   transition:
@@ -677,15 +692,19 @@ onBeforeUnmount(() => {
     background 0.15s ease;
 }
 .import-option:hover {
-  border-color: rgb(67 132 238 / 40%);
-  background: rgb(67 132 238 / 4%);
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent-strong) 4%, transparent);
+}
+.import-option:focus-within {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .import-option input[type='checkbox'] {
   width: 14px;
   height: 14px;
   margin: 1px 0 0;
   flex: 0 0 auto;
-  accent-color: #4384ee;
+  accent-color: var(--accent);
   cursor: pointer;
 }
 .import-option-text {
@@ -716,7 +735,7 @@ onBeforeUnmount(() => {
   width: 14px;
   height: 14px;
   border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-top-color: #4384ee;
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: import-spin 0.8s linear infinite;
   flex: 0 0 auto;
@@ -732,7 +751,7 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
   fill: none;
-  stroke: #2c9a61;
+  stroke: var(--ok);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -741,7 +760,7 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
   fill: none;
-  stroke: #d05245;
+  stroke: var(--danger);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -750,12 +769,12 @@ onBeforeUnmount(() => {
 .import-progress {
   height: 6px;
   border-radius: 3px;
-  background: var(--bg-field);
+  background: var(--chart-idle);
   overflow: hidden;
 }
 .import-progress-bar {
   height: 100%;
-  background: #4384ee;
+  background: var(--accent);
   border-radius: 3px;
   transition: width 0.3s;
 }
@@ -766,15 +785,15 @@ onBeforeUnmount(() => {
 }
 
 .import-failures {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 9px;
   overflow: hidden;
 }
 .import-failures-title {
   padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-field);
-  color: #d05245;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--surface-soft);
+  color: var(--danger);
   font-size: 11px;
   font-weight: 600;
 }
@@ -799,13 +818,13 @@ onBeforeUnmount(() => {
 }
 .import-failures-list span {
   font-size: 10.5px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 /* 关窗语义说明：比正文弱一档，不抢「取消导入」按钮的注意力 */
 .import-note {
   margin: 0;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 10.5px;
   line-height: 1.5;
 }
@@ -813,32 +832,29 @@ onBeforeUnmount(() => {
 .import-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 9px;
+  gap: 8px;
   padding-top: 14px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-soft);
 }
-.onboard-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 8px 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 12.5px;
-  white-space: nowrap;
-  cursor: pointer;
+@media (max-width: 480px) {
+  .import-body {
+    padding: 16px;
+  }
+  .import-actions {
+    flex-wrap: wrap;
+  }
 }
-.onboard-btn.primary {
-  border-color: #4384ee;
-  background: #4384ee;
-  color: #fff;
-}
-.onboard-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+@media (prefers-reduced-motion: reduce) {
+  .spinner,
+  .import-progress-bar {
+    animation: none;
+    transition: none;
+  }
+  .import-tab,
+  .file-pick,
+  .import-option,
+  .import-field input[type='text'] {
+    transition: none;
+  }
 }
 </style>

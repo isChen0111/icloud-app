@@ -247,14 +247,14 @@ onMounted(load)
               <span class="dup-match">{{ matchHint(pair.match) }}</span>
             </div>
             <div class="dup-actions">
-              <button class="btn-primary" type="button" :disabled="busyId !== null" @click="keepCloud(pair)">
+              <button class="ui-btn" type="button" :disabled="busyId !== null" @click="keepCloud(pair)">
                 保留云端版，隐藏导入版
               </button>
-              <button class="btn-ghost" type="button" :disabled="busyId !== null" @click="keepImported(pair)">
+              <button class="ui-btn" type="button" :disabled="busyId !== null" @click="keepImported(pair)">
                 保留导入版，隐藏云端版
               </button>
               <button
-                class="btn-ghost quiet"
+                class="ui-btn ui-btn-ghost"
                 type="button"
                 :disabled="busyId !== null"
                 @click="ignorePair(pair)"
@@ -280,14 +280,14 @@ onMounted(load)
               <span class="dup-match">保留 {{ pathHint(pair.keepPath) }}</span>
             </div>
             <div class="dup-actions">
-              <button class="btn-ghost" type="button" :disabled="busyId !== null" @click="undo(pair)">
+              <button class="ui-btn" type="button" :disabled="busyId !== null" @click="undo(pair)">
                 撤销（重新显示两份）
               </button>
               <!-- 只有被隐藏的那份在 import/ 时才给删除：那样只动本地文件；
                    云端那份要连 iCloud 原片一起删，必须走照片墙（三键复核 + 二次勾选） -->
               <button
                 v-if="pair.dupSource === 'import'"
-                class="btn-ghost danger"
+                class="ui-btn ui-btn-danger"
                 type="button"
                 :disabled="busyId !== null"
                 @click="confirmingId = pair.dupId"
@@ -296,7 +296,7 @@ onMounted(load)
               </button>
               <button
                 v-else
-                class="btn-ghost"
+                class="ui-btn"
                 type="button"
                 disabled
                 title="云端那份要连 iCloud 原片一起删，请到照片墙里删（那条路径有云端复核与二次勾选）"
@@ -309,8 +309,13 @@ onMounted(load)
                 将从磁盘删除 <code>{{ pair.dupPath }}</code>。不进系统回收站，删除后不可恢复。
               </p>
               <div class="dup-confirm-actions">
-                <button class="btn-ghost" type="button" @click="confirmingId = null">取消</button>
-                <button class="btn-danger" type="button" :disabled="busyId !== null" @click="removeDup(pair)">
+                <button class="ui-btn" type="button" @click="confirmingId = null">取消</button>
+                <button
+                  class="ui-btn ui-btn-danger"
+                  type="button"
+                  :disabled="busyId !== null"
+                  @click="removeDup(pair)"
+                >
                   确认删除
                 </button>
               </div>
@@ -328,7 +333,7 @@ onMounted(load)
               <span>{{ day(pair.dateTaken) }}</span>
             </div>
             <div class="dup-actions">
-              <button class="btn-ghost" type="button" :disabled="busyId !== null" @click="recheck(pair)">
+              <button class="ui-btn" type="button" :disabled="busyId !== null" @click="recheck(pair)">
                 重新检查
               </button>
             </div>
@@ -338,7 +343,7 @@ onMounted(load)
 
       <footer class="dup-foot">
         <span>隐藏只影响照片墙与计数，文件仍在库里；「删除副本」才动磁盘，且不可撤销。</span>
-        <button class="btn-ghost" type="button" @click="emit('close')">关闭</button>
+        <button class="ui-btn" type="button" @click="emit('close')">关闭</button>
       </footer>
     </section>
   </ModalShell>
@@ -352,8 +357,9 @@ onMounted(load)
   max-height: min(760px, 90vh);
   overflow: hidden;
   background: var(--bg-panel);
+  border: 1px solid var(--border-card);
   border-radius: 14px;
-  box-shadow: var(--shadow);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
 }
 .dup-head {
   display: flex;
@@ -364,7 +370,8 @@ onMounted(load)
 }
 .dup-head h2 {
   margin: 0 0 4px;
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 700;
 }
 .dup-head p {
   margin: 0;
@@ -381,6 +388,7 @@ onMounted(load)
   flex: none;
   width: 26px;
   height: 26px;
+  padding: 0;
   color: var(--text-2);
   font-size: 18px;
   line-height: 1;
@@ -393,11 +401,15 @@ onMounted(load)
   color: var(--text-1);
   background: var(--bg-hover);
 }
+.dup-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 .dup-tabs {
   display: flex;
   gap: 6px;
   padding: 0 20px 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
 }
 .dup-tabs button {
   padding: 5px 10px;
@@ -407,10 +419,21 @@ onMounted(load)
   border: 0;
   border-radius: 7px;
   cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
+}
+.dup-tabs button:hover {
+  color: var(--text-1);
+}
+.dup-tabs button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .dup-tabs button.on {
-  color: var(--accent);
-  background: var(--bg-active);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  font-weight: 600;
 }
 .dup-body {
   flex: 1;
@@ -421,13 +444,13 @@ onMounted(load)
 .dup-hint,
 .dup-empty {
   margin: 8px 0;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 12px;
   line-height: 1.7;
 }
 .dup-item {
   padding: 12px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
 }
 .dup-item:last-child {
   border-bottom: 0;
@@ -449,6 +472,7 @@ onMounted(load)
   object-fit: cover;
   background: var(--bg-meta);
   border-radius: 8px;
+  border: 1px solid var(--border-soft);
 }
 .dup-pair img.dim {
   opacity: 0.55;
@@ -461,7 +485,7 @@ onMounted(load)
   gap: 6px;
   align-items: baseline;
   margin-top: 6px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 11px;
   overflow: hidden;
 }
@@ -472,14 +496,15 @@ onMounted(load)
 }
 .dup-side-tag {
   flex: none;
-  color: var(--text-2);
+  color: var(--text-1);
+  font-weight: 500;
 }
 .dup-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 8px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 11px;
 }
 .dup-name {
@@ -488,7 +513,7 @@ onMounted(load)
   font-weight: 600;
 }
 .dup-match {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .dup-actions {
   display: flex;
@@ -502,50 +527,12 @@ onMounted(load)
   font-size: 11px;
   font-weight: 600;
 }
-.btn-primary,
-.btn-ghost {
-  padding: 5px 10px;
-  font-size: 11.5px;
-  border: 0;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.btn-primary {
-  color: #fff;
-  background: var(--accent);
-}
-.btn-ghost {
-  color: var(--text-1);
-  background: var(--bg-field);
-}
-.btn-ghost.quiet {
-  color: var(--text-2);
-  background: none;
-}
-/* 删除类动作：红字在常规按钮里，点开才有红底确认键 —— 两级才能防住误点 */
-.btn-ghost.danger {
-  color: #d05245;
-}
-.btn-ghost.danger:hover:not(:disabled) {
-  background: rgba(208, 82, 69, 0.12);
-}
-.btn-danger {
-  padding: 5px 10px;
-  color: #fff;
-  font-size: 11.5px;
-  background: #dc2626;
-  border: 0;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.btn-danger:hover:not(:disabled) {
-  background: #b91c1c;
-}
 .dup-confirm {
   margin-top: 8px;
   padding: 9px 11px;
-  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent);
   border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .dup-confirm p {
   margin: 0 0 8px;
@@ -563,15 +550,13 @@ onMounted(load)
   justify-content: flex-end;
 }
 .dup-notice {
-  margin: 0;
-  padding: 7px 20px;
-  color: var(--text-2);
+  margin: 8px 20px 0;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--ok) 25%, transparent);
+  border-radius: 8px;
+  background: var(--ok-soft);
+  color: var(--ok);
   font-size: 11.5px;
-  background: var(--bg-meta);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .dup-foot {
   display: flex;
@@ -579,9 +564,9 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   padding: 10px 20px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 11px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-card);
 }
 @media (max-width: 560px) {
   .dup-pair {
@@ -589,6 +574,14 @@ button:disabled {
   }
   .dup-pair img {
     height: 120px;
+  }
+  .dup-foot {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dup-tabs button {
+    transition: none;
   }
 }
 </style>

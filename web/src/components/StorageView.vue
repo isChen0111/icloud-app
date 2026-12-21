@@ -147,7 +147,7 @@ async function onDialogChanged(): Promise<void> {
     <div class="sv-entry">
       <p>按容量从大到小挑，迁到本地导入目录后删除云端。</p>
       <button
-        class="sv-btn primary"
+        class="ui-btn ui-btn-primary"
         type="button"
         :disabled="running || !status?.canMigrate"
         @click="dialogOpen = true"
@@ -187,7 +187,7 @@ async function onDialogChanged(): Promise<void> {
             >，合计 {{ formatBytes(fixups.totalBytes) }}</template
           >。补搬只动本机文件，不会再碰云端。
         </span>
-        <button class="sv-btn small" type="button" :disabled="fixing || running" @click="runFixups">
+        <button class="ui-btn small" type="button" :disabled="fixing || running" @click="runFixups">
           {{ fixing ? '正在启动…' : `补搬 ${fixups.total || status?.ledger.stuckCount} 项` }}
         </button>
       </div>
@@ -283,7 +283,7 @@ async function onDialogChanged(): Promise<void> {
   line-height: 1.55;
   color: var(--text-2);
 }
-.sv-entry .sv-btn {
+.sv-entry .ui-btn {
   margin-top: 10px;
 }
 .sv-entry .sv-note {
@@ -296,61 +296,8 @@ async function onDialogChanged(): Promise<void> {
   color: var(--warn);
 }
 
-/* 动作按钮：普通态白底描边，整页唯一主操作淡蓝强调 */
-.sv-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    box-shadow 0.16s ease,
-    background 0.16s ease;
-}
-.sv-btn:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
-}
-.sv-btn:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.sv-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.sv-btn.primary {
-  border-color: color-mix(in srgb, var(--accent-strong) 40%, transparent);
-  background: color-mix(in srgb, var(--accent-strong) 8%, transparent);
-  color: var(--accent-ink);
-}
-.sv-btn.primary:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  background: color-mix(in srgb, var(--accent-strong) 15%, transparent);
-  color: var(--accent-ink);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
-}
-.sv-btn.primary:disabled {
-  border-color: var(--border);
-  background: var(--bg-field);
-  color: var(--text-3);
-  box-shadow: none;
-}
-/* 内联小按钮（补搬）：高度与圆角不变，只收窄左右内边距 */
-.sv-btn.small {
+/* 动作按钮样式由全局 .ui-btn / .ui-btn-primary 提供；这里只保留本页的间距差异 */
+.sv-stuck-head .small {
   padding: 0 10px;
 }
 
@@ -458,7 +405,7 @@ async function onDialogChanged(): Promise<void> {
   flex: 1 1 240px;
   color: var(--danger);
 }
-.sv-stuck-head .sv-btn {
+.sv-stuck-head .ui-btn {
   flex: 0 0 auto;
 }
 .sv-stuck-list {

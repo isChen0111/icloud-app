@@ -20,7 +20,7 @@
          收尾阶段（下载已结束、正在做最终全量扫描）不可取消，按钮变灰显示「收尾中…」 -->
     <button
       v-if="busy"
-      class="sync-btn cancel"
+      class="ui-btn ui-btn-danger sync-btn cancel"
       type="button"
       :disabled="finalizing"
       @click="!finalizing && $emit('cancel')"
@@ -31,7 +31,12 @@
     <div v-if="busy" class="sync-prog" aria-hidden="true" />
 
     <!-- 已选待执行 -->
-    <button v-else-if="picked" class="sync-btn primary" type="button" @click="$emit('run')">
+    <button
+      v-else-if="picked"
+      class="ui-btn ui-btn-primary sync-btn primary"
+      type="button"
+      @click="$emit('run')"
+    >
       <span class="ico">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M5 3.2v9.6L13 8 5 3.2Z" />
@@ -43,7 +48,7 @@
     <!-- 空闲：同步 ▾ 菜单 -->
     <template v-else>
       <button
-        class="sync-btn"
+        class="ui-btn sync-btn"
         :class="{ disabled: disabled || locked }"
         type="button"
         :aria-expanded="menuOpen"
@@ -151,39 +156,19 @@ watch(
   min-width: 0;
 }
 .sync-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 12px;
   min-width: 138px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  transition: all 0.18s ease;
-}
-.sync-btn:hover {
-  border-color: #4384ee;
-  color: #4384ee;
-  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
 }
 .sync-btn.disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
-.sync-btn.disabled:hover {
+.ui-btn.sync-btn.disabled:hover {
   border-color: var(--border);
+  background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
 }
 .sync-btn .ico {
   display: inline-flex;
@@ -205,51 +190,30 @@ watch(
   width: 11px;
   height: 11px;
   flex-shrink: 0;
+  stroke-width: 2;
   transition: transform 0.18s ease;
 }
 .sync-btn .chev.open {
   transform: rotate(180deg);
 }
-.sync-btn.primary {
-  border-color: #4384ee;
-  background: #4384ee;
-  color: #fff;
-}
-.sync-btn.primary:hover {
-  background: #3577dc;
-  color: #fff;
-}
 .sync-btn.cancel {
   min-width: 64px;
-  background: rgb(208 82 69 / 8%);
-  border-color: #d05245;
-  color: #d05245;
 }
-.sync-btn.cancel:hover {
-  background: #d05245;
-  border-color: #d05245;
-  color: #fff;
-  box-shadow: 0 2px 6px rgb(208 82 69 / 20%);
-}
-.sync-btn.cancel:disabled {
-  opacity: 0.62;
-  cursor: not-allowed;
-  background: rgb(67 132 238 / 8%);
-  border-color: #4384ee;
-  color: #4384ee;
+.ui-btn.sync-btn.cancel:disabled {
+  opacity: 1;
+  cursor: default;
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   box-shadow: none;
-}
-.sync-btn.cancel .spinner {
-  border-color: rgb(208 82 69 / 25%);
-  border-top-color: #d05245;
 }
 .sync-btn .spinner {
   display: inline-block;
   width: 12px;
   height: 12px;
   flex-shrink: 0;
-  border: 2px solid rgb(67 132 238 / 25%);
-  border-top-color: #4384ee;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
   border-radius: 50%;
   animation: sync-spin 0.8s linear infinite;
 }
@@ -267,7 +231,7 @@ watch(
   /* 跟按钮等宽：按钮文案从「同步」改成「iCloud 同步」后会变宽，写死 138px 会短一截 */
   width: 100%;
   border-radius: 2px;
-  background: linear-gradient(90deg, #4384ee, #7cc2ff);
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--bg-panel)));
   animation: sync-prog-slide 2.6s linear infinite;
   z-index: 32;
   pointer-events: none;
@@ -292,9 +256,9 @@ watch(
   left: 0;
   min-width: 138px;
   background: var(--bg-panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 8px;
-  box-shadow: 0 6px 18px rgb(15 23 42 / 14%);
+  box-shadow: var(--shadow);
   z-index: 31;
   padding: 4px;
   font-size: 11px;
@@ -326,9 +290,13 @@ watch(
   white-space: nowrap;
   cursor: pointer;
 }
+.sync-menu button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
 .sync-menu button:hover {
-  background: rgb(67 132 238 / 9%);
-  color: #4384ee;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .sync-menu button svg {
   width: 12px;
@@ -341,6 +309,17 @@ watch(
   stroke-linejoin: round;
 }
 .sync-menu button:hover svg {
-  stroke: #4384ee;
+  stroke: var(--accent-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sync-btn .chev,
+  .sync-menu {
+    transition: none;
+    animation: none;
+  }
+  .sync-btn .spinner,
+  .sync-prog {
+    animation: none;
+  }
 }
 </style>

@@ -459,8 +459,8 @@ void load()
         </ul>
         <p class="mv-hint">提示：去 iCloud 清空「最近删除」，空间才会释放。</p>
         <div class="mv-result-actions">
-          <button class="mv-btn" type="button" @click="close">关闭</button>
-          <button class="mv-btn primary" type="button" @click="nextBatch">继续下一批</button>
+          <button class="ui-btn" type="button" @click="close">关闭</button>
+          <button class="ui-btn ui-btn-primary" type="button" @click="nextBatch">继续下一批</button>
         </div>
       </div>
 
@@ -473,10 +473,15 @@ void load()
               <option v-for="opt in MIN_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </label>
-          <button class="mv-btn" type="button" :disabled="running || phase === 'checking'" @click="selectAll">
+          <button class="ui-btn" type="button" :disabled="running || phase === 'checking'" @click="selectAll">
             全选当前筛选
           </button>
-          <button v-if="selected.length > 0" class="mv-btn ghost" type="button" @click="clearSelection">
+          <button
+            v-if="selected.length > 0"
+            class="ui-btn ui-btn-ghost"
+            type="button"
+            @click="clearSelection"
+          >
             清空
           </button>
           <span class="mv-counter" :class="{ full: selected.length >= MAX }"
@@ -610,16 +615,21 @@ void load()
 
               <p v-if="error" class="mv-error">{{ error }}</p>
 
-              <button v-if="phase === 'running'" class="mv-btn block" type="button" @click="stopRun">
+              <button v-if="phase === 'running'" class="ui-btn block" type="button" @click="stopRun">
                 停止（当前项处理完生效）
               </button>
-              <button v-else-if="phase === 'checking'" class="mv-btn primary block" type="button" disabled>
+              <button
+                v-else-if="phase === 'checking'"
+                class="ui-btn ui-btn-primary block"
+                type="button"
+                disabled
+              >
                 正在核对云端… {{ elapsed }}s
               </button>
               <!-- 全部核对通过：直接给「开始迁移」，不必再点一次预检 -->
               <button
                 v-else-if="primaryAction === 'apply'"
-                class="mv-btn primary block"
+                class="ui-btn ui-btn-primary block"
                 type="button"
                 @click="askApply"
               >
@@ -627,14 +637,14 @@ void load()
               </button>
               <!-- 还有没核对的项：主按钮只核对新增的那些，已对过的绝不重跑 -->
               <template v-else-if="primaryAction === 'precheck'">
-                <button class="mv-btn primary block" type="button" @click="doPrecheck">
+                <button class="ui-btn ui-btn-primary block" type="button" @click="doPrecheck">
                   预检{{ unknownIds.length === selected.length ? '' : `新增的 ${unknownIds.length} 项` }}
                 </button>
-                <button v-if="okIds.length > 0" class="mv-btn block separate" type="button" @click="askApply">
+                <button v-if="okIds.length > 0" class="ui-btn block separate" type="button" @click="askApply">
                   只迁移已核对的 {{ okIds.length }} 项
                 </button>
               </template>
-              <button v-else class="mv-btn primary block" type="button" disabled>预检</button>
+              <button v-else class="ui-btn ui-btn-primary block" type="button" disabled>预检</button>
 
               <p v-if="phase === 'checking'" class="mv-note">
                 启动 iCloud 会话固定要 10 秒左右（与勾选条数无关），之后才逐条核对。
@@ -655,7 +665,7 @@ void load()
               已处理 {{ run?.done ?? 0 }} / {{ run?.total ?? selected.length }}
             </div>
             <div class="mv-run-bar" :class="{ indeterminate }">
-              <i :style="{ width: `${progressPct}%` }"></i>
+              <i :style="indeterminate ? undefined : { width: `${progressPct}%` }"></i>
             </div>
             <p class="mv-run-name">{{ stageLabel }}</p>
             <p v-if="detailLine" class="mv-run-msg">{{ detailLine }}</p>
@@ -712,8 +722,8 @@ void load()
             我知道删除后需要自己去 iCloud 清空「最近删除」
           </label>
           <div class="mv-confirm-actions">
-            <button class="mv-btn" type="button" @click="confirmOpen = false">取消</button>
-            <button class="mv-btn primary" type="button" :disabled="!consent" @click="startApply">
+            <button class="ui-btn" type="button" @click="confirmOpen = false">取消</button>
+            <button class="ui-btn ui-btn-primary" type="button" :disabled="!consent" @click="startApply">
               开始迁移
             </button>
           </div>
@@ -730,17 +740,17 @@ void load()
   flex-direction: column;
   width: min(1040px, calc(100vw - 60px));
   height: min(720px, calc(100vh - 80px));
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
   background: var(--bg-panel);
-  box-shadow: 0 24px 60px rgb(0 0 0 / 30%);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
   overflow: hidden;
 }
 .mv-head {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 18px 20px 0;
+  padding: 18px 22px 0;
 }
 /* 与 CloudDiffDialog 的 .cd-lib 同款：透明底 + 描边 + 主题色圆点 */
 .mv-lib {
@@ -775,27 +785,38 @@ void load()
   color: var(--text-1);
 }
 .mv-head p {
-  margin: 4px 0 0;
+  margin: 3px 0 0;
   font-size: 12px;
   color: var(--text-2);
 }
 .mv-close {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
+  border-radius: 8px;
   background: transparent;
-  color: var(--text-3);
-  font-size: 20px;
+  color: var(--text-2);
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
 .mv-close:hover {
   color: var(--text-1);
+  background: var(--bg-hover);
+}
+.mv-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 
 .mv-tools {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 20px 10px;
+  padding: 14px 22px 10px;
   flex-wrap: wrap;
 }
 .mv-field {
@@ -803,23 +824,32 @@ void load()
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .mv-field select {
-  padding: 3px 6px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-field);
+  border-radius: 7px;
+  background: var(--bg-panel);
   color: var(--text-1);
   font-size: 11.5px;
+  font-family: inherit;
+  outline: none;
+}
+.mv-field select:focus-visible {
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-strong) 15%, transparent);
 }
 .mv-counter {
   margin-left: auto;
   font-size: 11.5px;
   color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .mv-counter.full {
-  color: #d08a00;
+  color: var(--warn);
+  font-weight: 600;
 }
 .mv-skip {
   font-size: 10.5px;
@@ -837,15 +867,17 @@ void load()
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-card);
 }
 .mv-thead {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 7px 18px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
+  background: var(--surface-soft);
   font-size: 10.5px;
+  font-weight: 600;
   color: var(--text-3);
 }
 .mv-thead .c-chk,
@@ -885,19 +917,24 @@ void load()
   width: 100%;
   padding: 8px 18px;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
   background: transparent;
   text-align: left;
   cursor: pointer;
+  transition: background 0.15s ease;
 }
 .mv-row:hover {
-  background: var(--bg-hover);
+  background: var(--surface-soft);
+}
+.mv-row:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
 }
 .mv-row.on {
-  background: rgb(67 132 238 / 8%);
+  background: var(--accent-soft);
 }
 .mv-row.dim {
-  opacity: 0.45;
+  opacity: 0.6;
 }
 .mv-row .c-thumb {
   position: relative;
@@ -908,7 +945,7 @@ void load()
 .mv-row .c-thumb img {
   width: 36px;
   height: 36px;
-  border-radius: 5px;
+  border-radius: 6px;
   object-fit: cover;
   background: var(--bg-field);
   display: block;
@@ -920,9 +957,9 @@ void load()
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: rgb(0 0 0 / 28%);
-  color: rgb(255 255 255 / 78%);
+  color: color-mix(in srgb, var(--bg-panel) 88%, transparent);
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
@@ -937,8 +974,12 @@ void load()
   opacity: 1;
 }
 .c-play:hover {
-  background: rgb(0 0 0 / 45%);
-  color: #fff;
+  background: rgb(0 0 0 / 48%);
+  color: var(--bg-panel);
+}
+.c-play:focus-visible {
+  outline: 2px solid var(--bg-panel);
+  outline-offset: -2px;
 }
 .mv-row .c-name {
   display: flex;
@@ -964,10 +1005,10 @@ void load()
 /* 「待补搬」标签：文件名后跟一个小胶囊，说明这条不再动云端（见后端 MigrateCandidate.fixup） */
 .mv-row .n-fixup {
   margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: rgb(217 83 79 / 12%);
-  color: #b03a37;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
   font-size: 9.5px;
   font-style: normal;
   vertical-align: 1px;
@@ -977,18 +1018,19 @@ void load()
   text-align: right;
   font-size: 11.5px;
   color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 .c-badge {
   flex: 0 0 auto;
-  padding: 1px 6px;
-  border-radius: 9px;
+  padding: 1px 7px;
+  border-radius: 999px;
   font-size: 10px;
   color: var(--text-3);
   background: var(--bg-meta);
 }
 .c-badge.ok {
   color: var(--ok);
-  background: rgb(52 168 106 / 12%);
+  background: var(--ok-soft);
 }
 .c-badge.cloud-missing,
 .c-badge.cloud-ambiguous,
@@ -996,13 +1038,13 @@ void load()
 .c-badge.target-exists-same,
 .c-badge.target-exists-diff,
 .c-badge.local-changed {
-  color: #d08a00;
-  background: rgb(208 138 0 / 12%);
+  color: var(--warn);
+  background: var(--warn-soft);
 }
 .mv-foot {
   margin: 0;
   padding: 8px 18px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-card);
   font-size: 10.5px;
   color: var(--text-3);
 }
@@ -1011,14 +1053,17 @@ void load()
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-top: 1px solid var(--border);
-  border-left: 1px solid var(--border);
+  border-top: 1px solid var(--border-card);
+  border-left: 1px solid var(--border-card);
+  background: var(--surface-card);
 }
 .mv-cart-head {
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--border);
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-card);
+  background: var(--surface-soft);
   font-size: 11px;
-  color: var(--text-3);
+  font-weight: 600;
+  color: var(--text-2);
 }
 .mv-cart-body {
   flex: 1 1 auto;
@@ -1050,21 +1095,33 @@ void load()
 }
 .mv-cart-item .size {
   color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .mv-cart-item .x {
   border: 0;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
+  padding: 2px 4px;
 }
-.mv-cart-item .x:hover {
-  color: #d9534f;
+.mv-cart-item .x:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.mv-cart-item .x:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+.mv-cart-item .x:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .mv-cart-foot {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-card);
   padding: 10px 14px 14px;
 }
 .mv-sum {
@@ -1077,7 +1134,7 @@ void load()
 .mv-verdict {
   margin: 0 0 8px;
   font-size: 11px;
-  color: var(--text-3);
+  color: var(--text-2);
   line-height: 1.55;
 }
 .mv-verdict.ok {
@@ -1086,10 +1143,15 @@ void load()
 .mv-issues {
   margin: 0 0 8px;
   font-size: 10.5px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .mv-issues summary {
   cursor: pointer;
+}
+.mv-issues summary:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .mv-issues-body {
   margin-top: 6px;
@@ -1102,26 +1164,26 @@ void load()
 }
 .mv-issues-body strong {
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--text-1);
   margin-right: 4px;
 }
 /* 处置指引：只出现一次，跟在明细后面，不跟着每一条重复 */
 .mv-issues-tip {
   margin: 6px 0 0;
   padding-top: 6px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px dashed var(--border-card);
   font-size: 10px;
   line-height: 1.6;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .mv-issues-tip b {
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--text-1);
 }
 .mv-error {
   margin: 0 0 8px;
   font-size: 11px;
-  color: #d9534f;
+  color: var(--danger);
   line-height: 1.5;
 }
 /* 结果页里「立即补搬」这类内联动作：看起来像链接，但语义是按钮 */
@@ -1129,14 +1191,20 @@ void load()
   margin-left: 6px;
   padding: 0;
   border: 0;
+  border-radius: 4px;
   background: none;
   color: inherit;
-  font-size: 10.5px;
+  font: inherit;
+  font-weight: 600;
   text-decoration: underline;
   cursor: pointer;
 }
 .mv-link:hover:not(:disabled) {
   opacity: 0.75;
+}
+.mv-link:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .mv-link:disabled {
   cursor: not-allowed;
@@ -1149,51 +1217,15 @@ void load()
   line-height: 1.55;
 }
 
-.mv-btn {
-  padding: 5px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-2);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.mv-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.mv-btn:disabled {
-  cursor: not-allowed;
-  color: var(--text-3);
-  opacity: 0.7;
-}
-.mv-btn.ghost {
-  border-color: transparent;
-}
-.mv-btn.block {
+/* 按钮基础样式由全局 .ui-btn / .ui-btn-primary / .ui-btn-ghost 提供 */
+.block {
   width: 100%;
-  padding: 8px 10px;
 }
 /* 主按钮下方并列的次要动作（只迁移已核对项）：拉开一点，避免被当成同一件事 */
-.mv-btn.separate {
+.separate {
   margin-top: 6px;
-  font-size: 11px;
   color: var(--text-3);
-}
-.mv-btn.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-  font-weight: 600;
-}
-.mv-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  color: #fff;
-}
-.mv-btn.primary:disabled {
-  background: var(--bg-field);
-  border-color: var(--border);
-  color: var(--text-3);
+  box-shadow: none;
 }
 
 /* 执行中 */
@@ -1202,15 +1234,15 @@ void load()
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 22%);
+  background: rgb(0 0 0 / 28%);
 }
 .mv-run-card {
-  width: 420px;
-  padding: 22px 24px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  width: min(420px, calc(100% - 40px));
+  padding: 20px 20px 18px;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
   background: var(--bg-panel);
-  box-shadow: 0 18px 40px rgb(0 0 0 / 24%);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
 }
 .mv-run-title {
   font-size: 13px;
@@ -1218,10 +1250,10 @@ void load()
   color: var(--text-1);
 }
 .mv-run-bar {
-  height: 5px;
+  height: 6px;
   margin: 12px 0 10px;
   border-radius: 3px;
-  background: var(--bg-field);
+  background: var(--chart-idle);
   overflow: hidden;
 }
 .mv-run-bar > i {
@@ -1233,7 +1265,7 @@ void load()
 }
 /* 会话启动阶段没有可量化进度：让它来回滑动，而不是停在 0% 像卡死 */
 .mv-run-bar.indeterminate > i {
-  width: 34% !important;
+  width: 34%;
   animation: mv-slide 1.3s ease-in-out infinite;
 }
 @keyframes mv-slide {
@@ -1259,8 +1291,12 @@ void load()
 }
 .mv-run-warn {
   margin: 14px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-line);
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn);
   font-size: 10.5px;
-  color: #d08a00;
   line-height: 1.55;
 }
 
@@ -1270,7 +1306,7 @@ void load()
   width: 11px;
   height: 11px;
   margin-right: 7px;
-  border: 1.5px solid rgb(67 132 238 / 25%);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 25%, transparent);
   border-top-color: var(--accent);
   border-radius: 50%;
   vertical-align: -1px;
@@ -1288,15 +1324,15 @@ void load()
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 62%);
+  background: rgb(0 0 0 / 58%);
   z-index: 2;
 }
 .mv-preview {
   width: min(760px, calc(100% - 60px));
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
   background: var(--bg-panel);
-  box-shadow: 0 20px 48px rgb(0 0 0 / 36%);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 28%);
   overflow: hidden;
 }
 .mv-preview-head {
@@ -1326,8 +1362,9 @@ void load()
 .mv-preview-note {
   margin: 0;
   padding: 9px 14px 12px;
+  border-top: 1px solid var(--border-soft);
   font-size: 10.5px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .mv-preview-note code {
   font-size: 10px;
@@ -1344,20 +1381,26 @@ void load()
 }
 .mv-result-big em {
   font-style: normal;
-  color: var(--accent);
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
 }
 .mv-tally {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 10px 18px;
   margin-top: 12px;
   font-size: 12px;
   color: var(--text-2);
 }
 .mv-tally b {
   color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+.mv-tally .danger {
+  color: var(--danger);
 }
 .mv-tally .danger b {
-  color: #d9534f;
+  color: var(--danger);
 }
 .mv-fails {
   margin: 14px 0 0;
@@ -1380,9 +1423,10 @@ void load()
 .mv-hint {
   margin: 16px 0 0;
   padding: 10px 12px;
+  border: 1px solid var(--warn-line);
   border-radius: 8px;
-  background: rgb(208 138 0 / 10%);
-  color: #b07400;
+  background: var(--warn-soft);
+  color: var(--warn);
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -1399,15 +1443,15 @@ void load()
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 30%);
+  background: rgb(0 0 0 / 28%);
 }
 .mv-confirm {
-  width: 460px;
-  padding: 20px 22px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  width: min(460px, calc(100% - 40px));
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
   background: var(--bg-panel);
-  box-shadow: 0 18px 40px rgb(0 0 0 / 26%);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
 }
 .mv-confirm h3 {
   margin: 0 0 12px;
@@ -1425,9 +1469,10 @@ void load()
 .mv-warnbox {
   margin-top: 14px;
   padding: 10px 12px;
+  border: 1px solid var(--warn-line);
   border-radius: 8px;
-  background: rgb(208 138 0 / 10%);
-  color: #b07400;
+  background: var(--warn-soft);
+  color: var(--warn);
   font-size: 11px;
   line-height: 1.65;
 }
@@ -1440,10 +1485,65 @@ void load()
   color: var(--text-2);
   line-height: 1.5;
 }
+.mv-consent input {
+  accent-color: var(--accent);
+}
 .mv-confirm-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+
+@media (max-width: 860px) {
+  .mv-body {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+}
+
+@media (max-width: 700px) {
+  .mv-window {
+    width: calc(100vw - 24px);
+    height: calc(100vh - 48px);
+  }
+  .mv-head,
+  .mv-tools {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .mv-lib {
+    max-width: 140px;
+  }
+  .mv-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(180px, 1fr) minmax(0, 42%);
+  }
+  .mv-cart {
+    border-left: 0;
+    border-top: 1px solid var(--border-card);
+  }
+  .mv-cart-empty {
+    padding: 28px 16px;
+  }
+  .mv-thead,
+  .mv-row,
+  .mv-foot {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .mv-result {
+    padding: 20px 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-spin,
+  .mv-run-bar.indeterminate > i {
+    animation: none;
+  }
+  .mv-row,
+  .mv-run-bar > i {
+    transition: none;
+  }
 }
 </style>

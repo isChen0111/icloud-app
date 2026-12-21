@@ -4,8 +4,7 @@
  *
  * 改造前有 8 份各自实现的错误文案：`auth-error`、`import-error`、`onboard-error`、
  * `delete-error`、`mv-error`、`cd-error`、`sv-error`、`failure-error`，
- * 颜色三种（`#d05245` / `#d9534f` / `var(--bad, #d05245)`）、字号两种（11 / 11.5），
- * 间距各不相同。用户看到的是「同样是报错，样式每处都不一样」。
+ * 颜色和字号各写各的。用户看到的是「同样是报错，样式每处都不一样」。
  *
  * 只做两种形态，按用途而不是按位置选：
  *   - 默认（`boxed=false`）：贴在输入框或按钮下方的**校验/操作失败**文案，占位小、不抢焦点
@@ -56,10 +55,10 @@ defineSlots<{ default?: () => unknown }>()
 
 /* 默认形态：只有颜色，不占版面 */
 .eb.danger {
-  color: #d05245;
+  color: var(--danger);
 }
 .eb.warn {
-  color: #b5751a;
+  color: var(--warn);
 }
 .eb.info {
   color: var(--text-2);
@@ -68,16 +67,16 @@ defineSlots<{ default?: () => unknown }>()
 /* 强调形态：给「读之前不该动手」的说明用 */
 .eb.boxed {
   padding: 9px 11px;
-  border: 1px solid rgb(208 82 69 / 28%);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
   border-radius: 9px;
-  background: rgb(208 82 69 / 8%);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .eb.boxed.warn {
-  border-color: rgb(181 117 26 / 28%);
-  background: rgb(181 117 26 / 8%);
+  border-color: var(--warn-line);
+  background: var(--warn-soft);
 }
 .eb.boxed.info {
-  border-color: var(--border);
-  background: var(--bg-field);
+  border-color: var(--border-card);
+  background: var(--surface-soft);
 }
 </style>

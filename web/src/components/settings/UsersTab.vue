@@ -397,7 +397,9 @@ onMounted(load)
   <div class="users-tab">
     <div class="tab-head">
       <h2 class="tab-title">用户与照片库</h2>
-      <button class="btn primary" type="button" :disabled="forbidden" @click="openCreate">新建账号</button>
+      <button class="ui-btn ui-btn-primary" type="button" :disabled="forbidden" @click="openCreate">
+        新建账号
+      </button>
     </div>
     <p class="tab-sub">
       每个账号只看得到自己的照片库。这里能看谁有账号、各自有哪些库、谁在线；改密码会让那个账号立刻下线。
@@ -451,7 +453,7 @@ onMounted(load)
                 <!-- 多库运行时没有全局激活库限制；仅当该库有任务/扫描在途时后端会 409。
                      只有一个账号时也不给点（没有接手人），提示语说明原因。 -->
                 <button
-                  class="lib-transfer"
+                  class="ui-btn lib-transfer"
                   type="button"
                   :disabled="users.length < 2"
                   :title="transferHint(lib)"
@@ -464,9 +466,14 @@ onMounted(load)
           </section>
 
           <div class="detail-actions">
-            <button class="btn" type="button" @click="openPassword(u)">设置新密码</button>
+            <button class="ui-btn" type="button" @click="openPassword(u)">设置新密码</button>
             <!-- 超管与自己不提供删除：两个都是后端硬拒的分支，按钮不显示比点了报错好 -->
-            <button v-if="!u.isSuper && !isSelf(u)" class="btn danger" type="button" @click="openDelete(u)">
+            <button
+              v-if="!u.isSuper && !isSelf(u)"
+              class="ui-btn ui-btn-danger"
+              type="button"
+              @click="openDelete(u)"
+            >
               删除账号{{ u.libraryCount > 0 ? `（含 ${u.libraryCount} 个库转给你）` : '' }}
             </button>
           </div>
@@ -508,8 +515,8 @@ onMounted(load)
         </label>
         <ErrorBox :text="createError" />
         <div class="actions">
-          <button class="btn" type="button" :disabled="creating" @click="createOpen = false">取消</button>
-          <button class="btn primary" type="submit" :disabled="creating">
+          <button class="ui-btn" type="button" :disabled="creating" @click="createOpen = false">取消</button>
+          <button class="ui-btn ui-btn-primary" type="submit" :disabled="creating">
             {{ creating ? '创建中…' : '创建' }}
           </button>
         </div>
@@ -529,10 +536,10 @@ onMounted(load)
         </label>
         <ErrorBox :text="passwordError" />
         <div class="actions">
-          <button class="btn" type="button" :disabled="passwordBusy" @click="passwordTarget = null">
+          <button class="ui-btn" type="button" :disabled="passwordBusy" @click="passwordTarget = null">
             取消
           </button>
-          <button class="btn primary" type="submit" :disabled="passwordBusy">
+          <button class="ui-btn ui-btn-primary" type="submit" :disabled="passwordBusy">
             {{ passwordBusy ? '保存中…' : '保存' }}
           </button>
         </div>
@@ -563,8 +570,8 @@ onMounted(load)
 
         <ErrorBox :text="deleteError" />
         <div class="actions">
-          <button class="btn" type="button" :disabled="deleting" @click="deleteTarget = null">取消</button>
-          <button class="btn danger" type="button" :disabled="deleting" @click="submitDelete">
+          <button class="ui-btn" type="button" :disabled="deleting" @click="deleteTarget = null">取消</button>
+          <button class="ui-btn ui-btn-danger" type="button" :disabled="deleting" @click="submitDelete">
             {{ deleting ? '处理中…' : deleteCopy.confirmText }}
           </button>
         </div>
@@ -591,10 +598,14 @@ onMounted(load)
         <p class="card-hint">{{ transferCopy.consequence }}</p>
         <ErrorBox :text="transferError" />
         <div class="actions">
-          <button class="btn" type="button" :disabled="transferring" @click="transferTarget = null">
+          <button class="ui-btn" type="button" :disabled="transferring" @click="transferTarget = null">
             取消
           </button>
-          <button class="btn primary" type="submit" :disabled="transferring || transferToId === null">
+          <button
+            class="ui-btn ui-btn-primary"
+            type="submit"
+            :disabled="transferring || transferToId === null"
+          >
             {{ transferring ? '转移中…' : transferCopy.confirmText }}
           </button>
         </div>
@@ -613,6 +624,7 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
 }
 .tab-title {
@@ -638,39 +650,7 @@ onMounted(load)
   line-height: 1.7;
 }
 
-/* 按钮：三个语义（普通 / 主 / 危险），高度与设置页其余按钮一致 */
-.btn {
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-field);
-  color: var(--text-1);
-  font-size: 12px;
-  font-family: inherit;
-  cursor: pointer;
-}
-.btn:hover:not(:disabled) {
-  background: var(--bg-field-hover);
-}
-.btn.primary {
-  border-color: transparent;
-  background: var(--accent);
-  color: #fff;
-  font-weight: 600;
-}
-.btn.danger {
-  border-color: rgb(208 82 69 / 40%);
-  background: transparent;
-  color: #d05245;
-}
-.btn.danger:hover:not(:disabled) {
-  background: rgb(208 82 69 / 10%);
-}
-.btn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
+/* 按钮基础样式由全局 web/src/styles/ui.css 提供 */
 
 .user-list,
 .lib-list {
@@ -680,9 +660,9 @@ onMounted(load)
 }
 .user-row {
   margin-bottom: 8px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-panel);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-card);
   overflow: hidden;
 }
 .user-head {
@@ -704,7 +684,11 @@ onMounted(load)
   cursor: pointer;
 }
 .user-head:hover {
-  background: var(--bg-hover);
+  background: var(--surface-soft);
+}
+.user-head:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
 }
 .user-caret {
   color: var(--text-3);
@@ -741,8 +725,8 @@ onMounted(load)
   font-size: 11px;
 }
 .user-role.owner {
-  background: var(--bg-active);
-  color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .user-stats {
   color: var(--text-2);
@@ -755,8 +739,8 @@ onMounted(load)
 .user-online {
   margin-left: 6px;
   padding-left: 6px;
-  border-left: 1px solid var(--border);
-  color: #2c9c5a;
+  border-left: 1px solid var(--border-card);
+  color: var(--ok);
   font-size: 11px;
   font-style: normal;
 }
@@ -768,14 +752,14 @@ onMounted(load)
 .user-warn {
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgb(208 82 69 / 12%);
-  color: #d05245;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
   font-size: 11px;
 }
 
 .user-detail {
   padding: 4px 14px 14px 36px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-soft);
 }
 .detail-block {
   margin-top: 12px;
@@ -795,10 +779,12 @@ onMounted(load)
 .lib-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 7px 10px;
+  border: 1px solid var(--border-soft);
   border-radius: 8px;
-  background: var(--bg-meta);
+  background: var(--surface-soft);
   font-size: 12px;
 }
 .lib-row + .lib-row {
@@ -814,8 +800,8 @@ onMounted(load)
 .lib-active {
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--bg-active);
-  color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   font-size: 10px;
   font-style: normal;
   font-weight: 400;
@@ -825,7 +811,7 @@ onMounted(load)
   font-size: 11px;
 }
 .lib-state.authed {
-  color: #2c9c5a;
+  color: var(--ok);
 }
 .lib-counts,
 .lib-sync {
@@ -836,28 +822,13 @@ onMounted(load)
   color: var(--text-3);
   font-size: 11px;
 }
-/* 转移按钮：库行里的轻量动作，不抢「删除库」那种危险色的风头。
-   它排在「同步于」之后，所以 margin-left 用固定间距而不是 auto（auto 已被 lib-sync 占） */
+/* 转移按钮：库行里的轻量动作，按钮基础外观来自全局 .ui-btn */
 .lib-transfer {
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-}
-.lib-transfer:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.lib-transfer:disabled {
-  opacity: 0.45;
-  cursor: default;
+  flex: 0 0 auto;
 }
 .detail-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
 }
@@ -869,27 +840,29 @@ onMounted(load)
   gap: 10px;
   width: min(420px, 100%);
   padding: 20px 20px 16px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 24%);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
 }
 .card h3 {
   margin: 0;
   font-size: 14px;
+  font-weight: 700;
 }
 .card-hint {
   margin: 0;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.6;
 }
 .card-warn {
   margin: 0;
   padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent);
   border-radius: 8px;
-  background: rgb(208 82 69 / 10%);
-  color: #d05245;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
   font-size: 11px;
   line-height: 1.6;
 }
@@ -898,23 +871,29 @@ onMounted(load)
   flex-direction: column;
   gap: 5px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .field input,
 .field select {
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-field);
+  border-radius: 7px;
+  background: var(--bg-panel);
   color: var(--text-1);
   font-size: 12px;
   font-family: inherit;
   outline: none;
 }
-.field input:focus,
-.field select:focus {
-  border-color: var(--accent);
+.field input:focus-visible,
+.field select:focus-visible {
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-strong) 15%, transparent);
+}
+.field input:disabled,
+.field select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 .actions {
   display: flex;
@@ -926,8 +905,9 @@ onMounted(load)
 /* 库的去向：与正文分开成块，因为这是删账号唯一容易被误解的地方 */
 .lib-handover {
   padding: 10px 12px;
-  border-radius: 9px;
-  background: var(--bg-meta);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--surface-soft);
   color: var(--text-2);
   font-size: 11px;
   line-height: 1.65;
@@ -949,10 +929,44 @@ onMounted(load)
 }
 .handover-list li {
   padding: 2px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 999px;
   background: var(--bg-panel);
   color: var(--text-1);
   font-size: 11px;
+}
+
+@media (max-width: 640px) {
+  .user-detail {
+    padding-left: 14px;
+  }
+  .user-login-time {
+    margin-left: 0;
+  }
+  .lib-name {
+    min-width: 0;
+  }
+  .lib-sync {
+    margin-left: 0;
+  }
+  .lib-row {
+    gap: 6px 10px;
+  }
+  .detail-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .detail-actions .ui-btn {
+    width: 100%;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-caret {
+    transition: none;
+  }
 }
 </style>
