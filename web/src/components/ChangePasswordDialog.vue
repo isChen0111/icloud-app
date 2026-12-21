@@ -98,8 +98,8 @@ async function submit(): Promise<void> {
       <ErrorBox :text="error" />
 
       <div class="pwd-actions">
-        <button class="pwd-ghost" type="button" :disabled="busy" @click="emit('close')">取消</button>
-        <button class="pwd-primary" type="submit" :disabled="!canSubmit">
+        <button class="ui-btn" type="button" :disabled="busy" @click="emit('close')">取消</button>
+        <button class="ui-btn ui-btn-primary" type="submit" :disabled="!canSubmit">
           {{ busy ? '保存中…' : '保存' }}
         </button>
       </div>
@@ -114,9 +114,11 @@ async function submit(): Promise<void> {
   gap: 11px;
   width: min(380px, 92vw);
   padding: 20px 20px 16px;
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
+  box-shadow: var(--shadow);
 }
 
 .pwd-card h3 {
@@ -153,16 +155,19 @@ async function submit(): Promise<void> {
 }
 
 .pwd-field input:focus {
-  border-color: var(--accent);
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 14%, transparent);
 }
 
 .pwd-field input:disabled {
-  opacity: 0.6;
+  background: var(--bg-field);
+  color: var(--text-3);
+  cursor: wait;
 }
 
 .pwd-mismatch {
   margin: 0;
-  color: #d05245;
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -173,31 +178,9 @@ async function submit(): Promise<void> {
   margin-top: 3px;
 }
 
-.pwd-ghost,
-.pwd-primary {
+.pwd-actions .ui-btn {
   height: 34px;
   padding: 0 16px;
-  border-radius: 8px;
   font-size: 13px;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.pwd-ghost {
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-2);
-}
-
-.pwd-primary {
-  border: none;
-  background: var(--accent);
-  color: #fff;
-  font-weight: 600;
-}
-
-.pwd-primary:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 </style>
