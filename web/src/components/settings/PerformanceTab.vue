@@ -1748,16 +1748,19 @@ const advRows = computed(() => {
   transform: translateX(-50%);
   max-width: min(460px, calc(100vw - 48px));
   padding: 8px 14px;
+  border: 1px solid var(--border-card);
   border-radius: 8px;
-  background: rgb(29 29 31 / 90%);
-  color: #fff;
+  background: var(--bg-panel);
+  color: var(--text-1);
   font-size: 11.5px;
   line-height: 1.45;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  box-shadow: var(--shadow);
   pointer-events: none;
 }
 .pt-toast.error {
-  background: rgb(164 46 46 / 94%);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg-panel));
+  color: var(--danger);
 }
 
 @media (max-width: 760px) {
