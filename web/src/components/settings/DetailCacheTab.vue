@@ -281,21 +281,23 @@ async function clean(lib: LibraryInfo): Promise<void> {
   font-weight: 700;
 }
 .settings-sub {
-  margin-top: 3px;
+  margin-top: 4px;
   margin-bottom: 14px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 
-/* 合计条：先给「一共占多少」，再往下看每个库 */
+/* 合计条：先给「一共占多少」，再往下看每个库（统一走公共语义令牌，见 DESIGN.md） */
 .dc-summary {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 9px;
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-soft, #f7f8fa);
+  padding: 10px 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-soft);
   font-size: 11.5px;
 }
 .dc-sum-k {
@@ -310,23 +312,34 @@ async function clean(lib: LibraryInfo): Promise<void> {
   font-size: 10.5px;
 }
 .dc-refresh {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
   margin-left: auto;
-  padding: 2px 8px;
+  padding: 0 11px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-panel, #fff);
-  color: var(--text-2);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text-1);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
   cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 .dc-refresh:hover:not(:disabled) {
-  color: var(--text-1);
-  border-color: var(--text-3);
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
+  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
 }
 .dc-refresh:disabled {
-  opacity: 0.55;
-  cursor: default;
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .dc-empty {
@@ -338,8 +351,8 @@ async function clean(lib: LibraryInfo): Promise<void> {
 /* 一行一个库：库名 / 占用 / 保留期 / 操作。窄屏时保留期与操作换到第二行 */
 .dc-table {
   margin-top: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
   overflow: hidden;
 }
 .dc-head,
@@ -352,16 +365,17 @@ async function clean(lib: LibraryInfo): Promise<void> {
 }
 .dc-head {
   height: 30px;
-  background: var(--bg-soft, #f7f8fa);
-  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--border-card);
   color: var(--text-3);
   font-size: 10.5px;
+  font-weight: 600;
 }
 .dc-row {
   min-height: 42px;
   padding-top: 7px;
   padding-bottom: 7px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
   font-size: 11.5px;
 }
 .dc-row:last-child {
@@ -387,8 +401,8 @@ async function clean(lib: LibraryInfo): Promise<void> {
   height: 26px;
   padding: 0 6px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-panel, #fff);
+  border-radius: 7px;
+  background: var(--bg-panel);
   color: var(--text-1);
   font: inherit;
   font-size: 11px;
@@ -396,36 +410,45 @@ async function clean(lib: LibraryInfo): Promise<void> {
 }
 .dc-select:focus {
   outline: none;
-  border-color: #4384ee;
-  box-shadow: 0 0 0 2px rgb(67 132 238 / 15%);
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-strong) 15%, transparent);
 }
 .dc-select:disabled {
   opacity: 0.6;
-  cursor: default;
+  cursor: not-allowed;
 }
 .dc-actions {
   display: flex;
   justify-content: flex-end;
 }
 .dc-clean {
+  display: inline-flex;
+  align-items: center;
   height: 26px;
-  padding: 0 9px;
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-panel, #fff);
-  color: var(--text-2);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text-1);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
+  font-weight: 600;
   white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
   cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 .dc-clean:hover:not(:disabled) {
-  color: var(--text-1);
-  border-color: var(--text-3);
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
+  box-shadow: 0 2px 6px rgb(10 132 255 / 12%);
 }
 .dc-clean:disabled {
-  opacity: 0.55;
-  cursor: default;
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 /* 反馈行横跨整行，紧跟在它所属的库下面 */
 .dc-row-msg {
@@ -436,7 +459,7 @@ async function clean(lib: LibraryInfo): Promise<void> {
   line-height: 1.5;
 }
 .dc-row-msg.error {
-  color: #b07400;
+  color: var(--warn);
 }
 
 .dc-foot {
