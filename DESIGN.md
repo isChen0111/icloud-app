@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.3（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.4（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -16,7 +16,7 @@
   - 蓝色 `accent`：品牌强调、选中、链接、可交互焦点；
   - 绿色 `ok`：正常、健康、完成；
   - 琥珀色 `warn`：待处理、提醒、压力偏高；
-  - 红色：错误、危险操作（如删除、失败），不得拿来当普通提醒色。
+  - 红色 `danger`：错误、危险操作（如删除、失败），不得拿来当普通提醒色。
 - **文案与术语**：面向用户使用统一、明确的中文术语；避免只写“交互缩略图”“后台缩略图”这类内部简称。性能相关固定口径见 `PerformanceTab.vue`（视口缩略图、照片库扫描、全库缩略图预热、共享并发池、总并发预算、重型解码上限、长任务上限）。
 
 ---
@@ -61,6 +61,7 @@
 | `--accent-ink` | `#2e68c7` | 浅蓝底上的强调文字（比 `--accent` 更深，保证小字可读） |
 | `--accent-line` | `rgb(67 132 238 / 55%)` | 选中卡片描边 |
 | `--ok` / `--ok-soft` | `#2d9d5f` / `#e9f7ef` | 健康、正常、完成状态 |
+| `--danger` | `#d05245` | 错误、失败、危险操作；浅底用 `color-mix(in srgb, var(--danger) 12%, transparent)` 派生 |
 | `--warn-soft` / `--warn-line` | `#fff6e2` / `rgb(201 137 8 / 25%)` | 告警提示条底色 / 描边；告警文字沿用全局 `--warn` |
 | `--chart-scan` | `#1d9a8a` | 图表/图例：照片库扫描 |
 | `--chart-background` | `#7869dd` | 图表/图例：全库缩略图预热 |
@@ -188,7 +189,7 @@ section
 ### 5.5 按钮
 
 - **普通按钮（中性）**：高度 26px、圆角 7px、白底 + `--border` 描边 + `--text-1` 字 + 极轻阴影；hover 边框与文字切蓝；disabled `opacity: 0.6`。
-- **主按钮**：只在一屏只有一个主操作时使用淡蓝底（`rgb(67 132 238 / 8%)`）+ 蓝边 + 深蓝字 `#3577dc`；不要在一排按钮里给多个按钮同时上蓝色。
+- **主按钮**：只在一屏只有一个主操作时使用淡蓝底（`color-mix(in srgb, var(--accent-strong) 8%, transparent)`）+ 蓝边（`color-mix(in srgb, var(--accent-strong) 40%, transparent)`）+ 深蓝字 `var(--accent-ink)`；不要在一排按钮里给多个按钮同时上蓝色。
 - **文本链接按钮**：无边框、无底色，`--accent` 颜色 + 600 字重，用于“重试”等次级动作。
 - **危险操作按钮**：红色仅用于删除、清理等不可逆动作，并必须配合二次确认弹窗。
 - 按钮内图标 12px，`stroke-width: 2`，与文字间距 5px；运行中禁用按钮保持 `opacity: 1` 并通过 spinner 表达进度。
@@ -198,14 +199,14 @@ section
 - 状态 pill：999px 圆角、10.5px 字号、600 字重、圆点 6px。
   - 正常：`--ok-soft` 底 + `--ok` 字与边；
   - 强调 / 优先：`--accent-soft` + `--accent-ink`；
-  - 压力 / 告警：`--warn-soft` + `--warn-ink`。
+  - 压力 / 告警：`--warn-soft` + `--warn`。
 - 轻徽标（badge / chip）：无边框或极浅描边，9.5px 字号；不可当作按钮使用（除非它本身就是可点击筛选 chip，此时需要 hover 与选中态）。
 
 ### 5.7 提示条 / 说明块（Callout）
 
 - 用于解释规则、结论或状态原因（如“为什么当前是保守模式”）。
 - 左侧 6px 圆点 + 10.5px 文字，行高 1.55；底色为 5% accent 混白，边框 20% accent 混 `--border-card`。
-- 告警场景改用 `--warn-soft` / `--warn-line` / `--warn-ink`。
+- 告警场景改用 `--warn-soft` / `--warn-line` / `--warn`。
 - 不要用提示条承载主要操作按钮；操作按钮放在它所解释的内容附近或区块下方。
 
 ### 5.8 数据条 / 分段图（Segmented Bar）
@@ -249,6 +250,13 @@ section
 - 页内保存反馈：底部居中 `.pt-toast`（深色半透明底 `rgb(29 29 31 / 90%)`，白字 11.5px，圆角 8px，最大宽 `min(460px, calc(100vw - 48px))`），成功 2.4s 自动消失，失败 4.2s 且用暗红底。
 - 页面级错误：使用 `.error-banner` 展示原因 + 一个“重试”文本按钮，不让整页白屏。
 - 空态 / 加载态：居中浅底盒 + 说明文案；不要用骨架屏模拟与实际布局不一致的高度。
+
+### 5.14 摘要条 + 状态清单 + 动作栏（云端对齐检查）
+
+- **摘要条**：`--surface-soft` 底 + `1px solid var(--border-card)` 描边 + 10px 圆角 + `10px 12px` 内边距；字号 11.5px、行高 1.55、`--text-2`；左侧 6px 状态圆点（普通 `--text-3`、成功 `--ok`、失败 `--danger`、运行中 `--accent` 并配 `prefers-reduced-motion` 降级）；结论徽标用胶囊：成功 `--ok-soft` / `--ok`，失败 12% `--danger` 混合浅底 / `--danger`。
+- **状态说明清单**：`--surface-card` 底 + `1px solid var(--border-card)` 描边 + 10px 圆角；每行四列 `6px auto minmax(0,1fr) auto`（色点 / 类别 / 处置说明 / 动作标签），行间用 `--border-soft` 分隔，`10px 14px` 内边距；类别 12px / 600 / `--text-1`，说明 11.5px / `--text-2`。右侧动作标签用胶囊：可补回用 10% `--accent-strong` 浅底 + `--accent-ink`，可清理用 `--warn-soft` + `--warn`，只读用 `--border-card` 描边 + `--text-3`。窄屏 `≤640px` 时说明文字落到下一行，色点列保持对齐。
+- **动作栏**：横向 flex + `8px` gap + 允许换行；主次按钮统一 26px 高、7px 圆角、11px / 600，只有整页唯一主操作使用淡蓝强调；hover 只换描边和字色（`--accent-strong`），不改变按钮高度；运行中 disabled 保留 `opacity: 1` 并显示旋转指示器。
+- 参考实现：`web/src/components/settings/CloudDiffTab.vue`。
 
 ---
 
@@ -334,6 +342,7 @@ section
 
 - [x] 将 `PerformanceTab.vue` 中 `--pt-*` 语义色抽取到 `web/index.html` 的 `:root` 全局公共令牌；样板页暂以 `--pt-*` 别名过渡，视觉零变化。
 - [x] 迁移「详情大图缓存」页（`DetailCacheTab.vue`）为第一个页面样板：清掉不存在的 `--bg-soft` / 硬编码 `#4384ee` / `#b07400`，摘要条、表格、下拉框、行内按钮对齐公共 token 与本规范 §5.12。
+- [x] 迁移「云端对齐检查」页（`CloudDiffTab.vue`）：清掉 `--bad` 与硬编码蓝/琥珀/红，补充 `--danger` 全局 token；摘要条、三类结果清单、主次动作栏对齐本规范 §5.14，并补窄屏布局。
 - [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式（等 2~3 页出现稳定重复后再做）。
 - [ ] 按页面逐个迁移，每迁移一页补一次 `DESIGN.md` 的组件说明与差异记录；不改业务逻辑。
-- [ ] 统一其他设置页（库管理、云端对齐检查、空间释放、关于）的卡片与按钮口径。
+- [ ] 统一其他设置页（库管理、用户与照片库、空间释放、关于）的卡片与按钮口径。
