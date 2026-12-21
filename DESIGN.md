@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.11（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.12（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -322,6 +322,15 @@ section
 - **删除确认弹窗**：`min(420px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；取消用 `.ui-btn`，危险操作为 `.ui-btn.ui-btn-danger`；激活态仍为描边，二次确认 armed 态改为 `--danger` 实心 + 白字并保留一次弹跳（减少动效下关闭）。
 - **窄屏**：`≤640px` 路径行标签独占一行、复制按钮不再强制右推，配置字段与输入框撑满整行，动作栏与弹窗操作按钮允许换行。
 - 参考实现：`web/src/components/settings/LibsTab.vue`。
+
+### 5.20 库管理关联组件与弹窗
+
+- **共享同步按钮**：主按钮、已选待执行、执行中取消三态统一复用 `.ui-btn`（默认 / `.ui-btn-primary` / `.ui-btn-danger`）；保持 26px 高、`min-width: 138px`（取消态 64px）防跳动；执行中「收尾中…」禁用态保持淡蓝底与可读性，不做成灰暗禁用；菜单 `--bg-panel` + `--border-card` + `--shadow`，hover `--accent-soft`；行内进度条用 `--accent` 派生渐变。
+- **导入弹窗**：窗口 `min(468px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；分段页签选中 `--bg-panel` + `--accent-ink`；输入框 32px 高 / 7px 圆角，focus 为 `--accent-strong` 边 + 15% 淡蓝外环；文件夹选择虚线框用 `--accent-strong` 派生色，已选用 `--ok-soft` + `--ok`；进度条 `--chart-idle` 底 + `--accent` 填充；失败清单 `--surface-soft` 标题 + `--danger`；底部按钮统一 `.ui-btn` / `.ui-btn-primary`。
+- **疑似重复确认弹窗**：`min(720px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；页签选中 `--accent-soft` + `--accent-ink`；缩略图带 `--border-soft` 描边；成对操作全部中性 `.ui-btn`（「不是同一张」用 ghost），删除副本与内联确认的最终删除用 `.ui-btn.ui-btn-danger`；内联确认条为 8% `--danger` 浅底 + 22% 描边；成功提示用 `--ok-soft` + `--ok`。
+- **新建照片库引导**：`min(480px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；步骤条当前项 `--accent-ink`、完成项 `--ok`；输入框 32px 与其它弹窗一致；来源卡片 `--surface-card` + `--border-card` + 10px 圆角，完成态为 `--ok` 浅底与描边；标签胶囊 999px 圆角；所有按钮改用 `.ui-btn`，进度/成功/告警色统一走 `--accent` / `--ok` / `--warn` / `--danger`。
+- **窄屏与动效**：弹窗在 `≤480px` / `≤560px` 收紧内边距并允许按钮换行；所有循环动画（spinner、进度条、脉冲）与过渡在减少动效模式下关闭。
+- 参考实现：`web/src/components/SyncButton.vue`、`web/src/components/ImportDialog.vue`、`web/src/components/settings/DuplicateReviewDialog.vue`、`web/src/components/OnboardingView.vue`。
 
 ---
 

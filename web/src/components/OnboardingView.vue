@@ -350,7 +350,7 @@ onBeforeUnmount(() => {
         </label>
         <p v-if="nameError" class="onboard-error" role="alert">{{ nameError }}</p>
         <footer class="onboard-actions">
-          <button class="onboard-btn primary" type="submit" :disabled="creating">
+          <button class="ui-btn ui-btn-primary" type="submit" :disabled="creating">
             <span v-if="creating" class="spinner" />
             {{ creating ? '创建中…' : '创建照片库' }}
           </button>
@@ -367,7 +367,7 @@ onBeforeUnmount(() => {
           <small>下一步把照片放进来。两种来源互相独立，可以都做，也可以先跳过。</small>
         </div>
         <footer class="onboard-actions">
-          <button class="onboard-btn primary" type="button" @click="step = 2">下一步：添加照片</button>
+          <button class="ui-btn ui-btn-primary" type="button" @click="step = 2">下一步：添加照片</button>
         </footer>
       </div>
 
@@ -400,7 +400,7 @@ onBeforeUnmount(() => {
           </header>
 
           <div class="src-body">
-            <button v-if="!authDone" class="onboard-btn" type="button" @click="authOpen = true">
+            <button v-if="!authDone" class="ui-btn" type="button" @click="authOpen = true">
               链接 iCloud
             </button>
 
@@ -420,12 +420,12 @@ onBeforeUnmount(() => {
                 <p v-if="sync.downloaded > 0" class="onboard-sync-count">已下载 {{ sync.downloaded }} 项</p>
               </div>
 
-              <button v-if="syncRunning()" class="onboard-btn" type="button" @click="cancelFullSync">
+              <button v-if="syncRunning()" class="ui-btn" type="button" @click="cancelFullSync">
                 取消拉取
               </button>
               <button
                 v-else-if="sync?.status === 'done'"
-                class="onboard-btn"
+                class="ui-btn"
                 type="button"
                 :disabled="syncing"
                 @click="startFullSync"
@@ -434,7 +434,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 v-else
-                class="onboard-btn primary"
+                class="ui-btn ui-btn-primary"
                 type="button"
                 :disabled="syncing"
                 @click="startFullSync"
@@ -480,7 +480,7 @@ onBeforeUnmount(() => {
               <template v-if="imported.skipped > 0"> · 跳过 {{ imported.skipped }}</template>
               <template v-if="imported.failed > 0"> · 失败 {{ imported.failed }}</template>
             </p>
-            <button class="onboard-btn" type="button" @click="importOpen = true">
+            <button class="ui-btn" type="button" @click="importOpen = true">
               {{ importBusy ? '查看导入进度' : imported != null ? '再导入一次' : '选择本地目录' }}
             </button>
           </div>
@@ -493,7 +493,7 @@ onBeforeUnmount(() => {
         </p>
 
         <footer class="onboard-actions">
-          <button class="onboard-btn primary" type="button" @click="finish">{{ finishLabel }}</button>
+          <button class="ui-btn ui-btn-primary" type="button" @click="finish">{{ finishLabel }}</button>
         </footer>
       </div>
     </section>
@@ -530,16 +530,16 @@ onBeforeUnmount(() => {
 .onboard-card {
   position: relative;
   width: min(480px, 100%);
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 20%);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
 }
 .onboard-header {
   position: relative;
-  padding: 26px 26px 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 24px 26px 16px;
+  border-bottom: 1px solid var(--border-card);
   text-align: center;
 }
 .onboard-close {
@@ -548,6 +548,7 @@ onBeforeUnmount(() => {
   right: 14px;
   width: 26px;
   height: 26px;
+  padding: 0;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -557,12 +558,16 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .onboard-close:hover {
-  background: var(--bg-field-hover);
+  background: var(--bg-hover);
   color: var(--text-1);
+}
+.onboard-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .onboard-brand {
   display: block;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   color: var(--text-2);
   font-size: 11px;
   font-weight: 600;
@@ -570,7 +575,8 @@ onBeforeUnmount(() => {
 }
 .onboard-header h1 {
   margin: 0 0 6px;
-  font-size: 21px;
+  font-size: 18px;
+  font-weight: 700;
 }
 .onboard-header p {
   margin: 0;
@@ -584,7 +590,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 8px;
   margin: 0;
-  padding: 16px 26px 4px;
+  padding: 14px 26px 2px;
   list-style: none;
 }
 .onboard-steps li {
@@ -605,29 +611,29 @@ onBeforeUnmount(() => {
   font-size: 10px;
 }
 .onboard-steps li.current {
-  color: #4384ee;
+  color: var(--accent-ink);
 }
 .onboard-steps li.current span {
-  border-color: #4384ee;
+  border-color: var(--accent-strong);
 }
 .onboard-steps li.done {
-  color: #2c9a61;
+  color: var(--ok);
 }
 .onboard-steps li.done span {
-  border-color: #2c9a61;
-  background: #2c9a61;
-  color: #fff;
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--bg-panel);
 }
 .onboard-steps li + li::before {
   content: '';
   width: 18px;
   height: 1.5px;
-  background: var(--border);
+  background: var(--border-card);
 }
 .onboard-body {
   display: grid;
   gap: 13px;
-  padding: 20px 26px 24px;
+  padding: 18px 26px 22px;
 }
 .onboard-field {
   display: grid;
@@ -638,17 +644,18 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 600;
 }
-/* 与认证弹窗输入框同款三态：默认白底+边框；聚焦蓝边框+光晕；禁用浅灰底 */
+/* 与其它弹窗输入框同口径：32px 高、白底描边；聚焦蓝边框 + 15% 光晕；禁用浅灰底 */
 .onboard-field input {
   width: 100%;
+  height: 32px;
   box-sizing: border-box;
-  padding: 9px 12px;
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--bg-panel);
   color: var(--text-1);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 12px;
   outline: none;
   transition:
     border-color 0.15s,
@@ -659,17 +666,17 @@ onBeforeUnmount(() => {
   color: var(--text-3);
 }
 .onboard-field input:focus {
-  border-color: #4384ee;
-  box-shadow: 0 0 0 3px rgb(67 132 238 / 14%);
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 15%, transparent);
 }
 .onboard-field input:disabled {
-  background: #f5f6f8;
+  background: var(--surface-soft);
   color: var(--text-3);
   cursor: wait;
 }
 .onboard-field small {
   color: var(--text-2);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -687,8 +694,8 @@ onBeforeUnmount(() => {
   height: 46px;
   place-items: center;
   border-radius: 50%;
-  background: rgb(44 154 97 / 12%);
-  color: #2c9a61;
+  background: var(--ok-soft);
+  color: var(--ok);
   animation: onboard-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
 .success-icon svg {
@@ -702,6 +709,7 @@ onBeforeUnmount(() => {
 }
 .onboard-success strong {
   font-size: 14px;
+  font-weight: 700;
 }
 .onboard-success small {
   color: var(--text-2);
@@ -730,10 +738,10 @@ onBeforeUnmount(() => {
 .onboard-notice {
   margin: 0;
   padding: 8px 11px;
-  border: 1px solid rgb(168 117 21 / 24%);
+  border: 1px solid var(--warn-line);
   border-radius: 9px;
-  background: rgb(168 117 21 / 7%);
-  color: #8a6212;
+  background: var(--warn-soft);
+  color: var(--warn);
   font-size: 11px;
   line-height: 1.55;
 }
@@ -743,16 +751,16 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 11px;
   padding: 13px 14px 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-panel);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-card);
   transition:
     border-color 0.2s ease,
     background 0.2s ease;
 }
 .src-card.done {
-  border-color: rgb(44 154 97 / 34%);
-  background: rgb(44 154 97 / 4%);
+  border-color: color-mix(in srgb, var(--ok) 34%, transparent);
+  background: color-mix(in srgb, var(--ok) 4%, var(--surface-card));
 }
 .src-head {
   display: flex;
@@ -766,15 +774,15 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   place-items: center;
   border-radius: 9px;
-  background: rgb(67 132 238 / 10%);
-  color: #3577dc;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   transition:
     background 0.2s ease,
     color 0.2s ease;
 }
 .src-ico.ok {
-  background: rgb(44 154 97 / 13%);
-  color: #2c9a61;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .src-ico svg {
   width: 16px;
@@ -792,9 +800,10 @@ onBeforeUnmount(() => {
 }
 .src-text strong {
   font-size: 12.5px;
+  font-weight: 700;
 }
 .src-text small {
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 11px;
   line-height: 1.5;
 }
@@ -802,27 +811,27 @@ onBeforeUnmount(() => {
   margin-left: auto;
   flex: 0 0 auto;
   padding: 2px 8px;
-  border-radius: 20px;
-  background: rgb(67 132 238 / 10%);
-  color: #3577dc;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   font-size: 10px;
   font-weight: 600;
 }
 .src-tag.ok {
-  background: rgb(44 154 97 / 13%);
-  color: #2c9a61;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .src-body {
   display: grid;
   gap: 9px;
 }
-.src-body > .onboard-btn {
+.src-body > .ui-btn {
   width: 100%;
 }
 .src-note {
   margin: 0;
-  color: var(--text-3);
-  font-size: 10.5px;
+  color: var(--text-2);
+  font-size: 11px;
   line-height: 1.55;
 }
 .src-result {
@@ -833,60 +842,26 @@ onBeforeUnmount(() => {
 
 .onboard-error {
   margin: 0;
-  color: #d05245;
+  color: var(--danger);
   font-size: 11px;
   line-height: 1.5;
 }
 .onboard-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 9px;
+  gap: 8px;
 }
-.onboard-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 13px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
-}
-.onboard-btn:hover {
-  border-color: rgb(67 132 238 / 45%);
-}
-.onboard-btn .spinner {
+.onboard-actions .spinner {
   width: 12px;
   height: 12px;
-}
-.onboard-btn.primary {
-  border-color: #4384ee;
-  background: #4384ee;
-  color: #fff;
-}
-.onboard-btn.primary:hover {
-  background: #3577dc;
-  border-color: #3577dc;
-}
-.onboard-btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
 }
 .onboard-sync {
   display: grid;
   gap: 6px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 9px;
-  background: var(--bg-field);
+  background: var(--surface-soft);
 }
 .onboard-sync-line {
   display: flex;
@@ -921,7 +896,7 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
   fill: none;
-  stroke: #2c9a61;
+  stroke: var(--ok);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -930,9 +905,37 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
   fill: none;
-  stroke: #d05245;
+  stroke: var(--danger);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+@media (max-width: 480px) {
+  .onboard-header {
+    padding: 20px 18px 14px;
+  }
+  .onboard-body {
+    padding: 16px 18px 18px;
+  }
+  .onboard-steps {
+    padding: 12px 18px 2px;
+  }
+  .onboard-actions {
+    flex-wrap: wrap;
+  }
+  .src-head {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .success-icon,
+  .spinner {
+    animation: none;
+  }
+  .src-card,
+  .src-ico,
+  .onboard-field input {
+    transition: none;
+  }
 }
 </style>
