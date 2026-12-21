@@ -47,44 +47,9 @@ export interface DataRoot {
   configured: boolean
 }
 
-/** 旧版默认布局（2026-12-21 前）：PhotoLib 在项目根、cache 在 server/cache */
-export interface LegacyDefaultPaths {
-  photoLibDir: string
-  cacheDir: string
-  metaDbPath: string
-}
-
 /** 默认数据根目录：`<项目根>/data` */
 export function defaultDataRootDir(projectDir: string = projectRoot): string {
   return path.join(projectDir, DEFAULT_DATA_DIR_NAME)
-}
-
-/** 旧版默认布局的目录位置（迁移工具与启动守卫共用同一套规则） */
-export function legacyDefaultPaths(projectDir: string = projectRoot): LegacyDefaultPaths {
-  const cacheDir = path.join(projectDir, 'server', 'cache')
-  return {
-    photoLibDir: path.join(projectDir, 'PhotoLib'),
-    cacheDir,
-    metaDbPath: path.join(cacheDir, 'meta.db'),
-  }
-}
-
-function hasAnyEntry(dir: string): boolean {
-  try {
-    return fs.readdirSync(dir).length > 0
-  } catch {
-    return false
-  }
-}
-
-/**
- * 检测是否仍存在旧版默认数据：旧 meta.db 存在，或旧 PhotoLib 目录非空。
- * 空目录不算，避免删完数据留下的空壳导致误报。
- */
-export function detectLegacyDefaultData(projectDir: string = projectRoot): LegacyDefaultPaths | null {
-  const legacy = legacyDefaultPaths(projectDir)
-  if (!fs.existsSync(legacy.metaDbPath) && !hasAnyEntry(legacy.photoLibDir)) return null
-  return legacy
 }
 
 /**

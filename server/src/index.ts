@@ -17,7 +17,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from './config.js'
-import { dataRoot, detectLegacyDefaultData } from './core/dataRoot.js'
 import { backupMetaDbOncePerDay } from './db/metaBackup.js'
 import { bootstrapSuper } from './core/registry/bootstrap.js'
 import { purgeExpiredSessions } from './core/registry/sessions.js'
@@ -62,30 +61,7 @@ import { shutdown } from './shutdown.js'
 /** 项目根目录（server/src/../..） */
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
-/**
- * 旧版默认布局保护：代码升级后若还没迁移数据，不能在空的 data/ 里新建注册表、
- * 让用户误以为所有照片库都丢了。检测到旧目录且新 meta.db 不存在时直接中止并提示迁移命令。
- */
-function assertDefaultDataRootReady(): void {
-  if (dataRoot.configured) return
-  if (fs.existsSync(path.join(dataRoot.cacheDir, 'meta.db'))) return
-  const legacy = detectLegacyDefaultData()
-  if (!legacy) return
-  throw new Error(
-    [
-      '检测到旧版默认数据目录，但新数据根 data/ 下还没有 meta.db：',
-      `  旧照片库：${legacy.photoLibDir}`,
-      `  旧缓存：  ${legacy.cacheDir}`,
-      '请先停止服务，在 server 目录执行 npm run build，然后：',
-      '  npm run migrate:data-root -- --dry-run   # 预览迁移计划',
-      '  npm run migrate:data-root -- --yes       # 确认后执行迁移',
-      '或在项目根创建 data-dir.txt 指向已有数据目录。',
-    ].join('\n'),
-  )
-}
-
 async function main(): Promise<void> {
-  assertDefaultDataRootReady()
   // ① 库注册表初始化（meta.db）；有激活库则覆写全局 config 为该库路径
   //    （现有模块零改动复用）；无库 → 前端进入首次引导，不隐式建库。
   //
