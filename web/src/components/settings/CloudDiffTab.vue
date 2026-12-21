@@ -211,8 +211,8 @@ onBeforeUnmount(() => {
     <li>
       <span class="cd-dot add" aria-hidden="true" />
       <span class="cd-k">云端有 · 本地没有</span>
-      <span class="cd-v">勾选后补下载回本机，云端不动</span>
-      <span class="cd-flag add">可补下载</span>
+      <span class="cd-v">仅列出供核对，不提供下载；补下载请使用同步</span>
+      <span class="cd-flag hold">仅展示</span>
     </li>
     <li>
       <span class="cd-dot clean" aria-hidden="true" />
@@ -273,7 +273,7 @@ onBeforeUnmount(() => {
       class="ui-btn"
       type="button"
       :disabled="!activeLib"
-      :title="activeLib ? '查看三类清单，勾选补下载或清理本地副本' : '当前没有选中的照片库'"
+      :title="activeLib ? '查看三类清单：云端独有仅展示，本地残留可确认清理' : '当前没有选中的照片库'"
       @click="activeLib && openCloudDiff(activeLib)"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -284,7 +284,7 @@ onBeforeUnmount(() => {
     </button>
   </div>
   <p v-if="diffError" class="cd-error" role="alert">{{ diffError }}</p>
-  <p class="settings-hint">检查本身只读：不改云端、不删文件；清理要你在结果里确认后才执行。</p>
+  <p class="settings-hint">检查本身只读：不改云端、不提供下载、不删文件；清理要你在结果里确认后才执行。</p>
 
   <!-- 云端对齐检查窗口：只读云端清单、只删本地副本 -->
   <CloudDiffDialog
@@ -418,7 +418,7 @@ onBeforeUnmount(() => {
 .cd-facts li + li {
   border-top: 1px solid var(--border-soft);
 }
-/* 色点只做语义锚点（蓝=能补回、琥珀=能清掉、灰=只读），不参与文字层级 */
+/* 色点只做三分类锚点（蓝=云端独有、琥珀=可清理、灰=待确认），不参与文字层级 */
 .cd-dot {
   width: 6px;
   height: 6px;
@@ -444,7 +444,7 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   line-height: 1.5;
 }
-/* 右侧动作标签：直接回答「这行能不能动手」，与左侧色点同色系、但更淡 */
+/* 右侧状态标签：只回答「这行能不能动手」，与左侧色点独立；仅展示 / 只读用灰描边，可清理用琥珀色 */
 .cd-flag {
   padding: 2px 8px;
   border-radius: 999px;

@@ -257,7 +257,7 @@ section
 ### 5.14 摘要条 + 状态清单 + 动作栏（云端对齐检查）
 
 - **摘要条**：`--surface-soft` 底 + `1px solid var(--border-card)` 描边 + 10px 圆角 + `10px 12px` 内边距；字号 11.5px、行高 1.55、`--text-2`；左侧 6px 状态圆点（普通 `--text-3`、成功 `--ok`、失败 `--danger`、运行中 `--accent` 并配 `prefers-reduced-motion` 降级）；结论徽标用胶囊：成功 `--ok-soft` / `--ok`，失败 12% `--danger` 混合浅底 / `--danger`。
-- **状态说明清单**：`--surface-card` 底 + `1px solid var(--border-card)` 描边 + 10px 圆角；每行四列 `6px auto minmax(0,1fr) auto`（色点 / 类别 / 处置说明 / 动作标签），行间用 `--border-soft` 分隔，`10px 14px` 内边距；类别 12px / 600 / `--text-1`，说明 11.5px / `--text-2`。右侧动作标签用胶囊：可补回用 10% `--accent-strong` 浅底 + `--accent-ink`，可清理用 `--warn-soft` + `--warn`，只读用 `--border-card` 描边 + `--text-3`。窄屏 `≤640px` 时说明文字落到下一行，色点列保持对齐。
+- **状态说明清单**：`--surface-card` 底 + `1px solid var(--border-card)` 描边 + 10px 圆角；每行四列 `6px auto minmax(0,1fr) auto`（色点 / 类别 / 处置说明 / 状态标签），行间用 `--border-soft` 分隔，`10px 14px` 内边距；类别 12px / 600 / `--text-1`，说明 11.5px / `--text-2`。左侧色点只做三分类锚点（蓝=云端独有、琥珀=可清理、灰=待确认）；右侧状态标签只表达能否操作：可清理用 `--warn-soft` + `--warn`，仅展示 / 只读用 `--border-card` 描边 + `--text-3`。窄屏 `≤640px` 时说明文字落到下一行，色点列保持对齐。
 - **动作栏**：横向 flex + `8px` gap + 允许换行；主次按钮统一 26px 高、7px 圆角、11px / 600，只有整页唯一主操作使用淡蓝强调；hover 只换描边和字色（`--accent-strong`），不改变按钮高度；运行中 disabled 保留 `opacity: 1` 并显示旋转指示器。
 - 参考实现：`web/src/components/settings/CloudDiffTab.vue`。
 

@@ -25,7 +25,7 @@ import { version as appVersion } from '../../../package.json'
 
   <p class="about-intro">
     iCloud
-    同步先把云端照片在本机留一份；对齐检查用云端清单核对本地，可补下缺失项并清理云端已删的残留；云端空间释放把占空间的大件搬进本地导入目录，腾出云端配额。三件事合起来是一个库，在照片墙上照常翻看。
+    同步先把云端照片在本机留一份，也是补下缺失项的入口；对齐检查用云端清单核对本地，列出差异并清理云端已删的本地残留；云端空间释放把占空间的大件搬进本地导入目录，腾出云端配额。三件事合起来是一个库，在照片墙上照常翻看。
   </p>
 
   <div class="about-label">功能</div>
@@ -121,7 +121,7 @@ import { version as appVersion } from '../../../package.json'
       </svg>
       <div class="feat-body">
         <div class="feat-t">云端对齐检查</div>
-        <div class="feat-d">用云端清单核对本地，补下缺失、确认清理云端已删的残留</div>
+        <div class="feat-d">用云端清单核对本地，标出差异并清理云端已删残留；补下载走同步</div>
       </div>
     </div>
     <div class="feat">
