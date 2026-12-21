@@ -129,17 +129,19 @@ async function onDialogChanged(): Promise<void> {
 
     <ErrorBox :text="error" />
 
-    <div class="sv-stat">
-      <span class="k">云端备份目录 · 视频</span>
-      <span class="v"
-        >{{ icloudVideos.toLocaleString('zh-CN') }} 个<em v-if="icloudBytes > 0">
-          · {{ formatBytes(icloudBytes) }}</em
-        ></span
-      >
-    </div>
-    <div class="sv-stat">
-      <span class="k">本地导入目录 · 视频</span>
-      <span class="v">{{ importedVideos.toLocaleString('zh-CN') }} 个</span>
+    <div class="sv-stats">
+      <div class="sv-stat">
+        <span class="k">云端备份目录 · 视频</span>
+        <span class="v"
+          >{{ icloudVideos.toLocaleString('zh-CN') }} 个<em v-if="icloudBytes > 0">
+            · {{ formatBytes(icloudBytes) }}</em
+          ></span
+        >
+      </div>
+      <div class="sv-stat">
+        <span class="k">本地导入目录 · 视频</span>
+        <span class="v">{{ importedVideos.toLocaleString('zh-CN') }} 个</span>
+      </div>
     </div>
 
     <div class="sv-entry">
@@ -219,9 +221,7 @@ async function onDialogChanged(): Promise<void> {
 </template>
 
 <style scoped>
-.sv-page {
-  padding-bottom: 8px;
-}
+/* ===== 云端空间释放：头部 + 摘要卡 + 状态卡 + 按钮，全部走公共语义令牌（见 DESIGN.md） ===== */
 .sv-title {
   font-size: 15px;
   font-weight: 700;
@@ -235,103 +235,145 @@ async function onDialogChanged(): Promise<void> {
   letter-spacing: 0.2px;
 }
 .sv-sub {
-  margin: 4px 0 18px;
-  font-size: 12px;
+  margin: 4px 0 14px;
+  font-size: 11.5px;
+  line-height: 1.55;
   color: var(--text-2);
 }
 
+/* 两行当前事实：浅底摘要卡，口径与详情大图缓存的合计条一致 */
+.sv-stats {
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  overflow: hidden;
+}
 .sv-stat {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  padding: 11px 0;
-  border-bottom: 1px solid var(--border);
+  padding: 9px 12px;
+}
+.sv-stat + .sv-stat {
+  border-top: 1px solid var(--border-soft);
 }
 .sv-stat .k {
   flex: 0 0 108px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-2);
 }
 .sv-stat .v {
-  font-size: 12.5px;
   color: var(--text-1);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 .sv-stat .v em {
   font-style: normal;
+  font-weight: 400;
   color: var(--text-3);
 }
 
 .sv-entry {
-  margin-top: 22px;
+  margin-top: 16px;
 }
 .sv-entry p {
   margin: 0;
   font-size: 11.5px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--text-2);
 }
 .sv-entry .sv-btn {
-  margin-top: 12px;
+  margin-top: 10px;
 }
-.sv-note {
-  margin-top: 14px !important;
-  font-size: 11px !important;
-  color: var(--text-3) !important;
+.sv-entry .sv-note {
+  margin-top: 10px;
+  font-size: 10.5px;
+  line-height: 1.65;
+  color: var(--text-3);
 }
-.sv-note.warn {
-  color: #b07400 !important;
+.sv-entry .sv-note.warn {
+  color: var(--warn);
 }
 
+/* 动作按钮：普通态白底描边，整页唯一主操作淡蓝强调 */
 .sv-btn {
-  padding: 5px 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--bg-panel);
-  color: var(--text-2);
-  font-size: 11.5px;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
   cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease,
+    background 0.16s ease;
 }
 .sv-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
+}
+.sv-btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .sv-btn:disabled {
+  opacity: 0.6;
   cursor: not-allowed;
-  color: var(--text-3);
-  opacity: 0.7;
 }
 .sv-btn.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-  font-weight: 600;
+  border-color: color-mix(in srgb, var(--accent-strong) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-strong) 8%, transparent);
+  color: var(--accent-ink);
 }
 .sv-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  color: #fff;
+  border-color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-strong) 15%, transparent);
+  color: var(--accent-ink);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-strong) 12%, transparent);
 }
 .sv-btn.primary:disabled {
-  background: var(--bg-field);
   border-color: var(--border);
+  background: var(--bg-field);
   color: var(--text-3);
+  box-shadow: none;
 }
-/* 小号按钮：存储页的两处内联操作（补搬 / 清理缓存）共用 */
+/* 内联小按钮（补搬）：高度与圆角不变，只收窄左右内边距 */
 .sv-btn.small {
-  padding: 4px 10px;
-  font-size: 11px;
-  border-radius: 6px;
+  padding: 0 10px;
 }
+
+/* 迁移进行中：浅蓝提示条，圆点用脉冲表示正在进行 */
 .sv-running {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 18px;
-  font-size: 11.5px;
-  color: var(--text-2);
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 14px;
+  padding: 8px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 20%, var(--border-card));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-strong) 5%, var(--bg-panel));
+  color: var(--text-1);
+  font-size: 11px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
 }
 .sv-running .dot {
-  width: 7px;
-  height: 7px;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--accent);
   animation: sv-pulse 1.4s ease-in-out infinite;
@@ -348,51 +390,76 @@ async function onDialogChanged(): Promise<void> {
     opacity: 1;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .sv-running .dot {
+    animation: none;
+  }
+}
 
+/* 已迁移进度：浅卡片 + 线性进度条 */
 .sv-done {
-  margin-top: 26px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-card);
 }
 .sv-done-row {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 6px;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 7px;
+  color: var(--text-2);
   font-size: 11px;
-  color: var(--text-3);
+}
+.sv-done-row span:last-child {
+  color: var(--text-1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .sv-bar {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--bg-field);
+  height: 6px;
+  border-radius: 999px;
+  background: var(--chart-idle);
   overflow: hidden;
 }
 .sv-bar > i {
   display: block;
   height: 100%;
-  border-radius: 2px;
+  border-radius: 999px;
   background: var(--accent);
   transition: width 0.4s ease;
 }
+@media (prefers-reduced-motion: reduce) {
+  .sv-bar > i {
+    transition: none;
+  }
+}
 
+/* 待补搬 / 失败：统一用 --danger 派生浅底与描边，列表内容保持中性文字色 */
 .sv-stuck {
-  margin-top: 14px;
-  padding: 9px 11px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent);
   border-radius: 8px;
-  background: rgb(217 83 79 / 10%);
-  color: #b03a37;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--text-1);
   font-size: 11px;
   line-height: 1.6;
 }
 .sv-stuck-head {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
 }
 .sv-stuck-head > span {
-  flex: 1 1 auto;
+  flex: 1 1 240px;
+  color: var(--danger);
 }
 .sv-stuck-head .sv-btn {
   flex: 0 0 auto;
-  margin-top: 1px;
 }
 .sv-stuck-list {
   margin: 8px 0 0;
@@ -406,8 +473,8 @@ async function onDialogChanged(): Promise<void> {
   align-items: baseline;
   gap: 8px;
   padding: 2px 0;
+  color: var(--text-1);
   font-size: 10.5px;
-  color: #8f4a47;
 }
 .sv-stuck-list .n {
   flex: 1 1 auto;
@@ -418,48 +485,65 @@ async function onDialogChanged(): Promise<void> {
 }
 .sv-stuck-list .s {
   flex: 0 0 auto;
-  color: #a8605c;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .sv-stuck-list .e {
   flex: 0 1 auto;
-  color: #a8605c;
-  opacity: 0.85;
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sv-stuck-more {
   margin: 6px 0 0;
+  color: var(--text-3);
   font-size: 10.5px;
-  color: #a8605c;
 }
 .sv-stuck-msg {
   margin: 8px 0 0;
+  color: var(--danger);
   font-size: 10.5px;
-  color: #8f4a47;
 }
 
+/* 规则说明：浅卡片承载，不用 --text-3 写长句 */
 .sv-rules {
-  margin: 22px 0 0;
-  padding: 0;
+  margin: 14px 0 0;
+  padding: 9px 12px;
   list-style: none;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-card);
 }
 .sv-rules li {
   position: relative;
-  padding: 3px 0 3px 13px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--text-3);
+  padding: 3px 0 3px 12px;
+  font-size: 10.5px;
+  line-height: 1.65;
+  color: var(--text-2);
 }
 .sv-rules li::before {
   content: '';
   position: absolute;
-  left: 0;
+  left: 1px;
   top: 10px;
   width: 4px;
   height: 4px;
   border-radius: 50%;
   background: var(--text-3);
-  opacity: 0.6;
+  opacity: 0.65;
+}
+
+@media (max-width: 640px) {
+  .sv-stat {
+    flex-wrap: wrap;
+    gap: 2px 10px;
+  }
+  .sv-stat .k {
+    flex-basis: 100%;
+  }
+  .sv-stuck-head > span {
+    flex-basis: 100%;
+  }
 }
 </style>
