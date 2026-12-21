@@ -1,8 +1,8 @@
 # HTTP API 速查
 
-> 状态：现行（由 `npm run docs:check` 校验路由路径完整性）  
-> 最后校验日期：2026-12-17  
-> 对应代码范围/提交：main `bd2c1bf`  
+> 状态：现行（由 `npm run docs:check` 校验路由路径完整性）
+> 最后校验日期：2026-12-21
+> 对应代码范围/提交：main `bd2c1bf`
 > 唯一事实源声明：路径、方法、请求体与权限以 `server/src/routes/`、`server/src/http/library-scope.ts` 为准；本文件只做分组速查，字段级细节以代码/类型为准。
 
 ## 通用约定
@@ -10,7 +10,7 @@
 - 所有接口在 `/api` 下，JSON 交互；认证用 cookie 会话。除 `GET /api/session` 与登录/登出等公开动作外，`/api/*` 未登录一律 `401 { error, code: 'UNAUTHENTICATED' }`。
 - 失败响应统一 `{ error: 人话, code: 机器码 }`；500 只对外返回「服务器内部错误」，细节进日志。前端按 `code` 分支。
 - 库上下文显式化：按库请求携带 `lib`（query/路径参数）或依赖浏览器 `plib_lib` cookie 提示，解析优先级：显式参数 > 自己名下的 cookie 提示 > 自己第一个库；读内容必须是该库 owner，写操作必须是该库 owner（不再要求「当前挂载库」）；无可见库读内容返回 409 `NO_LIBRARY_SCOPE`（`/api/stats` 例外回零值快照）。
-- 后台并发不是拒绝理由：全局硬件槽位满时任务排队等待（同库互斥冲突仍返回 409，如 `LIBRARY_BUSY`）；删库中该库请求返回 409 `LIBRARY_DELETING`。`GET /api/stats` 的 `resources` 字段下发硬件资源画像与前端缩略图预算。
+- 后台并发不是拒绝理由：全局硬件槽位满时任务排队等待（同库互斥冲突仍返回 409，如 `LIBRARY_BUSY`）；删库中该库请求返回 409 `LIBRARY_DELETING`。`GET /api/stats` 的 `resources` 字段下发硬件资源画像与前端缩略图预算，`scheduler` 字段下发实时弹性调度快照（总预算/共享池上限与当前值、三类运行与等待计数、`waitMs` 排队等待统计、自适应上次采样、重型解码与长任务运行等待数；默认不固定交互保留，`interactiveReserved=0`，交互靠最高优先级插队）。
 - 跨源请求只放行同源与 Vite 开发服务器（5173），其他 Origin 的非 GET/HEAD 请求返回 403；curl/本地脚本无 Origin 正常放行。
 - 视频流/静态资源支持 HTTP Range（206）；缩略图带 ETag 长缓存。
 

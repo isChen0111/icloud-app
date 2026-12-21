@@ -26,12 +26,20 @@ import { resolveInsideRoot } from '../utils/path.js'
 import { ffprobeJson, runFfmpeg, runFfmpegToBuffer } from '../ffmpeg.js'
 import { isHdrTransfer, probeMp4 } from '../metadata/mp4Probe.js'
 import { createLogger } from '../core/logger.js'
-import { resourceProfile, Semaphore } from '../core/resources.js'
+import { resourceProfile, PrioritySemaphore } from '../core/resources.js'
 
 const log = createLogger('thumbs')
 
-/** 重型解码（HEIC/视频抽帧）全局信号量：受内存/CPU 预算约束，交互/后台一视同仁排队，不拒绝 */
-const heavySlots = new Semaphore(resourceProfile.heavy.concurrency)
+/**
+ * 重型解码（HEIC/视频抽帧）全局信号量：受内存/CPU 预算约束，不能被其他类别借走；
+ * 等待顺序交互优先于后台预热（同级 FIFO），不拒绝任务。
+ */
+const heavySlots = new PrioritySemaphore(resourceProfile.heavy.concurrency)
+
+/** 供 /api/stats 展示重型解码当前运行/等待数 */
+export function getHeavySlotMetrics(): { limit: number; running: number; waiting: number } {
+  return { limit: heavySlots.limit, running: heavySlots.running, waiting: heavySlots.waiting }
+}
 
 // 单张图内部线程数由资源画像推导（libvips 线程 × 外层并发受 CPU 预算约束）
 sharp.concurrency(resourceProfile.thumb.perJobThreads)
@@ -272,7 +280,7 @@ async function generate(
 
     if (row.type === 'video') {
       // —— 视频：ffmpeg 抽帧 → sharp 缩放（帧走 PAM 无损管道，不落临时文件）——
-      const releaseHeavy = await heavySlots.acquire()
+      const releaseHeavy = await heavySlots.acquire(priority)
       let frame: FrameSource
       try {
         frame = await videoFrameSource(abs, target, row.duration, priority, lib.cacheDir)
@@ -293,7 +301,7 @@ async function generate(
       }
     } else if (isHeic(row.file_path)) {
       // —— HEIC：sharp 官方预编译无 HEVC 解码器 → 用 ffmpeg(libheif) 解码，PAM 无损管道直送 sharp ——
-      const releaseHeavy = await heavySlots.acquire()
+      const releaseHeavy = await heavySlots.acquire(priority)
       let frame: FrameSource
       try {
         frame = await heicFrameSource(abs, priority, lib.cacheDir)

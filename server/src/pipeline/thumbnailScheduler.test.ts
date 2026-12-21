@@ -159,7 +159,7 @@ describe('ThumbnailScheduler 交互优先', () => {
   })
 })
 
-describe('ThumbnailScheduler 交互保留槽位不变量', () => {
+describe('ThumbnailScheduler 交互保留能力（预留给未来动态保留升级）', () => {
   test('concurrency=2 / reserved=1：后台最多占 1 个，交互任务用保留槽立即执行', async () => {
     const scheduler = new ThumbnailScheduler({
       concurrency: 2,

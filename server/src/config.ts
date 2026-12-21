@@ -89,8 +89,8 @@ export const config = {
    * 缩略图总并发槽位（进程级硬上限）。
    *
    * 2026-12-17 起不再在这里自己算核数：统一由 `core/resources.ts` 的 `resourceProfile`
-   * 根据本机 CPU/内存推导，并支持 THUMB_CONCURRENCY 覆盖；交互保留槽位与后台槽位
-   * （可运行中自适应调整）都在资源画像里描述，这里保留字段是为了让 stats/测试读取总槽位。
+   * 根据本机 CPU/内存推导，并支持 THUMB_CONCURRENCY 覆盖；默认不固定交互保留
+   * （交互缩略图靠优先级插队），后台共享池可在运行中自适应调整，这里保留字段是为了让 stats/测试读取总槽位。
    */
   thumbConcurrency: resourceProfile.thumb.total,
 
