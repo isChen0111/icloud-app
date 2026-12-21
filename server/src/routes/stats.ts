@@ -28,7 +28,8 @@ import { yieldToEventLoop } from '../core/async.js'
 import { config } from '../config.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
 import { runScan, scanProgress } from '../scanner/index.js'
-import { getThumbnailProgress, getQueueMetrics, queueSize } from '../pipeline/queue.js'
+import { getThumbnailProgress, getQueueMetrics, queueSize, getAdaptiveSnapshot } from '../pipeline/queue.js'
+import { getHeavySlotMetrics } from '../pipeline/thumbnails.js'
 import { getCurrentLibrary } from '../context.js'
 import { syncState } from '../icloudpd/state.js'
 import { importState, publicImportState, isImportBusy } from '../import/state.js'
@@ -40,9 +41,24 @@ import { getDataVersion } from '../db/dataVersion.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 import { activeJob, type JobInfo } from '../core/jobs.js'
-import { publicResourceSnapshot } from '../core/resources.js'
+import { publicResourceSnapshot, taskSlots } from '../core/resources.js'
+import { resourceScheduler } from '../core/resourceScheduler.js'
 
 const log = createLogger('stats')
+
+/** 实时调度快照：共享计算池 + 自适应采样 + 重型解码/长任务运行等待数 */
+function schedulerSnapshot(): Record<string, unknown> {
+  return {
+    ...resourceScheduler.snapshot(),
+    adaptive: getAdaptiveSnapshot(),
+    heavy: getHeavySlotMetrics(),
+    tasks: {
+      limit: taskSlots.limit,
+      running: taskSlots.running,
+      waiting: taskSlots.waiting,
+    },
+  }
+}
 
 /** 体积缓存文件（落盘，避免每次启动重算）。取当前激活库 cacheDir（切库后自动跟随） */
 function statsCachePath(): string {
@@ -157,6 +173,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       thumbConcurrency: config.thumbConcurrency,
       // 资源画像与自适应槽位快照：前端缩略图调度器用 resources.client.thumbConcurrency
       resources: publicResourceSnapshot(),
+      scheduler: schedulerSnapshot(),
       thumbQueueMetrics: { running: 0, interactiveRunning: 0, interactiveWaiting: 0, cancelled: 0 },
       thumbnails: { status: 'idle' as const, total: 0, processed: 0, completed: 0, pending: 0, failed: 0 },
       ignoredThumbnails: 0,
@@ -303,6 +320,8 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       // 保留 thumbConcurrency 字段兼容旧前端 = 总槽位上限
       thumbConcurrency: config.thumbConcurrency,
       resources: publicResourceSnapshot(),
+      // 实时调度器快照（弹性共享池 / 自适应采样 / 重型解码与长任务运行等待数）
+      scheduler: schedulerSnapshot(),
       // F-02 诊断指标：运行中 / 交互运行中 / 交互等待 / 已跳过（客户端断开被拦下的请求）
       thumbQueueMetrics: getQueueMetrics(),
       thumbnails: adjustedThumbnailProgress,

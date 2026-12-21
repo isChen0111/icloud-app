@@ -1,13 +1,13 @@
 /**
- * 缩略图任务队列（多库 + 硬件自适应版，2026-12-17 重构）
+ * 缩略图任务队列（多库 + 弹性共享预算版，2026-12-21）
  *
  * 与旧版的区别：
  *   - **不再有「切库世代作废」**：切库只是前端视图切换，后端不再清队列/关库/停 watcher。
  *     每个任务入队时捕获所属库的 LibraryPaths，执行时用 `runWithLibrary` 绑定该库，
  *     因此任务无论何时被调度都不会串库或被别的库操作作废；
- *   - 全局调度器读取 `resourceProfile`：总槽位 = profile.thumb.total，交互保留槽位
- *     = profile.thumb.interactive；后台槽位初始 = total - interactive，并由
- *     AdaptiveBackgroundController 根据事件循环延迟与可用内存动态调低/恢复；
+ *   - 全局调度器读取 `resourceProfile` 并经 `resourceScheduler` 共享预算：
+ *     交互缩略图最高优先（默认不固定保留，靠优先级拿下一个空位）；后台缩略图与扫描
+ *     共用共享弹性池；自适应控制器按事件循环、内存与 CPU 反馈只调整共享池容量；
  *   - 缩略图账本继续按 libraryId 分片。
  */
 import { getDb } from '../db/index.js'
@@ -16,6 +16,7 @@ import { ThumbnailScheduler, type ThumbnailQueueMetrics } from './thumbnailSched
 import { createLogger } from '../core/logger.js'
 import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { AdaptiveBackgroundController, resourceProfile } from '../core/resources.js'
+import { resourceScheduler } from '../core/resourceScheduler.js'
 
 const log = createLogger('queue')
 
@@ -23,19 +24,28 @@ const scheduler = new ThumbnailScheduler({
   concurrency: resourceProfile.thumb.total,
   interactiveReserved: resourceProfile.thumb.interactive,
   backgroundConcurrency: resourceProfile.thumb.backgroundInitial,
+  scheduler: resourceScheduler,
 })
 
-/** 后台缩略图并发自适应：只降后台槽位，交互保留槽位固定不动 */
+/** 共享弹性池自适应：只调扫描 + 后台缩略图共用的共享池；交互默认不固定保留，靠优先级插队 */
 const adaptiveBackground = new AdaptiveBackgroundController({
   initial: resourceProfile.thumb.backgroundInitial,
   min: resourceProfile.thumb.backgroundMin,
   max: resourceProfile.thumb.backgroundMax,
   onAdjust: (value) => {
     scheduler.setBackgroundConcurrency(value)
-    log.info(`[queue] 后台缩略图并发调整为 ${value}/${resourceProfile.thumb.total - resourceProfile.thumb.interactive}`)
+    log.info(`[queue] 共享计算池容量调整为 ${value}/${resourceProfile.thumb.backgroundMax}`)
   },
 })
 adaptiveBackground.start()
+
+/** 供 /api/stats 展示上一次自适应采样与当前共享池额度 */
+export function getAdaptiveSnapshot() {
+  return {
+    ...adaptiveBackground.snapshot(),
+    sharedCapacity: scheduler.backgroundLimit,
+  }
+}
 
 export interface ThumbnailProgress {
   status: 'idle' | 'preparing' | 'done'

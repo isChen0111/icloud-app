@@ -1,8 +1,8 @@
 # 架构决策记录（ADR）
 
-> 状态：现行  
-> 最后校验日期：2026-12-18  
-> 对应代码范围/提交：main（多库独立运行时 + 硬件自适应资源调度）  
+> 状态：现行
+> 最后校验日期：2026-12-21
+> 对应代码范围/提交：main（多库独立运行时 + 弹性 QoS 资源调度）
 > 唯一事实源声明：本目录是已拍板、长期有效决策的唯一事实源。模板固定四段：**背景 / 选项 / 决定 / 后果**；落定后不改正文，被推翻时新增一条并标注 `Supersedes ADR-xxxx`。
 
 ## 索引
@@ -15,8 +15,9 @@
 | [0004](./0004-user-library-security.md) | 用户与库权限边界 | 库归属人、超管范围、单会话、无库级共享（单活跃库部分已由 0007 取代） |
 | [0005](./0005-performance-tradeoffs.md) | 性能优化原则与取舍 | 先测量后优化、并发预算、否决项与不做项 |
 | [0006](./0006-data-root-and-portable-release.md) | 数据根与绿色离线包 | `data-dir.txt`、便携运行、日志与密码重置后路 |
-| [0007](./0007-per-library-runtime-and-adaptive-resources.md) | 多库独立运行时与硬件自适应资源调度 | 移除单活跃库、显式库上下文、每库状态/watcher/队列、全局槽位与 AIMD 后台降载（取代 ADR-0004 中单活跃库部分） |
+| [0007](./0007-per-library-runtime-and-adaptive-resources.md) | 多库独立运行时与硬件自适应资源调度 | 移除单活跃库、显式库上下文、每库状态/watcher/队列、全局槽位与 AIMD 后台降载（取代 ADR-0004 中单活跃库部分；固定槽位与自适应部分已由 0010 升级） |
 | [0008](./0008-data-version-change-signal.md) | 用持久化 dataVersion 作为真实数据变更信号 | `app_meta.data_version` 仅真实变更递增、跨重启保持；体积/计数缓存、前端刷新、重复计数统一只认它（取代 ADR-0002/0005 中 `runId`/`assetsChanged` 刷新判定） |
 | [0009](./0009-transfer-watcher-pause-adaptive-preview.md) | 同步/导入期间暂停目录监听 + 自适应预览扫描 | 每库默认停 watcher + 自适应预览（首屏快、后续稀），收尾全量扫描并恢复监听；`libraries.pause_watcher_during_transfer` 可关 |
+| [0010](./0010-elastic-qos-resource-scheduler.md) | 弹性 QoS 资源调度 | 总计算预算 + 全共享弹性池 + 交互优先（默认不固定保留，预留动态保留能力）+ 反馈自适应；重型解码优先级队列；`/api/stats.scheduler` 遥测与排队等待统计 |
 
 历史决策明细（2026-09 至 2026-12-16 的逐条理由）保留在 `docs/archive/CONTEXT-项目上下文快照-2026-12-17-治理前.md` 第二节；与 ADR 冲突时以 ADR 与代码为准。

@@ -1,31 +1,32 @@
 /**
- * 缩略图任务调度器（多库硬件自适应版，2026-12-17 重构）
+ * 缩略图任务调度器（弹性共享预算版，2026-12-21）
  *
- * 两条硬约束：
- *   1. **总运行数永不超过总槽位**（`concurrency`）——单一的「执行队列」centralQueue 负责，
- *      交互与后台任务最终都在这里按总并发执行，结构上不可能超限；
- *   2. **交互保留槽位不被后台占用**——后台任务先经过 backgroundGate（独立并发闸门），
- *      其上限初始为 `total - interactiveReserved`，运行中可按事件循环/内存反馈动态调低
- *      或恢复。交互任务不经 backgroundGate，直接进 centralQueue 且 priority 更高，因此
- *      即使后台很多、机器吃紧，也始终有空槽位供用户正在看的缩略图立即执行。
+ * 底层由 core/resourceScheduler.ts 的统一调度器提供：
+ *   - 交互缩略图走 interactive 队列，最高优先级、受总预算约束（默认不固定保留）；
+ *   - 后台缩略图走 thumbnail-background 队列，与 scan 共用共享弹性池；
+ *   - 后台缩略图最多使用「共享池当前额度」，扫描等待时优先拿下一个空位；
+ *   - 运行中总任务数永不超过总计算预算，后台（扫描 + 后台缩略图）永不超过共享池额度；
+ *   - 固定交互保留能力保留（interactiveReserved 默认 0），预留给未来动态保留升级。
  *
- * 保留旧版「交互优先插队 + 后台填满可用槽位」语义：当没有交互任务时，后台可以填满
- * 留给它的全部后台槽位（低配机器留 1 个给交互，高配机器总槽位更大）；后台槽位上限
- * 动态调整不会拒绝任务，只是让后台排队慢一点。
+ * 本类保留原有对外接口（submit / metrics / queuedCount / onIdle / setBackgroundConcurrency），
+ * 主要给 pipeline/queue.ts 与既有单测使用；独立构造时默认创建一个只管理缩略图的调度器，
+ * 传入 `scheduler` 时复用进程级共享实例（让扫描与缩略图共享预算）。
  */
-import PQueue from 'p-queue'
+import { ResourceScheduler } from '../core/resourceScheduler.js'
 
 export interface ThumbnailSchedulerOptions {
-  /** 总并发预算（后台 + 交互同时运行的任务总数上限） */
+  /** 总计算预算（后台 + 交互同时运行的任务总数上限） */
   concurrency: number
-  /** 固定留给交互任务的槽位数（默认 0 = 兼容旧语义，后台可占满全部槽位） */
+  /** 固定留给交互任务的额度（默认 0 = 不固定保留，后台可占满全部额度；预留给动态保留升级） */
   interactiveReserved?: number
-  /** 后台槽位初始值（默认 = concurrency - interactiveReserved） */
+  /** 共享池初始额度（默认 = concurrency - interactiveReserved） */
   backgroundConcurrency?: number
+  /** 可选：复用外部共享调度器（由 queue.ts 传入进程级单例） */
+  scheduler?: ResourceScheduler
 }
 
 export interface ThumbnailQueueMetrics {
-  /** 当前正在运行的任务总数（后台 + 交互） */
+  /** 当前正在运行的缩略图任务总数（后台 + 交互） */
   running: number
   /** 正在运行的交互任务数（浏览中照片的生成请求） */
   interactiveRunning: number
@@ -33,111 +34,83 @@ export interface ThumbnailQueueMetrics {
   interactiveWaiting: number
   /** 因客户端断开被跳过的请求累计数 */
   cancelled: number
-  /** 后台槽位当前上限（自适应调整时变化） */
+  /** 当前共享池额度（扫描 + 后台缩略图；兼容旧字段名 backgroundLimit） */
   backgroundLimit: number
-  /** 当前后台运行数（估算：总运行 - 交互运行） */
+  /** 当前后台缩略图运行数 */
   backgroundRunning: number
+  /** 共享池（扫描 + 后台缩略图）当前运行数与等待数 */
+  sharedRunning: number
+  scanRunning: number
+  scanWaiting: number
 }
 
-/** 任务优先级：交互 = 急诊（插队），后台 = 普通门诊（排队） */
-const PRIORITY = {
-  interactive: 10,
-  background: 0,
-} as const
-
 export class ThumbnailScheduler {
-  /** 执行队列：所有任务真正在这里运行，总并发永不超限 */
-  private readonly centralQueue: PQueue
-  /** 后台闸门：限制后台任务可占用的最大槽位（交互保留槽位不被后台吃掉） */
-  private readonly backgroundGate: PQueue
+  private readonly scheduler: ResourceScheduler
   private readonly totalConcurrency: number
   private readonly interactiveReserved: number
-
-  private interactiveRunningCount = 0
-  private interactiveWaitingCount = 0
   private cancelledCount = 0
 
   constructor(options: ThumbnailSchedulerOptions) {
-    this.totalConcurrency = Math.max(1, Math.floor(options.concurrency))
-    // 保留槽位最多只能占总槽位的「除一个后台槽位以外的部分」：若 total=1 且传 reserved=1，
-    // 后台可占用的上限会被 Math.max(1, total-reserved) 抬成 1，后台就会占满唯一槽位，
-    // 交互保留形同虚设。这里把预留数钳制到 total-1（total=1 时即不预留），与资源画像口径一致。
-    this.interactiveReserved = Math.max(
-      0,
-      Math.min(
-        Math.max(0, this.totalConcurrency - 1),
-        Math.floor(options.interactiveReserved ?? 0),
-      ),
-    )
-    this.centralQueue = new PQueue({ concurrency: this.totalConcurrency })
-    const maxBackground = Math.max(1, this.totalConcurrency - this.interactiveReserved)
-    const initialBackground = Math.max(
-      1,
-      Math.min(maxBackground, Math.floor(options.backgroundConcurrency ?? maxBackground)),
-    )
-    this.backgroundGate = new PQueue({ concurrency: initialBackground })
+    if (options.scheduler) {
+      this.scheduler = options.scheduler
+    } else {
+      const total = Math.max(1, Math.floor(options.concurrency))
+      const reserved = Math.max(
+        0,
+        Math.min(Math.max(0, total - 1), Math.floor(options.interactiveReserved ?? 0)),
+      )
+      const maxBackground = Math.max(1, total - reserved)
+      const initialBackground = Math.max(
+        1,
+        Math.min(maxBackground, Math.floor(options.backgroundConcurrency ?? maxBackground)),
+      )
+      this.scheduler = new ResourceScheduler({
+        totalCapacity: total,
+        interactiveReserved: reserved,
+        sharedMin: 1,
+        sharedInitial: initialBackground,
+        sharedMax: maxBackground,
+        scanMaxConcurrent: 0,
+        thumbnailBackgroundMax: maxBackground,
+      })
+    }
+    this.totalConcurrency = this.scheduler.totalCapacity
+    this.interactiveReserved = this.scheduler.interactiveReserved
   }
 
   /**
-   * 提交一个任务。
-   * - interactive：直接进执行队列，priority 10 先于后台出队；
-   * - background：先过后台闸门，再进执行队列 priority 0；交互不足时填满后台可用槽位。
+   * 提交一个缩略图任务。
+   * - interactive：最高优先级，默认不固定保留，等待下一个空位时优先派发；
+   * - background：与扫描共用共享池，等待扫描让出空位。
    */
   submit(job: () => Promise<unknown>, priority: 'interactive' | 'background'): Promise<unknown> {
-    const isInteractive = priority === 'interactive'
-    if (isInteractive) this.interactiveWaitingCount++
-
-    const wrapped = async (): Promise<unknown> => {
-      if (isInteractive) {
-        this.interactiveWaitingCount--
-        this.interactiveRunningCount++
-      }
-      try {
-        return await job()
-      } finally {
-        if (isInteractive) this.interactiveRunningCount--
-      }
-    }
-
-    if (isInteractive) {
-      return this.centralQueue.add(wrapped, { priority: PRIORITY.interactive })
-    }
-    // 后台：先占据一个后台槽位，再从后台闸门把真实任务提交到 centralQueue。
-    // 这样既不会超过「总槽位 - 交互保留」，也能在交互不足时使用全部后台槽位。
-    return this.backgroundGate.add(
-      () => this.centralQueue.add(wrapped, { priority: PRIORITY.background }),
-      { priority: PRIORITY.background },
-    ) as Promise<unknown>
+    return this.scheduler.submit(job, priority === 'interactive' ? 'interactive' : 'thumbnail-background')
   }
 
-  /** 当前积压任务数 = 排队中 + 运行中（供 /api/stats 展示） */
+  /** 当前缩略图积压数 = 排队中 + 运行中（不含扫描） */
   queuedCount(): number {
-    return (
-      this.centralQueue.size +
-      this.centralQueue.pending +
-      this.backgroundGate.size
-    )
+    return this.scheduler.queuedThumbnailCount()
   }
 
-  /** 等待队列彻底空闲（排队与运行都归零） */
+  /** 等待缩略图队列彻底空闲（排队与运行都归零；不等待扫描） */
   onIdle(): Promise<void> {
-    return Promise.all([this.backgroundGate.onIdle(), this.centralQueue.onIdle()]).then(() => undefined)
+    return this.scheduler.waitForThumbnailsIdle()
   }
 
-  /** 当前正在运行的任务数（单测断言并发不变量用） */
+  /** 当前正在运行的缩略图任务数（后台 + 交互） */
   get runningCount(): number {
-    return this.centralQueue.pending
+    const snap = this.scheduler.snapshot()
+    return snap.running.interactive + snap.running.thumbnailBackground
   }
 
-  /** 当前后台并发上限 */
+  /** 当前共享池额度（兼容旧字段：backgroundLimit） */
   get backgroundLimit(): number {
-    return this.backgroundGate.concurrency
+    return this.scheduler.currentSharedCapacity
   }
 
-  /** 动态调整后台并发上限：只影响之后派发的后台任务，不抢占已在运行的任务 */
+  /** 动态调整共享池额度：只影响之后派发，不抢占已在运行的任务 */
   setBackgroundConcurrency(n: number): void {
-    const maxBackground = Math.max(1, this.totalConcurrency - this.interactiveReserved)
-    this.backgroundGate.concurrency = Math.max(1, Math.min(maxBackground, Math.floor(n)))
+    this.scheduler.setSharedCapacity(n)
   }
 
   /** F-02 轻量版：记录一次因客户端断开被跳过（未开始生成）的请求 */
@@ -147,27 +120,31 @@ export class ThumbnailScheduler {
 
   /** 队列指标快照，供 /api/stats 与诊断 */
   metrics(): ThumbnailQueueMetrics {
+    const snap = this.scheduler.snapshot()
     return {
-      running: this.centralQueue.pending,
-      interactiveRunning: this.interactiveRunningCount,
-      interactiveWaiting: this.interactiveWaitingCount,
+      running: snap.running.interactive + snap.running.thumbnailBackground,
+      interactiveRunning: snap.running.interactive,
+      interactiveWaiting: snap.waiting.interactive,
       cancelled: this.cancelledCount,
-      backgroundLimit: this.backgroundGate.concurrency,
-      backgroundRunning: Math.max(0, this.centralQueue.pending - this.interactiveRunningCount),
+      backgroundLimit: snap.sharedCapacity,
+      backgroundRunning: snap.running.thumbnailBackground,
+      sharedRunning: snap.running.scan + snap.running.thumbnailBackground,
+      scanRunning: snap.running.scan,
+      scanWaiting: snap.waiting.scan,
     }
   }
 
-  /** 仅供测试/诊断：固定留给交互的槽位 */
+  /** 仅供测试/诊断：固定留给交互的额度（默认 0） */
   get reservedInteractiveSlots(): number {
     return this.interactiveReserved
   }
 
-  /** 仅供诊断：总并发 */
+  /** 仅供诊断：总计算预算 */
   get totalSlots(): number {
     return this.totalConcurrency
   }
 
-  /** 清空「已跳过」统计（不再用于切库：切库已不重置全局队列） */
+  /** 清空「已跳过」统计 */
   resetCounters(): void {
     this.cancelledCount = 0
   }

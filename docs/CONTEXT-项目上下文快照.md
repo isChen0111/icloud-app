@@ -35,7 +35,7 @@
 - 真实库（`PhotoLib/lib1` 等）与 `server/cache` 禁止写入型实验；性能验证只读或用临时库。
 - `icloudpd` 下载参数以 `--set-exif-datetime` 为准，不启用 `--xmp-sidecar`；时区口径见 ADR-0001。
 - 认证会话仍全局唯一（icloudpd 8080 端口冲突），记录 `libraryId` 并只阻塞同库目标/给出他库提示；切库不停，删库精确释放。
-- `tasks.maxConcurrent` 槽位满时只排队不拒绝；交互缩略图槽位固定保留，不参与后台降载。
+- `tasks.maxConcurrent` 槽位满时只排队不拒绝；缩略图交互请求最高优先、默认不固定保留额度（总预算与扫描/后台缩略图共享，自适应只调共享池；预留动态交互保留能力供后续升级）。
 - 信息页「来源」只标目录归属：云朵图标 +「云端备份目录」（`icloud/`）或文件夹图标 +「本地导入目录」（`import/`）；不展示对齐检查快照、迁移历史、状态胶囊或路径 Tooltip。
 
 ## 四、本轮入口（先读什么）
@@ -45,11 +45,11 @@
 | AI/协作者最短入口 | 根 `AGENTS.md` |
 | 文档总索引与有效性 | `docs/README.md` |
 | 系统现状与架构 | `docs/架构/index.md`（5 篇）、`docs/参考/技术栈与运行环境.md` |
-| 多库运行时与资源调度决策 | `docs/adr/0007-per-library-runtime-and-adaptive-resources.md` |
+| 多库运行时与资源调度决策 | `docs/adr/0007-per-library-runtime-and-adaptive-resources.md`、`docs/adr/0010-elastic-qos-resource-scheduler.md` |
 | 性能优化取舍与收口结果 | `docs/adr/0005-performance-tradeoffs.md`、`docs/archive/性能审查与优化方案-2026-12-17.md` |
 | 用户操作说明 | `docs/使用指南.md`、根 `README.md` |
 | 产品定位 / 不做边界 | `docs/产品定位.md`、`docs/参考/不做清单与产品边界.md` |
-| 长期决策（0001~0009） | `docs/adr/README.md` |
+| 长期决策（0001~0010） | `docs/adr/README.md` |
 | 配置 / API 速查 | `docs/参考/配置与环境变量.md`、`docs/参考/API.md` |
 | 黑盒行为与踩坑实测 | `docs/参考/踩坑与实测.md` |
 | 协作流程与用户偏好 | `docs/参考/协作约定与用户偏好.md` |

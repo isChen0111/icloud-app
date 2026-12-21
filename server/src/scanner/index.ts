@@ -28,7 +28,7 @@ import { resetThumbnailProgress } from '../pipeline/queue.js'
 import { createLogger } from '../core/logger.js'
 import { libraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
-import { resourceProfile, Semaphore } from '../core/resources.js'
+import { resourceScheduler } from '../core/resourceScheduler.js'
 import { collectMediaFiles } from './collect.js'
 import { probeAll } from './probe.js'
 import { ingestAssets, loadExistingMeta, loadLiveVideoCidHints } from './ingest.js'
@@ -93,8 +93,8 @@ interface ScanChainEntry {
   pending: number
 }
 const scanChains = new Map<string, ScanChainEntry>()
-/** 全局扫描槽位：跨库最多同时执行 profile.scan.maxConcurrent 个扫描（其余排队，不拒绝） */
-const scanSlots = new Semaphore(resourceProfile.scan.maxConcurrent)
+// 扫描不再单独持有固定全局槽位：由统一弹性调度器按「交互优先 + 共享池」派发，
+// 与后台缩略图预热共享计算预算；同库串行仍由上面的 scanChains 保证。
 
 function scanChainKey(lib: LibraryPaths): string {
   return lib.libraryId !== null ? `id:${lib.libraryId}` : `path:${lib.dbPath}`
@@ -162,16 +162,13 @@ export function runScan(
   })
   const run = (): Promise<void> =>
     runWithLibrary(lib, async () => {
-      // 排队等全局扫描槽位时也让前端看到「正在扫描/排队中」，避免状态显示 idle
+      // 排队等共享计算池时也让前端看到「正在扫描/排队中」，避免状态显示 idle
       scanProgress.libraryId = lib.libraryId ?? 0
       scanProgress.status = 'scanning'
       scanProgress.message = '排队等待扫描资源…'
-      const release = await scanSlots.acquire()
-      try {
+      await resourceScheduler.submit(async () => {
         await doRunScan(source, options, lib)
-      } finally {
-        release()
-      }
+      }, 'scan')
     })
   const next = currentEntry.tail.then(run, run)
   // 链尾吞掉错误：只影响「排在它后面的」能否继续，本轮的拒绝仍通过 next 返回给调用方

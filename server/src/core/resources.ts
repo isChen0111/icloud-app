@@ -1,25 +1,37 @@
 /**
  * 本机资源画像与自适应并发预算
  *
- * 设计原则（2026-12-17 架构改造）：
+ * 设计原则（2026-12-17 架构改造 / 2026-12-21 弹性调度升级）：
  *   硬件限制只决定「跑多快、同时跑几个」，不决定「谁能不能做」。
- *   所有并发槽位与线程数都从这里统一推导，业务模块不再各自写死常量；
- *   运行中只动态调整后台并发（缩略图预热、扫描），交互保留槽位不参与降载。
+ *   所有并发预算与线程数都从这里统一推导，业务模块不再各自写死常量；
+ *   2026-12-21 起缩略图与扫描共用一份「总计算预算 + 共享弹性池」，
+ *   默认不固定预留交互额度：交互缩略图靠最高优先级拿下一个空位，后台任务把预算用满；
+ *   `thumb.interactive` 配置保留，预留给以后动态保留交互额度或多用户公平调度升级。
+ *   运行中只动态调整后台共享池额度，不抢占运行中任务。
  *
  * 参数选择参考：
  *   - Node 官方建议用 os.availableParallelism() 而不是 os.cpus().length 估算并行度；
- *   - sharp 的并发任务受 libuv 线程池影响（默认 4，需在 Node 启动前设置 UV_THREADPOOL_SIZE），
- *     sharp.concurrency() 控制的是单张图片内部线程数，两者相乘才是媒体 CPU 线程预算；
- *   - 事件循环延迟用 perf_hooks.monitorEventLoopDelay() 观测；Windows 上不依赖 os.loadavg()。
+ *   - 合成图片基准（server/scripts/bench-resource-scheduler.mjs）实测：6 核机器上
+ *     sharp 单图 1 线程 × 4 个并发任务，吞吐约为 2 线程 × 2 个任务的 1.8 倍、
+ *     约等于 2 线程 × 1 个后台任务的 3.5 倍，因此默认单图 1 线程、通过更多并发任务吃满核心；
+ *   - 事件循环延迟用 perf_hooks.monitorEventLoopDelay() 观测；Windows 上不依赖 os.loadavg()，
+ *     CPU 使用率由两次 os.cpus() 累计时间差估算。
  *
  * 所有预算都支持环境变量覆盖：
  *   RESOURCE_PROFILE=auto|low|medium|high
- *   THUMB_CONCURRENCY（总缩略图槽位）
+ *   THUMB_CONCURRENCY（总计算预算，兼容旧名；交互 + 扫描 + 后台缩略图同时运行上限）
  *   SCAN_CONCURRENCY / SCAN_WALK_CONCURRENCY / SCAN_STAT_CONCURRENCY / SCAN_PROBE_CONCURRENCY
  *   TASK_CONCURRENCY / HEAVY_CONCURRENCY
  */
 import os from 'node:os'
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks'
+import {
+  cpuBusyRatioBetween,
+  eventLoopPercentileToMs,
+  freeMemoryRatioNow,
+  readCpuTimes,
+  type CpuTimes,
+} from './runtimeTelemetry.js'
 
 export type ResourceTier = 'low' | 'medium' | 'high'
 
@@ -32,15 +44,22 @@ export interface ResourceProfile {
   /** 给系统/UI 预留后用于媒体与后台任务的核数 */
   usableCores: number
   thumb: {
-    /** 缩略图总槽位（后台 + 交互共享的硬上限） */
+    /**
+     * 总计算预算（交互缩略图 + 扫描 + 后台缩略图同时运行的任务总数上限）。
+     * 字段保留 thumb 名称是为了兼容前端 /api/stats.resources 与既有测试；
+     * 语义上已从「缩略图固定槽位」升级为「共享计算预算」。
+     */
     total: number
-    /** 交互保留槽位（后台最多只能占 total - interactive） */
+    /**
+     * 固定交互保留额度；默认 0 = 不固定保留（交互缩略图只靠最高优先级拿空位，
+     * 后台可用满总预算）。字段与调度器预留能力保留，供以后动态保留或多用户升级。
+     */
     interactive: number
-    /** 后台槽位初始值 / 下限 / 上限（运行中按反馈在 min~max 调整） */
+    /** 共享弹性池初始值 / 下限 / 上限（扫描 + 后台缩略图共用，运行中按反馈调整） */
     backgroundInitial: number
     backgroundMin: number
     backgroundMax: number
-    /** 单张图片 sharp/libvips 线程数 */
+    /** 单张图片 sharp/libvips 线程数（默认 1，通过更多并发任务吃满核心） */
     perJobThreads: number
   }
   heavy: {
@@ -136,21 +155,35 @@ export function detectResourceProfile(opts?: {
 
   const usableCores = Math.max(1, cpuCores - (cpuCores > 4 ? 2 : 0))
 
-  // 缩略图总槽位：沿用经实测验证的「约半核数」口径，高配上限放宽到 8；
-  // 每张图内部 sharp 线程默认 2（低核/小机器 1），两者相乘控制在可用核数附近。
-  const defaultThumbTotal =
-    tier === 'high' ? clamp(8, 2, 8) : clamp(Math.floor(usableCores / 2), 2, tier === 'medium' ? 6 : 4)
-  const thumbTotalOverride = read('THUMB_CONCURRENCY')
-  const thumbTotal = thumbTotalOverride ?? defaultThumbTotal
-  if (thumbTotalOverride !== undefined) overrides.push(`THUMB_CONCURRENCY=${thumbTotalOverride}`)
+  // 总计算预算：默认按「单图 1 线程、并发任务数接近可用核数」推导。
+  // 低配受内存/核心限制压得更保守（最多 3），中配最多 6，高配最多 8；
+  // THUMB_CONCURRENCY 保留为总预算覆盖（兼容旧配置与测试）。
+  const defaultComputeTotal =
+    tier === 'high'
+      ? clamp(usableCores, 2, 8)
+      : tier === 'medium'
+        ? clamp(usableCores, 2, 6)
+        : clamp(usableCores, 2, 3)
+  const computeTotalOverride = read('THUMB_CONCURRENCY')
+  const thumbTotal = computeTotalOverride ?? defaultComputeTotal
+  if (computeTotalOverride !== undefined) overrides.push(`THUMB_CONCURRENCY=${computeTotalOverride}`)
 
-  // 交互保留槽位的前提是总槽位至少 2 个：total=1 时不可能既留 1 个给交互又让后台有槽可跑。
-  // 之前 total=1 时仍算出 interactive=1、backgroundInitial=1，但调度器只能保证后台最多
-  // 占 total 个槽位，导致后台占满唯一槽位、交互任务仍要等它跑完，保留槽位成了假承诺。
-  // 显式覆盖到 1 时如实声明「没有可单独保留的交互槽」：交互仍靠优先级优先出队，但不预留空槽。
-  const interactive = thumbTotal <= 1 ? 0 : clamp(Math.ceil(thumbTotal / 4), 1, 2)
-  const backgroundInitial = Math.max(1, thumbTotal - interactive)
-  const perJobThreads = clamp(Math.floor(Math.max(1, usableCores) / Math.max(1, thumbTotal)), 1, 2)
+  // 固定交互保留额度默认为 0：缩略图是「一次生成、长期复用」的集中重活，交互请求是
+  // 脉冲型且缓存命中直出；总预算已扣掉系统/UI 预留（usableCores），全量同步/导入期间
+  // 再固定空出额度会浪费吞吐。交互缩略图仍靠最高优先级在下一个空位插队。
+  // 保留该字段与调度器预留能力，供以后按交互活跃度做动态保留或多用户公平调度升级。
+  const interactive = 0
+
+  // 共享弹性池（扫描 + 后台缩略图）：默认 = 总预算全部可共享；
+  // 初始值保守起步（低配 1，其余最多 2），由控制器按健康反馈逐步升到 max，
+  // 当前 6 核机器（total=4）共享池范围 1~4、初始 2，健康时逐步升到 4。
+  const backgroundMax = Math.max(1, thumbTotal - interactive)
+  const backgroundMin = 1
+  const initialCandidate = tier === 'low' ? 1 : 2
+  const backgroundInitial = clamp(initialCandidate, backgroundMin, backgroundMax)
+  // 单图线程数固定为 1：基准实测多任务并行比单图多线程吞吐更高，且线程预算更容易计算；
+  // 若将来某档位需要回退到 2，只改这里并跑基准即可。
+  const perJobThreads = 1
 
   const defaultHeavy = totalMemoryMb >= 16384 && cpuCores >= 8 ? 2 : 1
   const heavyOverride = read('HEAVY_CONCURRENCY')
@@ -183,12 +216,10 @@ export function detectResourceProfile(opts?: {
   const taskMaxConcurrent = taskOverride ?? defaultTaskConcurrent
   if (taskOverride !== undefined) overrides.push(`TASK_CONCURRENCY=${taskOverride}`)
 
-  // 前端并发预算 = 后端缩略图总槽位（上限 4，浏览器 HTTP/1.1 同源连接约 6：
+  // 前端预算 = 后端缩略图总槽位（上限 4，浏览器 HTTP/1.1 同源连接约 6：
   // 给 /api/stats 轮询、视频流等其他请求留 2 个连接余量）。
-  // 不再下发 interactive 保留槽位（1~2）：那是后台与交互之间的后端优先级概念，
-  // 拿它限制前端会让低/中配每次只能同时加载 1~2 张缩略图，照片墙出图明显偏慢；
-  // 交互请求在后端始终最高优先，缓存命中已直出、不占队列，并发打满总槽位也不会
-  // 让后台越界（后台只能使用剩余槽位并由 AdaptiveBackgroundController 降载）。
+  // 默认不固定交互保留；交互请求在后端始终最高优先，缓存命中已直出、不占队列，
+  // 并发打满总槽位也不会让后台越界（后台受共享池上限与自适应控制器约束）。
   const clientThumbConcurrency = clamp(Math.min(thumbTotal, 4), 1, 4)
 
   // libuv 线程池默认 4；按可用核数推导但不超过 16（内存/线程池上限经验值）
@@ -203,8 +234,8 @@ export function detectResourceProfile(opts?: {
       total: thumbTotal,
       interactive,
       backgroundInitial,
-      backgroundMin: 1,
-      backgroundMax: backgroundInitial,
+      backgroundMin,
+      backgroundMax,
       perJobThreads,
     },
     heavy: {
@@ -284,6 +315,79 @@ export class Semaphore {
 }
 
 /**
+ * 带优先级的计数信号量：交互任务可以排在后台任务前面。
+ *
+ * 用于重型解码槽位（HEIC / 视频抽帧）——它的上限是内存/CPU 安全阀，不能共享，
+ * 但等待顺序应当让用户当前浏览触发的交互请求优先于后台预热；同级保持 FIFO。
+ * 与 Semaphore 一样只排队不拒绝，release 幂等。
+ */
+export type SemaphorePriority = 'interactive' | 'background'
+
+const PRIORITY_RANK: Record<SemaphorePriority, number> = {
+  interactive: 2,
+  background: 1,
+}
+
+export class PrioritySemaphore {
+  private active = 0
+  private seq = 0
+  private readonly waiters: Array<{
+    priority: SemaphorePriority
+    seq: number
+    resolve: () => void
+  }> = []
+
+  constructor(readonly limit: number) {}
+
+  get running(): number {
+    return this.active
+  }
+
+  get waiting(): number {
+    return this.waiters.length
+  }
+
+  async acquire(priority: SemaphorePriority = 'background'): Promise<() => void> {
+    if (this.active < this.limit) {
+      this.active++
+      return this.releaseOnce()
+    }
+    await new Promise<void>((resolve) => {
+      this.waiters.push({ priority, seq: this.seq++, resolve })
+    })
+    this.active++
+    return this.releaseOnce()
+  }
+
+  private takeNextWaiter(): (() => void) | undefined {
+    if (this.waiters.length === 0) return undefined
+    let bestIndex = 0
+    for (let i = 1; i < this.waiters.length; i++) {
+      const candidate = this.waiters[i]!
+      const best = this.waiters[bestIndex]!
+      const candidateRank = PRIORITY_RANK[candidate.priority]
+      const bestRank = PRIORITY_RANK[best.priority]
+      if (candidateRank > bestRank || (candidateRank === bestRank && candidate.seq < best.seq)) {
+        bestIndex = i
+      }
+    }
+    const [next] = this.waiters.splice(bestIndex, 1)
+    return next?.resolve
+  }
+
+  private releaseOnce(): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.active = Math.max(0, this.active - 1)
+      const next = this.takeNextWaiter()
+      if (next) next()
+    }
+  }
+}
+
+/**
  * 全局后台长任务槽位（同步 / 导入 / 云对齐 / 视频迁移）。
  * 跨库共享：槽位满时按 FIFO 排队等待，不拒绝请求；
  * 同库互斥由各业务模块状态机负责，这里只控制全局同时运行数量不超过硬件预算。
@@ -299,31 +403,57 @@ export async function withTaskSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** 自适应采样：事件循环 P99（主线程响应）、可用内存比例、整机 CPU 忙碌比例（0~1） */
+export interface AdaptiveSample {
+  eventLoopP99Ms: number | null
+  freeMemoryRatio: number | null
+  /** 可选：旧调用只传前两项时保持兼容（仅按事件循环 + 内存判断） */
+  cpuBusyRatio?: number | null
+}
+
+const EVENT_LOOP_HIGH_MS = 80
+const EVENT_LOOP_HEALTHY_MS = 30
+const FREE_MEMORY_LOW_RATIO = 0.08
+const CPU_BUSY_HIGH_RATIO = 0.85
+const CPU_BUSY_HEALTHY_RATIO = 0.7
+
+function isHealthySample(sample: AdaptiveSample): boolean {
+  const loopHealthy = sample.eventLoopP99Ms !== null && sample.eventLoopP99Ms < EVENT_LOOP_HEALTHY_MS
+  const cpuHealthy = sample.cpuBusyRatio == null || sample.cpuBusyRatio < CPU_BUSY_HEALTHY_RATIO
+  return loopHealthy && cpuHealthy
+}
+
 /**
- * 纯函数决策：根据事件循环 P99 与可用内存比例决定后台并发调整方向。
- * 返回比当前值小/大/相同；调用方负责节奏与上下限。
+ * 纯函数决策：根据事件循环 P99、可用内存比例与 CPU 忙碌比例决定共享池额度调整方向。
+ * 返回比当前值小/大/相同；调用方负责节奏与上下限。只调共享池，不动交互优先/重型解码/长任务。
  */
 export function nextBackgroundConcurrency(
   current: number,
   bounds: { min: number; max: number },
-  sample: { eventLoopP99Ms: number | null; freeMemoryRatio: number | null },
+  sample: AdaptiveSample,
 ): number {
-  const lagging = sample.eventLoopP99Ms !== null && sample.eventLoopP99Ms > 80
-  const memoryLow = sample.freeMemoryRatio !== null && sample.freeMemoryRatio < 0.08
-  if (lagging || memoryLow) return Math.max(bounds.min, current - 1)
-  const healthy = sample.eventLoopP99Ms !== null && sample.eventLoopP99Ms < 30
-  if (healthy && current < bounds.max) return current + 1
+  const lagging = sample.eventLoopP99Ms !== null && sample.eventLoopP99Ms > EVENT_LOOP_HIGH_MS
+  const memoryLow = sample.freeMemoryRatio !== null && sample.freeMemoryRatio < FREE_MEMORY_LOW_RATIO
+  const cpuHigh = sample.cpuBusyRatio != null && sample.cpuBusyRatio > CPU_BUSY_HIGH_RATIO
+  if (lagging || memoryLow || cpuHigh) return Math.max(bounds.min, current - 1)
+  if (isHealthySample(sample) && current < bounds.max) return current + 1
   return current
 }
 
-export interface AdaptiveSample {
-  eventLoopP99Ms: number | null
-  freeMemoryRatio: number | null
+export interface AdaptiveSnapshot {
+  value: number
+  min: number
+  max: number
+  lastSample: AdaptiveSample | null
+  lastSampledAt: number
+  lastAdjustedAt: number
+  healthyStreak: number
 }
 
 /**
- * 后台缩略图并发自适应控制器。
- * 只调整后台槽位，不降交互保留槽位；带冷却（默认 3 秒采样 + 连续健康才加回）防抖动。
+ * 后台共享池自适应控制器（scan + 后台缩略图共用额度）。
+ * 只调整共享池容量，不动交互优先策略、重型解码/长任务上限（默认也没有固定交互保留配额）；
+ * 带冷却（默认 3 秒采样 + 连续健康且过 6 秒冷却才加回）防抖动。
  */
 export class AdaptiveBackgroundController {
   private current: number
@@ -331,6 +461,9 @@ export class AdaptiveBackgroundController {
   private timer: NodeJS.Timeout | null = null
   private healthyStreak = 0
   private lastAdjustedAt = 0
+  private lastSample: AdaptiveSample | null = null
+  private lastSampledAt = 0
+  private lastCpuTimes: CpuTimes | null = null
   private readonly onAdjust: (value: number) => void
   private readonly bounds: { min: number; max: number }
   private readonly intervalMs: number
@@ -355,6 +488,18 @@ export class AdaptiveBackgroundController {
     return this.current
   }
 
+  snapshot(): AdaptiveSnapshot {
+    return {
+      value: this.current,
+      min: this.bounds.min,
+      max: this.bounds.max,
+      lastSample: this.lastSample ? { ...this.lastSample } : null,
+      lastSampledAt: this.lastSampledAt,
+      lastAdjustedAt: this.lastAdjustedAt,
+      healthyStreak: this.healthyStreak,
+    }
+  }
+
   start(): void {
     if (this.timer) return
     if (process.env.NODE_TEST_CONTEXT) return // 单测不启动后台定时器，避免进程无法退出
@@ -364,6 +509,7 @@ export class AdaptiveBackgroundController {
     } catch {
       this.histogram = null
     }
+    this.lastCpuTimes = readCpuTimes()
     this.timer = setInterval(() => this.tick(), this.intervalMs)
     this.timer.unref?.()
   }
@@ -381,10 +527,12 @@ export class AdaptiveBackgroundController {
 
   /** 供测试直接驱动一次采样（不依赖定时器） */
   observe(sample: AdaptiveSample, now = Date.now()): number {
+    this.lastSample = { ...sample }
+    this.lastSampledAt = now
     const next = nextBackgroundConcurrency(this.current, this.bounds, sample)
     if (next === this.current) {
       if (next >= this.bounds.max) this.healthyStreak = 0
-      else if (sample.eventLoopP99Ms !== null && sample.eventLoopP99Ms < 30) this.healthyStreak++
+      else if (isHealthySample(sample)) this.healthyStreak++
       return this.current
     }
     // 降载允许较快响应；加回必须连续健康且过冷却期
@@ -409,27 +557,29 @@ export class AdaptiveBackgroundController {
   private tick(): void {
     let p99Ms: number | null = null
     if (this.histogram) {
-      // monitorEventLoopDelay 的百分位单位是纳秒
-      const p99 = this.histogram.percentile(99)
-      if (Number.isFinite(p99) && p99 > 0) p99Ms = p99 / 1e6
+      try {
+        // monitorEventLoopDelay 的百分位单位是纳秒；读取后重置，避免旧尖刺永久影响后续窗口
+        p99Ms = eventLoopPercentileToMs(this.histogram.percentile(99))
+        this.histogram.reset()
+      } catch {
+        p99Ms = null
+      }
     }
-    let freeMemoryRatio: number | null = null
-    try {
-      const total = os.totalmem()
-      if (total > 0) freeMemoryRatio = os.freemem() / total
-    } catch {
-      freeMemoryRatio = null
-    }
-    this.observe({ eventLoopP99Ms: p99Ms, freeMemoryRatio })
+    const currentCpuTimes = readCpuTimes()
+    const cpuBusyRatio = cpuBusyRatioBetween(this.lastCpuTimes, currentCpuTimes)
+    this.lastCpuTimes = currentCpuTimes
+    const freeMemoryRatio = freeMemoryRatioNow()
+    this.observe({ eventLoopP99Ms: p99Ms, freeMemoryRatio, cpuBusyRatio })
   }
 }
 
 /** 供启动日志使用的一行摘要 */
 export function describeResourceProfile(p = resourceProfile): string {
+  const interactiveLabel = p.thumb.interactive > 0 ? `交互保留${p.thumb.interactive}` : '交互优先不固定保留'
   return (
     `资源档位=${p.tier} CPU=${p.cpuCores}核 内存=${p.totalMemoryMb}MB ` +
-    `缩略图=${p.thumb.total}(交互${p.thumb.interactive}/后台${p.thumb.backgroundInitial},sharp线程${p.thumb.perJobThreads}) ` +
-    `扫描=${p.scan.maxConcurrent}路(walk${p.scan.walkConcurrency}/stat${p.scan.statConcurrency}/probe${p.scan.probeConcurrency}) ` +
+    `计算预算=${p.thumb.total}(共享池初${p.thumb.backgroundInitial}·${p.thumb.backgroundMin}~${p.thumb.backgroundMax},${interactiveLabel},sharp线程${p.thumb.perJobThreads}) ` +
+    `扫描上限=${p.scan.maxConcurrent}路(walk${p.scan.walkConcurrency}/stat${p.scan.statConcurrency}/probe${p.scan.probeConcurrency}) ` +
     `长任务=${p.tasks.maxConcurrent} 前端缩略图=${p.client.thumbConcurrency}` +
     (p.overrides.length > 0 ? ` 覆盖=${p.overrides.join(',')}` : '')
   )
