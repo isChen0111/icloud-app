@@ -17,6 +17,10 @@ jobs:
     name: check
     runs-on: windows-latest
     timeout-minutes: 30
+    # 日期迁移测试按中国本地时间（+08:00）断言跨月边界；runner 默认是 UTC。
+    # 必须设在 workflow 环境层，才能经 Git Bash 传给 npm.cmd 拉起的 Node 进程。
+    env:
+      TZ: Asia/Shanghai
     steps:
       - name: Checkout
         uses: actions/checkout@v4
