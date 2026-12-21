@@ -71,7 +71,11 @@ if (-not (Test-Path $zip)) {
 Write-Host '[2/2] 解压到 server/vendor/ffmpeg-full …'
 if (Test-Path $unzipDir) { Remove-Item $unzipDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $unzipDir | Out-Null
-Expand-Archive -Force -Path $zip -DestinationPath $unzipDir
+# 不用 Expand-Archive：部分 Windows PowerShell 5.1 环境（如 GitHub windows-latest）会报
+# “Cannot find an overload for ExtractToDirectory and the argument count: 3”。
+# 直接用 .NET ZipFile 的两参数重载，目录已清空，不需要覆盖选项。
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $unzipDir)
 
 $tools = Find-FfmpegTools
 if (-not $tools) {
