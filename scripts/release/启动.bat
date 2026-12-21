@@ -24,11 +24,10 @@ if not exist "%~dp0run-server.ps1" (
   exit /b 1
 )
 
-rem 首次运行：先弹窗选数据保存位置（默认 %LOCALAPPDATA%\iCloudPhoto），写进 data-dir.txt
+rem 首次运行：控制台选择数据保存位置（默认 <程序根>\data；选指定目录再弹文件夹窗口），写进 data-dir.txt
 rem 必须排在端口检查之前——否则端口被别的程序占着时会直接开浏览器，用户根本看不到选择框
 if not exist "%DATA_FILE%" (
-  echo 首次启动：请选择数据保存位置（照片与索引都会放在那里）...
-  powershell -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0pick-data-dir.ps1" -DefaultDir "%LOCALAPPDATA%\iCloudPhoto" -OutFile "%DATA_FILE%"
+  powershell -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0pick-data-dir.ps1" -OutFile "%DATA_FILE%"
   if errorlevel 1 (
     echo [提示] 没有选择数据目录，已取消启动。如需使用，请重新双击本文件。
     pause
