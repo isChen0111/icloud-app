@@ -2,16 +2,16 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-22  
-> 对应代码范围/提交：`main` `36b824f`（绿色包首启目录选择合并；含 `eba5235` 移除一次性数据根迁移工具）  
+> 对应代码范围/提交：`main` `94ce567`（CI 工作流与校验脚本落地；含绿色包首启目录选择与数据根迁移清理）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 当前分支：`main`，无进行中的功能分支；绿色包首启目录选择已合并（`b622fee` 实现、`da7c75b` 文档、`36b824f` 合并），一次性数据根迁移工具清理已合并（`eba5235`）。本轮快照提交后统一推送 `origin/main`。
-- 本轮完成：绿色包首次启动改为控制台菜单（`↑/↓` 选择，默认 `<程序根>\data`，选「指定目录...」后再弹简体中文文件夹窗口）；默认位置在 `data-dir.txt` 写相对路径 `data`，指定目录写 `<所选目录>\data`（所选目录本身叫 `data` 或已有 `PhotoLib`/`cache` 时直接沿用）；同步 `README.md`、`docs/参考/配置与环境变量.md`、`docs/参考/技术栈与运行环境.md`、`docs/绿色离线包使用说明.md`，重新生成绿色包 `release\iCloudPhoto-v0.1.0-win-x64.zip`。旧 `%LOCALAPPDATA%\iCloudPhoto` 预选路径已废弃。
+- 当前分支：`main`，无进行中的功能分支；CI 已合并（`8bef4c0` 实现、`94ce567` 合并）：新增 `.github/workflows/ci.yml`，在 `windows-latest`、Node 22 上安装依赖（缓存 `server/vendor` 二进制）并执行 `bash scripts/check.sh`；`scripts/check.sh` 已补后端 `npm run build` 并更新注释。本地闸门全绿（后端 692 项：689 通过 / 3 skip / 0 失败；前端 161 通过）。本轮快照提交后统一推送 `origin/main`。
+- 之前完成：绿色包首次启动改为控制台菜单（`↑/↓` 选择，默认 `<程序根>\data`，选「指定目录...」后再弹简体中文文件夹窗口）；默认位置在 `data-dir.txt` 写相对路径 `data`，指定目录写 `<所选目录>\data`（所选目录本身叫 `data` 或已有 `PhotoLib`/`cache` 时直接沿用）；同步 `README.md`、`docs/参考/配置与环境变量.md`、`docs/参考/技术栈与运行环境.md`、`docs/绿色离线包使用说明.md`，重新生成绿色包 `release\iCloudPhoto-v0.1.0-win-x64.zip`。旧 `%LOCALAPPDATA%\iCloudPhoto` 预选路径已废弃。
 - 用户明确暂不做：源码模式 `start:log` / `dev:log`（当前源码运行仍只输出终端，文件日志由绿色包 `run-server.ps1` 写 `<数据根>/logs/server.log`）。
 - 之前已完成并验收：默认数据根统一为 `<项目根>/data/{PhotoLib,cache,logs}`（ADR-0011）；真实数据已迁移（4 个库 id 1/7/8/9）至 `data/PhotoLib/` + `data/cache/`，页面验收正常；迁移临时备份已清理，每日自动备份 `_bak/meta/` 保留；一次性迁移 CLI/守卫已按 ADR-0012 移除。
-- `origin/main` 在最近一次推送时为 `cfbae2a`；本轮完成后推送本地 `main`（含 `eba5235`、`35684a1`、`36b824f` 与本快照提交）。
+- `origin/main` 在本次推送前为 `c3874f0`；本轮完成后推送本地 `main`（含 CI 合并 `94ce567` 与本快照提交），首次 GitHub Actions 运行结果在远程查看。
 - 多库独立运行时 + 弹性 QoS 资源调度 + 机器级性能预设、三批前端视觉统一、架构级性能优化均已落地并曾推送；细节见 ADR-0007、ADR-0010 与 `docs/参考/配置与环境变量.md`。
 - 真实库状态：4 个库——id 1「我的相册」（真实数据，禁测试写入）、id 7「测试照片库」、id 8「相册」、id 9「w d」（后三个均为来自 `TestPhotoLib` 的假数据）。数据根已统一为 `data/`（照片 `data/PhotoLib/`，缓存与数据库 `data/cache/`，日志兜底目录 `data/logs/`）；当前代码 schema 基线 `meta.db v11` / `library.db v10`。
 
@@ -19,11 +19,10 @@
 
 **当前无进行中任务；后续按需推进：**
 
-1. **CI 与校验脚本**：给 `scripts/check.sh` 补后端 `npm run build`，更新其中过时的“为什么不用 GitHub Actions”与阶段 5-3 格式化注释；新增 `.github/workflows/ci.yml`（`windows-latest`、Node 22、缓存 `server/vendor`、执行 `bash scripts/check.sh`）。
-2. **业务与技术能力分层重构（暂不实施）**：把扫描对账、日期解析兜底、媒体转码/缩略图、目录监听、硬件资源调度等技术能力与业务编排分层，详见 `docs/设计/业务与技术能力分层-待办.md`；动手前另出方案与影响评估。
-3. **性能低优先级项（不主动推进）**：SQLite PRAGMA/语句缓存、`/api/stats` 压缩/拆分、导入有界并发、目录级增量扫描、前端共享 observer/懒加载等；只有实测出现可感知瓶颈时才立项。
-4. **数据安全边界**：真实库 `lib1` 仅只读浏览；破坏性测试继续用临时副本或假库 7/8/9，`TestPhotoLib` 只读使用（基线清单在 `backups\test-baseline-20261218\TestPhotoLib.sha256`）。
-5. **发布剩余未做项**：二进制 SHA256 校验等见 `docs/参考/不做清单与产品边界.md`，按需评估；`release/` 下的旧暂存目录与 `.cache` 可按需清理，下次打包自动重建/重下。
+1. **业务与技术能力分层重构（暂不实施）**：把扫描对账、日期解析兜底、媒体转码/缩略图、目录监听、硬件资源调度等技术能力与业务编排分层，详见 `docs/设计/业务与技术能力分层-待办.md`；动手前另出方案与影响评估。
+2. **性能低优先级项（不主动推进）**：SQLite PRAGMA/语句缓存、`/api/stats` 压缩/拆分、导入有界并发、目录级增量扫描、前端共享 observer/懒加载等；只有实测出现可感知瓶颈时才立项。
+3. **数据安全边界**：真实库 `lib1` 仅只读浏览；破坏性测试继续用临时副本或假库 7/8/9，`TestPhotoLib` 只读使用（基线清单在 `backups\test-baseline-20261218\TestPhotoLib.sha256`）。
+4. **发布剩余未做项**：二进制 SHA256 校验等见 `docs/参考/不做清单与产品边界.md`，按需评估；`release/` 下的旧暂存目录与 `.cache` 可按需清理，下次打包自动重建/重下。
 
 ## 三、已确认的行为边界 / 阻塞
 
