@@ -192,74 +192,79 @@ import { version as appVersion } from '../../../package.json'
 </template>
 
 <style scoped>
-/* ===== 关于页：身份卡式排版 ===== */
-/* 应用名 + 版本徽章 + 一句话定位：名字略大于正文即可，不压过「关于」标题 */
+/* ===== 关于页：身份卡 + 浅卡片信息展示（走公共语义令牌，见 DESIGN.md） ===== */
+/* 应用名 + 版本徽章 + 一句话定位：名字对齐设置页主标题字号 */
 .about-hero {
-  margin: 2px 0 0;
+  margin: 0;
 }
 .about-app {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 .about-app-name {
   color: var(--text-1);
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 700;
+  line-height: 1.35;
 }
 .about-ver {
-  padding: 2px 9px;
-  border: 1px solid rgb(67 132 238 / 35%);
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 35%, transparent);
   border-radius: 999px;
-  background: rgb(67 132 238 / 8%);
-  color: #4384ee;
+  background: color-mix(in srgb, var(--accent-strong) 8%, transparent);
+  color: var(--accent-ink);
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
+  line-height: 1.45;
 }
 .about-tagline {
   margin-top: 4px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 
 /* 简介：左侧蓝色竖线的引言形态，和上面的副标题拉开角色差 */
 .about-intro {
   margin: 14px 0 18px;
-  padding: 2px 0 2px 11px;
-  border-left: 3px solid rgb(67 132 238 / 45%);
-  color: var(--text-1);
-  font-size: 12.5px;
-  line-height: 1.7;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--accent-line);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.65;
 }
 
-/* 小节标签 */
+/* 小节标签：与设置页其他区块标题同口径 */
 .about-label {
-  margin: 0 0 9px;
-  color: var(--text-3);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 2px;
+  margin: 0 0 8px;
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 650;
 }
 
-/* 功能网格：两列，图标 + 标题 + 一行说明；无边框，靠图标提神 */
+/* 功能网格：两列浅卡片，图标 + 标题 + 说明；窄屏降为单列 */
 .about-feats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 16px;
+  gap: 8px;
   margin-bottom: 18px;
 }
 .feat {
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  padding: 5px 2px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-card);
 }
 .feat-ico {
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
-  margin-top: 2px;
+  margin-top: 1px;
   fill: none;
   /* 中性灰描边：图标只做视觉锚点，不用主题蓝——蓝色太像可点击的按钮 */
   stroke: var(--text-3);
@@ -269,29 +274,38 @@ import { version as appVersion } from '../../../package.json'
 }
 .feat-t {
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.4;
 }
 .feat-d {
-  margin-top: 1px;
+  margin-top: 2px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.55;
 }
 
-/* 数据与隐私：图标 + 文案的清单，绿勾表示承诺、黄三角表示提醒 */
+/* 数据与隐私：单个浅卡片容器，绿勾表示承诺、黄三角表示提醒 */
 .about-points {
   margin: 0;
   padding: 0;
   list-style: none;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-card);
+  overflow: hidden;
 }
 .about-points li {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 0;
+  padding: 8px 12px;
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.about-points li + li {
+  border-top: 1px solid var(--border-soft);
 }
 .pt-ico {
   width: 14px;
@@ -303,19 +317,26 @@ import { version as appVersion } from '../../../package.json'
   stroke-linejoin: round;
 }
 .pt-ico.ok {
-  stroke: #34a853;
+  stroke: var(--ok);
 }
 .pt-ico.warn {
-  stroke: #d29a04;
+  stroke: var(--warn);
 }
 
 /* 底部技术栈：整行弱化但保持可读 */
 .about-foot {
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px solid var(--border);
-  color: var(--text-2);
-  font-size: 11px;
-  letter-spacing: 0.3px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.65;
+  letter-spacing: 0.2px;
+}
+
+@media (max-width: 760px) {
+  .about-feats {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

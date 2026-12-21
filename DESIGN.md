@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.4（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.5（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -258,6 +258,16 @@ section
 - **动作栏**：横向 flex + `8px` gap + 允许换行；主次按钮统一 26px 高、7px 圆角、11px / 600，只有整页唯一主操作使用淡蓝强调；hover 只换描边和字色（`--accent-strong`），不改变按钮高度；运行中 disabled 保留 `opacity: 1` 并显示旋转指示器。
 - 参考实现：`web/src/components/settings/CloudDiffTab.vue`。
 
+### 5.15 关于 / 信息展示页
+
+- 结构：身份条（应用名 15px / 700 + 版本徽章）→ 一句话定位（11.5px / `--text-2`）→ 左侧蓝线引言（12px / `--text-2` / 1.65）→ 小节标题（12px / 650 / `--text-1`）→ 功能区 → 数据与隐私清单 → 底部技术栈。
+- **版本徽章**：胶囊形、等宽字体 10.5px / 600；边框 `color-mix(in srgb, var(--accent-strong) 35%, transparent)`，底色 `color-mix(in srgb, var(--accent-strong) 8%, transparent)`，文字 `--accent-ink`。
+- **引言**：左侧 `3px solid var(--accent-line)` 竖线，`12px` 左内边距；不用整块底色，避免抢正文层级。
+- **功能网格**：两列 `minmax(0, 1fr)`、`8px` 间距；每项为浅卡片（`--surface-card` 底 + `--border-soft` 描边 + 8px 圆角 + `9px 10px` 内边距）；图标 16px 中性灰描边，标题 12px / 600 / `--text-1`，说明 11.5px / 1.55 / `--text-2`。视图宽度 `≤760px` 时降为单列。
+- **数据与隐私清单**：单个浅卡片容器（`--surface-card` 底 + `--border-card` 描边 + 10px 圆角 + `overflow: hidden`）；每行 `8px 12px` 内边距、11.5px 字号、行间 `--border-soft` 分隔；承诺项图标 `--ok`，提醒项图标 `--warn`。
+- **页脚**：顶部 `--border-soft` 分隔，10.5px / `--text-3` / 1.65。
+- 参考实现：`web/src/components/settings/AboutTab.vue`。
+
 ---
 
 ## 6. 页面骨架与信息优先级
@@ -291,7 +301,7 @@ section
 - 主目标宽度：桌面 1200px 以上；设置面板常见宽度 880px。
 - 断点：`max-width: 760px`。
   - 3 列 / 4 列网格降为 2 列：preset-grid、overview-grid、task-rows、wait-strip、sample-grid；
-  - 两列安全阀卡片降为 1 列；
+  - 两列卡片网格降为 1 列：安全阀卡片、关于页功能网格（about-feats）；
   - 主面板的左右结构（如 budget-overview 的 hero + side）改为上下堆叠，分隔线从左侧竖线改为顶部横线。
 - 所有网格列使用 `minmax(0, 1fr)`，防止长文本把列撑破；长标签允许换行或省略，不能撑出横向滚动条。
 - 弹窗高度使用视口约束（如 `min(600px, 90vh)`），小屏时内容在面板内部滚动。
@@ -343,6 +353,7 @@ section
 - [x] 将 `PerformanceTab.vue` 中 `--pt-*` 语义色抽取到 `web/index.html` 的 `:root` 全局公共令牌；样板页暂以 `--pt-*` 别名过渡，视觉零变化。
 - [x] 迁移「详情大图缓存」页（`DetailCacheTab.vue`）为第一个页面样板：清掉不存在的 `--bg-soft` / 硬编码 `#4384ee` / `#b07400`，摘要条、表格、下拉框、行内按钮对齐公共 token 与本规范 §5.12。
 - [x] 迁移「云端对齐检查」页（`CloudDiffTab.vue`）：清掉 `--bad` 与硬编码蓝/琥珀/红，补充 `--danger` 全局 token；摘要条、三类结果清单、主次动作栏对齐本规范 §5.14，并补窄屏布局。
+- [x] 迁移「关于」页（`AboutTab.vue`）：清掉硬编码蓝/绿/琥珀，版本徽章、引言、功能网格与隐私清单改为浅卡片并统一字号，窄屏降为单列（§5.15）。
 - [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式（等 2~3 页出现稳定重复后再做）。
 - [ ] 按页面逐个迁移，每迁移一页补一次 `DESIGN.md` 的组件说明与差异记录；不改业务逻辑。
-- [ ] 统一其他设置页（库管理、用户与照片库、空间释放、关于）的卡片与按钮口径。
+- [ ] 统一其他设置页（库管理、用户与照片库、空间释放）的卡片与按钮口径。
