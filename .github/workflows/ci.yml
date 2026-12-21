@@ -17,10 +17,6 @@ jobs:
     name: check
     runs-on: windows-latest
     timeout-minutes: 30
-    # 日期迁移测试按中国本地时间（+08:00）断言跨月边界；runner 默认是 UTC。
-    # 必须设在 workflow 环境层，才能经 Git Bash 传给 npm.cmd 拉起的 Node 进程。
-    env:
-      TZ: Asia/Shanghai
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,6 +49,11 @@ jobs:
       - name: Install web dependencies
         working-directory: web
         run: npm ci --no-audit --no-fund
+
+      # 日期迁移测试按中国本地时间（+08:00）断言跨月边界；runner 默认 UTC。
+      # Git Bash 不会把 TZ 环境变量传给由 npm.cmd 启动的 Node，直接改 Windows 系统时区最可靠。
+      - name: Set timezone to China Standard Time
+        run: tzutil /s "China Standard Time"
 
       - name: Run check gate
         shell: bash
