@@ -8,7 +8,7 @@
 ## 一、当前状态
 
 - 当前分支：`main`，无进行中的功能分支；绿色包首启目录选择已合并（`b622fee` 实现、`da7c75b` 文档、`36b824f` 合并），一次性数据根迁移工具清理已合并（`eba5235`）。本轮快照提交后统一推送 `origin/main`。
-- 本轮完成：绿色包首次启动改为控制台菜单（`↑/↓` 选择，默认 `<程序根>\data`，选「指定目录...」后再弹简体中文文件夹窗口）；默认位置在 `data-dir.txt` 写相对路径 `data`，指定目录写 `<所选目录>\data`（所选目录本身叫 `data` 或已有 `PhotoLib`/`cache` 时直接沿用）；同步 `README.md`、`docs/参考/配置与环境变量.md`、`docs/参考/技术栈与运行环境.md`、`docs/绿色离线包使用说明.md` 与 ADR-0013，重新生成绿色包 `release\iCloudPhoto-v0.1.0-win-x64.zip`。旧 `%LOCALAPPDATA%\iCloudPhoto` 预选路径已废弃。
+- 本轮完成：绿色包首次启动改为控制台菜单（`↑/↓` 选择，默认 `<程序根>\data`，选「指定目录...」后再弹简体中文文件夹窗口）；默认位置在 `data-dir.txt` 写相对路径 `data`，指定目录写 `<所选目录>\data`（所选目录本身叫 `data` 或已有 `PhotoLib`/`cache` 时直接沿用）；同步 `README.md`、`docs/参考/配置与环境变量.md`、`docs/参考/技术栈与运行环境.md`、`docs/绿色离线包使用说明.md`，重新生成绿色包 `release\iCloudPhoto-v0.1.0-win-x64.zip`。旧 `%LOCALAPPDATA%\iCloudPhoto` 预选路径已废弃。
 - 用户明确暂不做：源码模式 `start:log` / `dev:log`（当前源码运行仍只输出终端，文件日志由绿色包 `run-server.ps1` 写 `<数据根>/logs/server.log`）。
 - 之前已完成并验收：默认数据根统一为 `<项目根>/data/{PhotoLib,cache,logs}`（ADR-0011）；真实数据已迁移（4 个库 id 1/7/8/9）至 `data/PhotoLib/` + `data/cache/`，页面验收正常；迁移临时备份已清理，每日自动备份 `_bak/meta/` 保留；一次性迁移 CLI/守卫已按 ADR-0012 移除。
 - `origin/main` 在最近一次推送时为 `cfbae2a`；本轮完成后推送本地 `main`（含 `eba5235`、`35684a1`、`36b824f` 与本快照提交）。
@@ -29,7 +29,7 @@
 
 - 改动流程硬性：L0 文档/注释/纯样式可直接改；L1/L2 先方案评估 → 用户确认 → 新建分支 → 自验/验收 → 用户明确授权后才合并 `main` / push / 清理旧分支。
 - 页面没有「重新扫描」按钮；`POST /api/scan` 是 `forceReprobe` 强制全量入口。
-- 真实库目录与数据根 `cache/`（当前 `data/cache/`）禁止写入型实验；性能验证只读或用临时库。旧布局迁移工具已移除（ADR-0012），当前数据根固定为 `data/` 或 `data-dir.txt` 指定目录；绿色包首启目录规则见 ADR-0013。
+- 真实库目录与数据根 `cache/`（当前 `data/cache/`）禁止写入型实验；性能验证只读或用临时库。旧布局迁移工具已移除（ADR-0012），当前数据根固定为 `data/` 或 `data-dir.txt` 指定目录；绿色包首启默认写相对 `data`，指定目录追加 `data`。
 - `icloudpd` 下载参数以 `--set-exif-datetime` 为准，不启用 `--xmp-sidecar`；时区口径见 ADR-0001；主动写云端只有两条受控路径（视频迁移、照片墙/详情页同时删除云端），均须本机变更检测与人工确认。
 - 认证会话仍全局唯一（icloudpd 8080 端口冲突），记录 `libraryId` 并只阻塞同库目标/给出他库提示；切库不停，删库精确释放。
 - 后台长任务槽位（`TASK_CONCURRENCY`，由性能预设推导）满时只排队不拒绝；视口缩略图任务最高优先、自动 / 性能档默认不固定预留额度（扫描 / 后台缩略图与视口缩略图共享总计算预算池，自适应只调共享池；保守档共享池上限少 1 格）；预留动态交互保留能力供后续升级。
@@ -42,14 +42,14 @@
 | AI/协作者最短入口 | 根 `AGENTS.md` |
 | 文档总索引与有效性 | `docs/README.md` |
 | 系统现状与架构 | `docs/架构/index.md`（5 篇）、`docs/参考/技术栈与运行环境.md` |
-| 数据根与迁移决策 | `docs/adr/0006-data-root-and-portable-release.md`、`docs/adr/0011-unified-default-data-root.md`、`docs/adr/0012-remove-data-root-migration-tooling.md`、`docs/adr/0013-release-first-run-data-dir.md` |
+| 数据根与迁移决策 | `docs/adr/0006-data-root-and-portable-release.md`、`docs/adr/0011-unified-default-data-root.md`、`docs/adr/0012-remove-data-root-migration-tooling.md` |
 | 多库运行时与资源调度决策 | `docs/adr/0007-per-library-runtime-and-adaptive-resources.md`、`docs/adr/0010-elastic-qos-resource-scheduler.md` |
 | 前端视觉规范与迁移记录 | `DESIGN.md`（§11）、`docs/架构/04-前端.md` |
 | 视觉迁移历史与验收结果 | `docs/archive/` 下三份 2026-12-21 迁移计划 |
 | 性能优化取舍与收口结果 | `docs/adr/0005-performance-tradeoffs.md`、`docs/archive/性能审查与优化方案-2026-12-17.md` |
 | 用户操作说明 | `docs/使用指南.md`、`docs/绿色离线包使用说明.md`、根 `README.md` |
 | 产品定位 / 不做边界 | `docs/产品定位.md`、`docs/参考/不做清单与产品边界.md` |
-| 长期决策（0001~0013） | `docs/adr/README.md` |
+| 长期决策（0001~0012） | `docs/adr/README.md` |
 | 配置 / API 速查 | `docs/参考/配置与环境变量.md`、`docs/参考/API.md` |
 | 黑盒行为与踩坑实测 | `docs/参考/踩坑与实测.md` |
 | 协作流程与用户偏好 | `docs/参考/协作约定与用户偏好.md` |
