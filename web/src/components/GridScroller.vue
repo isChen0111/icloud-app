@@ -680,7 +680,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 10px 16px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
 }
 .label {
   font-size: 12px;
@@ -694,7 +694,7 @@ onBeforeUnmount(() => {
 }
 .slider {
   width: 180px;
-  accent-color: #0a84ff;
+  accent-color: var(--accent);
 }
 
 /* 日期导航按钮（工具栏最左侧） */
@@ -716,6 +716,10 @@ onBeforeUnmount(() => {
 .date-nav-btn:hover {
   background: var(--bg-field-hover);
 }
+.date-nav-btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 
 /* 吸顶日期跨度指示器 */
 .month-sticky {
@@ -729,7 +733,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
   color: var(--text-1);
   background: var(--bg-float);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
   backdrop-filter: blur(8px);
   z-index: 3;
 }
@@ -737,7 +741,7 @@ onBeforeUnmount(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #0a84ff;
+  background: var(--accent-strong);
 }
 
 .grid-scroll {

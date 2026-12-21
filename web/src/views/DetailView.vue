@@ -391,9 +391,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: 6px;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background 0.15s ease;
 }
 .back:hover {
   background: var(--bg-hover);
+}
+.back:focus-visible,
+.info-btn:focus-visible,
+.del-btn:focus-visible,
+.nav:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 .name {
   font-size: 13px;
@@ -408,7 +416,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: 50%;
   border: 1px solid var(--detail-border);
   background: none;
-  color: #0a84ff; /* 统一蓝色（与删除按钮一致） */
+  color: var(--accent-strong);
   font-size: 17px;
   font-style: italic;
   font-family: Georgia, serif;
@@ -420,12 +428,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 .info-btn:hover {
   background: var(--bg-hover);
-  color: #0a84ff;
+  color: var(--accent-strong);
 }
 .info-btn.active {
-  background: #0a84ff;
-  color: #fff;
-  border-color: #0a84ff;
+  background: var(--accent-strong);
+  color: var(--bg-panel);
+  border-color: var(--accent-strong);
 }
 .stage {
   flex: 1;
@@ -488,8 +496,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   height: 44px;
   border-radius: 50%;
   border: none;
-  background: rgba(0, 0, 0, 0.45);
-  color: #fff;
+  background: color-mix(in srgb, var(--text-1) 45%, transparent);
+  color: var(--bg-panel);
   font-size: 22px;
   cursor: pointer;
   opacity: 0;
@@ -500,7 +508,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   opacity: 1;
 }
 .nav:hover {
-  background: rgba(0, 0, 0, 0.7);
+  background: color-mix(in srgb, var(--text-1) 70%, transparent);
 }
 .nav.prev {
   left: 14px;
@@ -519,7 +527,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: 50%;
   border: 1px solid var(--detail-border);
   background: none;
-  color: #0a84ff;
+  color: var(--accent-strong);
   cursor: pointer;
   transition:
     background 0.15s,
@@ -531,5 +539,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .del-btn:disabled {
   opacity: 0.4;
   cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage,
+  .nav,
+  .back,
+  .info-btn,
+  .del-btn {
+    transition: none;
+  }
+  .big-photo {
+    opacity: 1;
+    animation: none;
+  }
 }
 </style>

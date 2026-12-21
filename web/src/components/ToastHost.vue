@@ -154,12 +154,12 @@ const LABEL: Record<ToastKind, string> = {
   gap: 10px;
   max-width: min(420px, calc(100vw - 32px));
   padding: 10px 12px 10px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 12px;
   /* 实色不透明：浮在照片上看时半透明背景会被照片颜色污染，边框也就形同虚设 */
   background: var(--bg-panel);
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.07),
+    0 1px 2px color-mix(in srgb, var(--text-1) 7%, transparent),
     var(--shadow);
   color: var(--text-1);
   font-size: 12.5px;
@@ -178,21 +178,21 @@ const LABEL: Record<ToastKind, string> = {
   border-radius: 7px;
 }
 .toast-item.success .toast-icon {
-  color: #2f9e63;
-  background: rgba(48, 164, 108, 0.14);
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 .toast-item.warn .toast-icon {
-  color: #c1711a;
-  background: rgba(217, 130, 43, 0.16);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
 }
 .toast-item.error .toast-icon {
-  color: #cf4a3d;
-  background: rgba(208, 82, 69, 0.14);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 .toast-item.info .toast-icon,
 .toast-item.loading .toast-icon {
-  color: var(--accent);
-  background: rgba(10, 132, 255, 0.13);
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-strong) 13%, transparent);
 }
 
 /* 不确定进度的走条：比单看一个转圈更能表达「还在跑」，且不谎报百分比 */
@@ -235,7 +235,7 @@ const LABEL: Record<ToastKind, string> = {
   flex: 0 0 auto;
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 12px;
   font-family: inherit;
   cursor: pointer;
@@ -245,6 +245,12 @@ const LABEL: Record<ToastKind, string> = {
 .toast-link:hover,
 .toast-close:hover {
   text-decoration: underline;
+}
+.toast-link:focus-visible,
+.toast-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .toast-close {
   color: var(--text-3);
@@ -282,6 +288,17 @@ const LABEL: Record<ToastKind, string> = {
   }
   to {
     transform: translateX(320%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin,
+  .toast-item.loading::after {
+    animation: none;
+  }
+  .toast-pop-enter-active,
+  .toast-pop-leave-active,
+  .toast-pop-move {
+    transition: none;
   }
 }
 </style>

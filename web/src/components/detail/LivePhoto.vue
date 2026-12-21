@@ -216,8 +216,8 @@ function onVideoEnded(video: HTMLVideoElement): void {
   letter-spacing: 1.5px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.5);
-  color: #fff;
+  background: color-mix(in srgb, var(--text-1) 50%, transparent);
+  color: var(--bg-panel);
   pointer-events: none;
   backdrop-filter: blur(4px);
 }
@@ -236,8 +236,8 @@ function onVideoEnded(video: HTMLVideoElement): void {
   }
 }
 .live-badge.active {
-  background: #ffd60a;
-  color: #1d1d1f;
+  background: var(--media-live);
+  color: var(--text-1);
 }
 .hint {
   position: absolute;
@@ -254,11 +254,11 @@ function onVideoEnded(video: HTMLVideoElement): void {
   font-weight: 500;
   letter-spacing: 0.4px;
   white-space: nowrap;
-  color: rgba(255, 255, 255, 0.92);
-  background: rgba(0, 0, 0, 0.45);
+  color: var(--bg-panel);
+  background: color-mix(in srgb, var(--text-1) 45%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--text-1) 12%, transparent);
   pointer-events: none;
   opacity: 0.85;
   transition: opacity 0.25s ease;
@@ -266,5 +266,15 @@ function onVideoEnded(video: HTMLVideoElement): void {
 /* 按住播放中：提示淡出（正在播放不再需要提示），松开后淡回 */
 .live-photo:active .hint {
   opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-badge .spinner {
+    animation: none;
+  }
+  .still,
+  .motion,
+  .hint {
+    transition: none;
+  }
 }
 </style>

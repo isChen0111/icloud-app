@@ -117,8 +117,13 @@ function fmt(bytes?: number): string {
       </p>
 
       <div class="actions">
-        <button type="button" class="btn cancel" @click="emit('cancel')">取消</button>
-        <button type="button" class="btn danger" :disabled="!canConfirm" @click="emit('confirm', withCloud)">
+        <button type="button" class="ui-btn btn cancel" @click="emit('cancel')">取消</button>
+        <button
+          type="button"
+          class="ui-btn ui-btn-danger btn danger"
+          :disabled="!canConfirm"
+          @click="emit('confirm', withCloud)"
+        >
           删除
         </button>
       </div>
@@ -133,10 +138,11 @@ function fmt(bytes?: number): string {
      下限用 100% 兜住，正常桌面宽度下仍是 340px。 */
   width: min(340px, 100%);
   padding: 24px;
+  border: 1px solid var(--border-card);
   border-radius: 14px;
-  background: var(--bg-float);
+  background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--shadow);
   text-align: center;
 }
 .trash-icon {
@@ -144,8 +150,8 @@ function fmt(bytes?: number): string {
   height: 52px;
   margin: 0 auto 14px;
   border-radius: 50%;
-  background: rgba(10, 132, 255, 0.12);
-  color: #0a84ff;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -186,10 +192,10 @@ function fmt(bytes?: number): string {
   font-weight: 500;
 }
 .tally li.danger .k {
-  color: #c0453f;
+  color: var(--danger);
 }
 .tally li.danger .v {
-  color: #c0453f;
+  color: var(--danger);
 }
 .note {
   margin: 0 0 14px;
@@ -206,8 +212,8 @@ function fmt(bytes?: number): string {
   margin: 0 0 18px;
   padding: 9px 11px;
   border-radius: 9px;
-  border: 1px solid var(--border);
-  background: rgba(217, 83, 79, 0.06);
+  border: 1px solid var(--border-card);
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-1);
@@ -219,6 +225,10 @@ function fmt(bytes?: number): string {
   flex: 0 0 auto;
   cursor: pointer;
 }
+.ack input:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 .actions {
   display: flex;
   gap: 12px;
@@ -226,26 +236,6 @@ function fmt(bytes?: number): string {
 .btn {
   flex: 1;
   height: 36px;
-  border: none;
-  border-radius: 9px;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  font-family: inherit;
-}
-.btn.cancel {
-  background: var(--bg-field);
-  color: var(--text-1);
-}
-.btn.cancel:hover {
-  background: var(--bg-field-hover);
-}
-.btn.danger {
-  background: #ff3b30;
-  color: #fff;
-}
-.btn.danger:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  font-size: 13px;
 }
 </style>
