@@ -67,7 +67,7 @@ npm start                              # 打开 http://127.0.0.1:8899
 
 `npm start`、`npm run scan`、`npm run admin:reset` 均运行 `server/dist` 下的构建产物，不依赖 `tsx`；改过后端代码后需重新 `npm run build`。
 
-源码模式默认数据根为项目根下的 `data/`：`data/PhotoLib/` 存照片原件，`data/cache/` 存数据库、缩略图与 cookies；可用项目根 `data-dir.txt` 整体外置。旧版 `PhotoLib/` + `server/cache/` 布局需先执行 `npm --prefix server run migrate:data-root -- --dry-run` 预览、`--yes` 迁移（详见 [`docs/参考/技术栈与运行环境.md`](docs/参考/技术栈与运行环境.md)）。
+源码模式默认数据根为项目根下的 `data/`：`data/PhotoLib/` 存照片原件，`data/cache/` 存数据库、缩略图与 cookies；可用项目根 `data-dir.txt` 整体外置（详见 [`docs/参考/技术栈与运行环境.md`](docs/参考/技术栈与运行环境.md)）。
 
 首次打开会进入管理员设置页（账号/昵称可预填，密码由用户自设，无公开默认口令），随后在引导中建库、链接 iCloud 或导入本地目录。
 

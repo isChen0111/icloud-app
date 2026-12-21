@@ -1,7 +1,7 @@
 /**
  * 数据根解析测试（2026-12-16 引入，2026-12-21 默认布局统一为 <项目根>/data）
  *
- * 钉住「配置了就用配置、没配置/坏文件就回落 <项目根>/data」以及旧版布局检测。
+ * 钉住「配置了就用配置、没配置/坏文件就回落 <项目根>/data」。
  * 只测纯函数，不碰真实的 data-dir.txt 与任何数据目录。
  */
 import { test } from 'node:test'
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DATA_DIR_FILE, detectLegacyDefaultData, legacyDefaultPaths, resolveDataRoot } from './dataRoot.js'
+import { DATA_DIR_FILE, resolveDataRoot } from './dataRoot.js'
 
 function tmpProject(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dataroot-test-'))
@@ -72,40 +72,5 @@ test('dataRoot: 空文件 / 只有注释 → 回落默认 <项目根>/data', () 
     assert.equal(r.cacheDir, path.join(dir, 'data', 'cache'))
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('旧默认布局检测：没有旧目录 → null', () => {
-  const dir = tmpProject()
-  try {
-    assert.equal(detectLegacyDefaultData(dir), null)
-    assert.deepEqual(legacyDefaultPaths(dir), {
-      photoLibDir: path.join(dir, 'PhotoLib'),
-      cacheDir: path.join(dir, 'server', 'cache'),
-      metaDbPath: path.join(dir, 'server', 'cache', 'meta.db'),
-    })
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('旧默认布局检测：旧 meta.db 或非空 PhotoLib 任一存在都算命中', () => {
-  const dirWithMeta = tmpProject()
-  const dirWithPhotos = tmpProject()
-  const dirEmpty = tmpProject()
-  try {
-    fs.mkdirSync(path.join(dirWithMeta, 'server', 'cache'), { recursive: true })
-    fs.writeFileSync(path.join(dirWithMeta, 'server', 'cache', 'meta.db'), 'x')
-    assert.ok(detectLegacyDefaultData(dirWithMeta))
-
-    fs.mkdirSync(path.join(dirWithPhotos, 'PhotoLib', 'lib1'), { recursive: true })
-    assert.ok(detectLegacyDefaultData(dirWithPhotos))
-
-    fs.mkdirSync(path.join(dirEmpty, 'PhotoLib'), { recursive: true })
-    assert.equal(detectLegacyDefaultData(dirEmpty), null, '空 PhotoLib 目录不算旧数据')
-  } finally {
-    for (const d of [dirWithMeta, dirWithPhotos, dirEmpty]) {
-      fs.rmSync(d, { recursive: true, force: true })
-    }
   }
 })

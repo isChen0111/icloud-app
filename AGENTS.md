@@ -17,7 +17,6 @@
 - 架构文档站：根目录 `npm run docs:dev`（本地预览）、`npm run docs:build`（构建到 `docs/架构/.vitepress/dist/`）、`npm run docs:check`（文档链接/配置/API 一致性校验）
 - 绿色离线包：根目录 `npm run release`
 - 管理员重置：`cd server && npm run admin:reset`（运行构建产物，需先 `npm run build`）
-- 数据根迁移（旧 `PhotoLib/` + `server/cache/` → `data/{PhotoLib,cache}`）：`cd server && npm run build` 后 `npm run migrate:data-root -- --dry-run` 预览、`--yes` 执行（先停后端；需要现成旧布局）
 - 提交前按 `scripts/check.sh` 全绿（prettier → 文档校验 → 守卫 → 后端 typecheck/test → 前端 vue-tsc/vitest → 前端 build）
 
 ## 硬规则
@@ -31,7 +30,7 @@
    - **L1 标准**（功能、Bug、性能、接口、前端交互等）：先给评估方案与影响 → 用户明确确认 → 从最新 `main` 新建分支改动；开发中在功能分支上按小步本地 commit（即“提交”，不 push、不合并 `main`）→ 测试 + 用户验收 → 用户明确说验收通过/可以合并推送后，再执行“合并推送”与分支清理。
    - **L2 高风险**（真实库数据/schema/迁移/权限/删除同步/发布等）：按 L1 流程执行，并额外提供备份/回滚/临时库验证方案，破坏性步骤分步确认。
    - 未经授权不合并 `main`、不 push、不清理分支。
-2. **数据安全**：真实照片库与数据根 `cache/`（默认 `data/cache/`，旧布局为 `server/cache/`）禁止一切写入型实验/扫描/清理；schema 改动前先停后端并备份；测试用临时库。不得基于真实库数据跑破坏性命令。
+2. **数据安全**：真实照片库与数据根 `cache/`（默认 `data/cache/`）禁止一切写入型实验/扫描/清理；schema 改动前先停后端并备份；测试用临时库。不得基于真实库数据跑破坏性命令。
 3. **删除入口**：删资产行只能经 `deleteAssetById`（`server/src/scanner/reconcile.ts`），禁止裸写 `DELETE FROM assets`（会被守卫拦截）。
 4. **数据库迁移只追加**：已落账的 `schema_migrations` 版本不得修改；新库与升级库 schema 必须一致；`SCHEMA_SQL` 是 v1 历史基线，新列索引在追加列之后无条件建。
 5. **正确性底线**：日期口径、实况配对规则、删除对账保守性、云端对齐前对账与迁移后定向校验都不得为性能或方便移除。
