@@ -628,7 +628,9 @@ onMounted(() => {
               </svg>
               <span>本地没有原图，无法预览</span>
             </div>
-            <p class="cd-hint">这些项只在云端存在，本窗口不提供下载。需要补下载时，请用设置页的同步按钮。</p>
+            <p class="cd-hint">
+              这些项只在云端存在，本窗口不提供下载。需要补下载时，请到设置中心的「照片库管理」页使用同步按钮。
+            </p>
           </template>
           <template v-else>
             <div class="cd-big placeholder"><span>选一项查看详情</span></div>
