@@ -20,8 +20,13 @@
 # 注意：脚本只做校验与构建（构建产物在 dist/，已被 gitignore），不改源文件。格式由 Prettier 统一约束，
 # 这里放在最前面只做 --check：格式不对时几毫秒就能失败，不必等 typecheck 与构建。
 # 本地修格式：`npm run format`（仓库根，不是 server/ 或 web/）。
+#
+# 时区：日期迁移测试按中国本地时间（+08:00）断言跨月边界；GitHub windows-latest 默认 UTC，
+# 不固定时区会在同一份代码上出现「本机全绿、云端两处日期用例失败」。闸门统一按 Asia/Shanghai 跑。
 
 set -u
+# Node 在 Windows 上也读取 TZ；统一测试与构建子进程的本地时区，保证本地与 CI 结果一致。
+export TZ=Asia/Shanghai
 cd "$(dirname "$0")/.." || exit 1
 
 FAILED=0
