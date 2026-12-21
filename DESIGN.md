@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.9（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.10（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -300,6 +300,16 @@ section
 - **确认与预览**：确认卡片 `min(460px, calc(100% - 40px))`、14px 圆角 + `--border-card`；知情同意项必选，告警块 `--warn-soft` + `--warn-line` + `--warn`；视频预览层独立遮罩，视频画布可保留纯黑背景。
 - **窄屏**：`≤860px` 待迁移篮缩到 260px；`≤700px` 列表与待迁移篮上下排布、窗口留 12 / 24px 边距，待迁移篮最高 42%。
 - 参考实现：`web/src/components/VideoMigrateDialog.vue`。
+
+### 5.18 用户与照片库页
+
+- **页头**：标题 15px / 700 + 一行说明 12px / `--text-2`，右上「新建账号」使用 `.ui-btn.ui-btn-primary`；窄屏允许换行。
+- **用户列表**：每行 `--surface-card` + `--border-card` + 10px 圆角；整行可点击头部 hover `--surface-soft`，补 `focus-visible` 内描边；展开区顶部 `--border-soft`，左内边距 36px（窄屏收到 14px）。
+- **身份与状态**：自己 / 角色用中性胶囊 `--bg-meta` + `--text-2`，超管角色用 `--accent-soft` + `--accent-ink`；在线 `--ok`；初始密码用 10% `--danger` 浅底 + `--danger` 字。
+- **照片库行**：`--surface-soft` + `--border-soft` 描边 + 8px 圆角，允许换行；「转移」使用全局 `.ui-btn`，账号只有一个时按原逻辑禁用；「设置新密码」用中性按钮、「删除账号」用 `.ui-btn.ui-btn-danger`。
+- **弹窗**：`min(420px, 100%)`、14px 圆角、`--border-card` + 公共浮层阴影；字段输入框 32px 高 / 7px 圆角 / 白底描边，focus-visible 为 `--accent-strong` 边 + 15% 淡蓝外环；说明 11.5px / 1.6 / `--text-2`。
+- **删除确认与库去向**：告警文案用 8% `--danger` 浅底 + 22% 描边 + `--danger`；库去向块用 `--surface-soft` + `--border-soft` + 10px 圆角，库名用白底胶囊；确认按钮为危险按钮，取消为中性按钮。
+- 参考实现：`web/src/components/settings/UsersTab.vue`。
 
 ---
 
