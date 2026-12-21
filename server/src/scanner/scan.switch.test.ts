@@ -93,16 +93,12 @@ test('扫描进行中并发操作另一库：A 的扫描只写 A，新库一行�
     const pathsA = pathsOf(libA)
     const pathsB = pathsOf(libB)
 
-    const running = runWithLibrary(pathsA, () =>
-      runScan('manual', { enqueueThumbnails: false }),
-    )
+    const running = runWithLibrary(pathsA, () => runScan('manual', { enqueueThumbnails: false }))
     // 遍历很快、入库几乎是同步的（元数据在探测阶段已经读进缓存），只有探测段持续得够久；
     // 切在这一段，与扫描 A 并发地操作 B 的数据库。
     await waitFor(() => scanProgressOf(libA.libraryId).message.startsWith('读取实况标识'), 30_000)
     const markerB = runWithLibrary(pathsB, () => {
-      getDb()
-        .prepare(`INSERT OR REPLACE INTO app_meta (key, value) VALUES ('owner', 'B')`)
-        .run()
+      getDb().prepare(`INSERT OR REPLACE INTO app_meta (key, value) VALUES ('owner', 'B')`).run()
       return countAssets()
     })
     assert.equal(markerB, 0, 'B 库此时应是空库')
@@ -127,8 +123,7 @@ test('runWithLibrary：作用域内 getDb() 固定解析到绑定库，不受外
   const pathsB = pathsOf(libB)
   const readMarker = (): string => {
     const row = getDb().prepare(`SELECT value FROM app_meta WHERE key = 'marker'`).get() as
-      | { value: string }
-      | undefined
+      { value: string } | undefined
     return row?.value ?? '(无)'
   }
   try {

@@ -162,7 +162,11 @@ test('applyUploadMtimes：单个文件回设失败不中断后续文件，并返
       }),
     )
 
-    assert.deepEqual(result.failed.map((f) => f.rel), ['missing.jpg'], '失败文件被单独记录')
+    assert.deepEqual(
+      result.failed.map((f) => f.rel),
+      ['missing.jpg'],
+      '失败文件被单独记录',
+    )
     assert.deepEqual(result.restored.sort(), ['ok1.jpg', 'sub/ok2.jpg'], '后续文件仍继续回设')
     assert.equal(Math.trunc(fs.statSync(ok1).mtimeMs), Math.trunc(t1.getTime()))
     assert.equal(Math.trunc(fs.statSync(ok2).mtimeMs), Math.trunc(t2.getTime()))

@@ -21,7 +21,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
+import {
+  testInLibrary as test,
+  initialTestLibraryPaths,
+  overridePathsForTest,
+} from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from './index.js'
 import { DATE_BASIS_VERSION, FTS_SCHEMA_VERSION, SCHEMA_SQL } from './schema.js'
 import { hasTimezoneOffset, toDateCompact } from '../utils/date.js'

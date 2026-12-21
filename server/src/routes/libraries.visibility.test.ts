@@ -57,15 +57,7 @@ function seed(tmp: string, ownerUserId: number, guestUserId: number): void {
         `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
          VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?)`,
       )
-      .run(
-        id,
-        name,
-        path.join(tmp, `photos${id}`),
-        cacheDir,
-        path.join(cacheDir, 'cookies'),
-        now,
-        owner,
-      )
+      .run(id, name, path.join(tmp, `photos${id}`), cacheDir, path.join(cacheDir, 'cookies'), now, owner)
   }
 }
 

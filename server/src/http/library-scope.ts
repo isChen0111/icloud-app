@@ -481,10 +481,7 @@ const WRITE_RULES: Array<{ test: RegExp; rule: WriteRule }> = [
 ]
 
 /** 解析一次写请求对应的规则；返回 null = 读操作或豁免路径（审计与拦截共用这一份判断） */
-export function resolveWriteRule(
-  method: string,
-  url: string,
-): { action: string; exempt: boolean } | null {
+export function resolveWriteRule(method: string, url: string): { action: string; exempt: boolean } | null {
   const m = method.toUpperCase()
   if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return null
   const pathOnly = url.split('?')[0]!

@@ -182,11 +182,7 @@ function comparable(raw: string | null): string | null {
 }
 
 /** 判断是不是 icloudpd --set-exif-datetime 补写的 JPEG（无 OffsetTimeOriginal、三时间一致、与目录/mtime 同秒） */
-export function isIcloudpdPatchedExif(
-  relPath: string,
-  raw: ExifRawDates,
-  mtimeMs: number | null,
-): boolean {
+export function isIcloudpdPatchedExif(relPath: string, raw: ExifRawDates, mtimeMs: number | null): boolean {
   const normalized = relPath.replace(/\\/g, '/')
   if (!normalized.startsWith('icloud/')) return false
   const ext = path.extname(normalized).toLowerCase()
@@ -229,11 +225,14 @@ export function resolveFromImageMeta(
     subSecTimeOriginal: null,
     subSecTimeDigitized: null,
   }
-  const patched = opts.relPath
-    ? isIcloudpdPatchedExif(opts.relPath, raw, opts.mtimeMs ?? null)
-    : false
+  const patched = opts.relPath ? isIcloudpdPatchedExif(opts.relPath, raw, opts.mtimeMs ?? null) : false
 
-  const candidates: { rawTime: string | null; rawOffset: string | null; rawSub: string | null; kind: 'datetime' | 'create' }[] = [
+  const candidates: {
+    rawTime: string | null
+    rawOffset: string | null
+    rawSub: string | null
+    kind: 'datetime' | 'create'
+  }[] = [
     {
       rawTime: raw.dateTimeOriginal,
       rawOffset: raw.offsetTimeOriginal ?? raw.offsetTimeDigitized,
@@ -484,10 +483,7 @@ export function resolveMediaDate(input: ResolveMediaInput): DateResolution | nul
   })
 
   const isFallbackSource = (s: DateSource | undefined): boolean =>
-    s === 'mtime' ||
-    s === 'mtime-upload-fallback' ||
-    s === 'icloudpd-asset-date' ||
-    s === 'directory-mtime'
+    s === 'mtime' || s === 'mtime-upload-fallback' || s === 'icloudpd-asset-date' || s === 'directory-mtime'
 
   // 实况：主图只能落到文件时间兜底时，用配对 MOV 的元数据日期回填
   if (

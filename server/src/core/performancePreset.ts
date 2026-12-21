@@ -31,8 +31,7 @@ const SETTING_KEY = 'performance_preset'
 export function readStoredPerformancePreset(db: Database.Database): string | null {
   try {
     const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(SETTING_KEY) as
-      | { value: string }
-      | undefined
+      { value: string } | undefined
     return row?.value ?? null
   } catch {
     return null

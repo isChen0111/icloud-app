@@ -55,7 +55,10 @@ export function fetchDetailCacheStats(libId?: number): Promise<DetailCacheStats>
  * `all: true` 用于「永不自动清理」档位：那时按保留期没有可删对象，
  * 后端会把窗口收到 1 天（今天打开过的仍保留），等价于「清掉其余所有」。
  */
-export function cleanupDetailCache(opts: { all?: boolean } = {}, libId?: number): Promise<{
+export function cleanupDetailCache(
+  opts: { all?: boolean } = {},
+  libId?: number,
+): Promise<{
   removed: number
   freedBytes: number
   failed: number

@@ -43,9 +43,12 @@ function flashNotice(text: string, isError = false): void {
   notice.value = text
   noticeIsError.value = isError
   if (noticeTimer) window.clearTimeout(noticeTimer)
-  noticeTimer = window.setTimeout(() => {
-    notice.value = ''
-  }, isError ? 4200 : 2400)
+  noticeTimer = window.setTimeout(
+    () => {
+      notice.value = ''
+    },
+    isError ? 4200 : 2400,
+  )
 }
 
 onBeforeUnmount(() => {
@@ -114,10 +117,7 @@ async function choosePreset(next: PerformancePreset): Promise<void> {
 
 /* ---------------- 预设卡片静态文案 ---------------- */
 const PRESET_ORDER: PerformancePreset[] = ['auto', 'conservative', 'performance']
-const PRESET_META: Record<
-  PerformancePreset,
-  { label: string; badge: string; desc: string; nav: string }
-> = {
+const PRESET_META: Record<PerformancePreset, { label: string; badge: string; desc: string; nav: string }> = {
   auto: {
     label: '自动',
     nav: '自动',
@@ -172,9 +172,10 @@ const presetCallout = computed(() => {
   const key = currentPreset.value
   const s = summaryFor(key)
   if (key === 'conservative') {
-    const extra = s && s.total > 1
-      ? `总并发预算 ${s.total}（比自动少 1）；共享并发池上限 ${s.sharedMax}，比总预算少 1，为视口缩略图预留 1 个并发槽位。`
-      : '总并发预算已是最小档 1；共享并发池上限同样为 1。'
+    const extra =
+      s && s.total > 1
+        ? `总并发预算 ${s.total}（比自动少 1）；共享并发池上限 ${s.sharedMax}，比总预算少 1，为视口缩略图预留 1 个并发槽位。`
+        : '总并发预算已是最小档 1；共享并发池上限同样为 1。'
     return `<b>保守</b>：${extra}扫描并发上限与长任务并发上限各降为 1。`
   }
   if (key === 'performance') {
@@ -301,7 +302,9 @@ const sampleMem = computed(() => {
 const loopWarn = computed(() => sampleLoop.value != null && sampleLoop.value > 80)
 const cpuWarn = computed(() => sampleCpu.value != null && sampleCpu.value > 85)
 const memWarn = computed(() => sampleMem.value != null && sampleMem.value < 8)
-const overloaded = computed(() => loopWarn.value || cpuWarn.value || memWarn.value || live.value.overShared > 0)
+const overloaded = computed(
+  () => loopWarn.value || cpuWarn.value || memWarn.value || live.value.overShared > 0,
+)
 
 const adaptiveState = computed(() => {
   if (overloaded.value) return { text: '压力过载 · 正在降额', warn: true }
@@ -471,25 +474,45 @@ const advRows = computed(() => {
           </div>
           <div class="stat-card">
             <span class="stat-label">物理内存</span>
-            <span class="stat-value">{{ Math.round(res.totalMemoryMb / 1024) }} <small class="stat-unit">GB</small></span>
+            <span class="stat-value"
+              >{{ Math.round(res.totalMemoryMb / 1024) }} <small class="stat-unit">GB</small></span
+            >
             <span class="stat-note">约 {{ memoryGb }} GB 可用</span>
           </div>
           <div class="stat-card">
             <span class="stat-label">资源画像档位</span>
-            <span class="stat-value">{{ tierLabel }} <span class="tier-badge">{{ res.tier }}</span></span>
-            <span class="stat-note">{{ res.cpuCores }} 核 / {{ Math.round(res.totalMemoryMb / 1024) }}GB 档位</span>
+            <span class="stat-value"
+              >{{ tierLabel }} <span class="tier-badge">{{ res.tier }}</span></span
+            >
+            <span class="stat-note"
+              >{{ res.cpuCores }} 核 / {{ Math.round(res.totalMemoryMb / 1024) }}GB 档位</span
+            >
           </div>
           <div class="stat-card">
             <span class="stat-label">前端缩略图请求并发</span>
-            <span class="stat-value">{{ res.client.thumbConcurrency }} <small class="stat-unit">个请求</small></span>
+            <span class="stat-value"
+              >{{ res.client.thumbConcurrency }} <small class="stat-unit">个请求</small></span
+            >
             <span class="stat-note">浏览器侧缩略图请求并发上限</span>
           </div>
         </div>
         <div class="derived-line">
-          <span class="derived-chip">单图 sharp 线程：<b>{{ res.thumb.perJobThreads }}</b></span>
-          <span class="derived-chip">ffmpeg 线程：视口 / 后台预热 <b>{{ res.heavy.ffmpegThreadsInteractive }}</b> / <b>{{ res.heavy.ffmpegThreadsBackground }}</b></span>
-          <span class="derived-chip">libuv 线程池：<b>{{ res.uvThreadpoolSize ?? '—' }}</b></span>
-          <span class="derived-chip">目录遍历 / stat / 探测：<b>{{ res.scan.walkConcurrency }} / {{ res.scan.statConcurrency }} / {{ res.scan.probeConcurrency }}</b></span>
+          <span class="derived-chip"
+            >单图 sharp 线程：<b>{{ res.thumb.perJobThreads }}</b></span
+          >
+          <span class="derived-chip"
+            >ffmpeg 线程：视口 / 后台预热 <b>{{ res.heavy.ffmpegThreadsInteractive }}</b> /
+            <b>{{ res.heavy.ffmpegThreadsBackground }}</b></span
+          >
+          <span class="derived-chip"
+            >libuv 线程池：<b>{{ res.uvThreadpoolSize ?? '—' }}</b></span
+          >
+          <span class="derived-chip"
+            >目录遍历 / stat / 探测：<b
+              >{{ res.scan.walkConcurrency }} / {{ res.scan.statConcurrency }} /
+              {{ res.scan.probeConcurrency }}</b
+            ></span
+          >
         </div>
       </section>
 
@@ -523,12 +546,17 @@ const advRows = computed(() => {
                   <span class="hero-max">最大 {{ live.sharedMax }}</span>
                 </div>
                 <div class="budget-sub">
-                  弹性范围 {{ live.sharedMin }}~{{ live.sharedMax }} · 初始 {{ res?.thumb.backgroundInitial ?? '—' }} · 采样健康时逐步提升
+                  弹性范围 {{ live.sharedMin }}~{{ live.sharedMax }} · 初始
+                  {{ res?.thumb.backgroundInitial ?? '—' }} · 采样健康时逐步提升
                 </div>
               </div>
               <div class="budget-side">
-                <div class="budget-side-item"><span>总并发预算</span><b>{{ live.totalCapacity }}</b></div>
-                <div class="budget-side-item"><span>扫描并发上限</span><b>{{ live.scanMax }}</b></div>
+                <div class="budget-side-item">
+                  <span>总并发预算</span><b>{{ live.totalCapacity }}</b>
+                </div>
+                <div class="budget-side-item">
+                  <span>扫描并发上限</span><b>{{ live.scanMax }}</b>
+                </div>
                 <div class="budget-side-item">
                   <span>重型解码上限</span>
                   <b>{{ scheduler?.heavy.limit ?? res?.heavy.concurrency ?? '—' }}</b>
@@ -545,7 +573,10 @@ const advRows = computed(() => {
             <div class="bar-block">
               <div class="bar-label">
                 <span>总并发占用（视口缩略图 + 扫描 + 全库缩略图预热）</span>
-                <b>运行 {{ live.runningTotal }} / {{ live.totalCapacity }}{{ live.hasLive && live.idle > 0 ? ` · 空闲 ${live.idle}` : '' }}</b>
+                <b
+                  >运行 {{ live.runningTotal }} / {{ live.totalCapacity
+                  }}{{ live.hasLive && live.idle > 0 ? ` · 空闲 ${live.idle}` : '' }}</b
+                >
               </div>
               <div class="seg-bar">
                 <span v-for="(seg, idx) in totalCells" :key="`t-${idx}`" class="seg" :class="seg"></span>
@@ -564,15 +595,22 @@ const advRows = computed(() => {
                 <b>运行 {{ live.sharedRunning }} / 当前上限 {{ live.sharedCapacity }}</b>
               </div>
               <div class="seg-bar">
-                <span v-for="(seg, idx) in sharedCells" :key="`s-${idx}`" class="seg" :class="`shared-${seg}`"></span>
+                <span
+                  v-for="(seg, idx) in sharedCells"
+                  :key="`s-${idx}`"
+                  class="seg"
+                  :class="`shared-${seg}`"
+                ></span>
               </div>
               <div class="shared-caption" :class="{ warn: live.overShared > 0 }">
                 <template v-if="live.overShared > 0">
-                  共享池运行中 <b>{{ live.sharedRunning }}</b> 个，高于新上限 <b>{{ live.sharedCapacity }}</b>：
+                  共享池运行中 <b>{{ live.sharedRunning }}</b> 个，高于新上限
+                  <b>{{ live.sharedCapacity }}</b>：
                   不抢占运行中任务，待其自然结束后按新上限派发（斜纹格表示超出新上限、待消化）。
                 </template>
                 <template v-else>
-                  共享池当前运行 <b>{{ live.sharedRunning }}</b> 个，当前上限 <b>{{ live.sharedCapacity }}</b>（最大 {{ live.sharedMax }}）。
+                  共享池当前运行 <b>{{ live.sharedRunning }}</b> 个，当前上限
+                  <b>{{ live.sharedCapacity }}</b>（最大 {{ live.sharedMax }}）。
                   视口缩略图不占用共享池并发，仅受总并发预算 {{ live.totalCapacity }} 约束。
                 </template>
               </div>
@@ -585,10 +623,16 @@ const advRows = computed(() => {
                   <span class="task-priority">最高优先</span>
                 </div>
                 <div class="task-nums">
-                  <span>运行 <b>{{ live.running.interactive }}</b></span>
-                  <span class="waiting" :class="{ alert: live.waiting.interactive > 0 }">等待 <b>{{ live.waiting.interactive }}</b></span>
+                  <span
+                    >运行 <b>{{ live.running.interactive }}</b></span
+                  >
+                  <span class="waiting" :class="{ alert: live.waiting.interactive > 0 }"
+                    >等待 <b>{{ live.waiting.interactive }}</b></span
+                  >
                 </div>
-                <div class="task-note">为当前视口内未命中缩略图缓存的资产按需生成；下一空位优先派发，不抢占运行中任务</div>
+                <div class="task-note">
+                  为当前视口内未命中缩略图缓存的资产按需生成；下一空位优先派发，不抢占运行中任务
+                </div>
               </div>
               <div class="task-row">
                 <div class="task-top">
@@ -596,10 +640,16 @@ const advRows = computed(() => {
                   <span class="task-priority">第二优先</span>
                 </div>
                 <div class="task-nums">
-                  <span>运行 <b>{{ live.running.scan }}</b></span>
-                  <span class="waiting" :class="{ alert: live.waiting.scan > 0 }">等待 <b>{{ live.waiting.scan }}</b></span>
+                  <span
+                    >运行 <b>{{ live.running.scan }}</b></span
+                  >
+                  <span class="waiting" :class="{ alert: live.waiting.scan > 0 }"
+                    >等待 <b>{{ live.waiting.scan }}</b></span
+                  >
                 </div>
-                <div class="task-note">与全库缩略图预热共享弹性池；空闲并发优先派发给扫描；同一照片库的扫描串行</div>
+                <div class="task-note">
+                  与全库缩略图预热共享弹性池；空闲并发优先派发给扫描；同一照片库的扫描串行
+                </div>
               </div>
               <div class="task-row">
                 <div class="task-top">
@@ -607,25 +657,40 @@ const advRows = computed(() => {
                   <span class="task-priority">最低 · 可让路</span>
                 </div>
                 <div class="task-nums">
-                  <span>运行 <b>{{ live.running.thumbnailBackground }}</b></span>
-                  <span class="waiting" :class="{ alert: live.waiting.thumbnailBackground > 0 }">等待 <b>{{ live.waiting.thumbnailBackground }}</b></span>
+                  <span
+                    >运行 <b>{{ live.running.thumbnailBackground }}</b></span
+                  >
+                  <span class="waiting" :class="{ alert: live.waiting.thumbnailBackground > 0 }"
+                    >等待 <b>{{ live.waiting.thumbnailBackground }}</b></span
+                  >
                 </div>
-                <div class="task-note">全量同步或导入完成并结束扫描后，为整库未命中缓存的资产批量补齐缩略图；使用共享池剩余并发，过载时自适应降额</div>
+                <div class="task-note">
+                  全量同步或导入完成并结束扫描后，为整库未命中缓存的资产批量补齐缩略图；使用共享池剩余并发，过载时自适应降额
+                </div>
               </div>
             </div>
 
             <div class="wait-strip">
               <div class="wait-tile" :class="{ warn: live.waitMs.interactive.lastMs >= 1000 }">
                 <span class="wait-name">视口缩略图 · 调度等待</span>
-                <span class="wait-val">最近 <b>{{ formatMs(live.waitMs.interactive.lastMs) }}</b> · 最大 <b>{{ formatMs(live.waitMs.interactive.maxMs) }}</b></span>
+                <span class="wait-val"
+                  >最近 <b>{{ formatMs(live.waitMs.interactive.lastMs) }}</b> · 最大
+                  <b>{{ formatMs(live.waitMs.interactive.maxMs) }}</b></span
+                >
               </div>
               <div class="wait-tile" :class="{ warn: live.waitMs.scan.lastMs >= 2000 }">
                 <span class="wait-name">照片库扫描 · 调度等待</span>
-                <span class="wait-val">最近 <b>{{ formatMs(live.waitMs.scan.lastMs) }}</b> · 最大 <b>{{ formatMs(live.waitMs.scan.maxMs) }}</b></span>
+                <span class="wait-val"
+                  >最近 <b>{{ formatMs(live.waitMs.scan.lastMs) }}</b> · 最大
+                  <b>{{ formatMs(live.waitMs.scan.maxMs) }}</b></span
+                >
               </div>
               <div class="wait-tile" :class="{ warn: live.waitMs.thumbnailBackground.lastMs >= 2000 }">
                 <span class="wait-name">全库缩略图预热 · 调度等待</span>
-                <span class="wait-val">最近 <b>{{ formatMs(live.waitMs.thumbnailBackground.lastMs) }}</b> · 最大 <b>{{ formatMs(live.waitMs.thumbnailBackground.maxMs) }}</b></span>
+                <span class="wait-val"
+                  >最近 <b>{{ formatMs(live.waitMs.thumbnailBackground.lastMs) }}</b> · 最大
+                  <b>{{ formatMs(live.waitMs.thumbnailBackground.maxMs) }}</b></span
+                >
               </div>
             </div>
           </div>
@@ -644,12 +709,15 @@ const advRows = computed(() => {
             <span class="adaptive-state" :class="{ warn: adaptiveState.warn }">{{ adaptiveState.text }}</span>
           </div>
           <div class="adaptive-summary">
-            当前 {{ adaptive.value }}（范围 {{ adaptive.min }}~{{ adaptive.max }}）· 连续健康采样 {{ adaptive.healthyStreak }} 次 · 上次调整：{{ formatAgo(adaptive.lastAdjustedAt) }}
+            当前 {{ adaptive.value }}（范围 {{ adaptive.min }}~{{ adaptive.max }}）· 连续健康采样
+            {{ adaptive.healthyStreak }} 次 · 上次调整：{{ formatAgo(adaptive.lastAdjustedAt) }}
           </div>
           <div class="sample-grid">
             <div class="sample-tile" :class="{ warn: loopWarn }">
               <span class="sample-label">事件循环延迟 P99</span>
-              <span class="sample-value">{{ sampleLoop == null ? '—' : Math.round(sampleLoop) }} <small>ms</small></span>
+              <span class="sample-value"
+                >{{ sampleLoop == null ? '—' : Math.round(sampleLoop) }} <small>ms</small></span
+              >
               <span class="sample-note">过载 &gt;80 ms · 健康 &lt;30 ms</span>
             </div>
             <div class="sample-tile" :class="{ warn: cpuWarn }">
@@ -664,7 +732,8 @@ const advRows = computed(() => {
             </div>
           </div>
           <p class="adaptive-rule">
-            任一过载信号 → 共享池并发上限 <b>-1</b>（下限 1）；连续 3 次健康采样且距上次调整 ≥ 6 秒 → <b>+1</b>（上限见预设）。
+            任一过载信号 → 共享池并发上限 <b>-1</b>（下限 1）；连续 3 次健康采样且距上次调整 ≥ 6 秒 →
+            <b>+1</b>（上限见预设）。
             降额不抢占运行中任务；运行数高于新上限时先自然消化，再按新上限派发。视口缩略图优先策略、重型解码与长任务上限不受自适应调节影响。
           </p>
         </div>
@@ -680,21 +749,33 @@ const advRows = computed(() => {
           <div class="valve-card">
             <div>
               <div class="valve-name">重型解码（HEIC / 视频抽帧）</div>
-              <div class="valve-desc">单任务内存占用波动较大，限制同时运行数；视口缩略图请求优先于全库预热排队。</div>
+              <div class="valve-desc">
+                单任务内存占用波动较大，限制同时运行数；视口缩略图请求优先于全库预热排队。
+              </div>
             </div>
             <div class="valve-nums">
-              <div class="valve-limit">{{ scheduler?.heavy.limit ?? res?.heavy.concurrency ?? '—' }} <small>并发上限</small></div>
-              <div class="valve-live">运行 {{ scheduler?.heavy.running ?? 0 }} · 等待 {{ scheduler?.heavy.waiting ?? 0 }}</div>
+              <div class="valve-limit">
+                {{ scheduler?.heavy.limit ?? res?.heavy.concurrency ?? '—' }} <small>并发上限</small>
+              </div>
+              <div class="valve-live">
+                运行 {{ scheduler?.heavy.running ?? 0 }} · 等待 {{ scheduler?.heavy.waiting ?? 0 }}
+              </div>
             </div>
           </div>
           <div class="valve-card">
             <div>
               <div class="valve-name">长任务（同步 / 导入 / 对齐 / 迁移）</div>
-              <div class="valve-desc">跨照片库的全局并发上限；同一照片库内互斥，达到上限后排队等待，不拒绝任务。</div>
+              <div class="valve-desc">
+                跨照片库的全局并发上限；同一照片库内互斥，达到上限后排队等待，不拒绝任务。
+              </div>
             </div>
             <div class="valve-nums">
-              <div class="valve-limit">{{ scheduler?.tasks.limit ?? res?.tasks.maxConcurrent ?? '—' }} <small>并发上限</small></div>
-              <div class="valve-live">运行 {{ scheduler?.tasks.running ?? 0 }} · 等待 {{ scheduler?.tasks.waiting ?? 0 }}</div>
+              <div class="valve-limit">
+                {{ scheduler?.tasks.limit ?? res?.tasks.maxConcurrent ?? '—' }} <small>并发上限</small>
+              </div>
+              <div class="valve-live">
+                运行 {{ scheduler?.tasks.running ?? 0 }} · 等待 {{ scheduler?.tasks.waiting ?? 0 }}
+              </div>
             </div>
           </div>
         </div>
@@ -709,7 +790,9 @@ const advRows = computed(() => {
               <span class="dev-badge">只读 · 环境变量覆盖</span>
             </span>
             <span class="dev-head-right">
-              <span>{{ res.overrides.length > 0 ? `${res.overrides.length} 项环境变量覆盖` : '当前无覆盖' }}</span>
+              <span>{{
+                res.overrides.length > 0 ? `${res.overrides.length} 项环境变量覆盖` : '当前无覆盖'
+              }}</span>
               <svg class="chev" viewBox="0 0 12 12" aria-hidden="true">
                 <path d="m3 4.5 3 3 3-3"></path>
               </svg>
@@ -717,7 +800,9 @@ const advRows = computed(() => {
           </button>
           <div v-show="advOpen" class="dev-body">
             <div class="env-note">
-              页面不提供手动修改并发与线程数：预设与资源画像已覆盖绝大多数场景。若在 <code>.env</code> 中显式设置环境变量，其优先级高于预设；对应行标记为「环境变量覆盖」，修改后需重启后端。
+              页面不提供手动修改并发与线程数：预设与资源画像已覆盖绝大多数场景。若在
+              <code>.env</code>
+              中显式设置环境变量，其优先级高于预设；对应行标记为「环境变量覆盖」，修改后需重启后端。
             </div>
             <table class="env-table">
               <thead>
@@ -731,9 +816,13 @@ const advRows = computed(() => {
               <tbody>
                 <tr v-for="row in advRows" :key="row.name">
                   <td>{{ row.name }}</td>
-                  <td><span class="env-name">{{ row.env }}</span></td>
+                  <td>
+                    <span class="env-name">{{ row.env }}</span>
+                  </td>
                   <td class="env-val">{{ row.value }}</td>
-                  <td><span class="env-source" :class="{ preset: row.preset }">{{ row.source }}</span></td>
+                  <td>
+                    <span class="env-source" :class="{ preset: row.preset }">{{ row.source }}</span>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -742,11 +831,18 @@ const advRows = computed(() => {
       </section>
 
       <p class="page-foot">
-        口径：全共享弹性池 + 视口缩略图任务优先。预设选择保存在本机 meta 数据库，切换后作用于后续派发的任务，不中断运行中任务；环境变量覆盖优先于预设。
+        口径：全共享弹性池 + 视口缩略图任务优先。预设选择保存在本机 meta
+        数据库，切换后作用于后续派发的任务，不中断运行中任务；环境变量覆盖优先于预设。
       </p>
     </template>
 
-    <div v-if="notice" class="pt-toast" :class="{ error: noticeIsError }" :style="{ zIndex: Z.toast + 20 }" role="status">
+    <div
+      v-if="notice"
+      class="pt-toast"
+      :class="{ error: noticeIsError }"
+      :style="{ zIndex: Z.toast + 20 }"
+      role="status"
+    >
       {{ notice }}
     </div>
   </div>
@@ -928,7 +1024,11 @@ const advRows = computed(() => {
 }
 .preset-card.selected {
   border-color: var(--pt-accent-line);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 6%, var(--pt-card)) 0%, var(--pt-accent-soft) 100%);
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--accent) 6%, var(--pt-card)) 0%,
+    var(--pt-accent-soft) 100%
+  );
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .preset-card.disabled {

@@ -14,7 +14,12 @@ import {
   setPerformancePreset,
   writeStoredPerformancePreset,
 } from './performancePreset.js'
-import { detectResourceProfile, getPerformancePreset, publicResourceSnapshot, resourceProfile } from './resources.js'
+import {
+  detectResourceProfile,
+  getPerformancePreset,
+  publicResourceSnapshot,
+  resourceProfile,
+} from './resources.js'
 import { resourceScheduler } from './resourceScheduler.js'
 
 test('app_settings：性能预设读写、覆盖，缺失/非法值回落 auto，切换后预算立即生效', () => {

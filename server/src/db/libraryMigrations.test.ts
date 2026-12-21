@@ -71,7 +71,11 @@ test('新建库：一次建到最新版，列/索引/账本齐全', () => {
   const db = memoryDb()
   try {
     const report = initializeLibraryDb(db)
-    assert.deepEqual(report, { from: 0, to: LIBRARY_MIGRATIONS.length, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] })
+    assert.deepEqual(report, {
+      from: 0,
+      to: LIBRARY_MIGRATIONS.length,
+      applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    })
 
     const columns = columnsOf(db, 'assets')
     for (const name of [
@@ -192,7 +196,9 @@ test('老库升级：补 source 列、回填来源、建索引、统一时间基
     }
     // v8：旧行派生双时间字段（legacy/medium），不自动重探
     const v8Rows = db
-      .prepare(`SELECT taken_at_utc, taken_at_local, date_source, date_confidence, tz_offset_minutes FROM assets ORDER BY id`)
+      .prepare(
+        `SELECT taken_at_utc, taken_at_local, date_source, date_confidence, tz_offset_minutes FROM assets ORDER BY id`,
+      )
       .all() as {
       taken_at_utc: string
       taken_at_local: string
@@ -256,7 +262,9 @@ test('幂等：第二次初始化不执行任何迁移、不改动数据', () =>
       `INSERT INTO assets (id, file_path, type, filename, date_taken) VALUES (1, ?, 'photo', ?, ?)`,
     ).run('icloud\\2026\\08\\14\\A.HEIC', 'A.HEIC', '2026-08-14T10:00:00.000Z')
     initializeLibraryDb(db)
-    const snapshot = db.prepare(`SELECT id, source, taken_at_utc, taken_at_local FROM assets ORDER BY id`).all()
+    const snapshot = db
+      .prepare(`SELECT id, source, taken_at_utc, taken_at_local FROM assets ORDER BY id`)
+      .all()
 
     const again = initializeLibraryDb(db)
     assert.deepEqual(again.applied, [], '第二次启动不应再跑迁移')
@@ -352,15 +360,23 @@ test('v9 清理旧日期表达式索引：删掉 COALESCE 索引，改按 taken_
     const indexSql = new Map(
       (
         db
-          .prepare(
-            `SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`,
-          )
+          .prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`)
           .all() as { name: string; sql: string }[]
       ).map((r) => [r.name, r.sql]),
     )
-    assert.equal(indexSql.get('idx_assets_sort_utc'), undefined, '表达式排序索引应删除（idx_assets_taken_utc 已覆盖）')
-    assert.match(indexSql.get('idx_assets_month_local') ?? '', /ON assets\(taken_at_local, taken_at_utc DESC, id DESC\)/)
-    assert.match(indexSql.get('idx_assets_source_date') ?? '', /ON assets\(source, taken_at_utc DESC, id DESC\)/)
+    assert.equal(
+      indexSql.get('idx_assets_sort_utc'),
+      undefined,
+      '表达式排序索引应删除（idx_assets_taken_utc 已覆盖）',
+    )
+    assert.match(
+      indexSql.get('idx_assets_month_local') ?? '',
+      /ON assets\(taken_at_local, taken_at_utc DESC, id DESC\)/,
+    )
+    assert.match(
+      indexSql.get('idx_assets_source_date') ?? '',
+      /ON assets\(source, taken_at_utc DESC, id DESC\)/,
+    )
     assert.match(indexSql.get('idx_assets_type_date') ?? '', /ON assets\(type, taken_at_utc DESC, id DESC\)/)
     for (const [name, sql] of indexSql) {
       if (name.startsWith('idx_assets')) assert.doesNotMatch(sql, /COALESCE\(/i, `${name} 不应再是表达式索引`)

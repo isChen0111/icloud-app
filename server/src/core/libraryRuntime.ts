@@ -41,7 +41,9 @@ export class LibraryScopeMissingError extends Error {
   readonly code = 'LIBRARY_SCOPE_MISSING'
 
   constructor() {
-    super('当前执行没有绑定照片库上下文：请求/后台任务必须通过 runWithLibrary 绑定，CLI 请显式传入 libraryPathsOf(lib)')
+    super(
+      '当前执行没有绑定照片库上下文：请求/后台任务必须通过 runWithLibrary 绑定，CLI 请显式传入 libraryPathsOf(lib)',
+    )
     this.name = 'LibraryScopeMissingError'
   }
 }

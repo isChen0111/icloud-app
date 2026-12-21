@@ -71,15 +71,7 @@ async function setup(): Promise<Harness> {
         `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
          VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?)`,
       )
-      .run(
-        id,
-        name,
-        path.join(tmp, `photos${id}`),
-        cacheDir,
-        path.join(cacheDir, 'cookies'),
-        now,
-        ownerId,
-      )
+      .run(id, name, path.join(tmp, `photos${id}`), cacheDir, path.join(cacheDir, 'cookies'), now, ownerId)
   }
 
   const app = Fastify({ logger: false })

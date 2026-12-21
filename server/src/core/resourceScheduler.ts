@@ -199,10 +199,7 @@ export class ResourceScheduler {
     scanMaxConcurrent?: number
     thumbnailBackgroundMax?: number
   }): void {
-    const total = Math.max(
-      1,
-      normalizeInt(options.totalCapacity ?? this.totalCapacity, this.totalCapacity),
-    )
+    const total = Math.max(1, normalizeInt(options.totalCapacity ?? this.totalCapacity, this.totalCapacity))
     const reserved = clamp(
       normalizeInt(options.interactiveReserved ?? this.interactiveReserved, this.interactiveReserved),
       0,
@@ -214,11 +211,7 @@ export class ResourceScheduler {
       0,
       maxPossibleShared,
     )
-    const sharedMin = clamp(
-      normalizeInt(options.sharedMin ?? this.sharedMin, this.sharedMin),
-      0,
-      sharedMax,
-    )
+    const sharedMin = clamp(normalizeInt(options.sharedMin ?? this.sharedMin, this.sharedMin), 0, sharedMax)
 
     this.totalCapacity = total
     this.interactiveReserved = reserved
@@ -231,10 +224,7 @@ export class ResourceScheduler {
     )
     this.scanMaxConcurrent = Math.max(
       0,
-      normalizeInt(
-        options.scanMaxConcurrent ?? this.scanMaxConcurrent,
-        this.scanMaxConcurrent,
-      ),
+      normalizeInt(options.scanMaxConcurrent ?? this.scanMaxConcurrent, this.scanMaxConcurrent),
     )
     const defaultThumbMax = Math.max(0, sharedMax)
     this.thumbnailBackgroundMax = clamp(

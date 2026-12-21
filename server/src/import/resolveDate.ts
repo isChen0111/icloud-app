@@ -9,14 +9,14 @@
  *
  * 导入来源目录结构多样，不使用导入源目录名推断日期（只有库内 icloud//import/ 子树才采信目录）。
  */
-import {
-  readImageMeta,
-  readVideoMeta,
-  type ImageMeta,
-  type VideoMeta,
-} from '../metadata/index.js'
+import { readImageMeta, readVideoMeta, type ImageMeta, type VideoMeta } from '../metadata/index.js'
 import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
-import { statMtimeMs, resolveMediaDate, type DateResolution, type DateSource as ResolverDateSource } from '../metadata/dateResolver.js'
+import {
+  statMtimeMs,
+  resolveMediaDate,
+  type DateResolution,
+  type DateSource as ResolverDateSource,
+} from '../metadata/dateResolver.js'
 
 export type MediaKind = 'image' | 'video'
 

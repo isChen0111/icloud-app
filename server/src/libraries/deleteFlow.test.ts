@@ -21,11 +21,7 @@ import { bootstrapTestSuper } from '../test-utils/users.js'
 import { resetCountCache } from './counts.js'
 import { deleteLibraryFlow } from './deleteFlow.js'
 import { forgetLibraryActivation } from '../core/libraryLifecycle.js'
-import {
-  clearThumbnailQueue,
-  runInteractiveThumbnail,
-  waitForThumbnailIdle,
-} from '../pipeline/queue.js'
+import { clearThumbnailQueue, runInteractiveThumbnail, waitForThumbnailIdle } from '../pipeline/queue.js'
 
 test('删库会等待目标库在途缩略图结束，期间不提前删除缓存目录', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-thumb-race-'))
