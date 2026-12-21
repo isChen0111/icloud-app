@@ -41,7 +41,7 @@ import { getDataVersion } from '../db/dataVersion.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 import { activeJob, type JobInfo } from '../core/jobs.js'
-import { publicResourceSnapshot, taskSlots } from '../core/resources.js'
+import { publicResourceSnapshot, resourceProfile, taskSlots } from '../core/resources.js'
 import { resourceScheduler } from '../core/resourceScheduler.js'
 
 const log = createLogger('stats')
@@ -169,8 +169,8 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       totalBytes: 0,
       totalSizeGB: 0,
       thumbQueue: 0,
-      // 并发上限是配置常量、与库无关，照常给（前端调度器要用它）
-      thumbConcurrency: config.thumbConcurrency,
+      // 并发上限与库无关，照常给（前端调度器要用它；跟随性能预设实时变化）
+      thumbConcurrency: resourceProfile.thumb.total,
       // 资源画像与自适应槽位快照：前端缩略图调度器用 resources.client.thumbConcurrency
       resources: publicResourceSnapshot(),
       scheduler: schedulerSnapshot(),
@@ -317,8 +317,8 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       totalSizeGB: bytes === null ? null : Number((bytes / 1024 ** 3).toFixed(1)),
       thumbQueue: queueSize(),
       // 前端缩略图调度器的并发上限以 resources.client.thumbConcurrency 为准（min(后端交互预算, 浏览器同源连接上限)）；
-      // 保留 thumbConcurrency 字段兼容旧前端 = 总槽位上限
-      thumbConcurrency: config.thumbConcurrency,
+      // 保留 thumbConcurrency 字段兼容旧前端 = 当前性能预设下的总槽位上限
+      thumbConcurrency: resourceProfile.thumb.total,
       resources: publicResourceSnapshot(),
       // 实时调度器快照（弹性共享池 / 自适应采样 / 重型解码与长任务运行等待数）
       scheduler: schedulerSnapshot(),

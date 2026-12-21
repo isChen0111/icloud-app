@@ -47,3 +47,14 @@
 - 扫描与后台缩略图共享额度后，扫描轮次可能需要等待正在运行的后台缩略图结束（非抢占），扫描启动延迟从固定立刻排队变为取决于当前后台任务完成时间。统一调度器需要继续维护总容量/共享池/分类上限三层不变量，已有单测覆盖（含 `interactiveReserved=0` 全共享与预留能力两组）。
 - 环境变量兼容：`THUMB_CONCURRENCY` 仍可用，含义调整为总计算预算覆盖；`SCAN_CONCURRENCY` 仍为扫描单独上限；`HEAVY_CONCURRENCY`、`TASK_CONCURRENCY` 不变。`RESOURCE_PROFILE` 与 `/api/stats.resources.overrides` 口径保持。
 - 多用户加权公平队列（WFQ）本轮不做，先采用「交互优先 + 全局 FIFO」，后续如出现多用户同时重负载竞争再引入。
+
+## 补充（2026-12-21）：性能安全预设与设置页
+
+在弹性调度之上增加机器级「性能安全预设」：`auto`（自动，默认）/ `conservative`（保守）/ `performance`（性能），存 `meta.db` 的 `app_settings` 表（键 `performance_preset`，迁移 v11），由设置中心「应用 › 性能与资源」切换：
+
+- **自动**：保持硬件推导（6 核/16GB 本机：总预算 4、共享池 1~4 初始 2、扫描 2、长任务 2、重型 1、前端并发 4）。
+- **保守**：总预算 = `max(1, 自动 - 1)`；共享池上限 = 总预算 - 1（总预算 > 1 时，给交互留 1 个空位）；初始 1；扫描/长任务各降为 1；重型 1；前端并发上限 2。
+- **性能**：总预算 = `min(max(自动, 逻辑核数 - 1), 自动 + 1, 10)`（6 核机器 4 → 5，仍给系统/界面留 1 个逻辑核）；共享池上限 = 总预算；初始 = 自动初始 + 1；扫描/长任务/重型保持硬件默认；前端并发上限 4。
+- **环境变量优先于预设**：`THUMB_CONCURRENCY`、`SCAN_CONCURRENCY`、`TASK_CONCURRENCY`、`HEAVY_CONCURRENCY` 等显式覆盖仍覆盖对应预设派生值；设置页不提供手动并发/线程输入，「高级配置」仅只读展示。
+- **运行时生效不抢占**：`PATCH /api/performance`（仅超管，GET 所有登录用户可读）写库后同步更新 `resourceProfile`、统一调度器（动态 `totalCapacity/sharedCapacity/sharedMin/sharedMax/scanMaxConcurrent/thumbnailBackgroundMax`）、自适应控制器边界与各安全阀信号量。信号量与调度器支持动态限额：升额立即唤醒排队者（交互优先/同级 FIFO），降额不抢占运行中任务，运行数高于新上限时自然消化。
+- **设置页**：`web/src/components/settings/PerformanceTab.vue` 展示本机概况、实时预算段条（含共享池「待消化」斜纹）、三类队列运行/等待与 `waitMs`、自适应采样、安全阀与只读高级配置；`GET /api/stats.scheduler` 与 `GET/PATCH /api/performance` 为数据源。

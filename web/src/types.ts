@@ -119,6 +119,88 @@ export interface PageResult {
   offset: number
 }
 
+/** 性能安全预设（机器级全局设置） */
+export type PerformancePreset = 'auto' | 'conservative' | 'performance'
+
+export interface PerformancePresetSummary {
+  id: PerformancePreset
+  total: number
+  sharedMin: number
+  sharedMax: number
+  sharedInitial: number
+  scanMax: number
+  tasks: number
+  heavy: number
+  client: number
+}
+
+export interface ResourceSnapshot {
+  preset: PerformancePreset
+  tier: 'low' | 'medium' | 'high'
+  cpuCores: number
+  totalMemoryMb: number
+  usableCores: number
+  thumb: {
+    total: number
+    interactive: number
+    backgroundInitial: number
+    backgroundMin: number
+    backgroundMax: number
+    perJobThreads: number
+  }
+  heavy: { concurrency: number; ffmpegThreadsInteractive: number; ffmpegThreadsBackground: number }
+  scan: {
+    maxConcurrent: number
+    walkConcurrency: number
+    statConcurrency: number
+    probeConcurrency: number
+  }
+  tasks: { maxConcurrent: number }
+  client: { thumbConcurrency: number }
+  uvThreadpoolSize: number
+  overrides: string[]
+}
+
+export interface WaitStatSnapshot {
+  count: number
+  totalMs: number
+  maxMs: number
+  lastMs: number
+}
+
+export interface SchedulerSnapshot {
+  totalCapacity: number
+  interactiveReserved: number
+  sharedCapacity: number
+  sharedMin: number
+  sharedMax: number
+  scanMaxConcurrent: number
+  thumbnailBackgroundMax: number
+  running: { total: number; interactive: number; scan: number; thumbnailBackground: number }
+  waiting: { total: number; interactive: number; scan: number; thumbnailBackground: number }
+  waitMs: {
+    interactive: WaitStatSnapshot
+    scan: WaitStatSnapshot
+    thumbnailBackground: WaitStatSnapshot
+  }
+  adaptive: {
+    value: number
+    min: number
+    max: number
+    lastSample: {
+      eventLoopP99Ms: number | null
+      freeMemoryRatio: number | null
+      cpuBusyRatio?: number | null
+    } | null
+    lastSampledAt: number
+    lastAdjustedAt: number
+    healthyStreak: number
+    sharedCapacity: number
+  }
+  heavy: { limit: number; running: number; waiting: number }
+  tasks: { limit: number; running: number; waiting: number }
+}
+
 /** 库统计 */
 export interface Stats {
   assets: number
@@ -136,29 +218,9 @@ export interface Stats {
   /** 后端缩略图并发预算（总槽位，兼容旧字段）；前端并发应读 resources.client.thumbConcurrency */
   thumbConcurrency: number
   /** 后端硬件资源画像与自适应槽位快照（/api/stats 下发） */
-  resources?: {
-    tier: 'low' | 'medium' | 'high'
-    cpuCores: number
-    totalMemoryMb: number
-    thumb: {
-      total: number
-      interactive: number
-      backgroundInitial: number
-      backgroundMin: number
-      backgroundMax: number
-      perJobThreads: number
-    }
-    heavy: { concurrency: number; ffmpegThreadsInteractive: number; ffmpegThreadsBackground: number }
-    scan: {
-      maxConcurrent: number
-      walkConcurrency: number
-      statConcurrency: number
-      probeConcurrency: number
-    }
-    tasks: { maxConcurrent: number }
-    client: { thumbConcurrency: number }
-    overrides: string[]
-  }
+  resources?: ResourceSnapshot
+  /** 实时调度快照（共享池 / 自适应采样 / 重型解码与长任务运行等待数） */
+  scheduler?: SchedulerSnapshot
   thumbQueueMetrics: {
     /** 正在运行的任务总数（后台 + 交互） */
     running: number

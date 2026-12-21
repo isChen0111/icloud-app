@@ -46,8 +46,6 @@ export interface ThumbnailQueueMetrics {
 
 export class ThumbnailScheduler {
   private readonly scheduler: ResourceScheduler
-  private readonly totalConcurrency: number
-  private readonly interactiveReserved: number
   private cancelledCount = 0
 
   constructor(options: ThumbnailSchedulerOptions) {
@@ -74,8 +72,6 @@ export class ThumbnailScheduler {
         thumbnailBackgroundMax: maxBackground,
       })
     }
-    this.totalConcurrency = this.scheduler.totalCapacity
-    this.interactiveReserved = this.scheduler.interactiveReserved
   }
 
   /**
@@ -134,14 +130,14 @@ export class ThumbnailScheduler {
     }
   }
 
-  /** 仅供测试/诊断：固定留给交互的额度（默认 0） */
+  /** 仅供测试/诊断：固定留给交互的额度（默认 0；动态读调度器，预设切换后跟随） */
   get reservedInteractiveSlots(): number {
-    return this.interactiveReserved
+    return this.scheduler.interactiveReserved
   }
 
-  /** 仅供诊断：总计算预算 */
+  /** 仅供诊断：总计算预算（动态读调度器，预设切换后跟随） */
   get totalSlots(): number {
-    return this.totalConcurrency
+    return this.scheduler.totalCapacity
   }
 
   /** 清空「已跳过」统计 */

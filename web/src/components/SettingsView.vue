@@ -35,6 +35,7 @@ import LibsTab from './settings/LibsTab.vue'
 import CloudDiffTab from './settings/CloudDiffTab.vue'
 import UsersTab from './settings/UsersTab.vue'
 import DetailCacheTab from './settings/DetailCacheTab.vue'
+import PerformanceTab from './settings/PerformanceTab.vue'
 import AboutTab from './settings/AboutTab.vue'
 import { Z } from '../utils/layers'
 
@@ -49,6 +50,11 @@ const stats = computed(() => tasks.stats)
 const busyTaskKind = computed(() => stats.value?.task?.kind ?? null)
 const cloudDiffBusy = computed(() => busyTaskKind.value === 'clouddiff')
 const migrateBusy = computed(() => busyTaskKind.value === 'migrate')
+/** 侧栏「性能与资源」的小标签：跟随 /api/stats 里的当前预设（默认自动） */
+const presetNavLabel = computed(() => {
+  const p = stats.value?.resources?.preset
+  return p === 'conservative' ? '保守' : p === 'performance' ? '性能' : '自动'
+})
 
 const props = withDefaults(
   defineProps<{
@@ -104,7 +110,7 @@ const emit = defineEmits<{
   'library-switched': [payload: { id: number; name: string }]
 }>()
 
-type Tab = 'libs' | 'clouddiff' | 'storage' | 'users' | 'thumbcache' | 'about'
+type Tab = 'libs' | 'clouddiff' | 'storage' | 'users' | 'performance' | 'thumbcache' | 'about'
 const tab = ref<Tab>('libs')
 /** 子页读写的同一份库列表（LibsTab 用 v-model 直接改，避免第二条数据通道） */
 const libraries = ref<LibraryInfo[]>([])
@@ -283,6 +289,15 @@ onBeforeUnmount(() => {
           </div>
           <button
             class="settings-nav-item"
+            :class="{ selected: tab === 'performance' }"
+            type="button"
+            @click="selectTab('performance')"
+          >
+            <span>性能与资源</span>
+            <span class="settings-nav-pill">{{ presetNavLabel }}</span>
+          </button>
+          <button
+            class="settings-nav-item"
             :class="{ selected: tab === 'thumbcache' }"
             type="button"
             @click="selectTab('thumbcache')"
@@ -335,6 +350,10 @@ onBeforeUnmount(() => {
                删账号可能把库转到超管名下，所以 changed 时要重拉库列表——
                否则用户切到「照片库管理」会看不到刚转过来的库。 -->
           <UsersTab v-else-if="tab === 'users'" @libraries-changed="onDataChanged" />
+
+          <!-- 性能与资源：机器级弹性调度可视化 + 自动/保守/性能安全预设。
+               所有登录用户可查看，仅超管可切换（后端 requireSuper 兜底）。 -->
+          <PerformanceTab v-else-if="tab === 'performance'" :can-edit="currentUser?.isSuper === true" />
 
           <!-- 详情大图缓存：所有库一行一个，读当前占用 / 改保留期 / 立即清理。
                保留期写在各自库的 detail_cache_days，所以直接复用外壳这份库列表。 -->
@@ -464,6 +483,21 @@ onBeforeUnmount(() => {
   transition:
     background 0.15s,
     color 0.15s;
+}
+.settings-nav-pill {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bg-field);
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.settings-nav-item.selected .settings-nav-pill {
+  background: var(--bg-active);
+  color: var(--accent);
 }
 /* 任务执行中的动态小图标：靠右显示，不改变导航项宽度和点击区域 */
 .settings-nav-busy {

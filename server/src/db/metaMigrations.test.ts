@@ -133,7 +133,7 @@ test('v7：停在 v6 的老库把 display_name 改名 nickname，数据一行不
     ).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [7, 8, 9, 10], '只补 v7/v8/v9/v10')
+    assert.deepEqual(report.applied, [7, 8, 9, 10, 11], '只补 v7~v11')
 
     const cols = columnsOf(db, 'users')
     assert.ok(cols.includes('nickname'), '列已改名')
@@ -266,7 +266,7 @@ test('v6：v4 落账后补建的唯一超管索引（幂等 + 收敛多条超管
     db.prepare(`UPDATE users SET is_super = 1 WHERE id IN (2, 3)`).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [6, 7, 8, 9, 10], '只补尚未落账的版本，前面几版不重跑')
+    assert.deepEqual(report.applied, [6, 7, 8, 9, 10, 11], '只补尚未落账的版本，前面几版不重跑')
 
     const indexes = (
       db.prepare(`SELECT name FROM sqlite_master WHERE type='index'`).all() as { name: string }[]

@@ -1,8 +1,15 @@
 /**
  * 运行态与系统能力：库统计（含扫描进度）、环境能力位、详情大图缓存治理。
  */
-import type { DetailCacheStats, EnvInfo, Stats } from '../types'
-import { get, post } from './http.js'
+import type {
+  DetailCacheStats,
+  EnvInfo,
+  PerformancePreset,
+  PerformancePresetSummary,
+  ResourceSnapshot,
+  Stats,
+} from '../types'
+import { get, patch, post } from './http.js'
 
 /** 库统计（也返回扫描进度） */
 export function fetchStats(): Promise<Stats> {
@@ -15,6 +22,25 @@ export function fetchStats(): Promise<Stats> {
  */
 export function fetchEnv(): Promise<EnvInfo> {
   return get<EnvInfo>('/env')
+}
+
+/* ============ 性能与资源预设（机器级全局设置） ============ */
+
+export interface PerformanceState {
+  preset: PerformancePreset
+  resources: ResourceSnapshot
+  /** 三档预设在当前本机硬件下的预算摘要（由后端统一计算） */
+  presets: PerformancePresetSummary[]
+}
+
+/** 读取当前性能预设与资源画像快照 */
+export function fetchPerformance(): Promise<PerformanceState> {
+  return get<PerformanceState>('/performance')
+}
+
+/** 切换性能预设（仅超管；服务端写入 meta.db 并立即生效） */
+export function updatePerformancePreset(preset: PerformancePreset): Promise<PerformanceState> {
+  return patch<PerformanceState>('/performance', { preset })
 }
 /* ============ 详情大图缓存治理 ============ */
 

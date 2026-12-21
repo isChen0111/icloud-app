@@ -94,12 +94,12 @@ function normalizeInt(value: number | undefined, fallback: number): number {
 }
 
 export class ResourceScheduler {
-  readonly totalCapacity: number
-  readonly interactiveReserved: number
-  readonly sharedMin: number
-  readonly sharedMax: number
-  readonly scanMaxConcurrent: number
-  readonly thumbnailBackgroundMax: number
+  totalCapacity: number
+  interactiveReserved: number
+  sharedMin: number
+  sharedMax: number
+  scanMaxConcurrent: number
+  thumbnailBackgroundMax: number
 
   private sharedCapacity: number
   private readonly queues: QueueBuckets = {
@@ -182,6 +182,69 @@ export class ResourceScheduler {
     const value = clamp(normalizeInt(next, this.sharedCapacity), this.sharedMin, this.sharedMax)
     if (value === this.sharedCapacity) return
     this.sharedCapacity = value
+    this.dispatch()
+  }
+
+  /**
+   * 运行中切换性能预设：重新设定总预算、共享池上下限/当前额度、扫描与后台缩略图上限。
+   * 只影响之后派发，**不抢占运行中的任务**：调低后运行中数量高于新上限时先自然消化，
+   * 掉到上限以下才继续派发；调用 `dispatch()` 让空出的额度立刻服务已排队任务。
+   */
+  reconfigure(options: {
+    totalCapacity?: number
+    interactiveReserved?: number
+    sharedInitial?: number
+    sharedMin?: number
+    sharedMax?: number
+    scanMaxConcurrent?: number
+    thumbnailBackgroundMax?: number
+  }): void {
+    const total = Math.max(
+      1,
+      normalizeInt(options.totalCapacity ?? this.totalCapacity, this.totalCapacity),
+    )
+    const reserved = clamp(
+      normalizeInt(options.interactiveReserved ?? this.interactiveReserved, this.interactiveReserved),
+      0,
+      Math.max(0, total - 1),
+    )
+    const maxPossibleShared = total - reserved
+    const sharedMax = clamp(
+      normalizeInt(options.sharedMax ?? this.sharedMax, this.sharedMax),
+      0,
+      maxPossibleShared,
+    )
+    const sharedMin = clamp(
+      normalizeInt(options.sharedMin ?? this.sharedMin, this.sharedMin),
+      0,
+      sharedMax,
+    )
+
+    this.totalCapacity = total
+    this.interactiveReserved = reserved
+    this.sharedMax = sharedMax
+    this.sharedMin = sharedMin
+    this.sharedCapacity = clamp(
+      normalizeInt(options.sharedInitial ?? this.sharedCapacity, this.sharedCapacity),
+      sharedMin,
+      sharedMax,
+    )
+    this.scanMaxConcurrent = Math.max(
+      0,
+      normalizeInt(
+        options.scanMaxConcurrent ?? this.scanMaxConcurrent,
+        this.scanMaxConcurrent,
+      ),
+    )
+    const defaultThumbMax = Math.max(0, sharedMax)
+    this.thumbnailBackgroundMax = clamp(
+      normalizeInt(
+        options.thumbnailBackgroundMax ?? this.thumbnailBackgroundMax,
+        this.thumbnailBackgroundMax,
+      ),
+      defaultThumbMax > 0 ? 1 : 0,
+      defaultThumbMax,
+    )
     this.dispatch()
   }
 

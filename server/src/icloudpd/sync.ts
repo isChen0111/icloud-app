@@ -216,7 +216,7 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
 function spawnOnce(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): void {
   const state = syncStateOf(lib.id)
   if (rt.proc) return
-  if (taskSlots.waiting > 0 || taskSlots.running >= resourceProfile.tasks.maxConcurrent) {
+  if (taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit) {
     state.message = '排队等待后台任务槽位…'
   }
   void taskSlots.acquire().then((release) => {

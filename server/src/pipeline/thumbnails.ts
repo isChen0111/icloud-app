@@ -41,6 +41,11 @@ export function getHeavySlotMetrics(): { limit: number; running: number; waiting
   return { limit: heavySlots.limit, running: heavySlots.running, waiting: heavySlots.waiting }
 }
 
+/** 性能预设切换：动态调整重型解码安全阀上限（升额按优先级唤醒等待者，降额不抢占运行中任务） */
+export function setHeavyConcurrency(limit: number): void {
+  heavySlots.setLimit(limit)
+}
+
 // 单张图内部线程数由资源画像推导（libvips 线程 × 外层并发受 CPU 预算约束）
 sharp.concurrency(resourceProfile.thumb.perJobThreads)
 

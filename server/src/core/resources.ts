@@ -35,6 +35,21 @@ import {
 
 export type ResourceTier = 'low' | 'medium' | 'high'
 
+/**
+ * 性能安全预设（全局设置，持久化在 meta.db 的 app_settings）：
+ *   - auto         ：按本机硬件自动推导预算，日常默认；
+ *   - conservative ：少占 CPU，给桌面/其他软件让路；总预算减 1，后台共享池上限再减 1（给交互留空位）；
+ *   - performance  ：批量处理加速；总预算比自动放宽 1 档（最多用到「逻辑核数 - 1」，封顶 10），
+ *                    共享池从高位起步；仍受自适应降载和重型/长任务安全阀保护。
+ * 环境变量覆盖优先于预设（对应字段保持环境变量值）。
+ */
+export type PerformancePreset = 'auto' | 'conservative' | 'performance'
+export const PERFORMANCE_PRESETS: readonly PerformancePreset[] = ['auto', 'conservative', 'performance']
+
+export function isPerformancePreset(value: unknown): value is PerformancePreset {
+  return value === 'auto' || value === 'conservative' || value === 'performance'
+}
+
 export interface ResourceProfile {
   tier: ResourceTier
   /** 逻辑 CPU 核数（os.availableParallelism） */
@@ -120,6 +135,7 @@ export function detectResourceProfile(opts?: {
   cpuCores?: number
   totalMemoryMb?: number
   env?: NodeJS.ProcessEnv
+  preset?: PerformancePreset
 }): ResourceProfile {
   // 逐项显式读取 process.env：一是让默认运行路径一眼可见，二是让 docs:check 的
   // 「代码使用的环境变量必须出现在配置参考」校验能扫描到这些变量（动态 env[name] 扫不到）。
@@ -138,6 +154,7 @@ export function detectResourceProfile(opts?: {
   const cpuCores = opts?.cpuCores ?? detectCpuCores()
   const totalMemoryMb = opts?.totalMemoryMb ?? Math.floor(os.totalmem() / (1024 * 1024))
   const overrides: string[] = []
+  const preset: PerformancePreset = opts?.preset ?? 'auto'
 
   const envTier = env.RESOURCE_PROFILE
   const tier = tierOf(cpuCores, totalMemoryMb, envTier)
@@ -155,17 +172,43 @@ export function detectResourceProfile(opts?: {
 
   const usableCores = Math.max(1, cpuCores - (cpuCores > 4 ? 2 : 0))
 
-  // 总计算预算：默认按「单图 1 线程、并发任务数接近可用核数」推导。
-  // 低配受内存/核心限制压得更保守（最多 3），中配最多 6，高配最多 8；
-  // THUMB_CONCURRENCY 保留为总预算覆盖（兼容旧配置与测试）。
-  const defaultComputeTotal =
+  // 自动模式的硬件基准：单图 1 线程、并发任务数接近可用核数；低配受内存/核心限制压得更保守
+  const autoTotal =
     tier === 'high'
       ? clamp(usableCores, 2, 8)
       : tier === 'medium'
         ? clamp(usableCores, 2, 6)
         : clamp(usableCores, 2, 3)
+  const autoInitial = tier === 'low' ? 1 : 2
+  const defaultHeavy = totalMemoryMb >= 16384 && cpuCores >= 8 ? 2 : 1
+  const defaultScan = tier === 'low' ? 1 : 2
+  const defaultTasks = tier === 'low' ? 1 : 2
+
+  // 预设策略（在环境变量覆盖之前计算）：
+  // - conservative：总预算 -1（最低 1）；后台共享池上限再 -1（给交互留 1 个空位）；扫描/长任务/重型各压到 1；
+  // - performance ：总预算比自动 +1，但最多用到「逻辑核数 - 1」（留 1 核给系统/界面）且封顶 10；
+  //                 共享池从 autoInitial + 1 起步，扫描/长任务/重型保持硬件默认。
+  let presetTotal = autoTotal
+  let presetInitial = autoInitial
+  let presetScan = defaultScan
+  let presetTasks = defaultTasks
+  let presetHeavy = defaultHeavy
+  let presetClientCap = 4
+  if (preset === 'conservative') {
+    presetTotal = Math.max(1, autoTotal - 1)
+    presetInitial = 1
+    presetScan = Math.min(defaultScan, 1)
+    presetTasks = Math.min(defaultTasks, 1)
+    presetHeavy = 1
+    presetClientCap = 2
+  } else if (preset === 'performance') {
+    presetTotal = Math.min(Math.max(autoTotal, cpuCores - 1), autoTotal + 1, 10)
+    presetInitial = autoInitial + 1
+    presetClientCap = 4
+  }
+
   const computeTotalOverride = read('THUMB_CONCURRENCY')
-  const thumbTotal = computeTotalOverride ?? defaultComputeTotal
+  const thumbTotal = computeTotalOverride ?? presetTotal
   if (computeTotalOverride !== undefined) overrides.push(`THUMB_CONCURRENCY=${computeTotalOverride}`)
 
   // 固定交互保留额度默认为 0：缩略图是「一次生成、长期复用」的集中重活，交互请求是
@@ -174,28 +217,25 @@ export function detectResourceProfile(opts?: {
   // 保留该字段与调度器预留能力，供以后按交互活跃度做动态保留或多用户公平调度升级。
   const interactive = 0
 
-  // 共享弹性池（扫描 + 后台缩略图）：默认 = 总预算全部可共享；
-  // 初始值保守起步（低配 1，其余最多 2），由控制器按健康反馈逐步升到 max，
-  // 当前 6 核机器（total=4）共享池范围 1~4、初始 2，健康时逐步升到 4。
-  const backgroundMax = Math.max(1, thumbTotal - interactive)
+  // 共享弹性池（扫描 + 后台缩略图）：
+  // - 自动 / 性能：共享池上限 = 总预算（全共享）；
+  // - 保守：共享池上限 = 总预算 - 1（总预算 > 1 时），后台永远不占满总预算，留 1 格给交互请求。
+  const backgroundMax = preset === 'conservative' && thumbTotal > 1 ? thumbTotal - 1 : thumbTotal
   const backgroundMin = 1
-  const initialCandidate = tier === 'low' ? 1 : 2
-  const backgroundInitial = clamp(initialCandidate, backgroundMin, backgroundMax)
+  const backgroundInitial = clamp(presetInitial, backgroundMin, backgroundMax)
   // 单图线程数固定为 1：基准实测多任务并行比单图多线程吞吐更高，且线程预算更容易计算；
   // 若将来某档位需要回退到 2，只改这里并跑基准即可。
   const perJobThreads = 1
 
-  const defaultHeavy = totalMemoryMb >= 16384 && cpuCores >= 8 ? 2 : 1
   const heavyOverride = read('HEAVY_CONCURRENCY')
-  const heavyConcurrency = heavyOverride ?? defaultHeavy
+  const heavyConcurrency = heavyOverride ?? presetHeavy
   if (heavyOverride !== undefined) overrides.push(`HEAVY_CONCURRENCY=${heavyOverride}`)
 
   const ffmpegThreadsInteractive = clamp(Math.floor(cpuCores / 2), 1, 4)
   const ffmpegThreadsBackground = clamp(Math.floor(cpuCores / 4), 1, 2)
 
-  const defaultScanConcurrent = tier === 'low' ? 1 : 2
   const scanConcurrentOverride = read('SCAN_CONCURRENCY')
-  const scanMaxConcurrent = scanConcurrentOverride ?? defaultScanConcurrent
+  const scanMaxConcurrent = scanConcurrentOverride ?? presetScan
   if (scanConcurrentOverride !== undefined) overrides.push(`SCAN_CONCURRENCY=${scanConcurrentOverride}`)
 
   const defaultWalk = clamp(cpuCores * 2, 4, 16)
@@ -211,16 +251,13 @@ export function detectResourceProfile(opts?: {
   if (statOverride !== undefined) overrides.push(`SCAN_STAT_CONCURRENCY=${statOverride}`)
   if (probeOverride !== undefined) overrides.push(`SCAN_PROBE_CONCURRENCY=${probeOverride}`)
 
-  const defaultTaskConcurrent = tier === 'low' ? 1 : 2
   const taskOverride = read('TASK_CONCURRENCY')
-  const taskMaxConcurrent = taskOverride ?? defaultTaskConcurrent
+  const taskMaxConcurrent = taskOverride ?? presetTasks
   if (taskOverride !== undefined) overrides.push(`TASK_CONCURRENCY=${taskOverride}`)
 
-  // 前端预算 = 后端缩略图总槽位（上限 4，浏览器 HTTP/1.1 同源连接约 6：
-  // 给 /api/stats 轮询、视频流等其他请求留 2 个连接余量）。
-  // 默认不固定交互保留；交互请求在后端始终最高优先，缓存命中已直出、不占队列，
-  // 并发打满总槽位也不会让后台越界（后台受共享池上限与自适应控制器约束）。
-  const clientThumbConcurrency = clamp(Math.min(thumbTotal, 4), 1, 4)
+  // 前端预算 = 后端缩略图总预算（自动/性能上限 4，保守上限 2；浏览器同源连接约 6：
+  // 给 /api/stats 轮询、视频流等其他请求留余量）。
+  const clientThumbConcurrency = clamp(Math.min(thumbTotal, presetClientCap), 1, presetClientCap)
 
   // libuv 线程池默认 4；按可用核数推导但不超过 16（内存/线程池上限经验值）
   const uvThreadpoolSize = clamp(Math.max(4, Math.floor(cpuCores * 2)), 4, 16)
@@ -259,17 +296,72 @@ export function detectResourceProfile(opts?: {
 /** 进程级单例：启动时检测一次，所有模块从这里读预算（测试可直接调用 detectResourceProfile 验证纯函数） */
 export const resourceProfile: ResourceProfile = detectResourceProfile()
 
+/** 当前生效的性能预设（默认 auto；启动时由持久化设置恢复，运行时可切换） */
+let activePerformancePreset: PerformancePreset = 'auto'
+
+export function getPerformancePreset(): PerformancePreset {
+  return activePerformancePreset
+}
+
+/**
+ * 按预设重算并原位覆盖进程级 `resourceProfile`：
+ * 所有模块都持有同一个对象引用，因此 `resourceProfile.thumb.total` 等读取会立刻看到新值。
+ * 不负责同步运行中的调度器/信号量——那是 core/performancePreset.ts 的职责。
+ */
+export function applyPerformancePresetToProfile(preset: PerformancePreset): ResourceProfile {
+  const next = detectResourceProfile({ preset })
+  Object.assign(resourceProfile, next)
+  activePerformancePreset = preset
+  return resourceProfile
+}
+
+export interface PerformancePresetSummary {
+  id: PerformancePreset
+  total: number
+  sharedMin: number
+  sharedMax: number
+  sharedInitial: number
+  scanMax: number
+  tasks: number
+  heavy: number
+  client: number
+}
+
+/**
+ * 三档预设在本机硬件（及环境变量覆盖）下各自的预算摘要。
+ * 给设置页展示三张卡片的数字，避免前端重复实现后端公式导致口径漂移。
+ */
+export function performancePresetSummaries(): PerformancePresetSummary[] {
+  return PERFORMANCE_PRESETS.map((id) => {
+    const p = detectResourceProfile({ preset: id })
+    return {
+      id,
+      total: p.thumb.total,
+      sharedMin: p.thumb.backgroundMin,
+      sharedMax: p.thumb.backgroundMax,
+      sharedInitial: p.thumb.backgroundInitial,
+      scanMax: p.scan.maxConcurrent,
+      tasks: p.tasks.maxConcurrent,
+      heavy: p.heavy.concurrency,
+      client: p.client.thumbConcurrency,
+    }
+  })
+}
+
 /** 给 /api/stats 与日志的公开快照（不含内部实现细节） */
 export function publicResourceSnapshot(): Record<string, unknown> {
   return {
+    preset: activePerformancePreset,
     tier: resourceProfile.tier,
     cpuCores: resourceProfile.cpuCores,
     totalMemoryMb: resourceProfile.totalMemoryMb,
+    usableCores: resourceProfile.usableCores,
     thumb: { ...resourceProfile.thumb },
     heavy: { ...resourceProfile.heavy },
     scan: { ...resourceProfile.scan },
     tasks: { ...resourceProfile.tasks },
     client: { ...resourceProfile.client },
+    uvThreadpoolSize: resourceProfile.uvThreadpoolSize,
     overrides: [...resourceProfile.overrides],
   }
 }
@@ -277,12 +369,21 @@ export function publicResourceSnapshot(): Record<string, unknown> {
 /**
  * 简单计数信号量：给「跨库长任务/重型解码」做全局限流。
  * 等待者按 FIFO 排队；只影响等待时间，不拒绝任务。
+ * 上限可在运行中调整（性能预设切换）：调大立即唤醒等待者，调小不抢占运行中任务。
  */
 export class Semaphore {
   private active = 0
+  private _limit: number
   private readonly waiters: Array<() => void> = []
 
-  constructor(readonly limit: number) {}
+  constructor(limit: number) {
+    const n = Number.isFinite(limit) ? Math.floor(limit) : 1
+    this._limit = Math.max(1, n)
+  }
+
+  get limit(): number {
+    return this._limit
+  }
 
   get running(): number {
     return this.active
@@ -292,13 +393,31 @@ export class Semaphore {
     return this.waiters.length
   }
 
+  /** 动态调整上限（最小 1）：升额立即唤醒排队者，降额等待运行中任务自然退出 */
+  setLimit(next: number): void {
+    if (!Number.isFinite(next)) return
+    const value = Math.max(1, Math.floor(next))
+    if (value === this._limit) return
+    this._limit = value
+    this.wakeWaiters()
+  }
+
+  private wakeWaiters(): void {
+    while (this.active < this._limit && this.waiters.length > 0) {
+      const next = this.waiters.shift()
+      if (!next) break
+      // 先占住名额再唤醒，避免同一轮循环重复计数
+      this.active++
+      next()
+    }
+  }
+
   async acquire(): Promise<() => void> {
-    if (this.active < this.limit) {
+    if (this.active < this._limit) {
       this.active++
       return this.releaseOnce()
     }
     await new Promise<void>((resolve) => this.waiters.push(resolve))
-    this.active++
     return this.releaseOnce()
   }
 
@@ -307,9 +426,8 @@ export class Semaphore {
     return () => {
       if (released) return
       released = true
-      this.active--
-      const next = this.waiters.shift()
-      if (next) next()
+      this.active = Math.max(0, this.active - 1)
+      this.wakeWaiters()
     }
   }
 }
@@ -331,13 +449,21 @@ const PRIORITY_RANK: Record<SemaphorePriority, number> = {
 export class PrioritySemaphore {
   private active = 0
   private seq = 0
+  private _limit: number
   private readonly waiters: Array<{
     priority: SemaphorePriority
     seq: number
     resolve: () => void
   }> = []
 
-  constructor(readonly limit: number) {}
+  constructor(limit: number) {
+    const n = Number.isFinite(limit) ? Math.floor(limit) : 1
+    this._limit = Math.max(1, n)
+  }
+
+  get limit(): number {
+    return this._limit
+  }
 
   get running(): number {
     return this.active
@@ -347,15 +473,32 @@ export class PrioritySemaphore {
     return this.waiters.length
   }
 
+  /** 动态调整上限（最小 1）：升额按交互优先/同级 FIFO 唤醒排队者，降额不抢占运行中任务 */
+  setLimit(next: number): void {
+    if (!Number.isFinite(next)) return
+    const value = Math.max(1, Math.floor(next))
+    if (value === this._limit) return
+    this._limit = value
+    this.wakeWaiters()
+  }
+
+  private wakeWaiters(): void {
+    while (this.active < this._limit && this.waiters.length > 0) {
+      const next = this.takeNextWaiter()
+      if (!next) break
+      this.active++
+      next()
+    }
+  }
+
   async acquire(priority: SemaphorePriority = 'background'): Promise<() => void> {
-    if (this.active < this.limit) {
+    if (this.active < this._limit) {
       this.active++
       return this.releaseOnce()
     }
     await new Promise<void>((resolve) => {
       this.waiters.push({ priority, seq: this.seq++, resolve })
     })
-    this.active++
     return this.releaseOnce()
   }
 
@@ -381,8 +524,7 @@ export class PrioritySemaphore {
       if (released) return
       released = true
       this.active = Math.max(0, this.active - 1)
-      const next = this.takeNextWaiter()
-      if (next) next()
+      this.wakeWaiters()
     }
   }
 }
@@ -500,6 +642,25 @@ export class AdaptiveBackgroundController {
     }
   }
 
+  /**
+   * 性能预设切换时重设边界与起始额度：
+   * - 当前额度直接落到新预设的 initial（夹在 min/max 内），并通知调度器；
+   * - 清零连续健康计数并进入冷却，避免刚切完就被下一轮采样立刻加码。
+   * 不抢占运行中的任务；运行中数量超过新额度时由调度器自然消化。
+   */
+  reconfigure(opts: { initial: number; min: number; max: number }, now = Date.now()): number {
+    const min = Math.max(1, Math.floor(opts.min))
+    const max = Math.max(min, Math.floor(opts.max))
+    const initial = clamp(Math.floor(opts.initial), min, max)
+    this.bounds.min = min
+    this.bounds.max = max
+    this.current = initial
+    this.healthyStreak = 0
+    this.lastAdjustedAt = now
+    this.onAdjust(this.current)
+    return this.current
+  }
+
   start(): void {
     if (this.timer) return
     if (process.env.NODE_TEST_CONTEXT) return // 单测不启动后台定时器，避免进程无法退出
@@ -577,6 +738,7 @@ export class AdaptiveBackgroundController {
 export function describeResourceProfile(p = resourceProfile): string {
   const interactiveLabel = p.thumb.interactive > 0 ? `交互保留${p.thumb.interactive}` : '交互优先不固定保留'
   return (
+    `预设=${activePerformancePreset} ` +
     `资源档位=${p.tier} CPU=${p.cpuCores}核 内存=${p.totalMemoryMb}MB ` +
     `计算预算=${p.thumb.total}(共享池初${p.thumb.backgroundInitial}·${p.thumb.backgroundMin}~${p.thumb.backgroundMax},${interactiveLabel},sharp线程${p.thumb.perJobThreads}) ` +
     `扫描上限=${p.scan.maxConcurrent}路(walk${p.scan.walkConcurrency}/stat${p.scan.statConcurrency}/probe${p.scan.probeConcurrency}) ` +
