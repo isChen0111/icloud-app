@@ -6,8 +6,8 @@
  * 字段按 iCloud 布局：拍摄时间 / 文件名 / 设备 / 格式 / 镜头 / 像素 / 大小，
  * 参数行（ISO / 焦距 / 曝光补偿 / 光圈 / 快门）横向排列；视频额外显示编码/码率/时长。
  *
- * 主题：全部走全局 CSS 变量（--bg-panel / --text-1/2/3 / --border / --bg-meta），
- * 浅色深色自动适配，无需额外判断。
+ * 样式：全部走全局 CSS 变量（--bg-panel / --text-1/2/3 / --border / --bg-meta），
+ * 统一使用固定浅色主题。
  */
 import { computed } from 'vue'
 import ModalShell from '../base/ModalShell.vue'

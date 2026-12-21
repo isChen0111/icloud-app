@@ -336,7 +336,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .detail-view {
   position: absolute;
   inset: 0;
-  /* 主题化：浅色主题浅底深字，深色主题深底白字（变量在 index.html 定义） */
+  /* 详情查看区使用全局浅色变量（定义在 index.html） */
   background: var(--detail-bg);
   display: flex;
   flex-direction: column;

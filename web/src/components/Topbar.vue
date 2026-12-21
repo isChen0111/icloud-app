@@ -3,8 +3,8 @@
  * 顶栏（阶段 4-4b 第二步）
  *
  * 它由两块组成：①「资源状态」浮层——把 stats 与任务状态翻译成人话，可展开看同步 /
- * 导入 / 扫描 / 预览图的逐项进度；②右上角三个入口——库切换下拉、账号（仅超管）、
- * 设置齿轮、主题切换。
+ * 导入 / 扫描 / 预览图的逐项进度；②右上角入口——库切换下拉、账号菜单、
+ * 设置齿轮。
  *
  * 为什么能整个搬出来：顶栏与 App 之间只有 8 个方向的交互（见 emit），没有一个需要
  * 双向绑定。反过来说，凡是需要「App 才知道」的东西都留在了 App：
@@ -22,7 +22,6 @@ import { cancelAllTasks } from '../api/client'
 import { toast } from '../stores/toast'
 import { useTaskStore } from '../stores/tasks'
 import { selectedLibraryId } from '../stores/librarySelection'
-import { useThemeStore } from '../stores/theme'
 import { useTopbarStatus } from '../composables/useTopbarStatus'
 import { useSuspectedDuplicates } from '../composables/useSuspectedDuplicates'
 import type { LibraryInfo, SessionUser } from '../types'
@@ -54,7 +53,6 @@ const emit = defineEmits<{
 }>()
 
 const tasks = useTaskStore()
-const themeStore = useThemeStore()
 
 const {
   stats,
@@ -692,43 +690,11 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- P0 设计稿 §3/§4：设置中心入口（齿轮） -->
-    <button class="theme-btn" :title="'设置'" type="button" @click="emit('open-settings')">
+    <button class="icon-btn" :title="'设置'" type="button" @click="emit('open-settings')">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.8" />
         <path
           d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linejoin="round"
-        />
-      </svg>
-    </button>
-
-    <!-- 主题切换：深色显示太阳（点→浅色），浅色显示月亮（点→深色） -->
-    <button
-      class="theme-btn"
-      :title="themeStore.theme === 'dark' ? '切换到浅色' : '切换到深色'"
-      @click="themeStore.toggleTheme()"
-    >
-      <svg
-        v-if="themeStore.theme === 'dark'"
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="4.5" stroke="currentColor" stroke-width="1.8" />
-        <path
-          d="M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-        />
-      </svg>
-      <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path
-          d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"
           stroke="currentColor"
           stroke-width="1.8"
           stroke-linejoin="round"
@@ -844,7 +810,7 @@ onBeforeUnmount(() => {
   background: var(--border);
 }
 /* 待办提示（疑似重复）：橙色系而不是红色 —— 它不是错误，是一件还没做的小事。
-   颜色走 --warn* 令牌，浅/深两套主题各自可读（写死 #a87515 在深色下会糊） */
+   颜色走 --warn* 令牌（写死 #a87515 在其它底色上会糊） */
 .dup-hint {
   display: inline-flex;
   align-items: center;
@@ -1574,8 +1540,8 @@ onBeforeUnmount(() => {
   background: var(--border);
 }
 
-/* 主题切换按钮（顶栏最右） */
-.theme-btn {
+/* 顶栏图标按钮（设置齿轮） */
+.icon-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1591,18 +1557,10 @@ onBeforeUnmount(() => {
     color 0.15s,
     transform 0.15s;
 }
-.theme-btn:hover {
+.icon-btn:hover {
   background: rgb(67 132 238 / 8%);
   color: #4384ee;
   transform: scale(1.05);
-}
-
-/* 文字按钮（「账号」）：图标按钮是定宽 30px，文字要按内容撑开 */
-.theme-btn-text {
-  width: auto;
-  padding: 0 9px;
-  font-size: 12px;
-  font-family: inherit;
 }
 
 /* 窄屏：顶栏保持一行，把「张照片 · 个视频」让位给状态摘要 */

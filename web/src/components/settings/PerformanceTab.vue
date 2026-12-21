@@ -779,31 +779,6 @@ const advRows = computed(() => {
   --pt-card-hover: #ffffff;
   color: var(--text-1);
 }
-:global(:root[data-theme='dark']) .pt-root {
-  --pt-card: #232327;
-  --pt-soft: #202024;
-  --pt-card-border: rgba(255, 255, 255, 0.1);
-  --pt-border-soft: rgba(255, 255, 255, 0.07);
-  --pt-accent-soft: rgba(10, 132, 255, 0.18);
-  --pt-accent-ink: #7ab5ff;
-  --pt-accent-line: rgba(10, 132, 255, 0.65);
-  --pt-ok: #5fce8c;
-  --pt-ok-soft: rgba(52, 199, 89, 0.14);
-  --pt-warn-ink: #f0b64d;
-  --pt-warn-soft: rgba(255, 159, 10, 0.14);
-  --pt-warn-border: rgba(255, 159, 10, 0.36);
-  --pt-teal: #3ec7b5;
-  --pt-violet: #9b8ef0;
-  --pt-seg-idle: rgba(255, 255, 255, 0.12);
-  --pt-seg-shared: #4c78c4;
-  --pt-seg-stripe-a: #b98425;
-  --pt-seg-stripe-b: #5c4a27;
-  --pt-chip-bg: rgba(255, 255, 255, 0.08);
-  --pt-chip-selected: rgba(10, 132, 255, 0.25);
-  --pt-metric-bg: rgba(255, 255, 255, 0.07);
-  --pt-metric-selected: rgba(10, 132, 255, 0.2);
-  --pt-card-hover: #28282d;
-}
 
 .page-head {
   display: flex;

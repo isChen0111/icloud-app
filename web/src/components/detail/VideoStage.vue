@@ -41,7 +41,7 @@ const props = defineProps<{ id: number; rev?: number }>()
   align-items: center;
   justify-content: center;
   /* video 透明后留边黑底由舞台承担（poster 未加载时占位图可见） */
-  background: var(--detail-bg); /* 主题化：与照片详情页同底（原硬编码黑底） */
+  background: var(--detail-bg); /* 与照片详情页共用浅色查看区背景 */
 }
 .poster-placeholder {
   position: absolute;

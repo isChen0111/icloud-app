@@ -402,7 +402,7 @@ onBeforeUnmount(() => {
   list-style: none;
   border: 1px solid var(--border);
   border-radius: 10px;
-  /* 只用描边、不铺底色：早先填了 bg-field（下沉灰），在深色主题下整块读起来像
+  /* 只用描边、不铺底色：早先填了 bg-field（下沉灰），整块读起来像
      「暂时不可用」的禁用区。这三行是能力说明，不是被禁用的控件。 */
   background: transparent;
   overflow: hidden;
