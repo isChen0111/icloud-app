@@ -181,15 +181,15 @@ function openDetail(): void {
   align-items: center;
   justify-content: center;
   /* 压一层暗色：既让转圈在亮色照片上也看得清，也让整格读起来是「已按下」 */
-  background: rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--text-1) 35%, transparent);
   z-index: 3;
 }
 .pending-ring {
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
+  border: 2px solid color-mix(in srgb, var(--bg-panel) 35%, transparent);
+  border-top-color: var(--bg-panel);
   animation: grid-item-spin 0.8s linear infinite;
 }
 @keyframes grid-item-spin {
@@ -199,6 +199,15 @@ function openDetail(): void {
 }
 /* 系统降低动效：不转圈，改为静态半透明格（仍然不是空白） */
 @media (prefers-reduced-motion: reduce) {
+  .grid-item,
+  .thumb.real,
+  .grid-item.pending .thumb-layer,
+  .grid-item.pending .badge {
+    transition: none;
+  }
+  .grid-item:hover {
+    transform: none;
+  }
   .pending-ring {
     animation: none;
     opacity: 0.7;
@@ -233,9 +242,9 @@ function openDetail(): void {
   letter-spacing: 0.8px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.5);
+  background: color-mix(in srgb, var(--text-1) 55%, transparent);
   backdrop-filter: blur(4px);
-  color: #fff;
+  color: var(--bg-panel);
   line-height: 1.4;
 }
 .badge.live {
@@ -262,7 +271,7 @@ function openDetail(): void {
   font-weight: 500;
   letter-spacing: 0.2px;
   padding: 1px 5px;
-  background: rgba(0, 0, 0, 0.38);
+  background: color-mix(in srgb, var(--text-1) 45%, transparent);
 }
 
 /* 选中态：蓝色边框 + 左上角对勾（画在缩略图内，不影响外部布局计算） */
@@ -270,10 +279,10 @@ function openDetail(): void {
   position: absolute;
   inset: 0;
   z-index: 3;
-  border: 3px solid #0a84ff;
+  border: 3px solid var(--accent-strong);
   border-radius: 6px;
   box-sizing: border-box;
-  background: rgba(10, 132, 255, 0.1);
+  background: color-mix(in srgb, var(--accent-strong) 10%, transparent);
   pointer-events: none;
 }
 .check-badge {
@@ -283,8 +292,8 @@ function openDetail(): void {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #0a84ff;
-  color: #fff;
+  background: var(--accent-strong);
+  color: var(--bg-panel);
   font-size: 11px;
   font-weight: 700;
   display: flex;

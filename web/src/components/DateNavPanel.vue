@@ -165,7 +165,7 @@ onUnmounted(() => {
   flex-direction: column;
   width: 600px;
   background: var(--bg-panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 12px;
   overflow: hidden;
   box-shadow: var(--shadow);
@@ -178,7 +178,7 @@ onUnmounted(() => {
   justify-content: space-between;
   padding: 10px 14px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
 }
 .dn-title {
   font-size: 13px;
@@ -201,6 +201,10 @@ onUnmounted(() => {
 .dn-close:hover {
   background: var(--bg-field-hover);
 }
+.dn-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 
 /* 主体：左右两栏 */
 .dn-body {
@@ -213,7 +217,7 @@ onUnmounted(() => {
   width: 84px;
   flex-shrink: 0;
   overflow-y: auto; /* 年份最多 11 个，正常不滚动；超长时防御 */
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-card);
   padding: 8px 6px;
   display: flex;
   flex-direction: column;
@@ -240,10 +244,13 @@ onUnmounted(() => {
   background: var(--bg-hover);
   color: var(--text-1);
 }
+.dn-year:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
 .dn-year.active {
-  /* 审查修复：bg-active 是淡蓝底 + 白字看不清；统一用 accent 蓝底白字 */
-  background: #0a84ff;
-  color: #fff;
+  background: var(--accent-strong);
+  color: var(--bg-panel);
 }
 
 /* 右栏：月份缩略图（固定 3 行 × 4 列，内容撑高、无滚动条） */
@@ -273,7 +280,7 @@ onUnmounted(() => {
   overflow: hidden;
   cursor: pointer;
   text-align: left;
-  box-shadow: 0 0 0 1px var(--border);
+  box-shadow: 0 0 0 1px var(--border-card);
   transition:
     transform 0.15s,
     box-shadow 0.15s;
@@ -282,8 +289,12 @@ onUnmounted(() => {
   transform: scale(1.04);
   box-shadow: 0 0 0 2px var(--text-2);
 }
+.dn-month:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 .dn-month.active {
-  box-shadow: 0 0 0 2px #0a84ff;
+  box-shadow: 0 0 0 2px var(--accent-strong);
 }
 .dn-month-img {
   display: block;
@@ -313,5 +324,17 @@ onUnmounted(() => {
   font-size: 12px;
   grid-column: 1 / -1;
   text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dn-year,
+  .dn-close {
+    transition: none;
+  }
+  .dn-month {
+    transition: none;
+  }
+  .dn-month:hover {
+    transform: none;
+  }
 }
 </style>

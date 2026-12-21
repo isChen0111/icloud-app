@@ -435,7 +435,7 @@ function onKeydown(e: KeyboardEvent): void {
         <div class="search-state-box">
           <!-- R-18：索引损坏时后端会给出「请重建索引」之类的可操作文案，直接展示 -->
           <span>{{ searchStore.searchError }}</span>
-          <button class="search-retry" type="button" @click="retrySearch">重试</button>
+          <button class="ui-btn search-retry" type="button" @click="retrySearch">重试</button>
         </div>
       </div>
       <!-- 筛选空态：不给卡片也不给按钮。两组筛选控件就在上方搜索栏里，
@@ -475,7 +475,7 @@ function onKeydown(e: KeyboardEvent): void {
   gap: 8px;
   padding: 8px 16px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
 }
 .search-icon {
   color: var(--text-2);
@@ -501,7 +501,7 @@ function onKeydown(e: KeyboardEvent): void {
 }
 .search-input:focus {
   background: var(--bg-field-hover);
-  border-color: rgba(10, 132, 255, 0.6);
+  border-color: var(--accent-strong);
 }
 .search-clear {
   border: none;
@@ -516,6 +516,13 @@ function onKeydown(e: KeyboardEvent): void {
 }
 .search-clear:hover {
   background: var(--bg-hover-strong);
+}
+.search-clear:focus-visible,
+.source-seg button:focus-visible,
+.type-seg button:focus-visible,
+.del-btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
 }
 
 /* 来源筛选：iOS 分段控件风格（底槽 + 当前项白底） */
@@ -554,7 +561,7 @@ function onKeydown(e: KeyboardEvent): void {
   background: var(--bg-panel);
   color: var(--text-1);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--text-1) 12%, transparent);
 }
 
 /* 类型组与来源组之间留一道小间距：视觉上是两个独立维度，不是一个五选一 */
@@ -573,7 +580,7 @@ function onKeydown(e: KeyboardEvent): void {
   width: 14px;
   height: 14px;
   border: 2px solid var(--border);
-  border-top-color: #0a84ff;
+  border-top-color: var(--accent-strong);
   border-radius: 50%;
   animation: search-spin 0.7s linear infinite;
   flex-shrink: 0;
@@ -587,17 +594,8 @@ function onKeydown(e: KeyboardEvent): void {
 /* F-05 搜索失败态：错误色 + 内联重试按钮（墙区中央空态） */
 .search-retry {
   margin-left: 8px;
-  padding: 2px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-field);
-  color: var(--text-1);
-  font: inherit;
+  height: 24px;
   font-size: 11px;
-  cursor: pointer;
-}
-.search-retry:hover {
-  background: var(--bg-field-hover);
 }
 
 .scroller {
@@ -629,7 +627,7 @@ function onKeydown(e: KeyboardEvent): void {
   background: var(--bg-field);
   color: var(--text-2);
   font-size: 13px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--text-1) 8%, transparent);
   pointer-events: auto;
 }
 
@@ -678,8 +676,8 @@ function onKeydown(e: KeyboardEvent): void {
   background: var(--bg-field-hover);
 }
 .del-btn:not(:disabled) {
-  color: #0a84ff;
-  background: rgba(10, 132, 255, 0.12);
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-strong) 12%, transparent);
 }
 .del-btn:disabled {
   opacity: 0.35;
@@ -688,8 +686,19 @@ function onKeydown(e: KeyboardEvent): void {
 .sel-count {
   font-size: 12px;
   font-weight: 600;
-  color: #0a84ff;
+  color: var(--accent-strong);
   margin-left: auto;
   white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-spinner {
+    animation: none;
+  }
+  .search-input,
+  .source-seg button,
+  .type-seg button,
+  .del-btn {
+    transition: none;
+  }
 }
 </style>
