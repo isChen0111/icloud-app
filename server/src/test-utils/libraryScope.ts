@@ -44,10 +44,7 @@ export function resetPathsForTest(): void {
 }
 
 /** 把一个 node:test 用例包进测试库作用域；每个用例开始前恢复初始路径 */
-export function testInLibrary(
-  name: string,
-  fn: (t: TestContext) => void | Promise<void>,
-): void {
+export function testInLibrary(name: string, fn: (t: TestContext) => void | Promise<void>): void {
   nodeTest(name, (t) => {
     resetPathsForTest()
     return runWithLibrary(currentPaths, () => fn(t))

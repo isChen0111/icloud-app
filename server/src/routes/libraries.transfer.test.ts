@@ -80,15 +80,7 @@ async function setup(): Promise<Harness> {
         `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
          VALUES (?, ?, ?, ?, ?, NULL, 'none', ?, ?)`,
       )
-      .run(
-        id,
-        name,
-        libraryRoot,
-        cacheDir,
-        path.join(cacheDir, 'cookies'),
-        new Date().toISOString(),
-        ownerId,
-      )
+      .run(id, name, libraryRoot, cacheDir, path.join(cacheDir, 'cookies'), new Date().toISOString(), ownerId)
     return { libraryRoot, cacheDir }
   }
 

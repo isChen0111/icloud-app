@@ -15,7 +15,11 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
-import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
+import {
+  testInLibrary as test,
+  initialTestLibraryPaths,
+  overridePathsForTest,
+} from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { startLocalImport } from './index.js'
 import { importStateOf, isImportBusy, resetImportState } from './state.js'
@@ -58,7 +62,12 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
 
     resetImportState(1)
     // 只用到 library_root（派生 import/ 目标根），其余字段与本用例无关
-    const lib = { id: 1, library_root: libRoot, cache_dir: cacheDir, cookie_dir: path.join(dir, 'cookies') } as unknown as LibraryRow
+    const lib = {
+      id: 1,
+      library_root: libRoot,
+      cache_dir: cacheDir,
+      cookie_dir: path.join(dir, 'cookies'),
+    } as unknown as LibraryRow
     assert.equal(startLocalImport(lib, src, 'copy').ok, true)
 
     let sawScanning = false
@@ -129,7 +138,12 @@ test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片
     config.importScanMinIntervalMs = 0
 
     resetImportState(1)
-    const lib = { id: 1, library_root: libRoot, cache_dir: cacheDir, cookie_dir: path.join(dir, 'cookies') } as unknown as LibraryRow
+    const lib = {
+      id: 1,
+      library_root: libRoot,
+      cache_dir: cacheDir,
+      cookie_dir: path.join(dir, 'cookies'),
+    } as unknown as LibraryRow
     const runIdStart = scanProgressOf(1).runId
     let runIdWhileCopying = runIdStart
     let assetsWhileCopying = 0

@@ -279,9 +279,7 @@ export async function importDirectory(
   importState.startedAt = new Date().toISOString()
   importState.message = '正在导入…'
 
-  const trustedMtimeSet = new Set(
-    (opts.trustedMtimePaths ?? []).map((p) => p.replace(/\\/g, '/')),
-  )
+  const trustedMtimeSet = new Set((opts.trustedMtimePaths ?? []).map((p) => p.replace(/\\/g, '/')))
   /** 该文件的上传 lastModified 是否可信（本机迁移恒可信；上传按回设结果逐文件判断） */
   const isMtimeTrusted = (relPath: string): boolean =>
     opts.source !== 'upload' || trustedMtimeSet.has(relPath.replace(/\\/g, '/'))

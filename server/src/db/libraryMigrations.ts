@@ -325,9 +325,7 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
         `CREATE INDEX IF NOT EXISTS idx_assets_source_date ON assets(source, taken_at_utc DESC, id DESC)`,
       )
       db.exec(`DROP INDEX IF EXISTS idx_assets_type_date`)
-      db.exec(
-        `CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, taken_at_utc DESC, id DESC)`,
-      )
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, taken_at_utc DESC, id DESC)`)
     },
   },
   /**
@@ -367,8 +365,7 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
       const total = (db.prepare(`SELECT count(*) AS c FROM assets`).get() as { c: number }).c
       const maxId = (db.prepare(`SELECT COALESCE(MAX(id), 0) AS m FROM assets`).get() as { m: number }).m
       const prevSeqRow = db.prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'assets'`).get() as
-        | { seq: number }
-        | undefined
+        { seq: number } | undefined
       const prevSeq = prevSeqRow?.seq ?? 0
 
       db.exec(`

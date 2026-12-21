@@ -85,7 +85,13 @@ function stripComments(source: string): string {
 
 test('runtime: 生产运行时源码不包含任何默认路径/测试回退后门', () => {
   const code = stripComments(RUNTIME_SOURCE)
-  for (const banned of ['NODE_TEST_CONTEXT', 'overridePathsForTest', 'resetPathsForTest', 'fallback', 'dataRoot']) {
+  for (const banned of [
+    'NODE_TEST_CONTEXT',
+    'overridePathsForTest',
+    'resetPathsForTest',
+    'fallback',
+    'dataRoot',
+  ]) {
     assert.equal(code.includes(banned), false, `libraryRuntime.ts 代码不应再出现 ${banned}`)
   }
 })

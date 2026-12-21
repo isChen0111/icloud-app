@@ -47,7 +47,15 @@ async function setup(): Promise<Harness> {
   ] as const) {
     const cacheDir = path.join(tmp, `lib${id}`)
     fs.mkdirSync(path.join(cacheDir, 'cookies'), { recursive: true })
-    insert.run(id, name, path.join(tmp, `photos${id}`), cacheDir, path.join(cacheDir, 'cookies'), now, owner.id)
+    insert.run(
+      id,
+      name,
+      path.join(tmp, `photos${id}`),
+      cacheDir,
+      path.join(cacheDir, 'cookies'),
+      now,
+      owner.id,
+    )
   }
 
   const app = Fastify({ logger: false })

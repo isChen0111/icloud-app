@@ -19,7 +19,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { config } from '../config.js'
-import { testInLibrary as test, initialTestLibraryPaths, overridePathsForTest } from '../test-utils/libraryScope.js'
+import {
+  testInLibrary as test,
+  initialTestLibraryPaths,
+  overridePathsForTest,
+} from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan } from './index.js'
 

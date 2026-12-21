@@ -162,7 +162,9 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     try {
       mtimeInfo = await applyUploadMtimes(written, mtimesJson)
       if (mtimeInfo.failed.length > 0) {
-        log.warn(`[import] 上传时间戳回设失败 ${mtimeInfo.failed.length} 个文件（其余 ${mtimeInfo.restored.length} 个成功）`)
+        log.warn(
+          `[import] 上传时间戳回设失败 ${mtimeInfo.failed.length} 个文件（其余 ${mtimeInfo.restored.length} 个成功）`,
+        )
       }
     } catch (err) {
       log.warn('[import] 上传时间戳回设失败:', (err as Error).message)

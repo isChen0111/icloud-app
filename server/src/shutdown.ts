@@ -96,7 +96,7 @@ export async function shutdown(app: ClosableApp, reason: string): Promise<boolea
   // ③ 杀外部常驻进程：icloudpd 要整棵进程树，exiftool 要走协议退出
   await step('停止认证进程', () => stopAuth())
   await step('关闭 exiftool', () => closeExifTool())
-    // ⑤ 停掉缓存治理定时器：tsx watch 重启时不该留下空转的 setInterval
+  // ⑤ 停掉缓存治理定时器：tsx watch 重启时不该留下空转的 setInterval
   await step('停止缓存清理定时器', () => stopDetailCacheScheduler())
   // ⑤ 关 HTTP 与数据库（closeDb 会 checkpoint WAL）
   await step('关闭 HTTP 服务', () => app.close())

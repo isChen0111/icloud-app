@@ -421,7 +421,8 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
       width: stream?.width ?? null,
       height: stream?.height ?? null,
       creationTime: typeof creation === 'string' ? creation : null,
-      appleCreationDate: typeof appleCreation === 'string' && appleCreation.trim() ? appleCreation.trim() : null,
+      appleCreationDate:
+        typeof appleCreation === 'string' && appleCreation.trim() ? appleCreation.trim() : null,
       contentIdentifier: typeof cid === 'string' && cid.trim() ? cid.trim() : null,
       codec: stream?.codec_name ?? null,
       bitRate: numOrNull(stream?.bit_rate) ?? numOrNull(data.format.bit_rate),

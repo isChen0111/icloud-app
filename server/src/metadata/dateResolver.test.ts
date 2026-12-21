@@ -117,17 +117,20 @@ test('icloudpd 补写识别：无偏移、三时间一致、与目录/mtime 同�
   assert.equal(r?.canPatchExif, false)
 
   // 原始相机 EXIF（有 OffsetTimeOriginal）不能误判成 icloudpd 补写
-  const cam = resolveFromImageMeta(
-    img({ ...im.dateRaw, offsetTimeOriginal: '+08:00' }),
-    { relPath: 'icloud/2024/05/06/A.JPG', mtimeMs: mtime },
-  )
+  const cam = resolveFromImageMeta(img({ ...im.dateRaw, offsetTimeOriginal: '+08:00' }), {
+    relPath: 'icloud/2024/05/06/A.JPG',
+    mtimeMs: mtime,
+  })
   assert.equal(cam?.dateSource, 'exif-datetime')
 })
 
 test('视频：Apple Keys creationdate 优先并保留偏移语义；creation_time 为 UTC 中等置信度', () => {
   const a = resolveMediaDate({
     kind: 'video',
-    videoMeta: vid({ appleCreationDate: '2022-11-25T14:20:31+0800', creationTime: '2022-11-25T06:20:31.000000Z' }),
+    videoMeta: vid({
+      appleCreationDate: '2022-11-25T14:20:31+0800',
+      creationTime: '2022-11-25T06:20:31.000000Z',
+    }),
   })
   assert.equal(a?.takenAtUtc, '2022-11-25T06:20:31.000Z')
   assert.equal(a?.dateSource, 'video-apple-creation')
@@ -224,5 +227,9 @@ test('稳定性合并：mtime-only / 高置信度遇兜底不降级 / 新元数�
     tzSource: 'exif-offset',
     dateRaw: '2019:06:01 12:00:00',
   }) as DateResolution
-  assert.equal(mergeDateResolution(exif, freshExif, { sizeChanged: true }), freshExif, '真正替换文件用新 EXIF')
+  assert.equal(
+    mergeDateResolution(exif, freshExif, { sizeChanged: true }),
+    freshExif,
+    '真正替换文件用新 EXIF',
+  )
 })
