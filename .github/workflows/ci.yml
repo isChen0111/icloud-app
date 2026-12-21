@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            web/package-lock.json
+
+      - name: Cache vendor binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            server/vendor/ffmpeg-full
+            server/vendor/icloudpd-1.35.0-windows-amd64.exe
+          key: vendor-${{ runner.os }}-${{ hashFiles('server/scripts/install-ffmpeg-full.ps1', 'server/scripts/install-icloudpd.ps1') }}
+
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Run check gate
+        shell: bash
+        run: bash scripts/check.sh
