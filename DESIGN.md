@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.7（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.8（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -288,6 +288,16 @@ section
 - **二次确认**：`min(420px, 100%)` 卡片，`--border-card` + 14px 圆角 + 公共浮层阴影；事实清单用 `--surface-soft` + `--border-soft`；不可恢复提醒用 `--danger`；按钮与全站 26px / 7px 口径一致。
 - **窄屏**：`≤860px` 预览列隐藏、摘要降两列；`≤640px` 收紧左右内边距、隐藏次要日期标签、底部消息独占一行、操作按钮允许换行。
 - 参考实现：`web/src/components/CloudDiffDialog.vue`。
+
+#### 5.17.1 空间释放窗口补充
+
+- **筛选工具条**：下拉框与按钮统一 26px 高 / 7px 圆角；已选计数 `tabular-nums`，达到上限用 `--warn` + 600；次要解释用 10.5px `--text-3`。
+- **候选列表**：表头 `--surface-soft` + `--border-card`；行分隔 `--border-soft`，hover `--surface-soft`，选中 `--accent-soft`；缩略图 36px / 6px 圆角；待补搬标签与问题徽标统一用 `--danger` / `--warn` 浅底胶囊；右侧预览蒙层按钮使用中性黑蒙层 + 白图标。
+- **待迁移篮**：`--surface-card` 底，头部 `--surface-soft`，左右标签栏用 `--border-card` 分隔；移除按钮 hover 切 `--danger`；说明按 `--text-2` 表达，避免整块 `--text-3` 长文。
+- **运行与进度**：运行遮罩盖住整窗；卡片 `min(420px, calc(100% - 40px))`、14px 圆角、公共浮层阴影；进度条 6px、`--chart-idle` 底、`--accent` 填充；不确定进度用 34% 宽滑块（不再用 `!important` 覆盖内联宽度，改为不确定态不写内联 width）；旋转环在减少动效模式下停转。
+- **确认与预览**：确认卡片 `min(460px, calc(100% - 40px))`、14px 圆角 + `--border-card`；知情同意项必选，告警块 `--warn-soft` + `--warn-line` + `--warn`；视频预览层独立遮罩，视频画布可保留纯黑背景。
+- **窄屏**：`≤860px` 待迁移篮缩到 260px；`≤700px` 列表与待迁移篮上下排布、窗口留 12 / 24px 边距，待迁移篮最高 42%。
+- 参考实现：`web/src/components/VideoMigrateDialog.vue`。
 
 ---
 
