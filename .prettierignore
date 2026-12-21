@@ -4,6 +4,7 @@ docs/
 node_modules/
 server/node_modules/
 web/node_modules/
+data/
 server/cache/
 server/vendor/
 web/dist/

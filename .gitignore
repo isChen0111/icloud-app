@@ -1,7 +1,10 @@
 # ============ 本地 iCloud 照片浏览器 .gitignore ============
 # 原则：代码、文档、脚本入库；照片、依赖、缓存、可重下的大二进制一律排除。
 
-# 照片库（照片原件，iCloudPD 只读拉取，绝不提交）
+# 默认数据根（<项目根>/data 下含 PhotoLib 与 cache，照片原件与缓存都不入库）
+/data/
+
+# 旧版默认数据目录（2026-12-21 统一布局前；迁移过渡期保留忽略）
 /PhotoLib/
 
 # iCloudPD 工具（与本项目无关）
@@ -12,7 +15,7 @@ node_modules/
 /server/node_modules/
 /web/node_modules/
 
-# 缓存与生成产物（SQLite 库 + 缩略图，可删除重建）
+# 缓存与生成产物（SQLite 库 + 缩略图，可删除重建；旧默认位置迁移过渡期保留忽略）
 /server/cache/
 
 # 前端构建产物

@@ -1,7 +1,7 @@
 /**
  * 删除照片库（多库运行时，2026-12-17 重构）
  *
- * 永远删除：meta.db 注册 + server/cache/lib<id>（缩略图 / library.db / stats / cookies）
+ * 永远删除：meta.db 注册 + 数据根 cache/lib<id>（缩略图 / library.db / stats / cookies）
  * 可选删除：PhotoLib/lib<id> 照片副本（removePhotos）—— 云端 iCloud 原片一律不动
  *
  * 与旧实现的核心区别：

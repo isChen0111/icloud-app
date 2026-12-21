@@ -55,7 +55,7 @@ if (Test-Path -LiteralPath $cfgFile) {
     }
 }
 if ($dataDir) { $logDir = Join-Path $dataDir 'logs' }
-else { $logDir = Join-Path $appDir 'server\cache\logs' }
+else { $logDir = Join-Path $appDir 'data\logs' }
 
 try {
     if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }

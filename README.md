@@ -67,6 +67,8 @@ npm start                              # 打开 http://127.0.0.1:8899
 
 `npm start`、`npm run scan`、`npm run admin:reset` 均运行 `server/dist` 下的构建产物，不依赖 `tsx`；改过后端代码后需重新 `npm run build`。
 
+源码模式默认数据根为项目根下的 `data/`：`data/PhotoLib/` 存照片原件，`data/cache/` 存数据库、缩略图与 cookies；可用项目根 `data-dir.txt` 整体外置。旧版 `PhotoLib/` + `server/cache/` 布局需先执行 `npm --prefix server run migrate:data-root -- --dry-run` 预览、`--yes` 迁移（详见 [`docs/参考/技术栈与运行环境.md`](docs/参考/技术栈与运行环境.md)）。
+
 首次打开会进入管理员设置页（账号/昵称可预填，密码由用户自设，无公开默认口令），随后在引导中建库、链接 iCloud 或导入本地目录。
 
 ### 校验与格式化
@@ -96,9 +98,9 @@ npm run format / npm run format:check    # 仓库根执行；只覆盖代码，�
 
 ## 安全提醒
 
-- **应用内删除永久生效**：直接删磁盘源文件，无回收站；`PhotoLib/` 是唯一原件，`cache/`（源码默认 `server/cache/`）可重建。
+- **应用内删除永久生效**：直接删磁盘源文件，无回收站；`PhotoLib/` 是唯一原件，`cache/`（源码默认 `data/cache/`）可重建。
 - **不要暴露公网**：有账号登录与单会话接管，但没有 HTTPS、没有登录失败限流；外网访问请走 WireGuard/Tailscale。
-- **不要手动整理 `PhotoLib/lib<id>/`**：要加照片走「导入」或「上传」；iCloud cookie 明文存在 `<数据根>/cache/lib<id>/`（源码默认 `server/cache/lib<id>/`），注意备份分享安全。
+- **不要手动整理 `PhotoLib/lib<id>/`**：要加照片走「导入」或「上传」；iCloud cookie 明文存在 `<数据根>/cache/lib<id>/`（源码默认 `data/cache/lib<id>/`），注意备份分享安全。
 - 云端对齐检查只清本地 `icloud/` 残留；主动删云端只有两条受控路径——视频迁移，以及照片墙/详情页删除时勾选「同时从云端删除」。两者都先做本机变更检测并需人工确认，只进 iCloud 最近删除，空间需自己去清空。
 
 ## 许可证与致谢
