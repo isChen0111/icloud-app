@@ -1037,7 +1037,7 @@ onBeforeUnmount(() => {
   margin: 8px 0 2px;
   padding: 7px 10px;
   font-size: 11.5px;
-  /* 走 --warn* 令牌：写死 rgba 在深色主题下会糊成一片 */
+  /* 走 --warn* 令牌：写死 rgba 在其它底色上会糊成一片 */
   background: var(--warn-bg);
   border-radius: 8px;
 }

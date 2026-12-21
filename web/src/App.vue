@@ -3,7 +3,7 @@
  * 根组件
  *
  * 结构对标 iCloud 网页端：
- * - 顶部细标题栏（当前显示照片统计 + 主题切换按钮）
+ * - 顶部细标题栏（当前显示照片统计 + 设置入口）
  * - 主体 = 路由出口（网格 / 详情）
  * - 启动时拉一次统计并自动开始首页加载
  */
@@ -25,7 +25,6 @@ import { useSearchStore } from './stores/search'
 import { useSelectionStore } from './stores/selection'
 import { useFilterStore } from './stores/filter'
 import { useTaskStore } from './stores/tasks'
-import { useThemeStore } from './stores/theme'
 import type { LibraryInfo, SessionInfo, SessionUser } from './types'
 import { useRoute, useRouter } from 'vue-router'
 import OnboardingView from './components/OnboardingView.vue'
@@ -434,18 +433,6 @@ function onAuthClose(): void {
   authEpoch.value++
   void tasks.refresh({ force: true })
 }
-
-/** 主题：切换深浅（localStorage 持久化，见 stores/theme.ts） */
-const themeStore = useThemeStore()
-// store 值 ↔ 根元素 [data-theme] 双向同步：
-// index.html 内联脚本已在首屏设置初值，这里保证 store 与 DOM 一致并响应切换
-watch(
-  () => themeStore.theme,
-  (t) => {
-    document.documentElement.dataset.theme = t
-  },
-  { immediate: true },
-)
 
 /**
  * 统计拉取与轮询调度已全部移交 stores/tasks.ts：

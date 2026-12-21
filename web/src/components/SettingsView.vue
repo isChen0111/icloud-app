@@ -457,9 +457,6 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-:global(:root[data-theme='dark']) .settings-nav-label {
-  color: #94a3b8;
-}
 .settings-nav-label.gap {
   margin-top: 20px;
 }

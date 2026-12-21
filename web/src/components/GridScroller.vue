@@ -13,7 +13,7 @@
  *   它的秘密就是"按行虚拟化"：只渲染视口附近的若干行，其余行用占位高度撑起滚动条。
  *
  * 本实现分层（C 方案重构要点）：
- *   ① 列数控制（顶部滑块 4~12 列；值存 theme store，照片墙与搜索共享）
+ *   ① 列数控制（顶部滑块 4~12 列；值存 preferences store，照片墙与搜索共享）
  *   ② 全量行骨架：总行数/总高度由「月份分组 + 列数」精确预计算，
  *      滚动条 = 全库高度 → 日期跳转后上下双向自由滚动（不再有"单向流"死角）
  *   ③ 区间懒加载：数据源按页缓存全局位置区间；可视行未命中时渲染
@@ -32,7 +32,7 @@
  */
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, watch } from 'vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
-import { useThemeStore } from '../stores/theme'
+import { usePreferencesStore } from '../stores/preferences'
 import { useSelectionStore } from '../stores/selection'
 import { formatDateRange, formatMonthRange } from '../utils/format'
 import {
@@ -47,7 +47,7 @@ import DateNavPanel from './DateNavPanel.vue'
 /** 数据源：照片墙 assets store 或 搜索结果 search store（实现 GridDataSource 接口） */
 const props = defineProps<{ dataSource: GridDataSource }>()
 
-const themeStore = useThemeStore()
+const prefsStore = usePreferencesStore()
 const taskStore = useTaskStore()
 const selectionStore = useSelectionStore()
 
@@ -56,10 +56,10 @@ const scrollEl = ref<HTMLElement | null>(null)
 /** 容器当前宽度（ResizeObserver 维护） */
 const viewportWidth = ref(0)
 
-/** 列数档位（4~12；值存 theme store，照片墙/搜索共享，持久化） */
+/** 列数档位（4~12；值存 preferences store，照片墙/搜索共享，持久化） */
 const MIN_COLS = 4
 const MAX_COLS = 12
-const colCount = computed(() => themeStore.thumbnailCols)
+const colCount = computed(() => prefsStore.thumbnailCols)
 
 /** 网格间距（px） */
 const GAP = 8
@@ -576,7 +576,7 @@ onBeforeUnmount(() => {
       <span class="label">缩略图尺寸</span>
       <input
         :value="colCount"
-        @input="themeStore.thumbnailCols = Number(($event.target as HTMLInputElement).value)"
+        @input="prefsStore.thumbnailCols = Number(($event.target as HTMLInputElement).value)"
         type="range"
         :min="MIN_COLS"
         :max="MAX_COLS"
