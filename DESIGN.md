@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.15（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.16（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -70,6 +70,7 @@
 | `--chart-stripe-a` / `--chart-stripe-b` | `#e5b862` / `#f7e3b6` | 超出上限待消化斜纹（深/浅） |
 | `--chip-bg` / `--chip-selected` | `#eef2f8` / `#dfebfe` | 中性徽标 / 选中徽标 |
 | `--metric-bg` / `--metric-selected` | `#f1f4f8` / `#e5efff` | 指标小标签 / 选中指标小标签 |
+| `--media-live` | `#ffd60a` | 实况照片按住播放时的激活徽标底色（文字沿用 `--text-1`） |
 
 > 过渡说明：`PerformanceTab.vue` 的 `.pt-root` 暂时保留 `--pt-*` 旧变量名作为指向上述全局令牌的别名，确保样板页零视觉变化；新页面和新组件直接使用全局 token，不再新增 `--pt-*`。其他页面里遗留的硬编码颜色（如 `#4384ee`）在逐页迁移时替换为对应全局 token。
 
@@ -358,6 +359,23 @@ section
 - **顶部浮层提示**：`App.vue` 的操作失败条统一 `--danger` 派生 30% 描边 + 顶栏底色混合，初始密码提示条统一 `--warn-border` + `--warn`；保持 fixed 浮层不参与布局流，并补 focus-visible 与减少动效。
 - 参考实现：`web/src/views/LoginView.vue`、`web/src/components/AuthDialog.vue`、`web/src/components/ChangePasswordDialog.vue`、`web/src/components/ConfirmDialog.vue`、`web/src/components/ThumbFailuresDialog.vue`、`web/src/App.vue`。
 
+### 5.24 照片墙与日期导航
+
+- **照片墙工具栏 / 搜索条**：底边统一 `--border-card`；日期导航按钮与搜索清除、来源 / 类型筛选、删除按钮补 `focus-visible`；缩略图尺寸滑块使用 `--accent`；吸顶日期条保持 `--bg-float` + `--border-card`，圆点 `--accent-strong`；搜索框聚焦描边 `--accent-strong`，搜索失败重试使用 `.ui-btn`。
+- **分段筛选与删除入口**：来源 / 类型分段控件保持白底滑块，选中项阴影用 `--text-1` 12% `color-mix`；有选中项时删除按钮为 `--accent-strong` 图标 + 12% 浅蓝底，并显示 `--accent-strong` 选中计数。
+- **网格单项**：待删除遮罩用 `--text-1` 35% `color-mix`，加载环为白色（`--bg-panel`）；LIVE / 时长 / 来源徽标使用深色半透明底（`--text-1` 45%~55% `color-mix`）+ `--bg-panel` 文字；选中态为 3px `--accent-strong` 描边 + 10% 淡蓝底，左上角对勾实心 `--accent-strong`。
+- **日期导航面板**：`--bg-panel` + `--border-card` + `--shadow`；年份选中为 `--accent-strong` 底 + `--bg-panel` 文字；月份缩略图卡片默认 `--border-card` 描边，选中 2px `--accent-strong` 外环，hover 轻微放大并在减少动效下取消。
+- 参考实现：`web/src/components/GridScroller.vue`、`web/src/components/GridItem.vue`、`web/src/views/GridView.vue`、`web/src/components/DateNavPanel.vue`。
+
+### 5.25 详情页、信息抽屉与全局反馈
+
+- **详情页**：沿用 `--detail-*` 背景 / 文字 / 描边变量；返回、信息、删除按钮补 `focus-visible`；信息 / 删除图标使用 `--accent-strong`，信息按钮激活态为实心 `--accent-strong` + `--bg-panel` 字；左右切换浮层使用 `--text-1` 45% / 70% 半透明底 + `--bg-panel` 箭头；大图淡入与过渡在减少动效下关闭。
+- **信息抽屉**：`--bg-panel` + 左侧 `--border-card` 描边 + 方向阴影；类型标签 `--accent-soft` + `--accent-ink`；行分隔使用 `--border-soft`；关闭按钮补 `focus-visible`；滑入动画在减少动效下关闭。
+- **实况照片**：默认 LIVE 徽标为 `--text-1` 50% 半透明底 + `--bg-panel` 字；按住播放激活态使用 `--media-live` 黄色底 + `--text-1` 字；操作提示条为 `--text-1` 45% 半透明底 + `--bg-panel` 字；spinner 与过渡在减少动效下关闭。
+- **删除确认弹窗**：`--bg-panel` + `--border-card` + `--shadow`；垃圾桶图标使用 `--danger` 12% 浅底 + `--danger`；云端危险计数与勾选确认区统一 `--danger`（确认区 6% 浅底）；按钮复用 `.ui-btn` 与 `.ui-btn.ui-btn-danger`，保留测试依赖的 `.danger` 类名。
+- **全局通知（ToastHost）**：`--bg-panel` + `--border-card` + 轻阴影 + `--shadow`；图标底色按语义由 `--ok` / `--warn` / `--danger` / `--accent-strong` 的 13%~16% `color-mix` 派生；链接 `--accent-ink`、关闭 `--text-3`，补 `focus-visible`；加载走条使用 `--accent`，减少动效下停止旋转与走条动画。
+- 参考实现：`web/src/views/DetailView.vue`、`web/src/components/detail/InfoPanel.vue`、`web/src/components/detail/LivePhoto.vue`、`web/src/components/DeleteConfirm.vue`、`web/src/components/ToastHost.vue`。
+
 ---
 
 ## 6. 页面骨架与信息优先级
@@ -448,5 +466,5 @@ section
 - [x] 抽取公共操作按钮样式到 `web/src/styles/ui.css`（`.ui-btn` / `.ui-btn-primary` / `.ui-btn-danger` / `.ui-btn-ghost`），并在三张入口页、两个操作窗口及设置中心组件中复用。
 - [x] 完成设置中心及其直接关联弹窗 / 子组件的视觉统一（2026-12-21，迁移计划见 `docs/设计/前端视觉统一迁移计划-2026-12-21.md`）：云端对齐检查窗口与空间释放窗口（§5.17）、用户与照片库页（§5.18）、照片库管理页（§5.19）、共享同步按钮 / 导入 / 疑似重复 / 新建照片库引导（§5.20）、设置外壳与基础反馈（§5.21）；设置范围内无硬编码语义色与深色主题遗留，仅保留中性阴影、遮罩与视频画布例外。
 - [x] 完成主界面外壳与认证流程视觉统一（2026-12-21，迁移计划见 `docs/设计/主界面视觉统一迁移计划-2026-12-21.md`）：顶栏与资源状态浮层 / 下拉菜单（§5.22）、登录页 / 认证弹窗 / 修改密码 / 二次确认 / 预览图失败清单 / 顶部浮层提示（§5.23）；上述文件无硬编码颜色与 `!important` 遗留。
+- [x] 完成照片墙与详情区视觉统一（2026-12-21，迁移计划见 `docs/设计/照片墙与详情区视觉统一迁移计划-2026-12-21.md`）：照片墙 / 搜索条 / 网格项 / 日期导航（§5.24）、详情页 / 信息抽屉 / 实况照片 / 删除确认 / 全局通知（§5.25）；范围内文件无硬编码颜色与 `!important` 遗留。
 - [ ] 抽取其余通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` 等到公共组件或公共样式（等更多页面稳定重复后再做）。
-- [ ] 后续批次按同一规范迁移照片墙与详情区：`GridScroller.vue`、`DetailView.vue`、`detail/InfoPanel.vue`、`detail/LivePhoto.vue`、`DeleteConfirm.vue`、`DateNavPanel.vue`、`ToastHost.vue`；每迁移一批补一次 `DESIGN.md` 说明，不改业务逻辑。
