@@ -51,6 +51,8 @@ import { registerThumbCacheRoutes } from './routes/thumbCache.js'
 import { registerTaskRoutes } from './routes/tasks.js'
 import { registerSessionRoutes } from './routes/session.js'
 import { registerUserRoutes } from './routes/users.js'
+import { registerPerformanceRoutes } from './routes/performance.js'
+import { initializePerformancePreset } from './core/performancePreset.js'
 import { startDetailCacheScheduler } from './pipeline/detailCache.js'
 import { resolveMultipartOptions } from './import/upload.js'
 import { probeFfmpeg } from './ffmpeg.js'
@@ -67,6 +69,8 @@ async function main(): Promise<void> {
   // 出事之后再备份等于备份了一份坏的。每天只备一份，已备过就跳过。
   backupMetaDbOncePerDay()
   getMetaDb()
+  // 读取 meta.db 中保存的性能安全预设并应用到运行中的预算/调度器（缺省 auto）
+  initializePerformancePreset()
   // 修复无超管的存量状态；全新安装保留空用户表，由首次设置页创建管理员
   const bootstrap = bootstrapSuper()
   if (bootstrap.superUser) {
@@ -167,6 +171,7 @@ async function main(): Promise<void> {
   await registerTaskRoutes(app)
   await registerSessionRoutes(app)
   await registerUserRoutes(app)
+  await registerPerformanceRoutes(app)
 
   // ②.5 生产模式静态托管：若 web/dist 存在（已 build），把前端挂到根路径。
   //     开发模式下没有 dist，走 Vite 5173 + proxy，不影响。

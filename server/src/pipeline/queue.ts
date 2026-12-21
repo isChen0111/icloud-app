@@ -47,6 +47,16 @@ export function getAdaptiveSnapshot() {
   }
 }
 
+/** 性能预设切换：重设自适应控制器的边界/起始额度并同步共享池（不抢占运行中任务） */
+export function reconfigureAdaptiveBackground(
+  initial: number,
+  min: number,
+  max: number,
+  now?: number,
+): number {
+  return adaptiveBackground.reconfigure({ initial, min, max }, now)
+}
+
 export interface ThumbnailProgress {
   status: 'idle' | 'preparing' | 'done'
   total: number

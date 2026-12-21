@@ -435,6 +435,9 @@ function exemptWriteAction(method: string, pathOnly: string): string | null {
   if (pathOnly === '/api/session/logout') return '登出'
   if (pathOnly === '/api/session/password') return '修改密码'
   if (pathOnly.startsWith('/api/users')) return '管理账号'
+  // 性能预设是机器级设置，不读也不写任何照片库；GET 的豁免见 isScopeExempt，
+  // 这里登记写操作只服务写闸放行与审计文案（权限由 handler 的 requireSuper 判）。
+  if (pathOnly === '/api/performance') return '切换性能模式'
   return null
 }
 
@@ -456,6 +459,7 @@ function exemptWriteAction(method: string, pathOnly: string): string | null {
 function isScopeExempt(pathOnly: string): boolean {
   if (pathOnly === '/api/session' || pathOnly.startsWith('/api/session/')) return true
   if (pathOnly === '/api/users' || pathOnly.startsWith('/api/users/')) return true
+  if (pathOnly === '/api/performance') return true
   return false
 }
 

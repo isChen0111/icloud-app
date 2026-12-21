@@ -385,6 +385,21 @@ function pauseWatcherDuringTransfer(db: Database.Database): void {
   )
 }
 
+/**
+ * v11：机器级键值设置表 `app_settings`（性能预设等全局设置）。
+ *
+ * 只存键值字符串，读取方负责校验值；`performance_preset` 存在这里而不用环境变量，
+ * 是因为它需要在设置页运行时切换并跨重启保持，环境变量仍可作为单字段覆盖。
+ */
+function appSettings(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `)
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
@@ -396,6 +411,7 @@ export const META_MIGRATIONS: Migration[] = [
   { version: 8, name: 'password-is-default-flag', up: passwordIsDefaultFlag },
   { version: 9, name: 'drop-library-active-column', up: dropLibraryActiveColumn },
   { version: 10, name: 'pause-watcher-during-transfer', up: pauseWatcherDuringTransfer },
+  { version: 11, name: 'app-settings', up: appSettings },
 ]
 
 /** 打开 meta.db 时初始化 schema */

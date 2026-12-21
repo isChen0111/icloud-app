@@ -336,4 +336,67 @@ describe('ResourceScheduler 弹性共享池', () => {
     assert.equal(result, 'ok')
     assert.equal(scheduler.runningTotal, 0)
   })
+
+  test('reconfigure：升额立即派发已排队任务，降额不抢占运行中任务并等自然消化', async () => {
+    const scheduler = new ResourceScheduler({
+      totalCapacity: 2,
+      interactiveReserved: 0,
+      sharedMin: 1,
+      sharedInitial: 1,
+      sharedMax: 1,
+      scanMaxConcurrent: 1,
+    })
+    const gates = Array.from({ length: 3 }, () => makeGate())
+    let started = 0
+    const jobs = gates.map(({ gate }) =>
+      scheduler.submit(async () => {
+        started++
+        await gate
+      }, 'thumbnail-background'),
+    )
+    await waitFor(() => started === 1)
+    await delay(10)
+    assert.equal(started, 1, '初始共享池 1 只允许一个后台运行')
+
+    // 切到性能档：总预算 3、共享池上限 3、初始 3 → 排队者立刻启动
+    scheduler.reconfigure({
+      totalCapacity: 3,
+      interactiveReserved: 0,
+      sharedInitial: 3,
+      sharedMin: 1,
+      sharedMax: 3,
+      scanMaxConcurrent: 2,
+      thumbnailBackgroundMax: 3,
+    })
+    await waitFor(() => started === 3)
+    const snap = scheduler.snapshot()
+    assert.equal(snap.totalCapacity, 3)
+    assert.equal(snap.sharedCapacity, 3)
+    assert.equal(snap.sharedMax, 3)
+    assert.equal(snap.scanMaxConcurrent, 2)
+    assert.equal(snap.running.total, 3)
+
+    // 切回保守档：总预算 2、共享池上限 1 → 运行中的 3 个不被抢占
+    scheduler.reconfigure({
+      totalCapacity: 2,
+      interactiveReserved: 0,
+      sharedInitial: 1,
+      sharedMin: 1,
+      sharedMax: 1,
+      scanMaxConcurrent: 1,
+      thumbnailBackgroundMax: 1,
+    })
+    const shrunk = scheduler.snapshot()
+    assert.equal(shrunk.totalCapacity, 2)
+    assert.equal(shrunk.sharedCapacity, 1)
+    assert.equal(shrunk.running.total, 3, '不抢占运行中任务')
+    assert.equal(scheduler.runningTotal, 3)
+
+    for (const g of gates) g.release()
+    await Promise.all(jobs)
+    assert.equal(scheduler.runningTotal, 0)
+    const after = scheduler.snapshot()
+    assert.equal(after.sharedCapacity, 1)
+    assert.equal(after.sharedMax, 1)
+  })
 })
