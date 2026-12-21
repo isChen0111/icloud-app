@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.2（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.3（2026-12-21），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -75,7 +75,7 @@
 ### 2.3 用色规则
 
 1. 新代码不直接写十六进制、`rgb()` 或 `rgba()` 颜色（图表配色与一次性阴影除外）；优先使用全局/语义变量，需要透明度时用 `color-mix(in srgb, var(--token) N%, transparent)`。
-2. 蓝色文字（如 chip、链接、选中态标题）用 `--pt-accent-ink` 或同等深度的蓝；`--accent #0a84ff` 只用于填充、描边、进度和图标，不用于 11px 以下的小号正文。
+2. 蓝色文字（如 chip、链接、选中态标题）用 `--accent-ink` 或同等深度的蓝；`--accent #0a84ff` 只用于填充、描边、进度和图标，不用于 11px 以下的小号正文。
 3. 大块内容区域保持白 / 近白底；浅蓝底只用于选中态、结论条、优先级 chip，不能整页铺蓝。
 4. 同一屏内颜色语义不能冲突：例如不要用绿色表示“正在等待”，也不要用红色表示“普通提醒”。
 5. 禁用态用透明度（`opacity: 0.6`）或去饱和，不新造灰色 token；但“正在执行”状态不要靠变灰表达，应保留主色并配旋转指示。
@@ -139,7 +139,7 @@
 
 ### 4.3 阴影与层级
 
-- 静态卡片**不加阴影**，用 `1px solid var(--pt-card-border)` 或 `--border` 分层。
+- 静态卡片**不加阴影**，用 `1px solid var(--border-card)` 或 `--border` 分层。
 - 仅有浮层使用阴影：
   - 弹窗 / 设置面板：`0 20px 60px rgb(0 0 0 / 22%)`
   - 轻浮层（日期面板、菜单）：`var(--shadow)`
@@ -170,18 +170,18 @@ section
 
 ### 5.3 卡片与指标块
 
-- **标准卡片**：`--pt-card` 底 + `1px --pt-card-border` + 10px 圆角 + 9~12px 内边距。
-- **主面板卡片**：可在顶部使用 `color-mix(in srgb, var(--accent) 4%, var(--pt-card))` 极淡蓝底作为头部，主体为近白底，中间用 `--pt-border-soft` 分隔。
-- **内层 tile**：8px 圆角、`--pt-border-soft` 描边、`--pt-card` 或 `--pt-soft` 底；只在确实需要分组时使用，不叠三层以上边框。
+- **标准卡片**：`--surface-card` 底 + `1px --border-card` + 10px 圆角 + 9~12px 内边距。
+- **主面板卡片**：可在顶部使用 `color-mix(in srgb, var(--accent) 4%, var(--surface-card))` 极淡蓝底作为头部，主体为近白底，中间用 `--border-soft` 分隔。
+- **内层 tile**：8px 圆角、`--border-soft` 描边、`--surface-card` 或 `--surface-soft` 底；只在确实需要分组时使用，不叠三层以上边框。
 - **统计卡**：标签（10px `--text-3`）→ 大数字（17px `700`）→ 说明（9.5px `--text-3`），数字与单位基线对齐，单位用 10px `500`。
-- **指标小标签（metric）**：5px 圆角、9.5px 字号；选中时底色从 `--pt-metric-bg` 切到 `--pt-metric-selected`，文字切到 `--pt-accent-ink`。
+- **指标小标签（metric）**：5px 圆角、9.5px 字号；选中时底色从 `--metric-bg` 切到 `--metric-selected`，文字切到 `--accent-ink`。
 
 ### 5.4 选择卡片（Preset / 单选卡片）
 
 - 结构：标题行（单选圆点 + 名称 + 右对齐 badge）→ 描述（10.5px，两行以内）→ 底部 metrics（可换行）。
-- 默认：`--pt-card` 底、`--pt-card-border` 描边。
+- 默认：`--surface-card` 底、`--border-card` 描边。
 - hover（未禁用）：描边混入 35% accent，底色变纯白。
-- 选中：`--pt-accent-line` 描边 + 0 0 0 2px 淡蓝外环 + 极浅蓝渐变底；单选圆点显示 accent 内点；badge 与 metric 切到蓝色系。
+- 选中：`--accent-line` 描边 + 0 0 0 2px 淡蓝外环 + 极浅蓝渐变底；单选圆点显示 accent 内点；badge 与 metric 切到蓝色系。
 - 禁用：`opacity: 0.72` + `cursor: not-allowed`；保存中：`opacity: 0.65`，仍保留点击区域尺寸避免布局跳动。
 - 可点击卡片必须是 `<button type="button">`，并提供 `aria-pressed` 表达选中态。
 
@@ -196,35 +196,35 @@ section
 ### 5.6 状态徽标 / 胶囊（Pill & Badge）
 
 - 状态 pill：999px 圆角、10.5px 字号、600 字重、圆点 6px。
-  - 正常：`--pt-ok-soft` 底 + `--pt-ok` 字与边；
-  - 强调 / 优先：`--pt-accent-soft` + `--pt-accent-ink`；
-  - 压力 / 告警：`--pt-warn-soft` + `--pt-warn-ink`。
+  - 正常：`--ok-soft` 底 + `--ok` 字与边；
+  - 强调 / 优先：`--accent-soft` + `--accent-ink`；
+  - 压力 / 告警：`--warn-soft` + `--warn-ink`。
 - 轻徽标（badge / chip）：无边框或极浅描边，9.5px 字号；不可当作按钮使用（除非它本身就是可点击筛选 chip，此时需要 hover 与选中态）。
 
 ### 5.7 提示条 / 说明块（Callout）
 
 - 用于解释规则、结论或状态原因（如“为什么当前是保守模式”）。
-- 左侧 6px 圆点 + 10.5px 文字，行高 1.55；底色为 5% accent 混白，边框 20% accent 混 `--pt-card-border`。
-- 告警场景改用 `--pt-warn-soft` / `--pt-warn-border` / `--pt-warn-ink`。
+- 左侧 6px 圆点 + 10.5px 文字，行高 1.55；底色为 5% accent 混白，边框 20% accent 混 `--border-card`。
+- 告警场景改用 `--warn-soft` / `--warn-line` / `--warn-ink`。
 - 不要用提示条承载主要操作按钮；操作按钮放在它所解释的内容附近或区块下方。
 
 ### 5.8 数据条 / 分段图（Segmented Bar）
 
 - 由等高小格组成：`height: 10px`、`gap: 4px`、`border-radius: 3px`、每格 `flex: 1`。
-- 颜色固定映射：视口缩略图 `--accent`，扫描 `--pt-teal`，全库缩略图预热 `--pt-violet`，空闲 `--pt-seg-idle`；图例必须与颜色一一对应。
+- 颜色固定映射：视口缩略图 `--accent`，扫描 `--chart-scan`，全库缩略图预热 `--chart-background`，空闲 `--chart-idle`；图例必须与颜色一一对应。
 - “超出新上限、待消化”状态使用琥珀斜纹，不用纯色，避免与正常运行混淆。
 - 每根数据条上方必须有“名称 + 运行/上限”文字，不能只靠颜色表达含义。
 
 ### 5.9 表格（只读配置表）
 
-- 表头 10px / 600 / `--text-3`，底部 `1px --pt-card-border`；单元格 10px，行分隔用 `--pt-border-soft`，最后一行去底线。
+- 表头 10px / 600 / `--text-3`，底部 `1px --border-card`；单元格 10px，行分隔用 `--border-soft`，最后一行去底线。
 - 首列项目名用 `--text-2`，当前值用 `--text-1` + 650；环境变量名使用等宽字体小标签；来源列使用胶囊标签（预设推导为淡蓝，其他为中性灰）。
 - 表格只读时不要做成可编辑输入框；若需修改，明确告诉用户去 `.env` 或对应设置入口，并说明是否需要重启。
 
 ### 5.10 折叠面板（高级配置 / Dev Card）
 
 - 头部整行可点击，`<button>` + `aria-expanded`；左侧标题 + 只读 badge，右侧摘要（如“当前无覆盖”）+ 12px 箭头。
-- 展开时箭头旋转 180°，头尾之间用 `--pt-border-soft` 分隔；展开内容可包含说明块 + 表格，不嵌套新的带阴影卡片。
+- 展开时箭头旋转 180°，头尾之间用 `--border-soft` 分隔；展开内容可包含说明块 + 表格，不嵌套新的带阴影卡片。
 
 ### 5.11 弹窗与设置中心外壳
 
@@ -234,7 +234,17 @@ section
 - 左侧导航分组标题使用 10.5px / 700 / `#64748b`，带 12px 线性图标；分组之间留 20px。导航项 12.5px，圆角 7px，hover 中性底，选中态为蓝字 `#4384ee` + 左侧 2px 竖线（不铺整块蓝色）。
 - 任务执行中的导航项显示 12px 旋转指示器；遵循 `prefers-reduced-motion`，减少动效时改为静态描边。
 
-### 5.12 通知与反馈
+### 5.12 行内操作表格（按库列表 / 详情大图缓存）
+
+- 容器：`1px solid var(--border-card)`、圆角 10px、`overflow: hidden`。
+- 表头：高 30px、`--surface-soft` 底、底部 `1px solid var(--border-card)`、10.5px / 600 / `--text-3`。
+- 数据行：最小高 42px、`1px solid var(--border-soft)` 行分隔（末行去线）；首列库名 `--text-1` + 600，允许省略号；次要信息 `--text-2`，关键数字 `--text-1` + 650。
+- 行内控件：下拉框与操作按钮统一 26px 高、7px 圆角、`--bg-panel` 底 + `--border` 描边；hover 描边与文字切 `--accent-strong`；focus 使用 `--accent-strong` 边 + `color-mix(in srgb, var(--accent-strong) 15%, transparent)` 2px 外环；disabled `opacity: 0.6`。
+- 行内反馈：横跨整行，紧跟所属行下方；普通反馈 `10.5px / --text-3`，错误反馈 `--warn`；成功提示自动消失（约 2.4s），持续错误保留到下一次操作。
+- 窄屏 `≤720px`：隐藏表头，首列标题独占一行，占用与保留期上下排列，操作按钮放右侧跨行居中。
+- 参考实现：`web/src/components/settings/DetailCacheTab.vue`。
+
+### 5.13 通知与反馈
 
 - 页内保存反馈：底部居中 `.pt-toast`（深色半透明底 `rgb(29 29 31 / 90%)`，白字 11.5px，圆角 8px，最大宽 `min(460px, calc(100vw - 48px))`），成功 2.4s 自动消失，失败 4.2s 且用暗红底。
 - 页面级错误：使用 `.error-banner` 展示原因 + 一个“重试”文本按钮，不让整页白屏。
@@ -323,6 +333,7 @@ section
 ## 11. 迁移待办（阶段二再动代码）
 
 - [x] 将 `PerformanceTab.vue` 中 `--pt-*` 语义色抽取到 `web/index.html` 的 `:root` 全局公共令牌；样板页暂以 `--pt-*` 别名过渡，视觉零变化。
-- [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式。
+- [x] 迁移「详情大图缓存」页（`DetailCacheTab.vue`）为第一个页面样板：清掉不存在的 `--bg-soft` / 硬编码 `#4384ee` / `#b07400`，摘要条、表格、下拉框、行内按钮对齐公共 token 与本规范 §5.12。
+- [ ] 抽取样板页中的通用结构：`page-head` / `section-head` / `card` / `metric-tile` / `callout` / `status-pill` / `action-button` 等到公共组件或公共样式（等 2~3 页出现稳定重复后再做）。
 - [ ] 按页面逐个迁移，每迁移一页补一次 `DESIGN.md` 的组件说明与差异记录；不改业务逻辑。
-- [ ] 统一其他设置页（库管理、云端对齐检查、空间释放、详情大图缓存、关于）的卡片与按钮口径。
+- [ ] 统一其他设置页（库管理、云端对齐检查、空间释放、关于）的卡片与按钮口径。
