@@ -116,7 +116,7 @@ onMounted(load)
         </div>
         <button
           v-if="filter === 'active' && activeCount > 0"
-          class="action-button primary"
+          class="ui-btn ui-btn-primary"
           type="button"
           :disabled="actionRunning"
           @click="retry()"
@@ -141,7 +141,7 @@ onMounted(load)
           <div class="failure-item-actions">
             <template v-if="item.ignored === 0">
               <button
-                class="action-button primary"
+                class="ui-btn ui-btn-primary"
                 type="button"
                 :disabled="actionRunning"
                 @click="retry([item.id])"
@@ -149,7 +149,7 @@ onMounted(load)
                 重试
               </button>
               <button
-                class="action-button"
+                class="ui-btn"
                 type="button"
                 :disabled="actionRunning"
                 @click="setIgnored([item.id], true)"
@@ -159,7 +159,7 @@ onMounted(load)
             </template>
             <button
               v-else
-              class="action-button"
+              class="ui-btn"
               type="button"
               :disabled="actionRunning"
               @click="setIgnored([item.id], false)"
@@ -185,11 +185,11 @@ onMounted(load)
   width: min(660px, 100%);
   max-height: min(720px, 90vh);
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 14px;
   background: var(--bg-panel);
   color: var(--text-1);
-  box-shadow: 0 18px 54px rgb(0 0 0 / 28%);
+  box-shadow: var(--shadow);
 }
 .failure-dialog-header,
 .failure-toolbar,
@@ -224,13 +224,21 @@ onMounted(load)
   line-height: 1;
   cursor: pointer;
 }
+.dialog-close:hover {
+  background: var(--bg-field-hover);
+  color: var(--text-1);
+}
+.dialog-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 .failure-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 20px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-card);
 }
 .failure-tabs {
   display: flex;
@@ -246,30 +254,17 @@ onMounted(load)
   font-size: 11px;
   cursor: pointer;
 }
+.failure-tabs button:hover:not(.selected) {
+  background: var(--bg-hover);
+}
+.failure-tabs button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
 .failure-tabs button.selected {
-  border-color: var(--border);
-  background: var(--bg-field);
-  color: var(--text-1);
-}
-.action-button {
-  padding: 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.action-button.primary {
-  border-color: #4384ee;
-  background: #4384ee;
-  color: #fff;
-}
-.action-button:disabled {
-  opacity: 0.55;
-  cursor: wait;
+  border-color: color-mix(in srgb, var(--accent-strong) 35%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .failure-list {
   min-height: 100px;
@@ -288,7 +283,7 @@ onMounted(load)
   justify-content: space-between;
   gap: 16px;
   padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
 }
 .failure-item-copy {
   display: grid;
@@ -318,7 +313,7 @@ onMounted(load)
 }
 .failure-dialog-footer {
   padding: 11px 20px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-card);
 }
 /* ErrorBox 是通用块，这里只补上原来 .failure-error 的左右边距与顶部间隔 */
 :deep(.eb) {
@@ -352,7 +347,7 @@ onMounted(load)
     flex-wrap: wrap;
     padding: 0 14px 10px;
   }
-  .failure-toolbar > .action-button {
+  .failure-toolbar > .ui-btn {
     margin-left: auto;
   }
   .failure-item {

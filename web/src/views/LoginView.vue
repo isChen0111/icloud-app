@@ -123,11 +123,16 @@ async function takeover(): Promise<void> {
             继续登录会让那台设备退出。如果那台是你自己刚用过的，直接继续就行。
           </p>
           <div class="login-conflict-actions">
-            <button class="login-ghost" type="button" :disabled="submitting" @click="conflictDevice = ''">
+            <button
+              class="ui-btn login-ghost"
+              type="button"
+              :disabled="submitting"
+              @click="conflictDevice = ''"
+            >
               取消
             </button>
             <button
-              class="login-submit login-submit--inline"
+              class="ui-btn ui-btn-primary login-submit login-submit--inline"
               type="button"
               :disabled="submitting"
               @click="takeover"
@@ -187,7 +192,7 @@ async function takeover(): Promise<void> {
 
         <ErrorBox :text="message" />
 
-        <button class="login-submit" type="submit" :disabled="submitting">
+        <button class="ui-btn ui-btn-primary login-submit" type="submit" :disabled="submitting">
           {{ submitting ? '正在创建…' : '创建管理员' }}
         </button>
       </template>
@@ -219,7 +224,7 @@ async function takeover(): Promise<void> {
 
         <ErrorBox :text="message" />
 
-        <button class="login-submit" type="submit" :disabled="submitting">
+        <button class="ui-btn ui-btn-primary login-submit" type="submit" :disabled="submitting">
           {{ submitting ? '登录中…' : '登录' }}
         </button>
       </template>
@@ -251,7 +256,7 @@ async function takeover(): Promise<void> {
   gap: 12px;
   width: min(380px, 100%);
   padding: 28px 26px 22px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-card);
   border-radius: 16px;
   background: var(--bg-panel);
   box-shadow: var(--shadow);
@@ -296,8 +301,9 @@ async function takeover(): Promise<void> {
 }
 
 .login-field input:focus {
-  border-color: var(--accent);
+  border-color: var(--accent-strong);
   background: var(--bg-field-hover);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 14%, transparent);
 }
 
 .login-field input:disabled {
@@ -305,20 +311,10 @@ async function takeover(): Promise<void> {
 }
 
 .login-submit {
+  width: 100%;
   height: 38px;
   margin-top: 4px;
-  border: none;
-  border-radius: 9px;
-  background: var(--accent);
-  color: #fff;
   font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.login-submit:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 
 /* 接管确认：这是「需要你决定」的提示，不是报错；不再套灰底/左边框，避免卡片里再嵌一层卡片 */
@@ -355,24 +351,7 @@ async function takeover(): Promise<void> {
 .login-ghost {
   flex: 1;
   height: 38px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 9px;
-  background: var(--bg-field);
-  color: var(--text-2);
   font-size: 13px;
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.login-ghost:hover:not(:disabled) {
-  background: var(--bg-field-hover);
-}
-
-.login-ghost:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 
 .login-foot {
