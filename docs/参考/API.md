@@ -2,7 +2,7 @@
 
 > 状态：现行（由 `npm run docs:check` 校验路由路径完整性）
 > 最后校验日期：2026-12-21
-> 对应代码范围/提交：main `bd2c1bf`
+> 对应代码范围/提交：main `a07bf79`（弹性 QoS + 性能预设 + 视觉统一）
 > 唯一事实源声明：路径、方法、请求体与权限以 `server/src/routes/`、`server/src/http/library-scope.ts` 为准；本文件只做分组速查，字段级细节以代码/类型为准。
 
 ## 通用约定

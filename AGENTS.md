@@ -48,7 +48,7 @@
 | 改日期/导入/上传 | `docs/架构/02-媒体处理.md`、`docs/adr/0001-*` | 历史调研见 `docs/archive/日期解析调研与改进方案-2026-12-17.md` |
 | 改云端对齐/迁移/删除 | `docs/adr/0003-*`、相关 archived 方案 | 删除安全边界 |
 | 改权限/会话/库 | `docs/架构/03-同步与多云.md`、`docs/adr/0004-*` | 权限边界 |
-| 做性能优化 | `docs/架构/01-后端与数据.md`、`02-媒体处理.md`、`04-前端.md`、`docs/adr/0005-*`、`docs/adr/0007-*` | 先测量后优化；性能审查底稿已归档 `docs/archive/性能审查与优化方案-2026-12-17.md`，低优先级项仅在有实测瓶颈时立项 |
+| 做性能优化 | `docs/架构/01-后端与数据.md`、`02-媒体处理.md`、`04-前端.md`、`docs/adr/0005-*`、`docs/adr/0007-*`、`docs/adr/0010-*` | 先测量后优化；现行调度口径以 ADR-0010 弹性 QoS 为准；性能审查底稿已归档 `docs/archive/性能审查与优化方案-2026-12-17.md`，低优先级项仅在有实测瓶颈时立项 |
 | 查环境/命令/数据根/离线包 | `docs/参考/技术栈与运行环境.md`、`docs/adr/0006-*` | 运行环境与打包 |
 | 查环境变量 / HTTP API | `docs/参考/配置与环境变量.md`、`docs/参考/API.md` | 由 `npm run docs:check` 校验；默认值/路由以代码为准 |
 | 接手当前任务/看下一步 | `docs/CONTEXT-项目上下文快照.md` | 唯一允许写「进行中状态」的地方 |
@@ -58,6 +58,6 @@
 ## 禁区
 
 - 不要修改 `docs/archive/` 下文件；不要用 `--set-exif-datetime` 以外的方式改 `icloud/` 原文件（目前只允许导入链路按规则补写 `import/`）。
-- 不要默认开启 `--xmp-sidecar`；不要给 icloudpd 加 `--delete-list` 等写云端参数（除受控迁移路径）。
+- 不要默认开启 `--xmp-sidecar`；不要给 icloudpd 加 `--delete-list` 等写云端参数（仅限两条受控路径：视频迁移 `migrate/cloudDelete.ts` 与照片墙/详情页删云端 `assets/cloudRemoval.ts`）。
 - 不要把轮询改成 WebSocket/SSE、不要加内存全量资产缓存、不要调 `synchronous=OFF`、不要移除对账/校验换速度。
 - 不要把 `POST /api/scan` 当作普通验收手段（它会强制全量重探）。
