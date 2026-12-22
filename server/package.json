@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=22"
   },
+  "allowScripts": {
+    "better-sqlite3": false
+  },
   "description": "本地 iCloud 照片浏览器 · 后端（Node.js + Fastify + SQLite + sharp）",
   "scripts": {
     "dev": "node scripts/run.mjs dev",
@@ -15,7 +18,7 @@
     "admin:reset": "node scripts/run.mjs admin:reset",
     "test": "node --import tsx --test --test-concurrency=3 \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "postinstall": "powershell -ExecutionPolicy Bypass -File scripts/install-ffmpeg-full.ps1 && powershell -ExecutionPolicy Bypass -File scripts/install-icloudpd.ps1"
+    "postinstall": "powershell -ExecutionPolicy Bypass -File scripts/install-ffmpeg.ps1 && powershell -ExecutionPolicy Bypass -File scripts/install-icloudpd.ps1"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

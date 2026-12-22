@@ -764,7 +764,7 @@ export async function ensureSize(assetId: number): Promise<{ width: number; heig
     /* sharp 无法解码 → 走 ffprobe */
   }
 
-  // ② ffprobe 兜底（HEIC/HEIF/罕见编码；BtbN full 版 ffprobe 带 libheif 可读）
+  // ② ffprobe 兜底（HEIC/HEIF/罕见编码；BtbN lgpl-shared 版 ffprobe 可读）
   try {
     const size = await probeSize(abs)
     if (size) {

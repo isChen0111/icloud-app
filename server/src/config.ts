@@ -60,8 +60,8 @@ export const config = {
     process.env.ICLOUDPD_EXE ??
     path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.35.0-windows-amd64.exe'),
 
-  /** BtbN ffmpeg full 解压目录（含 libheif；postinstall 下载）。可用 FFMPEG_DIR 覆盖 */
-  ffmpegDir: process.env.FFMPEG_DIR ?? path.join(projectRoot, 'server', 'vendor', 'ffmpeg-full'),
+  /** BtbN ffmpeg lgpl-shared 解压目录（postinstall 下载）。可用 FFMPEG_DIR 覆盖 */
+  ffmpegDir: process.env.FFMPEG_DIR ?? path.join(projectRoot, 'server', 'vendor', 'ffmpeg'),
 
   /**
    * 缩略图尺寸档位（对标 iCloud 的 derivativeMSL 分级思想）

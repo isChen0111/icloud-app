@@ -61,7 +61,7 @@ Info "版本：$version    便携 Node：v$NodeVersion    win-x64"
 $serverDir = Join-Path $root 'server'
 $webDir = Join-Path $root 'web'
 $vendorDir = Join-Path $serverDir 'vendor'
-$ffmpegDir = Join-Path $vendorDir 'ffmpeg-full'
+$ffmpegDir = Join-Path $vendorDir 'ffmpeg'
 $icloudpd = Join-Path $vendorDir 'icloudpd-1.35.0-windows-amd64.exe'
 
 foreach ($need in @($ffmpegDir, $icloudpd)) {
@@ -148,9 +148,9 @@ if (Test-Path -LiteralPath (Join-Path $appDir 'server\node_modules\tsx')) {
 Step '5/7 拷贝 ffmpeg 与 icloudpd'
 $stagedVendor = Join-Path $appDir 'server\vendor'
 New-Item -ItemType Directory -Force -Path $stagedVendor | Out-Null
-Copy-Item -LiteralPath $ffmpegDir -Destination (Join-Path $stagedVendor 'ffmpeg-full') -Recurse
+Copy-Item -LiteralPath $ffmpegDir -Destination (Join-Path $stagedVendor 'ffmpeg') -Recurse
 Copy-Item -LiteralPath $icloudpd -Destination (Join-Path $stagedVendor (Split-Path -Leaf $icloudpd))
-Info "ffmpeg-full 与 $(Split-Path -Leaf $icloudpd) 已拷入"
+Info "ffmpeg 与 $(Split-Path -Leaf $icloudpd) 已拷入"
 
 # ---------------------------------------------------------------- 6. 便携 node.exe
 Step "6/7 准备便携 node.exe（v$NodeVersion）"
