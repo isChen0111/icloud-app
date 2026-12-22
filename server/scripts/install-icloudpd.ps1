@@ -22,7 +22,15 @@ $expectedSize = 21972985
 $expectedSha256 = '52a277aa29f64aaa7116fcc1af50a45153d0476109d65d77c31d2861845c9eea'
 
 function Get-Sha256Hex([string]$Path) {
-  return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  # 不用 Get-FileHash：部分 Windows PowerShell 5.1 环境（如从 npm postinstall 启动时）找不到该 cmdlet
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($Path)
+  try {
+    return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
 }
 
 function Test-IcloudpdFile([string]$Path) {
