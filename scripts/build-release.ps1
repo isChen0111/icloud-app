@@ -163,11 +163,13 @@ $baseUrl = "https://nodejs.org/dist/v$NodeVersion"
 
 if (-not (Test-Path -LiteralPath $nodeZip) -or (Get-Item -LiteralPath $nodeZip).Length -lt 20MB) {
     Info "下载 $baseUrl/$nodePkg.zip（约 30MB）..."
-    & curl.exe --fail --location --show-error --max-time 600 --output $nodeZip "$baseUrl/$nodePkg.zip"
+    # --ssl-no-revoke：Windows 自带 curl 走 Schannel，部分网络吊销服务器不可达会报
+    # CRYPT_E_REVOCATION_OFFLINE；跳过在线吊销检查仍校验证书链，下载后再用官方 SHASUMS256 校验。
+    & curl.exe --fail --location --show-error --ssl-no-revoke --max-time 600 --output $nodeZip "$baseUrl/$nodePkg.zip"
     if ($LASTEXITCODE -ne 0) { Fail "下载 Node 失败（curl exit=$LASTEXITCODE），检查网络后重试" }
 }
 if (-not (Test-Path -LiteralPath $shaFile)) {
-    & curl.exe --fail --location --show-error --max-time 60 --output $shaFile "$baseUrl/SHASUMS256.txt"
+    & curl.exe --fail --location --show-error --ssl-no-revoke --max-time 60 --output $shaFile "$baseUrl/SHASUMS256.txt"
     if ($LASTEXITCODE -ne 0) { Fail '下载 SHASUMS256.txt 失败，无法校验 Node 压缩包' }
 }
 # SHASUMS256.txt 每行形如：<64位hash>  node-v22.x.y-win-x64.zip（两空格，个别版本带 * 前缀）
