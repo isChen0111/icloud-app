@@ -1,7 +1,7 @@
 /**
  * FFmpeg / FFprobe 子进程封装。
  *
- * 优先使用显式环境变量；否则从 FFMPEG_DIR（默认 vendor/ffmpeg-full）
+ * 优先使用显式环境变量；否则从 FFMPEG_DIR（默认 vendor/ffmpeg）
  * 查找同目录的 ffmpeg 与 ffprobe。参数以数组传给 spawn，不经过 shell。
  */
 import { spawn } from 'node:child_process'

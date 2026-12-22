@@ -17,7 +17,7 @@
 - 架构文档站：根目录 `npm run docs:dev`（本地预览）、`npm run docs:build`（构建到 `docs/架构/.vitepress/dist/`）、`npm run docs:check`（文档链接/配置/API 一致性校验）
 - 绿色离线包：根目录 `npm run release`
 - 管理员重置：`cd server && npm run admin:reset`（运行构建产物，需先 `npm run build`）
-- 提交前按 `scripts/check.sh` 全绿（prettier → 文档校验 → 守卫 → 后端 typecheck/build/test → 前端 vue-tsc/vitest → 前端 build）；推送/PR 后 GitHub Actions 在 `windows-latest` 上自动运行同一闸门（`.github/workflows/ci.yml`，Node 22 + npm 12.2.3）；后端装依赖需 npm 12.2.3+（支持 `allowScripts`）
+- 提交前按 `scripts/check.sh` 全绿（prettier → 文档校验 → 守卫 → 后端 typecheck/build/test → 前端 vue-tsc/vitest → 前端 build）；推送/PR 后 GitHub Actions 在 `windows-latest` 上自动运行同一闸门（`.github/workflows/ci.yml`，Node 22 + npm 12.2.3）；后端装依赖需 npm 12.2.3+（支持 `allowScripts`），Node 需满足其 engines：22.22.2+（22.x）/ 24.15+（24.x）/ 26+
 
 ## 硬规则
 

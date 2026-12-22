@@ -41,7 +41,7 @@ npm run release
 
 ### 方式二：源码运行
 
-环境要求：Windows 10/11、Node.js 22+、npm 12.2.3（`npm install -g npm@12.2.3`；旧版 npm 不支持 `allowScripts`，装 `better-sqlite3` 时会触发 `node-gyp`）。首次装依赖会从官方 Release 下载 FFmpeg（BtbN，约 80MB；带国内代理回退与 SHA256 校验）与 icloudpd 到 `server/vendor/`。
+环境要求：Windows 10/11、Node.js 22.22.2+（或 24.15+ / 26+，npm 12.2.3 的 engines 要求）、npm 12.2.3（`npm install -g npm@12.2.3`；旧版 npm 不支持 `allowScripts`，装 `better-sqlite3` 时会触发 `node-gyp`）。首次装依赖会从官方 Release 下载 FFmpeg（BtbN，约 80MB；带国内代理回退与 SHA256 校验）与 icloudpd 到 `server/vendor/`。
 
 ```powershell
 Set-Location .\server

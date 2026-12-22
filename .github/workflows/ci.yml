@@ -42,9 +42,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            server/vendor/ffmpeg-full
+            server/vendor/ffmpeg
             server/vendor/icloudpd-1.35.0-windows-amd64.exe
-          key: vendor-${{ runner.os }}-${{ hashFiles('server/scripts/install-ffmpeg-full.ps1', 'server/scripts/install-icloudpd.ps1') }}
+          key: vendor-${{ runner.os }}-${{ hashFiles('server/scripts/install-ffmpeg.ps1', 'server/scripts/install-icloudpd.ps1') }}
 
       - name: Install root dependencies
         run: npm ci --no-audit --no-fund

@@ -2,15 +2,16 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-22  
-> 对应代码范围/提交：`main` `43acd38` + 分支 `chore/install-reliability`（安装链路收口，待验收合并）  
+> 对应代码范围/提交：`main` `43acd38` + 分支 `chore/install-reliability`（安装链路收口，三个本地提交，待验收合并）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 当前分支：`chore/install-reliability`（从 `main` `43acd38` 切出，未合并、未 push），本轮完成“安装链路可复现性”两项：
-  1. **npm 12.2.3 + `allowScripts`**：`server/package.json` 增加 `"allowScripts": { "better-sqlite3": false }`；用 npm 12.2.3 重建 `server/package-lock.json`（移除手工维护的 `gypfile: false`）；`.github/workflows/ci.yml` 在 setup-node 后固定安装 npm 12.2.3；`README.md`、`AGENTS.md`、技术栈文档已同步。本机全局 npm 仍为 10.9.8，验证通过 `npx npm@12.2.3` 执行；正式本地安装前需先 `npm install -g npm@12.2.3`。
-  2. **FFmpeg 固定官方源**：`server/scripts/install-ffmpeg-full.ps1` 默认固定到 BtbN `autobuild-2026-12-21-12-44` 的 `ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip`（SHA256 `822ea469593ef11b9c59770042b9663d1612e921cf5364190553648175e5cebc`）；下载顺序为 `FFMPEG_FULL_URL` > BtbN 官方 Release > `gh-proxy.com` > `gh-proxy.org`，下载后强制校验 SHA256，不通过则删包换源；本机 `server/vendor/` 已刷新到该快照；`README.md`、`THIRD-PARTY-NOTICES.md`、`docs/参考/配置与环境变量.md`、技术栈文档、`docs/参考/不做清单与产品边界.md` 已同步。
-- 本地验证：`bash scripts/check.sh` 全绿（格式、文档、守卫、后端 typecheck/build/test、前端 typecheck/test/build）；npm 12.2.3 下 `server` 的 `npm ci` 成功，`better-sqlite3` 加载内置预编译（SQLite 3.53.4）且不生成 `build/`；安装脚本在临时目录分别验证了 BtbN 官方直连与 `FFMPEG_FULL_URL` 走代理两种完整下载（SHA256 通过、解压出 ffmpeg/ffprobe）；用新快照跑完整后端测试通过；`npm run release` 重新出包成功（`release/iCloudPhoto-v0.1.0-win-x64.zip`，约 174.6 MB），包内 ffmpeg 为新快照、better-sqlite3 可加载。
+- 当前分支：`chore/install-reliability`（从 `main` `43acd38` 切出，未合并、未 push），本轮完成“安装链路可复现性”三项（第三个提交待本次收尾）：
+  1. **npm 12.2.3 + `allowScripts`**（`7467c0f`）：`server/package.json` 增加 `"allowScripts": { "better-sqlite3": false }`；用 npm 12.2.3 重建 `server/package-lock.json`（移除手工维护的 `gypfile: false`）；`.github/workflows/ci.yml` 在 setup-node 后固定安装 npm 12.2.3；`README.md`、`AGENTS.md`、技术栈文档已同步。注意 npm 12.2.3 的 engines 要求 Node `^22.22.2 || ^24.15.0 || >=26.0.0`。
+  2. **FFmpeg 固定官方源**（`274c5cf`）：FFmpeg 脚本默认固定到 BtbN `autobuild-2026-12-21-12-44` 的 `ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip`（SHA256 `822ea469593ef11b9c59770042b9663d1612e921cf5364190553648175e5cebc`）；下载顺序为环境变量覆盖 > BtbN 官方 Release > `gh-proxy.com` > `gh-proxy.org`，下载后强制校验 SHA256，不通过则删包换源。
+  3. **FFmpeg 命名清理**（本次本地提交）：脚本 `install-ffmpeg-full.ps1` → `install-ffmpeg.ps1`，本机 vendor 目录 `server/vendor/ffmpeg-full` → `server/vendor/ffmpeg`，安装期覆盖变量 `FFMPEG_FULL_URL` → `FFMPEG_URL`（`FFMPEG_DIR` 不变）；代码默认路径/注释、`server/package.json` postinstall、`scripts/build-release.ps1`、CI vendor 缓存、`scripts/check-docs.mjs` 与现行文档同步；`docs/archive/` 保持只读不改。
+- 本机 Node/npm 环境：用户真实安装在 `D:\nodejs`，2026-12-22 已通过管理员权限升级到 Node v26.15.1 + npm 12.2.3（官方 Node zip SHA256 校验通过；zip 自带 npm 11.21.3，在 Node 26 下运行 `npm install -g npm@12.2.3` 报 `Class extends value undefined is not a constructor or null`，改为下载 npm 12.2.3 官方包并校验 SHA512/SHA1 后直接替换 `D:\nodejs\node_modules\npm`；`global` 16 项与 `cache` 均保留）。已验证 `D:\nodejs\node.exe -v`=v26.15.1、`D:\nodejs\npm.cmd -v`=12.2.3、`npx.cmd -v`=12.2.3、`npm pkg get` 正常、better-sqlite3 加载 SQLite 3.53.4 正常、后端测试 689 通过 / 3 skip / 0 fail；用户终端 PATH 命中的是 `D:\nodejs\npm.cmd`。`D:\nodejs` 目录 ACL 对当前用户只读，后续升级仍需管理员权限。此前“本机 npm 10.9.8”是助手工具壳自带运行时，不是用户环境。
 - 已合并到 `main` 的前序状态：CI 在 `windows-latest` 上执行 `scripts/check.sh`（含 `tzutil` 时区步骤）；绿色包首启菜单（默认 `<程序根>\data`，选「指定目录...」后写 `<所选目录>\data`）；默认数据根统一为 `<项目根>/data/{PhotoLib,cache,logs}`（ADR-0011、ADR-0012，一次性迁移工具已移除）。
 - 用户明确暂不做：源码模式 `start:log` / `dev:log`（源码运行仍只输出终端；绿色包启动器写 `<数据根>/logs/server.log`）。
 - 真实库状态：4 个库——id 1「我的相册」（真实数据，禁测试写入）、id 7「测试照片库」、id 8「相册」、id 9「w d」（后三个为假数据）；数据根已统一为 `data/`；当前代码 schema 基线 `meta.db v11` / `library.db v10`。

@@ -4,7 +4,7 @@
  * 从媒体文件中读取「拍摄时间 / 尺寸 / 方向 / GPS / 时长」。
  * - 图片：exifr 解析 EXIF（支持 HEIC/JPEG/PNG）。部分文件 EXIF 缺失时，
  *   用 sharp 读像素尺寸兜底。
- * - 视频：ffprobe（vendor 里的 BtbN full 版）读取时长与分辨率，并从元数据中找
+ * - 视频：ffprobe（vendor 里的 BtbN lgpl-shared 版）读取时长与分辨率，并从元数据中找
  *   creation_time；找不到就用目录日期/文件时间兜底。
  */
 import exifr from 'exifr'

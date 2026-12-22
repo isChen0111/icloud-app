@@ -121,7 +121,7 @@ if (fs.existsSync(envDocPath)) {
     for (const m of firstCell.matchAll(/`([A-Z][A-Z0-9_]+)`/g)) documentedEnv.add(m[1]);
   }
 }
-const installTimeEnv = new Set(['FFMPEG_FULL_URL', 'ICLOUDPD_URL']);
+const installTimeEnv = new Set(['FFMPEG_URL', 'ICLOUDPD_URL']);
 for (const name of [...runtimeEnv].sort()) {
   if (!documentedEnv.has(name)) {
     errors.push(`docs/参考/配置与环境变量.md: 缺少代码使用的变量 ${name}`);

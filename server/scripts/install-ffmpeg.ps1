@@ -1,25 +1,25 @@
-﻿# 安装 ffmpeg（BtbN win64-lgpl-shared）到 server/vendor/ffmpeg-full（HEIC 解码必需）
+﻿# 安装 ffmpeg（BtbN win64-lgpl-shared）到 server/vendor/ffmpeg（HEIC 解码必需）
 #
 # 背景：sharp 官方预编译不含 HEVC 解码器，必须自带一份 ffmpeg。用 **lgpl-shared** 而不是 full：
 #   full 构建 163MB（解压 431MB），当初以为「必须含 libheif」才选它；
 #   2026-11-04 实测证伪——lgpl-shared 79MB（解压 190MB）里根本没有 libheif，
 #   它靠 FFmpeg **原生 HEIF 解析 + HEVC 解码器**，HEIC 解码 / ffprobe / 视频抽帧三条链路全通。
-# 目录名仍叫 ffmpeg-full（config.ffmpegDir 与 .gitignore 都按这个名字，改名收益为零）。
+#   （脚本与目录旧名曾带 full，2026-12-22 清理为 install-ffmpeg.ps1 / vendor/ffmpeg。）
 # 二进制只放 vendor，代码 spawn 该路径，不再覆盖 node_modules。
 #
 # 下载源：固定到 BtbN（FFmpeg 官网下载页推荐的 Windows 构建方）的一个 autobuild 快照，
 # 校验该快照的 SHA256；官方直连失败时依次尝试国内可访问的 GitHub Release 代理。
 # 不用 `latest`（每天重建，内容会变，无法做固定校验）。
-# FFMPEG_FULL_URL 仍可覆盖下载源（用于同一文件的镜像/离线地址），不改变固定版本与校验值。
+# FFMPEG_URL 仍可覆盖下载源（用于同一文件的镜像/离线地址），不改变固定版本与校验值。
 #
-# 用法：powershell -File scripts/install-ffmpeg-full.ps1
+# 用法：powershell -File scripts/install-ffmpeg.ps1
 # 也可由 npm postinstall 自动调用。
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot   # server/
 $vendor = Join-Path $root 'vendor'
 $zip = Join-Path $vendor 'ffmpeg-lgpl-shared.zip'
-$unzipDir = Join-Path $vendor 'ffmpeg-full'
+$unzipDir = Join-Path $vendor 'ffmpeg'
 
 # BtbN/FFmpeg-Builds → FFmpeg-Builds/FFmpeg-Builds（旧仓库名会 301 重定向）
 $pinnedUrl = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-21-12-44/ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip'
@@ -75,8 +75,8 @@ if (Test-Path $zip) {
 
 if (-not (Test-Path $zip)) {
   $sources = @()
-  if ($env:FFMPEG_FULL_URL) {
-    $sources += [pscustomobject]@{ Label = 'FFMPEG_FULL_URL'; Url = $env:FFMPEG_FULL_URL }
+  if ($env:FFMPEG_URL) {
+    $sources += [pscustomobject]@{ Label = 'FFMPEG_URL'; Url = $env:FFMPEG_URL }
   }
   $sources += [pscustomobject]@{ Label = 'BtbN 官方 Release'; Url = $pinnedUrl }
   foreach ($prefix in $mirrorPrefixes) {
@@ -117,11 +117,11 @@ if (-not (Test-Path $zip)) {
   }
 
   if (-not $downloaded) {
-    throw "下载 ffmpeg-lgpl-shared.zip 失败（最后 curl exit=$lastExit，SHA256 不匹配为 -2）。请手动下载固定版本放到 $zip（SHA256 $expectedSha256），或设置 FFMPEG_FULL_URL（同一文件的镜像地址）后重跑。"
+    throw "下载 ffmpeg-lgpl-shared.zip 失败（最后 curl exit=$lastExit，SHA256 不匹配为 -2）。请手动下载固定版本放到 $zip（SHA256 $expectedSha256），或设置 FFMPEG_URL（同一文件的镜像地址）后重跑。"
   }
 }
 
-Write-Host '[2/2] 解压到 server/vendor/ffmpeg-full …'
+Write-Host '[2/2] 解压到 server/vendor/ffmpeg …'
 if (Test-Path $unzipDir) { Remove-Item $unzipDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $unzipDir | Out-Null
 # 不用 Expand-Archive：部分 Windows PowerShell 5.1 环境（如 GitHub windows-latest）会报
