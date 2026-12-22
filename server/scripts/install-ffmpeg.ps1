@@ -42,7 +42,15 @@ function Find-FfmpegTools {
 }
 
 function Get-Sha256Hex([string]$Path) {
-  return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  # 不用 Get-FileHash：部分 Windows PowerShell 5.1 环境（如从 npm postinstall 启动时）找不到该 cmdlet
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($Path)
+  try {
+    return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
 }
 
 $existing = Find-FfmpegTools
