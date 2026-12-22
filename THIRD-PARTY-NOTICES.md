@@ -21,3 +21,4 @@
 - FFmpeg 选用 **lgpl-shared** 构建（没有启用 GPL 组件），本项目只调用其命令行、不修改 FFmpeg 源码；
   二进制取自 FFmpeg 官网 Windows 下载页列出的构建方 [BtbN/FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases) 的固定 autobuild 快照，安装时校验 SHA256。
   如果将来换成 GPL 构建，需要重新评估本项目整体的分发许可。
+- 备用镜像：本仓库 GitHub Release `vendor-binaries` 原样转载上述 FFmpeg 固定 zip 与 icloudpd 1.35.0 exe，仅在官方源不可用时作为下载回退；未修改二进制，许可证与来源同上。

@@ -8,8 +8,8 @@
 # 二进制只放 vendor，代码 spawn 该路径，不再覆盖 node_modules。
 #
 # 下载源：固定到 BtbN（FFmpeg 官网下载页推荐的 Windows 构建方）的一个 autobuild 快照，
-# 校验该快照的 SHA256；官方直连失败时依次尝试国内可访问的 GitHub Release 代理。
-# 不用 `latest`（每天重建，内容会变，无法做固定校验）。
+# 校验该快照的 SHA256；官方直连失败时依次尝试本仓库 GitHub Release 备用镜像与国内可访问的
+# GitHub Release 代理。不用 `latest`（每天重建，内容会变，无法做固定校验）。
 # FFMPEG_URL 仍可覆盖下载源（用于同一文件的镜像/离线地址），不改变固定版本与校验值。
 #
 # 用法：powershell -File scripts/install-ffmpeg.ps1
@@ -23,6 +23,7 @@ $unzipDir = Join-Path $vendor 'ffmpeg'
 
 # BtbN/FFmpeg-Builds → FFmpeg-Builds/FFmpeg-Builds（旧仓库名会 301 重定向）
 $pinnedUrl = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-21-12-44/ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip'
+$releaseMirrorUrl = 'https://github.com/isChen0111/icloud-app/releases/download/vendor-binaries/ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip'
 $expectedSha256 = '822ea469593ef11b9c59770042b9663d1612e921cf5364190553648175e5cebc'
 $mirrorPrefixes = @('https://gh-proxy.com/', 'https://gh-proxy.org/')
 
@@ -79,8 +80,10 @@ if (-not (Test-Path $zip)) {
     $sources += [pscustomobject]@{ Label = 'FFMPEG_URL'; Url = $env:FFMPEG_URL }
   }
   $sources += [pscustomobject]@{ Label = 'BtbN 官方 Release'; Url = $pinnedUrl }
+  $sources += [pscustomobject]@{ Label = '本仓库 Release 备用镜像'; Url = $releaseMirrorUrl }
   foreach ($prefix in $mirrorPrefixes) {
-    $sources += [pscustomobject]@{ Label = "GitHub 加速代理 $prefix"; Url = ($prefix + $pinnedUrl) }
+    $sources += [pscustomobject]@{ Label = "GitHub 加速代理 $prefix 官方"; Url = ($prefix + $pinnedUrl) }
+    $sources += [pscustomobject]@{ Label = "GitHub 加速代理 $prefix 备用镜像"; Url = ($prefix + $releaseMirrorUrl) }
   }
 
   $part = "$zip.part"
