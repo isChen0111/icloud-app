@@ -2,16 +2,16 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-22  
-> 对应代码范围/提交：`main` `43acd38` + 分支 `chore/install-reliability`（安装链路收口，四个本地提交 + 工作区改动待验收合并）  
+> 对应代码范围/提交：`main` `3835d39` + 分支 `fix/lockfile-registry`（修复 CI lockfile `EALLOWREMOTE` + 发布 zip 校验和，待验收合并）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 当前分支：`chore/install-reliability`（从 `main` `43acd38` 切出，未合并、未 push），本轮完成“安装链路可复现性”四项（前 3 项已本地提交并含文档补充提交，第 4 项在工作区待验收提交）：
-  1. **npm 12.2.3 + `allowScripts`**（`7467c0f`）：`server/package.json` 增加 `"allowScripts": { "better-sqlite3": false }`；用 npm 12.2.3 重建 `server/package-lock.json`（移除手工维护的 `gypfile: false`）；`.github/workflows/ci.yml` 在 setup-node 后固定安装 npm 12.2.3；`README.md`、`AGENTS.md`、技术栈文档已同步。注意 npm 12.2.3 的 engines 要求 Node `^22.22.2 || ^24.15.0 || >=26.0.0`。
-  2. **FFmpeg 固定官方源**（`274c5cf`）：FFmpeg 脚本默认固定到 BtbN `autobuild-2026-12-21-12-44` 的 `ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip`（SHA256 `822ea469593ef11b9c59770042b9663d1612e921cf5364190553648175e5cebc`）；下载顺序为环境变量覆盖 > BtbN 官方 Release > 本仓库 Release 备用镜像 > `gh-proxy.com` / `gh-proxy.org` 代理官方与备用镜像地址，下载后强制校验 SHA256，不通过则删包换源。
-  3. **FFmpeg 命名清理**（本次本地提交）：脚本 `install-ffmpeg-full.ps1` → `install-ffmpeg.ps1`，本机 vendor 目录 `server/vendor/ffmpeg-full` → `server/vendor/ffmpeg`，安装期覆盖变量 `FFMPEG_FULL_URL` → `FFMPEG_URL`（`FFMPEG_DIR` 不变）；代码默认路径/注释、`server/package.json` postinstall、`scripts/build-release.ps1`、CI vendor 缓存、`scripts/check-docs.mjs` 与现行文档同步；`docs/archive/` 保持只读不改。
-  4. **第三方二进制备用镜像 + icloudpd 固定校验**（`a1451f2` 之后，工作区未提交）：本仓库 GitHub Release `vendor-binaries` 已上传 `ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip`（asset id 919346815）与 `icloudpd-1.35.0-windows-amd64.exe`（asset id 919346813）并更新说明；两个安装脚本均支持官方源 → 本仓库镜像 → 代理官方/镜像逐源回退，icloudpd 固定大小 `21972985` + SHA256 `52a277aa29f64aaa7116fcc1af50a45153d0476109d65d77c31d2861845c9eea`。已实测官方源失效时经代理下载本仓库镜像校验通过。旧附件 `ffmpeg-full.zip` 与旧版 `ffmpeg-lgpl-shared.zip` 已从该 Release 删除，当前仅保留上述两个新资产。
+- 已合并并推送到 `main`（`3835d39`，旧分支已删）：安装链路收口——npm 12.2.3 + `allowScripts`、FFmpeg 固定 BtbN 快照与命名清理、第三方二进制官方源 → 本仓库 Release `vendor-binaries` 备用镜像 → `gh-proxy.com` / `gh-proxy.org` 代理逐源回退、icloudpd 固定大小/SHA256；本仓库 Release 已上传两个新资产并删除旧 `ffmpeg-full.zip` 与旧版 `ffmpeg-lgpl-shared.zip`。
+- `main` 该次推送的 CI（run `50967112565`）失败在根目录 `npm ci`：npm 12 报 `EALLOWREMOTE`，因三份 `package-lock.json` 混入了本机镜像地址 `https://registry.npmmirror.com/...`，CI 默认官方 registry 把非当前 registry 的 tarball 当 remote 禁止下载。
+- 当前分支 `fix/lockfile-registry`（未合并、未 push）改动：
+  1. 三份 `package-lock.json` 的 `resolved` 主机统一为 `https://registry.npmjs.org/`（版本与 integrity 不变）；`server/.npmrc` 移除写死的 registry，仅保留注释说明本机镜像可选配置；`README.md`、`docs/参考/技术栈与运行环境.md`、`docs/参考/踩坑与实测.md` 同步。已用 `npm ci --dry-run --registry=https://registry.npmjs.org` 模拟验证根/server/web 三处均不再报 `EALLOWREMOTE`。
+  2. `scripts/build-release.ps1` 压出 zip 后额外生成同名 `.sha256` 校验文件（`sha256sum` 格式，UTF-8 无 BOM，内容 `<hash>  <zip 文件名>`），并打印 SHA256；`README.md`、`docs/绿色离线包使用说明.md`、`docs/参考/不做清单与产品边界.md` 同步。
 - 安装版本口径：`better-sqlite3@13.0.3` 预编译二进制最低要求 Node ≥22；`allowScripts` 最低要求 npm 11.19.1+（当前配置显式拒绝 `better-sqlite3` 安装脚本）；项目统一基线 npm 12.2.3（lockfile 与 CI 均固定该版本，其 engines 要求 Node `^22.22.2 || ^24.15.0 || >=26.0.0`）。Node 26.15.1 自带 npm 11.21.3 也能加载预编译并识别显式拒绝，但默认安全策略弱于 npm 12。
 - 本机 Node/npm 环境：用户真实安装在 `D:\nodejs`，2026-12-22 已通过管理员权限升级到 Node v26.15.1 + npm 12.2.3（官方 Node zip SHA256 校验通过；zip 自带 npm 11.21.3，在 Node 26 下运行 `npm install -g npm@12.2.3` 报 `Class extends value undefined is not a constructor or null`，改为下载 npm 12.2.3 官方包并校验 SHA512/SHA1 后直接替换 `D:\nodejs\node_modules\npm`；`global` 16 项与 `cache` 均保留）。已验证 `D:\nodejs\node.exe -v`=v26.15.1、`D:\nodejs\npm.cmd -v`=12.2.3、`npx.cmd -v`=12.2.3、`npm pkg get` 正常、better-sqlite3 加载 SQLite 3.53.4 正常、后端测试 689 通过 / 3 skip / 0 fail；用户终端 PATH 命中的是 `D:\nodejs\npm.cmd`。`D:\nodejs` 目录 ACL 对当前用户只读，后续升级仍需管理员权限。此前“本机 npm 10.9.8”是助手工具壳自带运行时，不是用户环境。
 - 已合并到 `main` 的前序状态：CI 在 `windows-latest` 上执行 `scripts/check.sh`（含 `tzutil` 时区步骤）；绿色包首启菜单（默认 `<程序根>\data`，选「指定目录...」后写 `<所选目录>\data`）；默认数据根统一为 `<项目根>/data/{PhotoLib,cache,logs}`（ADR-0011、ADR-0012，一次性迁移工具已移除）。
@@ -20,8 +20,8 @@
 
 ## 二、下一步
 
-1. 等待用户验收当前分支；验收通过后合并 `main`、推送远程并观察 CI（重点确认 `Pin npm 12.2.3` 与干净 Windows runner 上的 `server` `npm ci` 通过），随后清理已合并分支。
-2. 剩余发布项按需：发布 zip 校验和；`release/.cache` 与 `release/stage` 可在需要时清理，下次打包会自动重建/重下。
+1. 等待用户验收 `fix/lockfile-registry`；验收通过后合并 `main`、推送远程并观察 CI（确认干净 Windows runner 上根/server/web 三处 `npm ci` 与测试闸门通过），随后清理已合并分支。
+2. 剩余发布项按需：`release/.cache` 与 `release/stage` 可在需要时清理，下次打包会自动重建/重下。
 3. 暂不主动推进：业务与技术能力分层重构（`docs/设计/业务与技术能力分层-待办.md`，另出方案再动）；性能低优先级项（SQLite PRAGMA、`/api/stats` 压缩/拆分、共享 observer 等，仅实测出现可感知瓶颈才立项）。
 
 ## 三、已确认的行为边界 / 阻塞

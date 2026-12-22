@@ -4,7 +4,7 @@
 #   pwsh scripts/build-release.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
 #
-# 产出：release\iCloudPhoto-v<版本>-win-x64.zip（约 400–600MB）
+# 产出：release\iCloudPhoto-v<版本>-win-x64.zip（约 400–600MB）及同名 .sha256 校验文件
 # 解压后双击「启动.bat」即可用，目标机器不需要装 Node、不需要敲 npm 命令。
 #
 # 包里有什么：
@@ -217,7 +217,22 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 )
 
 $zipMB = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1)
+
+# 生成同名 .sha256 校验文件（sha256sum 格式：<hash>  <文件名>），方便下载者核对完整性
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$zipStream = [IO.File]::OpenRead($zipPath)
+try {
+    $zipHash = ([BitConverter]::ToString($sha.ComputeHash($zipStream)) -replace '-', '').ToLowerInvariant()
+} finally {
+    $zipStream.Dispose()
+    $sha.Dispose()
+}
+$shaPath = "$zipPath.sha256"
+[IO.File]::WriteAllText($shaPath, "$zipHash  $(Split-Path -Leaf $zipPath)`n", (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Host "`n✓ 打包完成" -ForegroundColor Green
 Info "输出：$zipPath（$zipMB MB）"
+Info "SHA256：$zipHash"
+Info "校验文件：$shaPath"
 Info "暂存目录（可直接拿去测，不用解压）：$appDir"
 Info '测试：进入暂存目录双击 启动.bat；或在暂存目录跑 node.exe server\dist\index.js'
