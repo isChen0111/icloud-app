@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=22"
   },
+  "allowScripts": {
+    "better-sqlite3": false
+  },
   "description": "本地 iCloud 照片浏览器 · 后端（Node.js + Fastify + SQLite + sharp）",
   "scripts": {
     "dev": "node scripts/run.mjs dev",

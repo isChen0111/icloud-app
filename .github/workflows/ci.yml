@@ -31,6 +31,13 @@ jobs:
             server/package-lock.json
             web/package-lock.json
 
+      # server/package.json 用 allowScripts 拦截 better-sqlite3 的安装脚本；
+      # 该字段在 npm 12 才生效，旧版 npm 仍会合成 node-gyp rebuild 并失败。
+      - name: Pin npm 12.2.3
+        run: |
+          npm install --global npm@12.2.3 --no-audit --no-fund
+          npm --version
+
       - name: Cache vendor binaries
         uses: actions/cache@v4
         with:
