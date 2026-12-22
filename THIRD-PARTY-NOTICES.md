@@ -6,7 +6,7 @@
 | 组件 | 版本 | 许可 | 在包里的位置 / 说明 |
 | --- | --- | --- | --- |
 | [Node.js](https://nodejs.org/) | 22.x（Windows x64 便携版，仅 `node.exe`） | MIT | 程序根 `node.exe`；许可文本见 <https://github.com/nodejs/node/blob/main/LICENSE> |
-| [FFmpeg](https://ffmpeg.org/)（BtbN lgpl-shared 构建） | master 快照 | LGPL v2.1+（动态链接） | `server/vendor/ffmpeg-full/ffmpeg-master-latest-win64-lgpl-shared/`，同目录带 `LICENSE.txt`。本项目只通过命令行调用其可执行文件、动态链接其 DLL，未修改源码 |
+| [FFmpeg](https://ffmpeg.org/)（BtbN lgpl-shared 构建） | N-130505-g065ec55e1d（2026-12-21 autobuild） | LGPL v2.1+（动态链接） | `server/vendor/ffmpeg-full/ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared/`，同目录带 `LICENSE.txt`。本项目只通过命令行调用其可执行文件、动态链接其 DLL，未修改源码 |
 | [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) | 1.35.0 | MIT | `server/vendor/icloudpd-1.35.0-windows-amd64.exe`，作为独立进程调用 |
 | [sharp](https://sharp.pixelplumbing.com/)（含 libvips） | 0.35.x | Apache-2.0（libvips 为 LGPL-2.1+） | `server/node_modules/sharp` 及其平台包 |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3)（含 SQLite） | 13.x | MIT（SQLite 为 Public Domain） | `server/node_modules/better-sqlite3` |
@@ -19,4 +19,5 @@
 
 - 绿色离线包里的 `server/node_modules` 是正式依赖（已去掉开发依赖），每个包的目录里都带着自己的 `LICENSE`。
 - FFmpeg 选用 **lgpl-shared** 构建（没有启用 GPL 组件），本项目只调用其命令行、不修改 FFmpeg 源码；
+  二进制取自 FFmpeg 官网 Windows 下载页列出的构建方 [BtbN/FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases) 的固定 autobuild 快照，安装时校验 SHA256。
   如果将来换成 GPL 构建，需要重新评估本项目整体的分发许可。

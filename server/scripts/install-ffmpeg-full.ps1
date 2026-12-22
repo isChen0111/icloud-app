@@ -7,6 +7,11 @@
 # 目录名仍叫 ffmpeg-full（config.ffmpegDir 与 .gitignore 都按这个名字，改名收益为零）。
 # 二进制只放 vendor，代码 spawn 该路径，不再覆盖 node_modules。
 #
+# 下载源：固定到 BtbN（FFmpeg 官网下载页推荐的 Windows 构建方）的一个 autobuild 快照，
+# 校验该快照的 SHA256；官方直连失败时依次尝试国内可访问的 GitHub Release 代理。
+# 不用 `latest`（每天重建，内容会变，无法做固定校验）。
+# FFMPEG_FULL_URL 仍可覆盖下载源（用于同一文件的镜像/离线地址），不改变固定版本与校验值。
+#
 # 用法：powershell -File scripts/install-ffmpeg-full.ps1
 # 也可由 npm postinstall 自动调用。
 
@@ -15,6 +20,11 @@ $root = Split-Path -Parent $PSScriptRoot   # server/
 $vendor = Join-Path $root 'vendor'
 $zip = Join-Path $vendor 'ffmpeg-lgpl-shared.zip'
 $unzipDir = Join-Path $vendor 'ffmpeg-full'
+
+# BtbN/FFmpeg-Builds → FFmpeg-Builds/FFmpeg-Builds（旧仓库名会 301 重定向）
+$pinnedUrl = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-21-12-44/ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared.zip'
+$expectedSha256 = '822ea469593ef11b9c59770042b9663d1612e921cf5364190553648175e5cebc'
+$mirrorPrefixes = @('https://gh-proxy.com/', 'https://gh-proxy.org/')
 
 function Find-FfmpegTools {
   if (-not (Test-Path $unzipDir)) { return $null }
@@ -30,19 +40,19 @@ function Find-FfmpegTools {
   return $null
 }
 
+function Get-Sha256Hex([string]$Path) {
+  return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
 $existing = Find-FfmpegTools
 if ($existing) {
   Write-Host "FFmpeg 和 FFprobe 已存在（跳过下载）：$($existing.FfmpegPath)"
   exit 0
 }
 
-$zipUrl = $env:FFMPEG_FULL_URL
-if (-not $zipUrl) {
-  $zipUrl = 'https://github.com/isChen0111/icloud-app/releases/download/vendor-binaries/ffmpeg-lgpl-shared.zip'
-}
 if (-not (Test-Path $vendor)) { New-Item -ItemType Directory -Force -Path $vendor | Out-Null }
 
-# 压缩包最小可接受体积（MB）：用来识别「上次下载中断留下的半截包」。
+# 压缩包最小可接受体积（MB）：先挡掉「上次下载中断留下的半截包」，再校验 SHA256。
 # 没有这道检查时，半截 zip 会被当成「已有压缩包」永远复用，用户看到的只是
 # 「解压后未找到 ffmpeg.exe」——排查起来要翻到解压目录才会发现里面是空的。
 $zipMinMB = 60
@@ -53,19 +63,62 @@ if (Test-Path $zip) {
     Write-Host "[1/2] 已有压缩包只有 $sizeMB MB（应约 80MB），判断为上次下载中断的半截包，删除后重下"
     Remove-Item $zip -Force
   } else {
-    Write-Host "[1/2] 使用已有压缩包：$zip（$sizeMB MB）"
+    $actualSha256 = Get-Sha256Hex $zip
+    if ($actualSha256 -eq $expectedSha256) {
+      Write-Host "[1/2] 使用已有压缩包（SHA256 校验通过）：$zip（$sizeMB MB）"
+    } else {
+      Write-Host "[1/2] 已有压缩包 SHA256 与固定版本不一致，删除后重下"
+      Remove-Item $zip -Force
+    }
   }
 }
 
 if (-not (Test-Path $zip)) {
-  Write-Host '[1/2] 下载 ffmpeg（lgpl-shared，约 80MB），curl 将显示下载进度…'
-  curl.exe --fail --location --show-error --progress-bar --max-time 600 --output $zip $zipUrl
-  $exit = $LASTEXITCODE
-  if ($exit -ne 0 -or -not (Test-Path $zip) -or (Get-Item $zip).Length -lt ($zipMinMB * 1MB)) {
-    if (Test-Path $zip) { Remove-Item $zip -Force }
-    throw "下载 ffmpeg-lgpl-shared.zip 失败（curl exit=$exit）。请手动下载 $zipUrl 放到 $zip，或设 FFMPEG_FULL_URL。"
+  $sources = @()
+  if ($env:FFMPEG_FULL_URL) {
+    $sources += [pscustomobject]@{ Label = 'FFMPEG_FULL_URL'; Url = $env:FFMPEG_FULL_URL }
   }
-  Write-Host "[1/2] 下载完成：$([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB"
+  $sources += [pscustomobject]@{ Label = 'BtbN 官方 Release'; Url = $pinnedUrl }
+  foreach ($prefix in $mirrorPrefixes) {
+    $sources += [pscustomobject]@{ Label = "GitHub 加速代理 $prefix"; Url = ($prefix + $pinnedUrl) }
+  }
+
+  $part = "$zip.part"
+  $downloaded = $false
+  $lastExit = -1
+
+  foreach ($source in $sources) {
+    if (Test-Path $part) { Remove-Item $part -Force }
+    Write-Host "[1/2] 下载 ffmpeg（lgpl-shared，约 80MB）[$($source.Label)]…"
+    # --speed-time/--speed-limit：连接长期低速（<10KB/s 持续 25s）时尽快放弃并换下一个源。
+    curl.exe --fail --location --show-error --progress-bar --retry 2 --retry-delay 2 --connect-timeout 15 --speed-time 25 --speed-limit 10240 --max-time 600 --output $part $source.Url
+    $lastExit = $LASTEXITCODE
+    if ($lastExit -ne 0 -or -not (Test-Path $part)) {
+      Write-Host "[1/2] 下载失败（curl exit=$lastExit）：$($source.Label)"
+      if (Test-Path $part) { Remove-Item $part -Force }
+      continue
+    }
+    if ((Get-Item $part).Length -lt ($zipMinMB * 1MB)) {
+      Write-Host "[1/2] 下载结果过小（不足 $zipMinMB MB），换下一个源：$($source.Label)"
+      Remove-Item $part -Force
+      continue
+    }
+    $actualSha256 = Get-Sha256Hex $part
+    if ($actualSha256 -ne $expectedSha256) {
+      Write-Host "[1/2] SHA256 校验不通过（实际 $actualSha256），已删除，换下一个源：$($source.Label)"
+      Remove-Item $part -Force
+      $lastExit = -2
+      continue
+    }
+    Move-Item -LiteralPath $part -Destination $zip -Force
+    $downloaded = $true
+    Write-Host "[1/2] 下载完成并通过 SHA256 校验：$([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB"
+    break
+  }
+
+  if (-not $downloaded) {
+    throw "下载 ffmpeg-lgpl-shared.zip 失败（最后 curl exit=$lastExit，SHA256 不匹配为 -2）。请手动下载固定版本放到 $zip（SHA256 $expectedSha256），或设置 FFMPEG_FULL_URL（同一文件的镜像地址）后重跑。"
+  }
 }
 
 Write-Host '[2/2] 解压到 server/vendor/ffmpeg-full …'
