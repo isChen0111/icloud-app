@@ -2,16 +2,17 @@
  * 元数据提取
  *
  * 从媒体文件中读取「拍摄时间 / 尺寸 / 方向 / GPS / 时长」。
- * - 图片：exifr 解析 EXIF（支持 HEIC/JPEG/PNG）。部分文件 EXIF 缺失时，
- *   用 sharp 读像素尺寸兜底。
+ * - 图片：统一走共享 ExifTool 常驻进程（见 metadata/exiftool.ts）读取 EXIF/HEIF 标签。
+ *   ExifTool 支持 HEIC/JPEG/PNG，并覆盖 Apple MakerNote 的实况 ContentIdentifier；
+ *   不再使用已停更、无法解析 52 字节 ftyp HEIC 且会在 Node 26 泄漏 FileHandle 的 exifr。
  * - 视频：ffprobe（vendor 里的 BtbN lgpl-shared 版）读取时长与分辨率，并从元数据中找
  *   creation_time；找不到就用目录日期/文件时间兜底。
  */
-import exifr from 'exifr'
 import path from 'node:path'
 import { ffprobeJson } from '../ffmpeg.js'
 import { toLocalIso } from '../utils/date.js'
 import type { ExifRawDates } from './dateResolver.js'
+import { getExifTool } from './exiftool.js'
 
 /** 从目录 YYYY/MM/DD 解析日期（iCloudPD 默认结构），失败返回 null */
 export function parseDateFromDir(filePath: string): string | null {
@@ -76,192 +77,217 @@ export interface ImageMeta {
   contentIdentifier: string | null
 }
 
-/** Apple MakerNote 里实况内容标识的 tag 号（ExifTool 命名为 ContentIdentifier） */
-const APPLE_MAKERNOTE_CID_TAG = 0x0011
+/** ExifTool 返回标签的最小结构（只声明本模块实际用到的字段） */
+export interface ExifToolImageTags {
+  DateTimeOriginal?: unknown
+  CreateDate?: unknown
+  ModifyDate?: unknown
+  OffsetTimeOriginal?: unknown
+  OffsetTimeDigitized?: unknown
+  SubSecTimeOriginal?: unknown
+  SubSecTimeDigitized?: unknown
+  Orientation?: unknown
+  ImageWidth?: unknown
+  ImageHeight?: unknown
+  GPSLatitude?: unknown
+  GPSLongitude?: unknown
+  GPSLatitudeRef?: unknown
+  GPSLongitudeRef?: unknown
+  ContentIdentifier?: unknown
+  Make?: unknown
+  Model?: unknown
+  LensModel?: unknown
+  ISO?: unknown
+  FNumber?: unknown
+  FocalLength?: unknown
+  ExposureTime?: unknown
+  ExposureCompensation?: unknown
+}
 
-/** UUID 文本形态（36 字符，带连字符） */
-const UUID_TEXT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+const UUID_TEXT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const EXIF_DATE_RAW_RE =
+  /^(\d{4})[:\-/](\d{2})[:\-/](\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:\s*(Z|[+-]\d{2}:?\d{2}))?$/
 
-/**
- * exifr 的 makerNote 原始字节 → Buffer。
- *
- * exifr 7.x 没有 Apple MakerNote 的标签表，`{ makerNote: true }` 时把整块未解析的
- * 字节返回成「偏移 → 字节值」的普通对象（如 `{0: 65, 1: 112, …}`）。JavaScript 规范
- * 保证整数索引键按升序枚举，所以 Object.values 的顺序就是原始字节顺序（2026-11-04 实测）。
- * 另外几种形态一并兼容，避免 exifr 升级换表示后静默取不到值。
- */
-function makerNoteToBuffer(raw: unknown): Buffer | null {
-  if (!raw) return null
-  if (Buffer.isBuffer(raw)) return raw
-  if (raw instanceof Uint8Array) return Buffer.from(raw)
-  if (Array.isArray(raw)) {
-    return raw.every((v) => typeof v === 'number') ? Buffer.from(raw as number[]) : null
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+
+/** 标签值 → 去空白字符串；数字标签（如 SubSecTimeOriginal）统一转字符串 */
+function tagText(v: unknown): string | null {
+  if (typeof v === 'string') {
+    const s = v.trim()
+    return s ? s : null
   }
-  if (typeof raw === 'object') {
-    const values = Object.values(raw as Record<string, unknown>)
-    if (values.length > 0 && values.every((v) => typeof v === 'number')) {
-      return Buffer.from(values as number[])
-    }
-  }
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v)
   return null
 }
 
-/** 在字节里兜底匹配 UUID 文本（结构解析失败时用） */
-function matchUuidText(buf: Buffer): string | null {
-  const m = buf.toString('latin1').match(UUID_TEXT_RE)
-  return m ? m[0] : null
+interface SplitExifDate {
+  /** EXIF 原生格式 `YYYY:MM:DD HH:MM:SS`，不带亚秒和时区 */
+  date: string | null
+  offset: string | null
+  subSec: string | null
 }
 
 /**
- * 从图片的 MakerNote 原始字节里取实况内容标识（UUID）。
+ * 拆解 ExifTool 的日期标签。
  *
- * Apple MakerNote 布局（0 基偏移，2026-11-04 用真实 iPhone HEIC 核对）：
- *   0..8   "Apple iOS\0"
- *   12..14 字节序（"II" 小端 / "MM" 大端）
- *   16..20 首个 IFD 的偏移，**相对字节序字段**（即整体减 12 才是 0 基绝对偏移）
- *   其后是标准 TIFF IFD：2 字节条目数，每条 12 字节（tag/type/len/value），最后 4 字节 next IFD 指针
- *
- * 0x0011 的 type 是 7（UNDEFINED），长度 36，值是指向字符串的偏移；长度 ≤4 时值内联在条目里。
- *
- * 分两层：先按结构精确命中；结构不认识（非 Apple 设备 / 未预期的变体）就退化为
- * 全文正则。正则不会错配到「假 UUID」之外的字段——这个值本身恒为 36 字符 UUID 形态，
- * 而 MakerNote 里出现第二段同格式字符串的概率可忽略。
+ * exiftool-vendored 会把 DateTimeOriginal 反序列化成 ExifDateTime，其 rawValue 可能是
+ * `2026:12:20 18:29:49.116+08:00` 这种「亚秒 + 时区」合并形态；但 dateResolver 需要的是
+ * 原始无时区壁钟时间 + 独立的 OffsetTime/SubSecTime 字段。这里统一拆成两者，
+ * 避免把带偏移的字符串交给 parseExifDateTime 后误判时区。
  */
-export function extractContentIdentifier(makerNote: unknown): string | null {
-  const buf = makerNoteToBuffer(makerNote)
-  if (!buf || buf.length < 24) return null
+function splitExifDate(value: unknown): SplitExifDate {
+  const empty: SplitExifDate = { date: null, offset: null, subSec: null }
+  if (value == null) return empty
 
-  // 非 Apple MakerNote（安卓等）：不做结构解析，直接正则兜底
-  if (!buf.subarray(0, 9).toString('latin1').startsWith('Apple ')) return matchUuidText(buf)
-
-  const order = buf.subarray(12, 14).toString('latin1')
-  const le = order === 'II'
-  if (!le && order !== 'MM') return matchUuidText(buf)
-  const readU16 = (o: number): number => (le ? buf.readUInt16LE(o) : buf.readUInt16BE(o))
-  const readU32 = (o: number): number => (le ? buf.readUInt32LE(o) : buf.readUInt32BE(o))
-  /** 结构内所有偏移相对字节序字段，换算成 0 基绝对偏移 */
-  const toAbs = (rel: number): number => 12 + rel
-
-  let ifdRel = readU32(16)
-  // 跟随 IFD 链（不同 iOS 版本 0x0011 可能不在第一个 IFD 里），最多 4 层防坏数据死循环
-  for (let hop = 0; hop < 4 && ifdRel > 0; hop++) {
-    const ifd = toAbs(ifdRel)
-    if (ifd + 2 > buf.length) break
-    const count = readU16(ifd)
-    if (count === 0 || count > 512) break
-    for (let i = 0; i < count; i++) {
-      const entry = ifd + 2 + i * 12
-      if (entry + 12 > buf.length) break
-      if (readU16(entry) !== APPLE_MAKERNOTE_CID_TAG) continue
-      const len = readU32(entry + 4)
-      if (len === 0 || len > 128) continue
-      const valueStart = len > 4 ? toAbs(readU32(entry + 8)) : entry + 8
-      if (valueStart + len > buf.length) continue
-      const text = buf
-        .subarray(valueStart, valueStart + len)
-        .toString('latin1')
-        .replace(/\0+$/, '')
-        .trim()
-      if (UUID_TEXT_RE.test(text)) return text
+  if (typeof value === 'object') {
+    const o = value as Record<string, unknown>
+    const parts = [o.year, o.month, o.day, o.hour, o.minute, o.second]
+    let date: string | null = null
+    if (parts.every((n): n is number => typeof n === 'number' && Number.isFinite(n))) {
+      date =
+        `${String(parts[0]).padStart(4, '0')}:${pad2(parts[1])}:${pad2(parts[2])} ` +
+        `${pad2(parts[3])}:${pad2(parts[4])}:${pad2(parts[5])}`
     }
-    const nextPtr = ifd + 2 + count * 12
-    if (nextPtr + 4 > buf.length) break
-    ifdRel = readU32(nextPtr)
+    const raw = typeof o.rawValue === 'string' ? o.rawValue.trim() : ''
+    const m = raw ? raw.match(EXIF_DATE_RAW_RE) : null
+    if (m) {
+      return {
+        date: date ?? `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6]}`,
+        subSec: m[7] ?? null,
+        offset: m[8] ?? null,
+      }
+    }
+    return date ? { date, offset: null, subSec: null } : empty
   }
-  // 结构走完没命中：可能是未预期的变体，最后用正则兜底
-  return matchUuidText(buf)
+
+  const m = String(value).trim().match(EXIF_DATE_RAW_RE)
+  if (!m) return empty
+  return {
+    date: `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6]}`,
+    subSec: m[7] ?? null,
+    offset: m[8] ?? null,
+  }
 }
 
-/** 度分秒数组（EXIF 的 GPS 格式）→ 十进制度数。例：DMS [50,30,10] → 50.5028 */
-function dmsToDecimal(v: unknown): number | null {
-  if (Array.isArray(v) && v.length === 3) {
-    const [d, m, s] = v.map(Number)
-    if ([d, m, s].some((n) => Number.isNaN(n))) return null
-    return d + m / 60 + s / 3600
+/** 数字 / 数值字符串 / rational 字符串 / 带单位字符串（"6.0 mm"）→ 有限数字 */
+function numberFromTag(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  if (!s) return null
+  const fraction = s.match(/^([+-]?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/)
+  if (fraction) {
+    const n = Number(fraction[1])
+    const d = Number(fraction[2])
+    return Number.isFinite(n) && Number.isFinite(d) && d !== 0 ? n / d : null
   }
-  return null
+  const m = s.match(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)/)
+  if (!m) return null
+  const n = Number(m[0])
+  return Number.isFinite(n) ? n : null
+}
+
+function integerFromTag(v: unknown): number | null {
+  const n = numberFromTag(v)
+  return n != null && Number.isInteger(n) ? n : null
+}
+
+/** GPS 坐标（ExifTool 默认返回十进制度；兼容字符串和 DMS 文本）+ 经纬度方向修正 */
+function coordinateFromTag(v: unknown, ref: unknown, negativeRef: string): number | null {
+  let n: number | null = null
+  if (typeof v === 'number') {
+    n = Number.isFinite(v) ? v : null
+  } else if (typeof v === 'string') {
+    const s = v.trim()
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) {
+      n = Number(s)
+    } else {
+      const m = s.match(/^([+-]?\d+(?:\.\d+)?)\D+(\d+(?:\.\d+)?)\s*['′]\D*(\d+(?:\.\d+)?)/)
+      if (m) {
+        const deg = Number(m[1])
+        const sign = deg < 0 ? -1 : 1
+        const abs = Math.abs(deg)
+        n = sign * (abs + Number(m[2]) / 60 + Number(m[3]) / 3600)
+      }
+    }
+  }
+  if (n == null || !Number.isFinite(n)) return null
+  const r = tagText(ref)?.toUpperCase()
+  if (r?.startsWith(negativeRef) && n > 0) return -n
+  return n
+}
+
+function gpsFromTags(tags: ExifToolImageTags): { lat: number; lon: number } | null {
+  const lat = coordinateFromTag(tags.GPSLatitude, tags.GPSLatitudeRef, 'S')
+  const lon = coordinateFromTag(tags.GPSLongitude, tags.GPSLongitudeRef, 'W')
+  return lat != null && lon != null ? { lat, lon } : null
+}
+
+function uuidOrNull(v: unknown): string | null {
+  const s = tagText(v)
+  return s && UUID_TEXT_RE.test(s) ? s : null
+}
+
+/** 空图片元数据（解析失败/非图片时的降级返回） */
+function emptyImageMeta(): ImageMeta {
+  return {
+    dateTaken: null,
+    dateTimeOriginal: null,
+    createDate: null,
+    dateRaw: {
+      dateTimeOriginal: null,
+      createDate: null,
+      modifyDate: null,
+      offsetTimeOriginal: null,
+      offsetTimeDigitized: null,
+      subSecTimeOriginal: null,
+      subSecTimeDigitized: null,
+    },
+    orientation: null,
+    width: null,
+    height: null,
+    gps: null,
+    contentIdentifier: null,
+  }
+}
+
+/** 纯函数：把 ExifTool 图片标签映射为扫描入库使用的 ImageMeta（便于单测） */
+export function imageMetaFromExifToolTags(tags: ExifToolImageTags): ImageMeta {
+  const dto = splitExifDate(tags.DateTimeOriginal)
+  const cdt = splitExifDate(tags.CreateDate)
+  const mdt = splitExifDate(tags.ModifyDate)
+  const dateRaw: ExifRawDates = {
+    dateTimeOriginal: dto.date,
+    createDate: cdt.date,
+    modifyDate: mdt.date,
+    offsetTimeOriginal: tagText(tags.OffsetTimeOriginal) ?? dto.offset,
+    offsetTimeDigitized: tagText(tags.OffsetTimeDigitized) ?? cdt.offset,
+    subSecTimeOriginal: dto.subSec ?? tagText(tags.SubSecTimeOriginal),
+    subSecTimeDigitized: cdt.subSec ?? tagText(tags.SubSecTimeDigitized),
+  }
+  const dateTimeOriginal = normalizeDate(dateRaw.dateTimeOriginal)
+  const createDate = normalizeDate(dateRaw.createDate)
+  return {
+    dateTaken: dateTimeOriginal ?? createDate,
+    dateTimeOriginal,
+    createDate,
+    dateRaw,
+    orientation: integerFromTag(tags.Orientation),
+    width: integerFromTag(tags.ImageWidth),
+    height: integerFromTag(tags.ImageHeight),
+    gps: gpsFromTags(tags),
+    contentIdentifier: uuidOrNull(tags.ContentIdentifier),
+  }
 }
 
 /** 解析图片 EXIF。传入绝对路径。 */
 export async function readImageMeta(absPath: string): Promise<ImageMeta> {
   try {
-    const exif = await exifr.parse(absPath, {
-      pick: [
-        'DateTimeOriginal',
-        'CreateDate',
-        'ModifyDate',
-        'OffsetTimeOriginal',
-        'OffsetTimeDigitized',
-        'SubSecTimeOriginal',
-        'SubSecTimeDigitized',
-        'Orientation',
-        'ImageWidth',
-        'ImageHeight',
-        'GPSLatitude',
-        'GPSLongitude',
-      ],
-      // 不翻译值：Orientation 返回数字 1~8（默认会转成 "Rotate 90 CW" 这种字符串，前端用不了）
-      translateValues: false,
-      // 不把日期字符串自动转成 Date：Date 会吞掉 EXIF 原始偏移与亚秒，偏移解析交由统一 Resolver
-      reviveValues: false,
-      /**
-       * 实况 UUID 藏在 Apple MakerNote 里，必须显式打开（exifr 默认不读 MakerNote）。
-       * 代价实测为零：MakerNote 就在 EXIF 段内，开与不开的解析耗时都在噪声范围内，
-       * 所以顺手取走，不额外起一次 IO（这也是不用 exiftool 读图片侧的原因——27ms/个）。
-       */
-      makerNote: true,
-    })
-    const lat = dmsToDecimal(exif?.GPSLatitude)
-    const lon = dmsToDecimal(exif?.GPSLongitude)
-    const rawStr = (v: unknown): string | null => {
-      if (v == null) return null
-      const s = String(v).trim()
-      return s ? s : null
-    }
-    const dateRaw: ExifRawDates = {
-      dateTimeOriginal: rawStr(exif?.DateTimeOriginal),
-      createDate: rawStr(exif?.CreateDate),
-      modifyDate: rawStr(exif?.ModifyDate),
-      offsetTimeOriginal: rawStr(exif?.OffsetTimeOriginal),
-      offsetTimeDigitized: rawStr(exif?.OffsetTimeDigitized),
-      subSecTimeOriginal: rawStr(exif?.SubSecTimeOriginal),
-      subSecTimeDigitized: rawStr(exif?.SubSecTimeDigitized),
-    }
-    // 分别归一化再合并：dateTaken 供扫描/展示用，另外两个供补写判据用
-    const dateTimeOriginal = normalizeDate(dateRaw.dateTimeOriginal)
-    const createDate = normalizeDate(dateRaw.createDate)
-    return {
-      dateTaken: dateTimeOriginal ?? createDate,
-      dateTimeOriginal,
-      createDate,
-      dateRaw,
-      orientation: exif?.Orientation ?? null,
-      width: exif?.ImageWidth ?? null,
-      height: exif?.ImageHeight ?? null,
-      gps: lat != null && lon != null ? { lat, lon } : null,
-      contentIdentifier: extractContentIdentifier((exif as { makerNote?: unknown } | undefined)?.makerNote),
-    }
+    const tags = (await getExifTool().read(absPath)) as unknown as ExifToolImageTags
+    return imageMetaFromExifToolTags(tags)
   } catch {
-    // exifr 解析失败（如损坏文件）时返回空对象，由调用方兜底
-    return {
-      dateTaken: null,
-      dateTimeOriginal: null,
-      createDate: null,
-      dateRaw: {
-        dateTimeOriginal: null,
-        createDate: null,
-        modifyDate: null,
-        offsetTimeOriginal: null,
-        offsetTimeDigitized: null,
-        subSecTimeOriginal: null,
-        subSecTimeDigitized: null,
-      },
-      orientation: null,
-      width: null,
-      height: null,
-      gps: null,
-      contentIdentifier: null,
-    }
+    // 文件损坏 / exiftool 不可用等失败时返回空对象，由调用方兜底
+    return emptyImageMeta()
   }
 }
 
@@ -307,52 +333,47 @@ export interface ImageFullMeta {
   gps: { lat: number; lon: number } | null
 }
 
-/**
- * EXIF rational（translateValues:false 时是 [分子, 分母] 或数字）→ 数字。
- * 例：FNumber 常见 [24, 10] → 2.4；FocalLength [52, 1] → 52。
- */
-function rationalToNumber(v: unknown): number | null {
-  if (typeof v === 'number') return Number.isFinite(v) ? v : null
-  if (Array.isArray(v) && v.length === 2) {
-    const [n, d] = v.map(Number)
-    if (d === 0 || Number.isNaN(n) || Number.isNaN(d)) return null
-    return n / d
+function emptyImageFullMeta(): ImageFullMeta {
+  return {
+    takenAt: null,
+    make: null,
+    model: null,
+    lens: null,
+    iso: null,
+    fNumber: null,
+    focalLength: null,
+    exposureTime: null,
+    exposureBias: null,
+    gps: null,
   }
-  return null
+}
+
+/** 纯函数：把 ExifTool 图片标签映射为信息面板使用的 ImageFullMeta（便于单测） */
+export function imageFullMetaFromExifToolTags(tags: ExifToolImageTags): ImageFullMeta {
+  const dto = splitExifDate(tags.DateTimeOriginal)
+  const cdt = splitExifDate(tags.CreateDate)
+  return {
+    takenAt: normalizeDate(dto.date ?? cdt.date),
+    make: tagText(tags.Make),
+    model: tagText(tags.Model),
+    lens: tagText(tags.LensModel),
+    iso: numberFromTag(tags.ISO),
+    fNumber: numberFromTag(tags.FNumber),
+    focalLength: numberFromTag(tags.FocalLength),
+    exposureTime: numberFromTag(tags.ExposureTime),
+    exposureBias: numberFromTag(tags.ExposureCompensation),
+    gps: gpsFromTags(tags),
+  }
 }
 
 /** 解析图片全量 EXIF（信息面板用）。传入绝对路径。 */
 export async function readImageFullMeta(absPath: string): Promise<ImageFullMeta> {
   try {
-    const exif = await exifr.parse(absPath, { translateValues: false })
-    const lat = dmsToDecimal(exif?.GPSLatitude)
-    const lon = dmsToDecimal(exif?.GPSLongitude)
-    return {
-      takenAt: normalizeDate(exif?.DateTimeOriginal ?? exif?.CreateDate ?? null),
-      make: exif?.Make ?? null,
-      model: exif?.Model ?? null,
-      lens: exif?.LensModel ?? null,
-      iso: typeof exif?.ISO === 'number' ? exif.ISO : null,
-      fNumber: rationalToNumber(exif?.FNumber),
-      focalLength: rationalToNumber(exif?.FocalLength),
-      exposureTime: rationalToNumber(exif?.ExposureTime),
-      exposureBias: rationalToNumber(exif?.ExposureCompensation),
-      gps: lat != null && lon != null ? { lat, lon } : null,
-    }
+    const tags = (await getExifTool().read(absPath)) as unknown as ExifToolImageTags
+    return imageFullMetaFromExifToolTags(tags)
   } catch {
     // 解析失败（损坏文件等）：返回全空，由调用方兜底展示
-    return {
-      takenAt: null,
-      make: null,
-      model: null,
-      lens: null,
-      iso: null,
-      fNumber: null,
-      focalLength: null,
-      exposureTime: null,
-      exposureBias: null,
-      gps: null,
-    }
+    return emptyImageFullMeta()
   }
 }
 
@@ -456,7 +477,7 @@ export async function readVideoMeta(absPath: string): Promise<VideoMeta> {
 }
 
 /**
- * 归一化 EXIF 时间字符串 → 「本地时间 + 偏移」ISO8601（exifr 可能返回 Date 或字符串）。
+ * 归一化 EXIF 时间字符串 → 「本地时间 + 偏移」ISO8601（兼容 Date 对象和字符串）。
  *
  * R-08（2026-10-28）：原来 Date 分支返回 `toISOString()`（UTC，带 Z），
  * 与目录兜底的 `+08:00` 表示混在同一列，导致排序错位、按月分组切到 UTC 月份。
@@ -467,7 +488,7 @@ export function normalizeDate(v: unknown): string | null {
   if (v instanceof Date) return toLocalIso(v)
   const s = String(v).trim()
   if (!s) return null
-  // 已含日期时间（如 exifr 的 "2025-02-17T18:55:12.000+08:00"、ffprobe 的
+  // 已含日期时间（如 "2025-02-17T18:55:12.000+08:00"、ffprobe 的
   // "2024-09-13T00:40:28.000000Z"）→ 解析后统一成本地偏移表示，不再原样返回。
   // 注意 ffprobe 会给 6 位小数：先截到 3 位再交给 Date，避免个别运行时解析成 Invalid Date。
   if (/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {

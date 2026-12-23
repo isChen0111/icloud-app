@@ -24,12 +24,8 @@ import { dateToDir, pickTargetName } from './conflict.js'
 import { sanitizeFileSegment } from '../utils/filename.js'
 import { groupByPair, type RawImportFile } from './pair.js'
 import { importState, currentImportToken, isImportCancelRequested } from './state.js'
-import {
-  isExifToolAvailable,
-  isPatchableImage,
-  writeDateTaken,
-  MtimeRestoreError,
-} from '../metadata/exifWrite.js'
+import { isExifToolAvailable } from '../metadata/exiftool.js'
+import { isPatchableImage, writeDateTaken, MtimeRestoreError } from '../metadata/exifWrite.js'
 import type { ImportOptions } from './types.js'
 import { createLogger } from '../core/logger.js'
 

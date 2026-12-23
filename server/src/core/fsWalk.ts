@@ -66,7 +66,7 @@ export async function walkDir(dir: string): Promise<WalkResult> {
     } else if (entry.isSymbolicLink()) {
       // 符号链接 / Windows 目录联接：Dirent 的 isDirectory()/isFile() 都为 false。
       // 目录链接不跟随（避免环路与越界读到库外），但必须记入 errors → 本轮跳过删除对账；
-      // 指向普通文件的链接正常收录（后续 sharp/exifr 读取时由操作系统跟随）。
+      // 指向普通文件的链接正常收录（后续 sharp/ExifTool 读取时由操作系统跟随）。
       let linkStat: fs.Stats | null = null
       try {
         linkStat = await fs.promises.stat(full)

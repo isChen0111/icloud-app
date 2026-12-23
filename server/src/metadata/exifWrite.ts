@@ -21,79 +21,14 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { ExifTool } from 'exiftool-vendored'
-import { createLogger } from '../core/logger.js'
-
-const log = createLogger('exiftool')
+import { getExifTool } from './exiftool.js'
 
 /** 可补写的扩展名（只做 JPEG；HEIC/PNG 的 EXIF 与视频 creation_time 不在本轮范围） */
 const PATCHABLE_EXTS = new Set(['.jpg', '.jpeg'])
 
-/** 单次写入超时：大 JPEG（几 MB）留足余量 */
-const TOOL_OPTIONS = { taskTimeoutMillis: 60_000, maxProcs: 1 }
-
-let tool: ExifTool | null = null
-
-/** 懒加载常驻 exiftool 进程（首调用约 200~400ms，之后每文件一次 RPC） */
-function getTool(): ExifTool {
-  if (!tool) tool = new ExifTool(TOOL_OPTIONS)
-  return tool
-}
-
-/** 关闭常驻进程：测试 after 与服务退出时调用，否则进程不退出 */
-export async function closeExifTool(): Promise<void> {
-  if (!tool) return
-  const t = tool
-  tool = null
-  await t.end()
-}
-
-/** exiftool 是否可用（二进制缺失/被杀软拦截时为 false，调用方据此整体降级跳过补写） */
-export async function isExifToolAvailable(): Promise<boolean> {
-  try {
-    await getTool().version()
-    return true
-  } catch (err) {
-    log.warn('[exif] exiftool 不可用，本轮跳过补写:', (err as Error).message)
-    return false
-  }
-}
-
 /** 是否属于可补写的文件（仅按扩展名，不看内容） */
 export function isPatchableImage(absPath: string): boolean {
   return PATCHABLE_EXTS.has(path.extname(absPath).toLowerCase())
-}
-
-/**
- * 读取实况内容标识（只读，HEIC/JPEG/MOV 通用）。
- *
- * 实况照片的静止帧与配对视频共享同一个 UUID：静止帧写在 Apple MakerNote 0x0011，
- * 视频写在 `com.apple.quicktime.content.identifier`。exiftool 对两边都报成
- * `ContentIdentifier` 这一个标签名（2026-11-04 实测）。
- *
- * 为什么放在这个文件而不是 metadata/index.ts：
- *   exiftool 常驻进程由本文件的 `getTool()` 独占持有（懒启动 + shutdown 里统一 close）。
- *   另起一个 ExifTool 实例就是第二个进程，退出时还容易漏关。
- *
- * 为什么视频侧用它而不是 ffprobe：
- *   ffprobe 每次 spawn 子进程，实测 219ms/文件；exiftool 走常驻进程 RPC，70ms/文件。
- *   万级实况视频差出十几分钟。已经要跑 ffprobe 的独立视频则从 format.tags 白拿
- *   （见 metadata/index.ts 的 readVideoFullMeta），不用调这里。
- *
- * 失败（文件损坏 / exiftool 不可用 / 非媒体文件）一律返回 null，由调用方降级为
- * 文件名配对——配对是「有则更好」的信息，不能因为它让整轮扫描失败。
- */
-export async function readContentIdentifier(absPath: string): Promise<string | null> {
-  try {
-    const tags = (await getTool().read(absPath, ['-ContentIdentifier'])) as unknown as {
-      ContentIdentifier?: unknown
-    }
-    const v = tags.ContentIdentifier
-    return typeof v === 'string' && v.trim() ? v.trim() : null
-  } catch (err) {
-    log.warn(`[exif] 读取内容标识失败（按缺失处理）: ${path.basename(absPath)}`, (err as Error).message)
-    return null
-  }
 }
 
 /**
@@ -136,7 +71,7 @@ export class MtimeRestoreError extends Error {
 export async function writeDateTaken(absPath: string, localIso: string): Promise<void> {
   const exifDt = toExifDateTime(localIso)
   const before = fs.statSync(absPath)
-  await getTool().write(absPath, { DateTimeOriginal: exifDt, CreateDate: exifDt }, [
+  await getExifTool().write(absPath, { DateTimeOriginal: exifDt, CreateDate: exifDt }, [
     '-overwrite_original',
     '-P',
   ])
