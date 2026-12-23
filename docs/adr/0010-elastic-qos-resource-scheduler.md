@@ -58,3 +58,11 @@
 - **环境变量优先于预设**：`THUMB_CONCURRENCY`、`SCAN_CONCURRENCY`、`TASK_CONCURRENCY`、`HEAVY_CONCURRENCY` 等显式覆盖仍覆盖对应预设派生值；设置页不提供手动并发/线程输入，「高级配置」仅只读展示。
 - **运行时生效不抢占**：`PATCH /api/performance`（仅超管，GET 所有登录用户可读）写库后同步更新 `resourceProfile`、统一调度器（动态 `totalCapacity/sharedCapacity/sharedMin/sharedMax/scanMaxConcurrent/thumbnailBackgroundMax`）、自适应控制器边界与各安全阀信号量。信号量与调度器支持动态限额：升额立即唤醒排队者（交互优先/同级 FIFO），降额不抢占运行中任务，运行数高于新上限时自然消化。
 - **设置页**：`web/src/components/settings/PerformanceTab.vue` 展示本机概况、实时预算段条（含共享池「待消化」斜纹）、三类队列运行/等待与 `waitMs`、自适应采样、安全阀与只读高级配置；`GET /api/stats.scheduler` 与 `GET/PATCH /api/performance` 为数据源。
+
+## 补充（2026-12-22）：Windows 事件循环采样精度与启动预热
+
+实机测试发现 `auto` 重启后共享池会从初始 `2/4` 在首次采样降到 `1/4`，之后空闲也无法回升（手动切换预设只是把额度重置回初始 2，看起来“切回来就是 2”）。根因与修法：
+
+- **采样精度**：健康判定要求事件循环 P99 `< 30ms`，但 `monitorEventLoopDelay({ resolution: 20 })` 在 Windows（计时器粒度约 15.6ms）上空闲 P99 实测约 32.1~33.2ms，永远达不到健康线，`healthyStreak` 无法累计，降载后不恢复，`auto` 也永远不能从初始 2 升到 4。将直方图 `resolution` 调为 `10ms`（本机空闲 P99 约 16.3ms）后恢复健康余量；降载阈值（事件循环 `>80ms`、内存 `<8%`、CPU `>85%`）与健康阈值（`<30ms`）口径不变。
+- **启动预热**：自适应控制器在模块加载时启动，首个 3 秒采样窗口包含数据库迁移、自检等启动初始化尖刺，容易刚启动就触发降载。`start()` 后跳过首个采样窗口（`STARTUP_WARMUP_TICKS = 1`），丢弃首窗直方图并重置 CPU 基准，下一窗口起才参与自适应判断。
+- **验证口径**：空闲时从任意当前值开始，约 3 个连续健康采样（约 9 秒）且满足 6 秒冷却后加回 1 档；真实过载仍立即降 1 档，不抢占运行中任务。

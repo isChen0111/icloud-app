@@ -144,6 +144,28 @@ test('后台自适应纯函数：事件循环延迟 >80ms、内存 <8% 或 CPU >
   )
 })
 
+test('后台自适应：Windows 10ms 采样空闲基线（约16ms）判健康，旧 20ms 基线（约32ms）不判健康', () => {
+  const bounds = { min: 1, max: 4 }
+  assert.equal(
+    nextBackgroundConcurrency(1, bounds, {
+      eventLoopP99Ms: 16.3,
+      freeMemoryRatio: 0.33,
+      cpuBusyRatio: 0.25,
+    }),
+    2,
+    '10ms 采样下空闲 P99≈16ms，应可恢复加回',
+  )
+  assert.equal(
+    nextBackgroundConcurrency(1, bounds, {
+      eventLoopP99Ms: 32.2,
+      freeMemoryRatio: 0.33,
+      cpuBusyRatio: 0.25,
+    }),
+    1,
+    '20ms 采样桶把 Windows 空闲基线抬到≈32ms，高于 30ms 健康阈值会卡死恢复',
+  )
+})
+
 test('AdaptiveBackgroundController：降载立即生效，恢复需要连续健康且过冷却期（防抖）', () => {
   const values: number[] = []
   const ctl = new AdaptiveBackgroundController({

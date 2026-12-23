@@ -558,6 +558,15 @@ const EVENT_LOOP_HEALTHY_MS = 30
 const FREE_MEMORY_LOW_RATIO = 0.08
 const CPU_BUSY_HIGH_RATIO = 0.85
 const CPU_BUSY_HEALTHY_RATIO = 0.7
+/**
+ * 事件循环延迟直方图精度（毫秒）。
+ * Windows 计时器粒度约 15.6ms：resolution=20 时空闲 P99 也会落在约 32ms，
+ * 高于 EVENT_LOOP_HEALTHY_MS(30ms)，导致自适应只能降载、永远不能恢复；
+ * 调到 10ms 后空闲 P99 约 16ms，给健康判定留出余量。
+ */
+const EVENT_LOOP_MONITOR_RESOLUTION_MS = 10
+/** 启动后跳过的首个采样窗口数：丢弃初始化/建库/自检阶段的事件循环尖刺，避免刚启动就误降载 */
+const STARTUP_WARMUP_TICKS = 1
 
 function isHealthySample(sample: AdaptiveSample): boolean {
   const loopHealthy = sample.eventLoopP99Ms !== null && sample.eventLoopP99Ms < EVENT_LOOP_HEALTHY_MS
@@ -606,6 +615,7 @@ export class AdaptiveBackgroundController {
   private lastSample: AdaptiveSample | null = null
   private lastSampledAt = 0
   private lastCpuTimes: CpuTimes | null = null
+  private warmupTicksRemaining = 0
   private readonly onAdjust: (value: number) => void
   private readonly bounds: { min: number; max: number }
   private readonly intervalMs: number
@@ -665,12 +675,13 @@ export class AdaptiveBackgroundController {
     if (this.timer) return
     if (process.env.NODE_TEST_CONTEXT) return // 单测不启动后台定时器，避免进程无法退出
     try {
-      this.histogram = monitorEventLoopDelay({ resolution: 20 })
+      this.histogram = monitorEventLoopDelay({ resolution: EVENT_LOOP_MONITOR_RESOLUTION_MS })
       this.histogram.enable()
     } catch {
       this.histogram = null
     }
     this.lastCpuTimes = readCpuTimes()
+    this.warmupTicksRemaining = STARTUP_WARMUP_TICKS
     this.timer = setInterval(() => this.tick(), this.intervalMs)
     this.timer.unref?.()
   }
@@ -678,6 +689,7 @@ export class AdaptiveBackgroundController {
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.warmupTicksRemaining = 0
     try {
       this.histogram?.disable()
     } catch {
@@ -716,6 +728,16 @@ export class AdaptiveBackgroundController {
   }
 
   private tick(): void {
+    if (this.warmupTicksRemaining > 0) {
+      this.warmupTicksRemaining--
+      try {
+        this.histogram?.reset()
+      } catch {
+        // 忽略
+      }
+      this.lastCpuTimes = readCpuTimes()
+      return
+    }
     let p99Ms: number | null = null
     if (this.histogram) {
       try {
