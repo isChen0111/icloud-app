@@ -58,7 +58,7 @@ export const config = {
    */
   icloudpdExe:
     process.env.ICLOUDPD_EXE ??
-    path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.35.0-windows-amd64.exe'),
+    path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.36.2-windows-amd64.exe'),
 
   /** BtbN ffmpeg lgpl-shared 解压目录（postinstall 下载）。可用 FFMPEG_DIR 覆盖 */
   ffmpegDir: process.env.FFMPEG_DIR ?? path.join(projectRoot, 'server', 'vendor', 'ffmpeg'),

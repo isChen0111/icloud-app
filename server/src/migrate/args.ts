@@ -5,7 +5,7 @@
  *   对齐检查那边禁止一切 `--delete*`，这边只允许「带清单的定点删除」，
  *   两份白名单不共享、不互相 import —— 任何一侧放宽都不会悄悄影响另一侧。
  *
- * 关键参数（已在 icloudpd 1.35.0 --help 与上游测试源码核对）：
+ * 关键参数（已在 icloudpd 1.36.2 --help 与上游测试源码核对）：
  *   --delete-list       清单文件：每行 `FILENAME<TAB>SIZE<TAB>DATE`，三键同时命中且唯一才删
  *   --delete-list-max   默认上限 50，必须显式给，否则第 51 条起被静默忽略
  *   --dry-run           只打印 `[DRY RUN] Would delete …`，不改动云端
