@@ -113,8 +113,9 @@ async function main(): Promise<void> {
   // 上传链路的 mtimes 按相对路径匹配不上，无 EXIF 文件日期会错到「上传当天」。
   await app.register(fastifyMultipart, resolveMultipartOptions(config.maxUploadBytes))
 
-  // 仅允许本机 Vite 开发服务器跨源访问（dev 模式经 Vite 代理转发：浏览器 Origin 是 5173，
-  // 而 changeOrigin 已把 Host 改写为后端 8899，两者不同源，必须靠白名单）。
+  // 放行同源，以及本机 Vite 开发服务器（5173）的来源。
+  // 开发模式走 Vite 代理时已保留原始 Host（changeOrigin: false），同源判定即可命中；
+  // 白名单保留给直接跨端口访问开发服务器的场景（以及历史兼容），顺序不变。
   // 生产模式（后端静态托管）走同源判定：Origin 的 host 与请求 Host 一致即放行
   // （127.0.0.1 / localhost / 局域网 IP / 域名均可，无需维护白名单）。
   const devOrigins = new Set(['http://localhost:5173', 'http://127.0.0.1:5173', 'http://[::1]:5173'])
