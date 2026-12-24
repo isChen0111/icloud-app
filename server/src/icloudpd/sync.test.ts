@@ -213,7 +213,7 @@ function failWithNetworkLog(): void {
   handleSyncExit(1, lib)
 }
 
-test('网络异常：自动重试 2 次（30s → 1m），恢复统一转全量补漏', () => {
+test('网络异常：自动重试 2 次（间隔均为 30s），恢复统一转全量补漏', () => {
   startRunningSync(42, 'inc')
 
   failWithNetworkLog()
@@ -238,7 +238,7 @@ test('网络异常：自动重试 2 次（30s → 1m），恢复统一转全量�
   assert.equal(state.retryAttempt, 2)
   assert.match(state.message, /第 2\/2 次/)
   const secondDelay = Date.parse(state.retryAt!) - Date.now()
-  assert.ok(secondDelay > 55_000 && secondDelay <= 61_000, '第二次重试间隔约 1 分钟')
+  assert.ok(secondDelay > 25_000 && secondDelay <= 31_000, '第二次重试间隔仍约 30 秒')
 
   clearTimers(lib.id)
   state.status = 'running'

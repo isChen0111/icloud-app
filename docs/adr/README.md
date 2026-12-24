@@ -21,6 +21,6 @@
 | [0010](./0010-elastic-qos-resource-scheduler.md) | 弹性 QoS 资源调度 | 总计算预算 + 全共享弹性池 + 交互优先（默认不固定保留，预留动态保留能力）+ 反馈自适应；重型解码优先级队列；`/api/stats.scheduler` 遥测与排队等待统计 |
 | [0011](./0011-unified-default-data-root.md) | 统一默认数据根为 `<项目根>/data` | 默认 `data/{PhotoLib,cache,logs}`、`migrate:data-root` 迁移脚本、启动旧布局守卫（取代 ADR-0006 中默认布局部分；一次性迁移脚本与守卫部分已由 0012 取代） |
 | [0012](./0012-remove-data-root-migration-tooling.md) | 移除一次性数据根迁移工具与旧布局启动守卫 | 删除 `migrate:data-root`、迁移模块与测试、旧布局检测与启动守卫，保留统一默认数据根（取代 ADR-0011 中迁移工具与守卫部分） |
-| [0013](./0013-sync-interruption-recovery.md) | 同步中断分类、自动重试与统一「继续拉取」恢复口径 | `syncFailure` 三分类、网络错误最多重试 2 次（30s/1m）、10 分钟无进展看门狗、会话失效不重试、所有恢复入口统一「继续拉取」且内部全量补漏 |
+| [0013](./0013-sync-interruption-recovery.md) | 同步中断分类、自动重试与统一「继续拉取」恢复口径 | `syncFailure` 三分类、网络错误最多重试 2 次（每次间隔 30s）、2 分钟无进展看门狗、会话失效不重试、所有恢复入口统一「继续拉取」且内部全量补漏 |
 
 历史决策明细（2026-09 至 2026-12-16 的逐条理由）保留在 `docs/archive/CONTEXT-项目上下文快照-2026-12-17-治理前.md` 第二节；与 ADR 冲突时以 ADR 与代码为准。
