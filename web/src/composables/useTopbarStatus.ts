@@ -393,7 +393,7 @@ export function useTopbarStatus() {
     }
   })
 
-  /** 等待重试倒计时：以服务端 retryAt 为准（索引 60s / 网络 30s、60s 都通用） */
+  /** 等待重试倒计时：以服务端 retryAt 为准（索引 60s / 网络 30s 都通用） */
   const { remaining: retryCountdown, start: startRetryCountdown, stop: stopRetryCountdown } = useCountdown(60)
 
   /** 把 retryAt 换算成剩余秒数；缺失/非法时退回 60 秒兼容旧后端 */

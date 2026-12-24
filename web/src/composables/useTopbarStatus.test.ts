@@ -346,7 +346,7 @@ describe('useTopbarStatus', () => {
       lastSyncAt: null,
     }
 
-    it('等待自动重试倒计时以 retryAt 为准（30 秒 / 60 秒都可驱动）', async () => {
+    it('等待自动重试倒计时以 retryAt 为准（30 秒间隔可驱动）', async () => {
       const retryAt = new Date(Date.now() + 30_000).toISOString()
       await load(
         makeStats({
@@ -366,7 +366,7 @@ describe('useTopbarStatus', () => {
       expect(Number(match![1])).toBeGreaterThanOrEqual(28)
       expect(Number(match![1])).toBeLessThanOrEqual(30)
 
-      // 第二次重试间隔变 60 秒：retryAt 变化后倒计时必须重新按新时间计算
+      // 进入第二次重试：retryAt / 次数变化后倒计时必须重新按新时间计算
       await load(
         makeStats({
           sync: {
@@ -376,14 +376,14 @@ describe('useTopbarStatus', () => {
             downloaded: 8,
             retryAttempt: 2,
             retryMax: 2,
-            retryAt: new Date(Date.now() + 60_000).toISOString(),
+            retryAt: new Date(Date.now() + 30_000).toISOString(),
           },
         }),
       )
       const match2 = bar.syncDisplayText.value.match(/· (\d+) 秒后继续$/)
       expect(match2).not.toBeNull()
-      expect(Number(match2![1])).toBeGreaterThanOrEqual(58)
-      expect(Number(match2![1])).toBeLessThanOrEqual(60)
+      expect(Number(match2![1])).toBeGreaterThanOrEqual(28)
+      expect(Number(match2![1])).toBeLessThanOrEqual(30)
     })
 
     it('错误终态在已链接库上可恢复；文案由后端给出且包含「继续拉取」', async () => {

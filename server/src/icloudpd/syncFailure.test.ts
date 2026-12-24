@@ -50,47 +50,47 @@ test('classifySyncFailure：只看最近 30 行，旧尝试的网络错误不污
 test('evaluateStallProgress：无进展达到阈值才判定僵死', () => {
   const base = {
     lastActivityAt: 0,
-    timeoutMs: 600_000,
+    timeoutMs: 120_000,
     lastObservedFileSize: null,
     currentFileSize: null,
   }
-  assert.equal(evaluateStallProgress({ ...base, now: 599_999 }).stalled, false)
-  assert.equal(evaluateStallProgress({ ...base, now: 600_000 }).stalled, true)
+  assert.equal(evaluateStallProgress({ ...base, now: 119_999 }).stalled, false)
+  assert.equal(evaluateStallProgress({ ...base, now: 120_000 }).stalled, true)
 })
 
 test('evaluateStallProgress：当前下载文件继续增长时刷新活动时间', () => {
   const result = evaluateStallProgress({
-    now: 600_000,
+    now: 120_000,
     lastActivityAt: 0,
-    timeoutMs: 600_000,
+    timeoutMs: 120_000,
     lastObservedFileSize: 100,
     currentFileSize: 200,
   })
   assert.equal(result.stalled, false)
-  assert.equal(result.activityAt, 600_000)
+  assert.equal(result.activityAt, 120_000)
   assert.equal(result.observedFileSize, 200)
 })
 
 test('evaluateStallProgress：首次观察到文件大小算活动，之后不变才累计', () => {
   const first = evaluateStallProgress({
-    now: 590_000,
+    now: 110_000,
     lastActivityAt: 0,
-    timeoutMs: 600_000,
+    timeoutMs: 120_000,
     lastObservedFileSize: null,
     currentFileSize: 50,
   })
-  assert.equal(first.activityAt, 590_000)
+  assert.equal(first.activityAt, 110_000)
   assert.equal(first.observedFileSize, 50)
   assert.equal(first.stalled, false)
 
   const later = evaluateStallProgress({
-    now: 1_190_000,
+    now: 230_000,
     lastActivityAt: first.activityAt,
-    timeoutMs: 600_000,
+    timeoutMs: 120_000,
     lastObservedFileSize: first.observedFileSize,
     currentFileSize: 50,
   })
-  assert.equal(later.activityAt, 590_000)
+  assert.equal(later.activityAt, 110_000)
   assert.equal(later.stalled, true)
 })
 

@@ -24,6 +24,9 @@ import { resourceProfile } from './core/resources.js'
 /** 导出项目根（建库/路径派生等场景直接引用，避免按 metaDb 层级推导出错） */
 export { projectRoot }
 
+/** 同步无进展看门狗默认阈值：2 分钟（毫秒）；可用 SYNC_STALL_TIMEOUT_MS 覆盖，0 关闭 */
+export const DEFAULT_SYNC_STALL_TIMEOUT_MS = 2 * 60_000
+
 export const config = {
   /** 后端监听端口 */
   port: Number(process.env.PORT ?? 8899),
@@ -147,13 +150,13 @@ export const config = {
   importScanMinIntervalMs: Number(process.env.IMPORT_SCAN_MIN_INTERVAL_MS ?? 20_000),
 
   /**
-   * 同步无进展看门狗（毫秒，默认 10 分钟；0 = 关闭）。
+   * 同步无进展看门狗（毫秒，默认 2 分钟；0 = 关闭）。
    *
    * icloudpd 进程还活着但网络僵死时不会非零退出，任务会永远停在运行态；
    * 超过该时间既无输出、无下载完成计数增长，且当前下载文件大小也不增长时，
    * 结束本次尝试并按瞬时网络中断进入自动重试。
    */
-  syncStallTimeoutMs: Number(process.env.SYNC_STALL_TIMEOUT_MS ?? 10 * 60_000),
+  syncStallTimeoutMs: Number(process.env.SYNC_STALL_TIMEOUT_MS ?? DEFAULT_SYNC_STALL_TIMEOUT_MS),
 
   /**
    * 单文件上传大小上限（字节），供「导入本地目录」的远程上传使用。

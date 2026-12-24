@@ -36,8 +36,8 @@ const RETRY_WAIT_MS = 60_000
 const MAX_RETRIES = 5
 const INDEX_NOT_READY = /has not finished indexing/i
 
-/** 瞬时网络错误自动重试：2 次，间隔 30s / 1m（重试统一用全量补漏） */
-const NETWORK_RETRY_DELAYS_MS = [30_000, 60_000] as const
+/** 瞬时网络错误自动重试：2 次，每次间隔 30s（重试统一用全量补漏） */
+const NETWORK_RETRY_DELAYS_MS = [30_000, 30_000] as const
 const NETWORK_MAX_RETRIES = NETWORK_RETRY_DELAYS_MS.length
 
 const AUTH_EXPIRED_MESSAGE = 'iCloud 会话已过期，请重新链接后再点击「继续拉取」'
