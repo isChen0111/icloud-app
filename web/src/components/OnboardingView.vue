@@ -245,11 +245,12 @@ function onImportDone(): void {
 
 watch(() => importTask.value?.status, recordImportResult, { immediate: true })
 
-/** 卡片一：手动触发全量拉取（用户确认切库后再启动） */
+/** 卡片一：手动触发拉取（用户确认切库后再启动）；中断后的恢复文案统一「继续拉取」 */
 async function startFullSync(): Promise<void> {
   if (libraryId.value == null) return
   syncError.value = ''
-  if (!(await ensureActive('开始全量拉取'))) return
+  const resume = sync.value?.status === 'error' || sync.value?.status === 'cancelled'
+  if (!(await ensureActive(resume ? '继续拉取' : '开始全量拉取'))) return
   syncing.value = true
   try {
     // 返回值即 running 状态，store 写回后下面的 syncRunning() 立刻为真
@@ -443,7 +444,7 @@ onBeforeUnmount(() => {
                   syncing
                     ? '启动中…'
                     : sync?.status === 'error' || sync?.status === 'cancelled'
-                      ? '重新拉取'
+                      ? '继续拉取'
                       : '开始全量拉取'
                 }}
               </button>

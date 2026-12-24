@@ -17,11 +17,11 @@
  * 在跑，而 scanProgress 是模块级单例，会保留上一轮的 `status='done'` 与旧计数。
  * 所以这里到处出现 `landingBusy`（导入或同步在搬文件）来把这层区分补回来。
  */
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useTaskStore } from '../stores/tasks'
+import type { Stats } from '../types'
 import { canSync, libAuthAction, libAuthState, type LibAuthState } from '../utils/libAuth'
 import { useCountdown } from './usePolling'
-import { watch } from 'vue'
 
 /** 扫描行的四态（外加落库等待，见 scanPhase 的注释） */
 export type ScanPhase = 'idle' | 'scanning' | 'waiting' | 'error' | 'done'
@@ -181,6 +181,11 @@ export function useTopbarStatus() {
               : '视频迁移'
       return `${label}${taskLibSuffix.value}`
     }
+    // 同步中断后折叠态也要给出常驻提示，不能继续显示「照片库已同步」；
+    // 放在预览图/已同步之前，避免下载中断被后台预览图进度盖住。
+    if (stats.value.sync.status === 'error') {
+      return syncLocked.value ? '同步中断 · 请重新链接 iCloud' : '同步中断 · 可继续拉取'
+    }
     if (scan.status === 'idle') return '等待照片库检查'
     if (scan.status === 'done' && thumbnails.status === 'preparing') {
       const percent = thumbnails.total > 0 ? Math.floor((thumbnails.processed / thumbnails.total) * 100) : 100
@@ -199,11 +204,12 @@ export function useTopbarStatus() {
     if (scan.status === 'error') return 'error'
     // 落库中（导入归置 / 同步下载）也算「有活儿在跑」，顶栏圆点要跟着亮，
     // 否则照片正在往库里拷、顶栏却是个静止的「已完成」勾
-    if (scan.status === 'scanning' || landingBusy.value || thumbnails.status === 'preparing') {
-      return 'active'
-    }
+    if (scan.status === 'scanning' || landingBusy.value) return 'active'
     // 对齐检查 / 迁移也在占库：圆点不能是静止的勾，否则用户以为可以随便切库
     if (stats.value.task) return 'active'
+    // 同步错误终态用红色警示，且优先于预览图进度/完成态
+    if (stats.value.sync.status === 'error') return 'error'
+    if (thumbnails.status === 'preparing') return 'active'
     if (scan.status === 'idle') return 'idle'
     if (thumbnails.status === 'done' && thumbnails.failed > 0) return 'warning'
     return 'done'
@@ -344,6 +350,7 @@ export function useTopbarStatus() {
     if (scan.status === 'scanning') return '正在扫描照片库'
     if (scan.status === 'error') return '照片库扫描失败'
     if (landingBusy.value) return landingSentence(false)
+    if (stats.value.sync.status === 'error') return '同步中断'
     if (scan.status === 'idle') return '等待扫描启动'
     if (thumbPhase.value === 'preparing') return '正在生成预览图'
     return '照片库已同步'
@@ -386,14 +393,33 @@ export function useTopbarStatus() {
     }
   })
 
-  /** 等待重试倒计时（后端 60 秒后自动重试，前端倒数让用户知道还要等多久） */
+  /** 等待重试倒计时：以服务端 retryAt 为准（索引 60s / 网络 30s、60s 都通用） */
   const { remaining: retryCountdown, start: startRetryCountdown, stop: stopRetryCountdown } = useCountdown(60)
+
+  /** 把 retryAt 换算成剩余秒数；缺失/非法时退回 60 秒兼容旧后端 */
+  function retrySecondsFromState(sync: Stats['sync'] | undefined): number {
+    if (!sync) return 60
+    if (!sync.retryAt) return 60
+    const ms = Date.parse(sync.retryAt) - Date.now()
+    return Number.isFinite(ms) ? Math.max(1, Math.ceil(ms / 1000)) : 60
+  }
+
+  // 只在「进入等待重试 / 切换到下一次重试（retryAt 变化）」时重启倒计时；
+  // 普通轮询返回同一 retryAt 时不重置，否则界面数字会卡在 29~30 不动。
   watch(
-    () => stats.value?.sync.status,
-    (status, prev) => {
-      if (status === 'waiting_retry' && prev !== 'waiting_retry') startRetryCountdown(60)
-      else if (status !== 'waiting_retry') stopRetryCountdown()
+    () => {
+      const s = stats.value?.sync
+      return s?.status === 'waiting_retry' ? `${s.retryAt ?? 'none'}:${s.retryAttempt}:${s.retryMax}` : ''
     },
+    (key, prev) => {
+      if (!key) {
+        stopRetryCountdown()
+        return
+      }
+      if (key === prev) return
+      startRetryCountdown(retrySecondsFromState(stats.value?.sync))
+    },
+    { immediate: true },
   )
 
   /** 状态行文案：直接显示后端人话 message，done/cancelled 给本地总结 */
@@ -409,6 +435,12 @@ export function useTopbarStatus() {
       return `${s.message || '正在下载…'} · 已暂停目录监听，期间定时刷新预览`
     }
     return s.message || ''
+  })
+
+  /** 同步中断后可恢复：非锁定态的错误终态显示「继续拉取」主按钮（内部按全量补漏） */
+  const syncResumable = computed(() => {
+    const s = stats.value?.sync
+    return !!s && s.status === 'error' && !syncLocked.value
   })
 
   /** 状态行颜色：蓝=进行中 黄=等待 绿=完成 红=失败 */
@@ -482,6 +514,7 @@ export function useTopbarStatus() {
     libAuth,
     syncLocked,
     syncLockHint,
+    syncResumable,
     retryCountdown,
     stopRetryCountdown,
     syncDisplayText,

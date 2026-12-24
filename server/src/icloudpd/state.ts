@@ -6,6 +6,8 @@
  */
 import { createScopedState, currentStateKey } from '../core/scopedState.js'
 
+export type SyncErrorKind = 'network' | 'auth' | 'unknown'
+
 export interface SyncTaskState {
   /** idle=无任务 | running=执行中 | waiting_retry=等待重试 | error | cancelled | done */
   status: 'idle' | 'running' | 'waiting_retry' | 'error' | 'cancelled' | 'done'
@@ -21,6 +23,14 @@ export interface SyncTaskState {
   startedAt: string | null
   finishedAt: string | null
   pid: number | null
+  /** 最近一次失败的分类（仅 error 终态有意义） */
+  errorKind: SyncErrorKind | null
+  /** 等待第几次自动重试（1 起；0 = 不在等待重试） */
+  retryAttempt: number
+  /** 本轮等待序列的最大自动重试次数（0 = 无） */
+  retryMax: number
+  /** 下一次自动重试的时间点（ISO；前端据此倒计时） */
+  retryAt: string | null
   /** icloudpd 原始输出环形缓冲（最新在前，保留 MAX_LOG_LINES 行） */
   log: string[]
 }
@@ -37,7 +47,30 @@ function emptySyncState(libraryId: number): SyncTaskState {
     startedAt: null,
     finishedAt: null,
     pid: null,
+    errorKind: null,
+    retryAttempt: 0,
+    retryMax: 0,
+    retryAt: null,
     log: [],
+  }
+}
+
+/** 状态对外形态（不含 pid/log 等内部字段）；sync 路由与 stats 共用，避免两处字段分叉 */
+export function publicSyncState(state: SyncTaskState) {
+  return {
+    status: state.status,
+    phase: state.phase,
+    watcherPaused: state.watcherPaused,
+    libraryId: state.libraryId,
+    kind: state.kind,
+    message: state.message,
+    downloaded: state.downloaded,
+    startedAt: state.startedAt,
+    finishedAt: state.finishedAt,
+    errorKind: state.errorKind,
+    retryAttempt: state.retryAttempt,
+    retryMax: state.retryMax,
+    retryAt: state.retryAt,
   }
 }
 

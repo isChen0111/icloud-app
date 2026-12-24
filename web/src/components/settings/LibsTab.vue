@@ -323,6 +323,21 @@ function pickSync(libId: number, kind: 'full' | 'inc'): void {
   syncError.value = ''
 }
 
+/** 中断后可恢复：错误终态且未被登录态锁死（内部统一全量补漏，界面只叫「继续拉取」） */
+function syncResumable(lib: LibraryInfo): boolean {
+  return stats.value?.sync.libraryId === lib.id && stats.value?.sync.status === 'error' && !authLocked(lib)
+}
+
+async function resumeSync(libId: number): Promise<void> {
+  syncError.value = ''
+  try {
+    await tasks.startSync(libId, 'full')
+    pick.value = { ...pick.value, [libId]: null }
+  } catch (err) {
+    syncError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
 async function runSync(libId: number): Promise<void> {
   const kind = pick.value[libId]
   if (!kind) return
@@ -764,9 +779,11 @@ onBeforeUnmount(() => {
           :disabled="otherBusy(lib.id)"
           :locked="authLocked(lib)"
           :locked-hint="authLockHint(lib)"
+          :resume="syncResumable(lib)"
           @pick="(k) => pickSync(lib.id, k)"
           @run="runSync(lib.id)"
           @cancel="cancelSyncRun(lib.id)"
+          @resume="resumeSync(lib.id)"
         />
         <!-- 云端对齐检查已移到左侧导航：它和「云端空间释放」都是库级功能，
              挤在卡片按钮行里会跟导入/同步抢位置，且卡片按钮无法表达
@@ -782,6 +799,13 @@ onBeforeUnmount(() => {
           class="sync-note ok"
         >
           <i class="sync-dot" aria-hidden="true" />同步完成，本次下载 {{ stats.sync.downloaded }} 项
+        </span>
+        <!-- 同步中断终态：与顶栏共用后端机器文案（统一叫「继续拉取」），旁边按钮同步变成恢复主按钮 -->
+        <span
+          v-else-if="stats?.sync.status === 'error' && stats.sync.libraryId === lib.id"
+          class="sync-note err"
+        >
+          <i class="sync-dot" aria-hidden="true" />{{ stats.sync.message }}
         </span>
         <span v-else-if="otherBusy(lib.id) && pick[lib.id]" class="sync-note warn">
           <i class="sync-dot" aria-hidden="true" />其他库同步中，请等待完成后再执行
@@ -1791,6 +1815,8 @@ onBeforeUnmount(() => {
 }
 .sync-note.err {
   color: var(--danger);
+  white-space: normal;
+  line-height: 1.45;
 }
 .sync-note.ok {
   color: var(--text-2);

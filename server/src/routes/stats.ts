@@ -31,7 +31,7 @@ import { runScan, scanProgress } from '../scanner/index.js'
 import { getThumbnailProgress, getQueueMetrics, queueSize, getAdaptiveSnapshot } from '../pipeline/queue.js'
 import { getHeavySlotMetrics } from '../pipeline/thumbnails.js'
 import { getCurrentLibrary } from '../context.js'
-import { syncState } from '../icloudpd/state.js'
+import { publicSyncState, syncState } from '../icloudpd/state.js'
 import { importState, publicImportState, isImportBusy } from '../import/state.js'
 import { getLibraryById } from '../db/libraries.js'
 import { currentUserOf } from '../http/session.js'
@@ -201,6 +201,10 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
         downloaded: 0,
         startedAt: null,
         finishedAt: null,
+        errorKind: null as null,
+        retryAttempt: 0,
+        retryMax: 0,
+        retryAt: null as string | null,
         log: [] as string[],
       },
       import: {
@@ -353,15 +357,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       sync:
         syncState.libraryId === libraryId
           ? {
-              status: syncState.status,
-              phase: syncState.phase,
-              watcherPaused: syncState.watcherPaused,
-              libraryId: syncState.libraryId,
-              kind: syncState.kind,
-              message: syncState.message,
-              downloaded: syncState.downloaded,
-              startedAt: syncState.startedAt,
-              finishedAt: syncState.finishedAt,
+              ...publicSyncState(syncState),
               // 日志截断返回最近 200 行（stats 5s 轮询，控制响应体积）
               log: syncState.log.slice(-200),
             }

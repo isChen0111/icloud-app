@@ -83,6 +83,7 @@ const {
   syncRowTitle,
   syncLocked,
   syncLockHint,
+  syncResumable,
   syncDisplayText,
   syncStatusClass,
   authNeedsLink,
@@ -198,6 +199,19 @@ async function runSync(): Promise<void> {
   try {
     // store 内部把返回的状态直接写回快照，按钮立刻进「取消」态，无需再拉一次
     await tasks.startSync(lib.id, kind)
+    syncPick.value = null
+    emit('error', '')
+  } catch (err) {
+    emit('error', err instanceof Error ? err.message : String(err))
+  }
+}
+
+/** 中断后恢复：文案统一「继续拉取」，内部默认全量补漏，避免把全量/增量概念抛给用户 */
+async function resumeSync(): Promise<void> {
+  const lib = stats.value?.library
+  if (!lib) return
+  try {
+    await tasks.startSync(lib.id, 'full')
     syncPick.value = null
     emit('error', '')
   } catch (err) {
@@ -355,9 +369,11 @@ onBeforeUnmount(() => {
                 :picked="syncPick"
                 :locked="syncLocked"
                 :locked-hint="syncLockHint"
+                :resume="syncResumable"
                 @pick="pickSync"
                 @run="runSync"
                 @cancel="cancelSyncRun"
+                @resume="resumeSync"
               />
             </div>
             <!-- 状态/提示行：按钮下方独立一行。颜色信号走前置小圆点，文字保持中性灰。
@@ -782,6 +798,14 @@ onBeforeUnmount(() => {
 }
 .status-trigger.tone-warning {
   color: var(--warn);
+}
+.status-trigger.tone-error {
+  color: var(--danger);
+}
+.status-trigger.tone-error:hover,
+.status-trigger.tone-error[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
 }
 .status-summary {
   overflow: hidden;
@@ -1270,6 +1294,12 @@ onBeforeUnmount(() => {
 }
 .sync-note.err {
   color: var(--text-2);
+  /* 中断提示包含已下载数量和「继续拉取」引导，不再单行省略截断 */
+  max-width: 300px;
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  line-height: 1.45;
 }
 .sync-note.muted {
   color: var(--text-3);

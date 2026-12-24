@@ -147,6 +147,15 @@ export const config = {
   importScanMinIntervalMs: Number(process.env.IMPORT_SCAN_MIN_INTERVAL_MS ?? 20_000),
 
   /**
+   * 同步无进展看门狗（毫秒，默认 10 分钟；0 = 关闭）。
+   *
+   * icloudpd 进程还活着但网络僵死时不会非零退出，任务会永远停在运行态；
+   * 超过该时间既无输出、无下载完成计数增长，且当前下载文件大小也不增长时，
+   * 结束本次尝试并按瞬时网络中断进入自动重试。
+   */
+  syncStallTimeoutMs: Number(process.env.SYNC_STALL_TIMEOUT_MS ?? 10 * 60_000),
+
+  /**
    * 单文件上传大小上限（字节），供「导入本地目录」的远程上传使用。
    * 0 = 不限（默认）；可用 MAX_UPLOAD_BYTES 覆盖，防止误传超大文件。
    * ⚠️ 「不限」在 index.ts 里必须显式转成 Infinity（不能传 undefined，否则
