@@ -21,8 +21,16 @@ import type { LibraryRow } from '../db/libraries.js'
 const { config } = await import('../config.js')
 config.metaDbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-sync-test-')), 'meta.db')
 
-const { handleSyncExit, handleLine, clearTimers, resetRetries, startSync, isSyncBusy } =
-  await import('./sync.js')
+const {
+  handleSyncExit,
+  handleLine,
+  clearTimers,
+  resetRetries,
+  startSync,
+  isSyncBusy,
+  cancelSync,
+  checkSyncStall,
+} = await import('./sync.js')
 const { getMetaDb, getLibraryById } = await import('../db/libraries.js')
 const { syncStateOf, resetSyncState } = await import('./state.js')
 
@@ -61,12 +69,14 @@ test('handleSyncExit：正常退出 0 → done + 完成时间', () => {
   assert.ok(syncStateOf(lib.id).finishedAt, '应记录完成时间')
 })
 
-test('handleSyncExit：非零退出 → error + 带退出码文案', () => {
+test('handleSyncExit：非零退出 → error + 带退出码与继续拉取文案', () => {
   resetSyncState(lib.id)
   syncStateOf(lib.id).status = 'running'
   handleSyncExit(2, lib)
   assert.equal(syncStateOf(lib.id).status, 'error')
+  assert.equal(syncStateOf(lib.id).errorKind, 'unknown')
   assert.match(syncStateOf(lib.id).message, /icloudpd 异常退出（code=2）/)
+  assert.match(syncStateOf(lib.id).message, /请稍后点击「继续拉取」/)
 })
 
 test('handleSyncExit：cancelled → 不覆盖状态', () => {
@@ -130,12 +140,16 @@ test('handleSyncExit：不传 child 时保持原行为（向后兼容与已有�
   assert.equal(syncStateOf(lib.id).status, 'done')
 })
 
-test('handleLine：索引未就绪自动重试 → 计数递增、状态 waiting_retry', () => {
+test('handleLine：索引未就绪自动重试 → 计数递增、状态 waiting_retry、带 retryAt', () => {
   resetSyncState(lib.id)
   syncStateOf(lib.id).status = 'running'
   handleLine('INFO has not finished indexing yet, waiting 5 minutes', lib.id)
-  assert.equal(syncStateOf(lib.id).status, 'waiting_retry')
-  assert.match(syncStateOf(lib.id).message, /第 1\/5 次/)
+  const state = syncStateOf(lib.id)
+  assert.equal(state.status, 'waiting_retry')
+  assert.match(state.message, /第 1\/5 次/)
+  assert.equal(state.retryAttempt, 1)
+  assert.equal(state.retryMax, 5)
+  assert.ok(state.retryAt, '应给出 retryAt 供前端倒计时')
 })
 
 test('handleLine：重试耗尽（5 次后）→ error + 完成时间（P3b）', () => {
@@ -169,12 +183,97 @@ test('handleLine：重试耗尽后进程自行退出 0 → 不翻转 done（P3b 
   assert.match(syncStateOf(lib.id).message, /已重试 5 次/)
 })
 
-test('handleLine：会话失效输出 → error + 过期文案', () => {
+test('handleLine：会话失效输出 → error + 过期文案 + 不自动重试', () => {
   resetSyncState(lib.id)
   syncStateOf(lib.id).status = 'running'
   handleLine('ERROR: Authentication required. Please log in again.', lib.id)
-  assert.equal(syncStateOf(lib.id).status, 'error')
-  assert.match(syncStateOf(lib.id).message, /会话已过期/)
+  const state = syncStateOf(lib.id)
+  assert.equal(state.status, 'error')
+  assert.equal(state.errorKind, 'auth')
+  assert.equal(state.retryAttempt, 0)
+  assert.match(state.message, /会话已过期/)
+  assert.match(state.message, /继续拉取/)
+})
+
+/* ============ 2026-12-24：瞬时网络错误自动重试（2 次：30s / 1m）+ 恢复统一全量 ============ */
+
+function startRunningSync(downloaded: number, kind: 'full' | 'inc' = 'full'): void {
+  resetSyncState(lib.id)
+  const state = syncStateOf(lib.id)
+  state.status = 'running'
+  state.phase = 'downloading'
+  state.libraryId = lib.id
+  state.kind = kind
+  state.downloaded = downloaded
+}
+
+/** 模拟一次非零退出前的网络异常输出（不 spawn 真实进程） */
+function failWithNetworkLog(): void {
+  handleLine('ConnectionResetError: [Errno 104] Connection reset by peer', lib.id)
+  handleSyncExit(1, lib)
+}
+
+test('网络异常：自动重试 2 次（30s → 1m），恢复统一转全量补漏', () => {
+  startRunningSync(42, 'inc')
+
+  failWithNetworkLog()
+  let state = syncStateOf(lib.id)
+  assert.equal(state.status, 'waiting_retry')
+  assert.equal(isSyncBusy(lib.id), true, '等待自动重试期间仍算本库忙碌')
+  assert.equal(state.kind, 'full', '中断后的自动重试统一用全量补漏')
+  assert.equal(state.retryAttempt, 1)
+  assert.equal(state.retryMax, 2)
+  assert.equal(state.downloaded, 42, '已下载计数保留')
+  assert.match(state.message, /第 1\/2 次/)
+  assert.match(state.message, /已下载 42 项/)
+  const firstDelay = Date.parse(state.retryAt!) - Date.now()
+  assert.ok(firstDelay > 25_000 && firstDelay <= 31_000, '第一次重试间隔约 30 秒')
+
+  clearTimers(lib.id)
+  state.status = 'running'
+
+  failWithNetworkLog()
+  state = syncStateOf(lib.id)
+  assert.equal(state.status, 'waiting_retry')
+  assert.equal(state.retryAttempt, 2)
+  assert.match(state.message, /第 2\/2 次/)
+  const secondDelay = Date.parse(state.retryAt!) - Date.now()
+  assert.ok(secondDelay > 55_000 && secondDelay <= 61_000, '第二次重试间隔约 1 分钟')
+
+  clearTimers(lib.id)
+  state.status = 'running'
+
+  failWithNetworkLog()
+  state = syncStateOf(lib.id)
+  assert.equal(state.status, 'error')
+  assert.equal(state.errorKind, 'network')
+  assert.equal(state.retryAttempt, 0)
+  assert.equal(state.retryAt, null)
+  assert.equal(state.downloaded, 42)
+  assert.match(state.message, /已自动重试 2 次/)
+  assert.match(state.message, /请稍后点击「继续拉取」/)
+})
+
+test('等待自动重试期间取消 → cancelled 并清理 retry 字段', () => {
+  startRunningSync(8, 'full')
+  failWithNetworkLog()
+  assert.equal(syncStateOf(lib.id).status, 'waiting_retry')
+
+  cancelSync(lib.id)
+  const state = syncStateOf(lib.id)
+  assert.equal(state.status, 'cancelled')
+  assert.equal(state.retryAttempt, 0)
+  assert.equal(state.retryMax, 0)
+  assert.equal(state.retryAt, null)
+  assert.equal(state.errorKind, null)
+})
+
+test('看门狗：非运行态/无进程时不误触发', () => {
+  resetSyncState(lib.id)
+  assert.equal(checkSyncStall(lib.id), false)
+  syncStateOf(lib.id).status = 'running'
+  syncStateOf(lib.id).phase = 'downloading'
+  assert.equal(checkSyncStall(lib.id), false, '没有子进程时不得判僵死')
 })
 
 /* ============ 2026-11-03：同步前置守卫（auth_status + cookie 实体） ============ */

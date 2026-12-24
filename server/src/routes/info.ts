@@ -3,7 +3,7 @@
  *
  * GET /api/assets/:id/info
  *   实时解析原文件元数据（低频操作：点开信息面板才请求）：
- *   - 图片（photo/live）：exifr 全量解析 → 设备/镜头/ISO/光圈/快门/焦距/曝光补偿
+ *   - 图片（photo/live）：ExifTool 全量解析 → 设备/镜头/ISO/光圈/快门/焦距/曝光补偿
  *   - 视频（video）：ffprobe → 编码/码率/时长/分辨率 + 文件大小
  *   - 像素尺寸直接用数据库值（扫描时已修正），文件大小用 fs.stat
  *
@@ -119,7 +119,7 @@ export async function registerInfoRoutes(app: FastifyInstance): Promise<void> {
       })
     }
 
-    // 照片 / 实况照片：exifr 全量解析（仅取设备/曝光/GPS；日期来自 DB）
+    // 照片 / 实况照片：ExifTool 全量解析（仅取设备/曝光/GPS；日期来自 DB）
     const m = await readImageFullMeta(absPath)
     return reply.send({
       ...dateFields,

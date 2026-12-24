@@ -19,7 +19,8 @@ import sharp from 'sharp'
 import { importDirectory, collectSourceFiles, copyAtomically, importDoneMessage } from './fsImport.js'
 import { importState, resetImportState, beginImportRun, requestImportCancel, isImportBusy } from './state.js'
 import { toLocalIso } from '../utils/date.js'
-import { closeExifTool, isExifToolAvailable, writeDateTaken } from '../metadata/exifWrite.js'
+import { closeExifTool, isExifToolAvailable } from '../metadata/exiftool.js'
+import { writeDateTaken } from '../metadata/exifWrite.js'
 
 const exifAvailable = await isExifToolAvailable()
 

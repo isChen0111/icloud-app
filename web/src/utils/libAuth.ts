@@ -72,7 +72,7 @@ export function libAuthHint(state: LibAuthState): string {
     case 'authed':
       return 'iCloud 已链接，可以同步'
     case 'expired':
-      return 'iCloud 会话已过期，重新登录后才能继续同步'
+      return 'iCloud 会话已过期，重新登录后再点击「继续拉取」'
     case 'pending':
       return '上次登录没有完成，继续登录后才能从 iCloud 同步'
     case 'local':

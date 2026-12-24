@@ -8,7 +8,7 @@
  * 没有收尾时每次重启都会留下：
  *   - icloudpd 子进程：PyInstaller 派生了真实子进程，父进程被杀后它继续占着 8080 与
  *     cookie 目录，下一次认证会连上这个旧会话（表现为「没输密码就跳到验证码」）
- *   - exiftool 常驻进程：导入补写用它，进程池不会自己退
+ *   - exiftool 常驻进程：图片元数据读取、实况 UUID 读取与导入补写共用它，进程池不会自己退
  *   - 未 checkpoint 的 SQLite WAL：-wal/-shm 残留，下次打开要回放
  *   - 跑到一半的同步/导入：没人写终态，临时目录与 state 停在中间态
  *
@@ -26,7 +26,7 @@ import { cancelSync } from './icloudpd/sync.js'
 import { cancelCloudDiff } from './clouddiff/index.js'
 import { cancelMigrate } from './migrate/index.js'
 import { stopAuth } from './icloudpd/auth.js'
-import { closeExifTool } from './metadata/exifWrite.js'
+import { closeExifTool } from './metadata/exiftool.js'
 import { clearThumbnailQueue } from './pipeline/queue.js'
 import { stopDetailCacheScheduler } from './pipeline/detailCache.js'
 import { closeDb } from './db/index.js'

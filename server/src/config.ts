@@ -58,7 +58,7 @@ export const config = {
    */
   icloudpdExe:
     process.env.ICLOUDPD_EXE ??
-    path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.35.0-windows-amd64.exe'),
+    path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.36.2-windows-amd64.exe'),
 
   /** BtbN ffmpeg lgpl-shared 解压目录（postinstall 下载）。可用 FFMPEG_DIR 覆盖 */
   ffmpegDir: process.env.FFMPEG_DIR ?? path.join(projectRoot, 'server', 'vendor', 'ffmpeg'),
@@ -145,6 +145,15 @@ export const config = {
    * 等一分钟，边导边看的意义就没了；太密则每轮全库遍历会和 fs.cp 争盘。
    */
   importScanMinIntervalMs: Number(process.env.IMPORT_SCAN_MIN_INTERVAL_MS ?? 20_000),
+
+  /**
+   * 同步无进展看门狗（毫秒，默认 10 分钟；0 = 关闭）。
+   *
+   * icloudpd 进程还活着但网络僵死时不会非零退出，任务会永远停在运行态；
+   * 超过该时间既无输出、无下载完成计数增长，且当前下载文件大小也不增长时，
+   * 结束本次尝试并按瞬时网络中断进入自动重试。
+   */
+  syncStallTimeoutMs: Number(process.env.SYNC_STALL_TIMEOUT_MS ?? 10 * 60_000),
 
   /**
    * 单文件上传大小上限（字节），供「导入本地目录」的远程上传使用。

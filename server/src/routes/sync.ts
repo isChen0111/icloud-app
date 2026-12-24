@@ -10,22 +10,12 @@
 import type { FastifyInstance } from 'fastify'
 import { getLibraryById } from '../db/libraries.js'
 import { startSync, cancelSync } from '../icloudpd/sync.js'
-import { syncState, type SyncTaskState } from '../icloudpd/state.js'
+import { publicSyncState, syncState } from '../icloudpd/state.js'
 import { isImportBusy } from '../import/state.js'
 
 /** 状态对外形态（不含 pid 等内部字段） */
-function publicState(state: SyncTaskState) {
-  return {
-    status: state.status,
-    phase: state.phase,
-    watcherPaused: state.watcherPaused,
-    libraryId: state.libraryId,
-    kind: state.kind,
-    message: state.message,
-    downloaded: state.downloaded,
-    startedAt: state.startedAt,
-    finishedAt: state.finishedAt,
-  }
+function publicState(state: Parameters<typeof publicSyncState>[0]) {
+  return publicSyncState(state)
 }
 
 export async function registerSyncRoutes(app: FastifyInstance): Promise<void> {

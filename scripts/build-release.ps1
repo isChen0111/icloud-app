@@ -62,7 +62,16 @@ $serverDir = Join-Path $root 'server'
 $webDir = Join-Path $root 'web'
 $vendorDir = Join-Path $serverDir 'vendor'
 $ffmpegDir = Join-Path $vendorDir 'ffmpeg'
-$icloudpd = Join-Path $vendorDir 'icloudpd-1.35.0-windows-amd64.exe'
+# 自动识别唯一的 icloudpd-<版本>-windows-amd64.exe，避免升级版本时打包脚本漏改；
+# 若同时存在多个版本（旧 exe 没删），直接报错让维护者清理，避免把过期二进制打进包里。
+$icloudpdCandidates = @(Get-ChildItem -LiteralPath $vendorDir -Filter 'icloudpd-*-windows-amd64.exe' -File -ErrorAction SilentlyContinue)
+if ($icloudpdCandidates.Count -eq 0) {
+    Fail "缺少 $vendorDir\icloudpd-*-windows-amd64.exe。先在有网的机器上装好依赖（server 目录跑 npm install 会触发 postinstall 下载），再来打包。"
+}
+if ($icloudpdCandidates.Count -gt 1) {
+    Fail "server\vendor 里同时存在多个 icloudpd：$($icloudpdCandidates.Name -join ', ')。删除旧版本 exe，只保留当前固定版本后再打包。"
+}
+$icloudpd = $icloudpdCandidates[0].FullName
 
 foreach ($need in @($ffmpegDir, $icloudpd)) {
     if (-not (Test-Path -LiteralPath $need)) {

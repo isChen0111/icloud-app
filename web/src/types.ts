@@ -444,6 +444,14 @@ export interface SyncState {
   downloaded: number
   startedAt: string | null
   finishedAt: string | null
+  /** 最近一次失败的分类（仅 error 终态有意义） */
+  errorKind: 'network' | 'auth' | 'unknown' | null
+  /** 等待第几次自动重试（1 起；0 = 不在等待重试） */
+  retryAttempt: number
+  /** 本轮等待序列的最大自动重试次数（0 = 无） */
+  retryMax: number
+  /** 下一次自动重试的时间点（ISO；前端据此倒计时） */
+  retryAt: string | null
   /** icloudpd 原始输出（最近 N 行，环形缓冲，供前端「运行日志」展示） */
   log: string[]
 }

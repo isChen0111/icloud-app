@@ -45,27 +45,48 @@
       <span>执行 · {{ picked === 'inc' ? '增量同步' : '全量拉取' }}</span>
     </button>
 
-    <!-- 空闲：同步 ▾ 菜单 -->
+    <!-- 空闲：有中断恢复态时优先显示「继续拉取」，旁边保留同步方式菜单 -->
     <template v-else>
       <button
-        class="ui-btn sync-btn"
-        :class="{ disabled: disabled || locked }"
+        v-if="resume && !locked"
+        class="ui-btn ui-btn-primary sync-btn primary resume"
         type="button"
-        :aria-expanded="menuOpen"
-        :aria-disabled="locked || undefined"
-        :title="locked ? lockedHint : undefined"
-        @click="onMainClick"
+        @click="onResumeClick"
       >
         <span class="ico">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6.5 17a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 8.6a3.5 3.5 0 0 1-.5 8.4" />
-            <path d="m9.5 13 2.5 2.5 2.5-2.5M12 15.5v-6" />
+            <path d="M5 3.2v9.6L13 8 5 3.2Z" />
           </svg>
         </span>
-        <span>iCloud 同步</span>
-        <svg class="chev" :class="{ open: menuOpen }" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="m3 4.5 3 3 3-3" />
-        </svg>
+        <span>继续拉取</span>
+      </button>
+      <button
+        class="ui-btn sync-btn"
+        :class="{ disabled: disabled || locked, 'resume-menu-toggle': resume && !locked }"
+        type="button"
+        :aria-expanded="menuOpen"
+        :aria-label="resume && !locked ? '其他同步方式' : undefined"
+        :aria-disabled="locked || undefined"
+        :title="locked ? lockedHint : resume && !locked ? '其他同步方式' : undefined"
+        @click="onMainClick"
+      >
+        <template v-if="resume && !locked">
+          <svg class="chev" :class="{ open: menuOpen }" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="m3 4.5 3 3 3-3" />
+          </svg>
+        </template>
+        <template v-else>
+          <span class="ico">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6.5 17a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 8.6a3.5 3.5 0 0 1-.5 8.4" />
+              <path d="m9.5 13 2.5 2.5 2.5-2.5M12 15.5v-6" />
+            </svg>
+          </span>
+          <span>iCloud 同步</span>
+          <svg class="chev" :class="{ open: menuOpen }" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="m3 4.5 3 3 3-3" />
+          </svg>
+        </template>
       </button>
       <!-- P2-13：菜单移出主按钮，避免 <button> 嵌套 <button>（HTML 会做 DOM 修正，
            点击菜单项冒泡回主按钮的 @click 会把菜单又翻回打开） -->
@@ -107,6 +128,8 @@ const props = withDefaults(
     locked?: boolean
     /** locked 时的原因说明（按钮 title） */
     lockedHint?: string
+    /** 同步中断后有可恢复任务：显示主按钮「继续拉取」（内部由调用方按全量补漏启动） */
+    resume?: boolean
   }>(),
   {
     picked: null,
@@ -114,6 +137,7 @@ const props = withDefaults(
     disabled: false,
     locked: false,
     lockedHint: '请先登录 iCloud',
+    resume: false,
   },
 )
 
@@ -121,6 +145,7 @@ const emit = defineEmits<{
   pick: [kind: 'full' | 'inc']
   run: []
   cancel: []
+  resume: []
 }>()
 
 const menuOpen = ref(false)
@@ -129,6 +154,12 @@ const menuOpen = ref(false)
 function onMainClick(): void {
   if (props.locked) return
   menuOpen.value = !menuOpen.value
+}
+
+function onResumeClick(): void {
+  menuOpen.value = false
+  if (props.locked) return
+  emit('resume')
 }
 
 function choose(kind: 'full' | 'inc'): void {
@@ -198,6 +229,14 @@ watch(
 }
 .sync-btn.cancel {
   min-width: 64px;
+}
+.ui-btn.sync-btn.resume {
+  min-width: 106px;
+}
+.sync-btn.resume-menu-toggle {
+  min-width: 0;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 .ui-btn.sync-btn.cancel:disabled {
   opacity: 1;

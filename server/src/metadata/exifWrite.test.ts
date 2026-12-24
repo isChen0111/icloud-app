@@ -16,13 +16,8 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { readImageMeta } from './index.js'
-import {
-  closeExifTool,
-  isExifToolAvailable,
-  isPatchableImage,
-  toExifDateTime,
-  writeDateTaken,
-} from './exifWrite.js'
+import { closeExifTool, isExifToolAvailable } from './exiftool.js'
+import { isPatchableImage, toExifDateTime, writeDateTaken } from './exifWrite.js'
 import { resolveDate } from '../import/resolveDate.js'
 import { toLocalIso } from '../utils/date.js'
 

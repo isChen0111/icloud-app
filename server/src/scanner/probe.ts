@@ -6,12 +6,12 @@
  *
  * 成本控制是这一段唯一需要留意的地方：
  *   - 签名未变的已入库文件 → 直接用库里的 content_identifier，**零 IO**（稳态不开销）
- *   - 新增 / 内容变化的图片 → exifr 顺带取（MakerNote 就在同一个 EXIF 段里）
+ *   - 新增 / 内容变化的图片 → ExifTool 一次读取，元数据与实况 UUID 一起取
  *   - 新增 / 内容变化的视频 → 优先纯 JS 快路径（MP4/MOV/M4V）；解析失败、关键字段缺失
  *     或 L3 抽样熔断 → 退回 ffprobe（约 219ms/个）
  */
 import { readImageMeta, readVideoFullMeta, type VideoFullMeta, type VideoMeta } from '../metadata/index.js'
-import { readContentIdentifier } from '../metadata/exifWrite.js'
+import { readContentIdentifier } from '../metadata/exiftool.js'
 import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
 import { createLogger } from '../core/logger.js'
 import { yieldToEventLoop } from '../core/async.js'
@@ -142,7 +142,7 @@ export interface ProbeOptions {
   forceReprobe?: boolean
   /**
    * 未变化的实况伴生视频 → 库内已记录的 UUID（manifestKey → cid）。
-   * 命中时跳过 ffprobe/exifr，避免每次扫描重复探测数千个伴生 MOV。
+   * 命中时跳过 ffprobe/ExifTool，避免每次扫描重复探测数千个伴生 MOV。
    */
   liveVideoCidHints?: ReadonlyMap<string, string | null>
 }
@@ -305,7 +305,7 @@ export async function probeAll(
     }
   }
 
-  /** 单个文件的探测（图片走 exifr / 视频走 ffprobe 或纯 JS），结果写进缓存 */
+  /** 单个文件的探测（图片走 ExifTool / 视频走 ffprobe 或纯 JS），结果写进缓存 */
   const probeOne = async (f: RawFile): Promise<void> => {
     if (f.kind === 'image') {
       const meta = await readImageMeta(f.absPath)

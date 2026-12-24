@@ -66,7 +66,7 @@ export interface ExistingMeta {
 /**
  * ②′ 探测段的产出，交给配对与入库两段共用。
  *
- * 为什么不各自再读一遍文件：图片元数据（exifr）与视频元数据（ffprobe）都是「打开文件 +
+ * 为什么不各自再读一遍文件：图片元数据（ExifTool）与视频元数据（ffprobe）都是「打开文件 +
  * 解容器」，一张实况要两半都读。探测段已经读过的，入库段直接用缓存，避免同一文件跑两遍。
  */
 export interface ProbeCache {

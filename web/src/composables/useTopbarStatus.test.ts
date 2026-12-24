@@ -117,6 +117,38 @@ describe('useTopbarStatus', () => {
       expect(bar.statusSummary.value).toBe('视频迁移 · 我的相册')
     })
 
+    it('同步中断且已链接 → 顶栏提示可继续拉取，且不被预览图进度盖住', async () => {
+      await load(
+        makeStats({
+          library: { id: 1, name: '我的相册', account: 'a@b.c', authStatus: 'authed', lastSyncAt: null },
+          sync: {
+            status: 'error',
+            errorKind: 'network',
+            message: '下载中断：网络异常，请稍后点击「继续拉取」补齐缺失文件',
+          },
+          thumbnails: { status: 'preparing', total: 100, processed: 40 },
+        }),
+      )
+      expect(bar.statusSummary.value).toBe('同步中断 · 可继续拉取')
+      expect(bar.statusTone.value).toBe('error')
+      expect(bar.headingTitle.value).toBe('同步中断')
+    })
+
+    it('同步中断且会话过期 → 顶栏提示重新链接，不引导继续拉取', async () => {
+      await load(
+        makeStats({
+          library: { id: 1, name: '我的相册', account: 'a@b.c', authStatus: 'expired', lastSyncAt: null },
+          sync: {
+            status: 'error',
+            errorKind: 'auth',
+            message: 'iCloud 会话已过期，请重新链接后再点击「继续拉取」',
+          },
+        }),
+      )
+      expect(bar.statusSummary.value).toBe('同步中断 · 请重新链接 iCloud')
+      expect(bar.statusTone.value).toBe('error')
+    })
+
     it('扫描完成但预览图还在生成 → 报百分比（不是「已同步」）', async () => {
       await load(makeStats({ thumbnails: { status: 'preparing', total: 100, processed: 40 } }))
       expect(bar.statusSummary.value).toBe('正在生成预览图 · 40%')
@@ -147,6 +179,16 @@ describe('useTopbarStatus', () => {
     it('全部完成但有预览图失败 → warning', async () => {
       await load(makeStats({ thumbnails: { status: 'done', failed: 2 } }))
       expect(bar.statusTone.value).toBe('warning')
+    })
+
+    it('同步失败 → error（优先于预览图准备/失败提示）', async () => {
+      await load(
+        makeStats({
+          sync: { status: 'error', errorKind: 'unknown' },
+          thumbnails: { status: 'preparing', total: 10, processed: 2 },
+        }),
+      )
+      expect(bar.statusTone.value).toBe('error')
     })
 
     it('空闲未开始 → idle', async () => {
@@ -292,6 +334,90 @@ describe('useTopbarStatus', () => {
       expect(bar.syncLocked.value).toBe(true)
       expect(bar.authNeedsLink.value).toBe(true)
       expect(bar.authActionText.value).toBeTruthy()
+    })
+  })
+
+  describe('同步中断恢复：倒计时与继续拉取', () => {
+    const authedLib = {
+      id: 1,
+      name: '我的相册',
+      account: 'a@b.c',
+      authStatus: 'authed' as const,
+      lastSyncAt: null,
+    }
+
+    it('等待自动重试倒计时以 retryAt 为准（30 秒 / 60 秒都可驱动）', async () => {
+      const retryAt = new Date(Date.now() + 30_000).toISOString()
+      await load(
+        makeStats({
+          sync: {
+            status: 'waiting_retry',
+            phase: 'downloading',
+            message: '下载中断：网络异常，将自动重试（第 1/2 次）… 已下载 8 项',
+            downloaded: 8,
+            retryAttempt: 1,
+            retryMax: 2,
+            retryAt,
+          },
+        }),
+      )
+      const match = bar.syncDisplayText.value.match(/· (\d+) 秒后继续$/)
+      expect(match).not.toBeNull()
+      expect(Number(match![1])).toBeGreaterThanOrEqual(28)
+      expect(Number(match![1])).toBeLessThanOrEqual(30)
+
+      // 第二次重试间隔变 60 秒：retryAt 变化后倒计时必须重新按新时间计算
+      await load(
+        makeStats({
+          sync: {
+            status: 'waiting_retry',
+            phase: 'downloading',
+            message: '下载中断：网络异常，将自动重试（第 2/2 次）… 已下载 8 项',
+            downloaded: 8,
+            retryAttempt: 2,
+            retryMax: 2,
+            retryAt: new Date(Date.now() + 60_000).toISOString(),
+          },
+        }),
+      )
+      const match2 = bar.syncDisplayText.value.match(/· (\d+) 秒后继续$/)
+      expect(match2).not.toBeNull()
+      expect(Number(match2![1])).toBeGreaterThanOrEqual(58)
+      expect(Number(match2![1])).toBeLessThanOrEqual(60)
+    })
+
+    it('错误终态在已链接库上可恢复；文案由后端给出且包含「继续拉取」', async () => {
+      await load(
+        makeStats({
+          library: authedLib,
+          sync: {
+            status: 'error',
+            errorKind: 'network',
+            message:
+              '下载中断：网络异常（已自动重试 2 次）。已下载 42 项并已保存，请稍后点击「继续拉取」补齐缺失文件',
+            downloaded: 42,
+          },
+        }),
+      )
+      expect(bar.syncResumable.value).toBe(true)
+      expect(bar.syncDisplayText.value).toContain('继续拉取')
+      expect(bar.syncLocked.value).toBe(false)
+    })
+
+    it('会话过期时保持锁定，不显示「继续拉取」恢复按钮', async () => {
+      await load(
+        makeStats({
+          library: { ...authedLib, authStatus: 'expired' as const },
+          sync: {
+            status: 'error',
+            errorKind: 'auth',
+            message: 'iCloud 会话已过期，请重新链接后再点击「继续拉取」',
+          },
+        }),
+      )
+      expect(bar.syncLocked.value).toBe(true)
+      expect(bar.syncResumable.value).toBe(false)
+      expect(bar.authNeedsLink.value).toBe(true)
     })
   })
 
