@@ -26,8 +26,13 @@ import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from 
 import { taskSlots, resourceProfile } from '../core/resources.js'
 import { runIncrementalRegister, runScan } from '../scanner/index.js'
 import { createRegistrationPump, type RegistrationPump } from '../scanner/registrationPump.js'
-import { startWatcher, stopWatcher } from '../scanner/watcher.js'
+import { startWatcher } from '../scanner/watcher.js'
 import { createLogger } from '../core/logger.js'
+import {
+  acquireLibraryTransfer,
+  transferConflictMessage,
+  type LibraryTransferLease,
+} from '../core/libraryTransferLease.js'
 
 const log = createLogger('sync')
 
@@ -70,7 +75,7 @@ interface SyncRuntime {
   slotRelease: (() => void) | null
   /** 任务绑定的库路径（异步回调里不依赖上下文，始终按库作用域派发扫描/恢复监听） */
   paths: LibraryPaths | null
-  /** 本任务是否已进入搬运期（watcher 已切到落位采集模式，结束时必须先收尾扫描再恢复普通监听） */
+  /** 本任务是否已进入搬运期（watcher 已切到落位采集模式；收尾时先原地切回普通监听再扫描） */
   pausedWatcher: boolean
   /** 是否正在收尾（最终全量扫描 + 恢复监听），防止重入/重复派发 */
   finalizing: boolean
@@ -84,6 +89,8 @@ interface SyncRuntime {
   skippedExisting: number
   /** 本次尝试的输出尾部（分类只分析本次尝试） */
   attemptLines: string[]
+  /** 本库搬运租约（与导入互斥；进入终态 / 销毁运行时释放） */
+  lease: LibraryTransferLease | null
 }
 
 /** libraryId → 同步运行时。测试无库作用域时可用 0 号槽位直接驱动状态机 */
@@ -107,12 +114,19 @@ function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
       lastActivityAt: 0,
       skippedExisting: 0,
       attemptLines: [],
+      lease: null,
     }
     runtimes.set(libraryId, rt)
   } else if (lib) {
     rt.lib = lib
   }
   return rt
+}
+
+function releaseSyncLease(rt: SyncRuntime | undefined | null): void {
+  if (!rt?.lease) return
+  rt.lease.release()
+  rt.lease = null
 }
 
 function releaseSyncSlot(rt: SyncRuntime): void {
@@ -295,6 +309,11 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
     updateLibraryAuth(lib.id, { auth_status: 'expired' })
     return { ok: false, message: 'cookie 文件缺失（可能被清理或迁移过），请重新登录 iCloud 后再同步' }
   }
+  // 同库导入（含仍在接收文件流的上传）与本任务互斥：领域层原子抢占租约，占不到立即拒绝
+  const acquired = acquireLibraryTransfer(lib.id, 'sync')
+  if (!acquired.ok) {
+    return { ok: false, message: transferConflictMessage('sync', acquired.heldBy) }
+  }
 
   // 复位该库状态
   state.status = 'running'
@@ -312,6 +331,8 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   state.log = []
 
   const rt = runtimeOf(lib.id, lib)
+  releaseSyncLease(rt)
+  rt.lease = acquired.lease
   clearTimers(lib.id)
   rt.indexRetries = 0
   rt.networkRetries = 0
@@ -371,9 +392,9 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   if (kind === 'inc') args.push('--until-found', String(Math.max(1, lib.until_found || 20)))
   if (lib.recent_limit > 0) args.push('--recent', String(lib.recent_limit))
 
-  // 搬运期间 watcher 切到落位采集模式（不再提供用户开关）：
-  // 不派发整库扫描，只把写完稳定的媒体文件路径交给投递泵，按事件驱动增量登记
-  // （ADR-0014）；结束时仍做一次完整 runScan 做删除对账/配对兜底，再恢复普通监听。
+  // 搬运期间 watcher 原地切到落位采集模式（保持监听常驻、不重建底层句柄）：
+  // 不派发整库扫描，只把写完稳定的媒体文件路径交给投递泵，按事件驱动增量登记（ADR-0014）；
+  // 结束时先在收尾阶段切回普通监听，再做一次完整 runScan 兜底，全程没有监听盲窗口。
   if (!rt.pausedWatcher) {
     const paths = rt.paths ?? libraryPathsOf(lib)
     rt.paths = paths
@@ -434,8 +455,10 @@ type SyncOutcome = {
   errorKind?: SyncErrorKind | null
 }
 
-/** 写入同步终态（不负责扫描/恢复监听）。仅由终态路径调用一次。 */
+/** 写入同步终态（不负责扫描/恢复监听）。仅由终态路径调用一次；终态同时释放同库搬运租约。 */
 function applySyncOutcome(lib: LibraryRow | null, state: SyncTaskState, outcome: SyncOutcome): void {
+  const libraryId = lib?.id ?? (state.libraryId > 0 ? state.libraryId : null)
+  if (libraryId !== null) releaseSyncLease(runtimes.get(libraryId))
   state.status = outcome.status
   state.message = outcome.message
   state.finishedAt = new Date().toISOString()
@@ -512,8 +535,9 @@ function handleNetworkInterruption(
 
 /**
  * 收尾（仅当本任务进入过搬运期时走这里）：
- * 先停落位采集 watcher 并把投递泵里剩余路径登记完，再按库作用域做最终全量扫描
- * （删除对账、实况配对兜底、漏事件兜底），然后恢复普通 watcher，最后才写终态。
+ * 监听常驻不关闭：先把 watcher 从落位采集模式原地切回普通监听（底层句柄/代数不变），
+ * 再把投递泵里剩余路径登记完，然后按库作用域做最终全量扫描（删除对账、实况配对兜底、
+ * 漏事件兜底）。扫描期间新写入由普通 watcher 累积为 dirty，扫描结束后自动补扫一轮。
  * 期间保持 status='running' + phase='finalizing'，所以任务仍占着库、不会被新同步/导入误插队。
  */
 function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): void {
@@ -538,8 +562,8 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
   const paths = rt.paths ?? libraryPathsOf(lib)
   void runWithLibrary(paths, async () => {
     try {
-      // 先停采集 watcher，再把已落稳但还没投递的路径登记完，最后排完整扫描兜底
-      stopWatcher()
+      // 监听常驻：先原地切回普通监听（不 stop/重建 handle），扫描期间的新写入会累积为 dirty 并补扫
+      startWatcher(paths)
       const pump = rt.registration
       if (pump) {
         await pump.flush()
@@ -555,15 +579,10 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
       log.warn('[sync] 收尾失败:', (err as Error).message)
     })
     .finally(() => {
-      // 已被销毁（删库）时不要恢复监听，也不要写状态
+      // 已被销毁（删库）时不要写状态（disposeSyncRuntime 已释放租约并关闭监听）
       if (runtimes.get(lib.id) !== rt) return
       rt.registration?.dispose()
       rt.registration = null
-      try {
-        runWithLibrary(paths, () => startWatcher())
-      } catch (err) {
-        log.warn('[sync] 恢复目录监听失败:', (err as Error).message)
-      }
       rt.pausedWatcher = false
       rt.finalizing = false
       applySyncOutcome(lib, state, outcome)
@@ -745,6 +764,7 @@ export function disposeSyncRuntime(libraryId: number): void {
     killProcess(rt)
     rt.registration?.dispose()
     rt.registration = null
+    releaseSyncLease(rt)
     runtimes.delete(libraryId)
   }
 }

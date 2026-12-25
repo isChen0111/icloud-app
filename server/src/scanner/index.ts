@@ -38,7 +38,6 @@ import {
 } from './incremental.js'
 import { pruneEmptyDirs, reconcileMissingAssets } from './reconcile.js'
 import { cleanOrphanThumbs } from './orphanThumbs.js'
-import { saveStoredFingerprint } from './fingerprint.js'
 import { bumpDataVersion } from '../db/dataVersion.js'
 import {
   diffManifest,
@@ -361,11 +360,6 @@ async function scanLibrary(
     // 扫描收尾不再全库查询并批量 enqueueAsset（ADR-0014）。
     if (options.enqueueThumbnails !== false && (ingestResult.writtenCount > 0 || orphanCount > 0)) {
       wakeThumbnailQueue(lib)
-    }
-
-    // 完整扫描（且遍历完整、无 stat 失败）才更新旧指纹（保留给现有兼容逻辑）
-    if (reconcileSafe && statFailed.size === 0) {
-      saveStoredFingerprint(db, collected.fingerprint, collected.seenMediaFiles)
     }
 
     // 扫描清单写回：

@@ -84,11 +84,17 @@
 > 本节记录第 3/4 步落地时对上面「决定 2」中“同步按清单 diff / 保留秒级退避预览扫描”说法的修订，以本节为现状准绳。
 
 - **发现方式改为事件驱动**：删除 `scanner/previewScan.ts`、`IMPORT_SCAN_EVERY_FILES`、`IMPORT_SCAN_MIN_INTERVAL_MS` 及用户可见的“同步 / 导入时实时刷新”开关（`pauseWatcherDuringTransfer` API 字段与 UI 一并移除；仅保留 `meta.db` 历史列兼容）。
-  - 导入：`fsImport` 按资产组（主图 + 可选实况视频）全部落位后回调 `onAssetSettled(landedPaths)` → `scanner/registrationPump.ts`（空闲 150ms 合批、单飞去重、失败回调不阻塞）→ `runIncrementalRegister('import', batch)`；收尾 `flush()` 后仍做一次完整 `runScan('import')` 兜底并恢复监听。
-  - 同步：进程启动前把本库 watcher 切为落位采集模式（`startWatcher(lib, { onSettledFiles })`），仍按 size/mtime 连续 2 秒稳定且非只读访问识别落位文件，只把媒体绝对路径交给同一个投递泵 → `runIncrementalRegister('sync', batch)`；收尾停采集 watcher → `flush()` → `runScan('sync')` 兜底 → 恢复普通 watcher。
+  - 导入：`fsImport` 按资产组（主图 + 可选实况视频）全部落位后回调 `onAssetSettled(landedPaths)` → `scanner/registrationPump.ts`（空闲 150ms 合批、单飞去重、失败回调不阻塞）→ `runIncrementalRegister('import', batch)`；watcher 搬运期原地切到落位采集并过滤自身 `import/` 目标根，收尾先原地切回普通监听，再 `flush()`、完整 `runScan('import')` 兜底。
+  - 同步：进程启动前把本库 watcher 原地切为落位采集模式（`startWatcher(lib, { onSettledFiles })`，不关闭底层监听），仍按 size/mtime 连续 2 秒稳定且非只读访问识别落位文件，只把媒体绝对路径交给同一个投递泵 → `runIncrementalRegister('sync', batch)`；收尾先原地切回普通监听 → `flush()` → `runScan('sync')` 兜底。
   - 原因：实测首轮 5 项/2 秒、后续翻倍到 100 项/20 秒的退避阈值让下载期间只在最初两批登记，约 166 个文件达不到下一轮阈值，表现为照片墙、状态数量和缩略图执行器长时间不动，取消后的收尾扫描才集中入库。增量登记已按路径处理，合批只需毫秒级。
 - **`runIncrementalRegister(source, relPaths, options)` 只接收显式路径**，不再按 manifest diff 扫描未传入文件；`ingestAssets` 返回 `writtenPaths` 供同步清单行。
 - **实况主图/视频分批到达的联合配对**：`incremental.ts` 在探测前用库内 `assets` 建立配对索引（同路径 / `livePairingKey` 同目录基名 / 非空 UUID），把命中相关行整行（主图 + 伴生视频）拉进候选，复用 `pairLiveAssets` 规则联合配对：先 HEIC 后 MOV 在原照片行补 `live_video`（保留 id/缩略图）；先 MOV 后 HEIC 或历史拆分行合并为 live、删除旧独立视频行并补回清单签名；同批到齐直接一条 live；两侧 UUID 都存在且冲突时不配对。旧独立视频行缺少签名时标记清单不完整，由收尾完整扫描重建。
 - **`watcherPaused` 字段名保留**，语义为“watcher 处于落位采集模式而非暂停”；前端已移除“已暂停目录监听，期间定时刷新预览”文案。
 - **实况配对顺序与已知边缘情况**：icloudpd 1.36.2 单进程逐张处理，先下载主图再下载实况 MOV，因此正常拉取时主图先以普通照片短暂出现，MOV 落稳后在同一条照片行补上 `live_video`（保留 id 与已生成的缩略图）；导入/上传按资产组同批回调登记。仅当视频先于主图到达（如手动只拷入 MOV、第三方工具乱序落盘）时，MOV 会先作为独立视频登记并可能白做一次视频封面抽帧，随后被配对合并删除旧行；首期不增加配对宽限期，作为已知边缘情况保留，后续若乱序场景变多再评估在增量登记层加短宽限期。
-- 仍待讨论/后续项：是否追加迁移删除历史列 `pause_watcher_during_transfer`；是否重命名 `watcherPaused`；已无读取方的 `scan_fingerprint_v1` 兼容写入是否移除；`migrate`/`clouddiff` 是否也统一事件驱动。
+- 后续项状态（2026-12-25 更新）：`scan_fingerprint_v1` 兼容写入已随发布前加固删除；同库搬运互斥与 watcher 收尾监听盲窗口已分别由 `core/libraryTransferLease.ts` 与「监听常驻 + 原地切模式 + dirty 补扫」解决（详见下节）；仍待后续清理批次处理：追加迁移删除历史列 `pause_watcher_during_transfer`、重命名 `watcherPaused`；`migrate`/`clouddiff` 是否也统一事件驱动与复用租约待本轮验收后单独评估。
+
+## 实施修订（2026-12-25，发布前加固：同库搬运租约与监听常驻）
+
+- **同库搬运租约领域化**：新增 `core/libraryTransferLease.ts`，按 `libraryId` 原子抢占（`sync` / `import` 两类写者），冲突立即拒绝不排队并返回既有 409 人话文案。同步在 `startSync` 返回前持有、终态（`done/error/cancelled`）或销毁运行时释放；本地导入由 `startLocalImport` 持有；上传导入由路由在开始接收 multipart 文件流前预占，失败/中断由路由 `finally` 释放，成功交给 `startUploadImport` / 流水线在终态释放。跨库互不影响；后续 `migrate`/`clouddiff` 可复用。
+- **watcher 常驻与收尾顺序**：`WatcherSession.start` 在已监听且模式不同时改为**原地切换**——保留底层 `handle`、代数 `gen` 与 `pendingWrites`，普通模式重建 `WatcherScheduler`、采集模式可带 `ignorePath` 过滤自身写入根并更新采集回调；不再 `stop→start`。同步收尾与导入收尾都改为「先原地切回普通监听 → flush 投递泵 → `runScan` 全量对账」，扫描期间的新写入由普通 watcher 累积 dirty，扫描结束后由 `WatcherScheduler` 自动补扫一轮；`stopWatcher()` 只用于停监听/删库/退出/测试，不再用于搬运收尾。导入搬运阶段也保持监听常驻（采集模式 + 过滤 `import/` 目标根），不再停 watcher。
+- **移除旧指纹兼容写入**：删除 `scanner/fingerprint.ts`、`fingerprint.test.ts`、`collect.ts` 的 `fingerprint` 字段与 `scanner/index.ts` 扫描末尾的 `saveStoredFingerprint` 调用；`media_manifest` 是扫描跳过与增量判断的唯一事实源。回归测试钉住扫描后 `app_meta` 不再出现 `scan_fingerprint_v1`。

@@ -7,7 +7,7 @@
  *   - 有差异 → 只探测新增/变化文件，未变化文件复用库内已有元数据；
  *   - 清单缺失/不完整/覆盖不一致 → 完整重探并重建清单。
  *
- * 路径统一存正斜杠（与 `fingerprintMediaPaths` 同口径）；`assets.file_path` 在
+ * 路径统一存正斜杠（`manifestKey` 归一化口径）；`assets.file_path` 在
  * Windows 上可能是反斜杠，因此做覆盖校验时在 SQL 里 `replace(..., '\', '/')`。
  */
 import type Database from 'better-sqlite3'
