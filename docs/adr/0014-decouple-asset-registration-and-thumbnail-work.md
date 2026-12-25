@@ -90,4 +90,5 @@
 - **`runIncrementalRegister(source, relPaths, options)` 只接收显式路径**，不再按 manifest diff 扫描未传入文件；`ingestAssets` 返回 `writtenPaths` 供同步清单行。
 - **实况主图/视频分批到达的联合配对**：`incremental.ts` 在探测前用库内 `assets` 建立配对索引（同路径 / `livePairingKey` 同目录基名 / 非空 UUID），把命中相关行整行（主图 + 伴生视频）拉进候选，复用 `pairLiveAssets` 规则联合配对：先 HEIC 后 MOV 在原照片行补 `live_video`（保留 id/缩略图）；先 MOV 后 HEIC 或历史拆分行合并为 live、删除旧独立视频行并补回清单签名；同批到齐直接一条 live；两侧 UUID 都存在且冲突时不配对。旧独立视频行缺少签名时标记清单不完整，由收尾完整扫描重建。
 - **`watcherPaused` 字段名保留**，语义为“watcher 处于落位采集模式而非暂停”；前端已移除“已暂停目录监听，期间定时刷新预览”文案。
+- **实况配对顺序与已知边缘情况**：icloudpd 1.36.2 单进程逐张处理，先下载主图再下载实况 MOV，因此正常拉取时主图先以普通照片短暂出现，MOV 落稳后在同一条照片行补上 `live_video`（保留 id 与已生成的缩略图）；导入/上传按资产组同批回调登记。仅当视频先于主图到达（如手动只拷入 MOV、第三方工具乱序落盘）时，MOV 会先作为独立视频登记并可能白做一次视频封面抽帧，随后被配对合并删除旧行；首期不增加配对宽限期，作为已知边缘情况保留，后续若乱序场景变多再评估在增量登记层加短宽限期。
 - 仍待讨论/后续项：是否追加迁移删除历史列 `pause_watcher_during_transfer`；是否重命名 `watcherPaused`；已无读取方的 `scan_fingerprint_v1` 兼容写入是否移除；`migrate`/`clouddiff` 是否也统一事件驱动。
