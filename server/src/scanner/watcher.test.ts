@@ -19,6 +19,7 @@ import {
   isIgnored,
   isIgnoredRelativePath,
   isReadOnlyAccessEvent,
+  isWatcherActive,
   manifestSignatureMatches,
   markSelfUnlinks,
   normalizeWatchPath,
@@ -85,6 +86,82 @@ test('重复 startWatcher 不新开会话（幂等，避免多个 watcher 抢同
   const g1 = currentWatcherGeneration()
   startWatcher()
   assert.equal(currentWatcherGeneration(), g1, '第二次 startWatcher 是空操作，不应递增代数')
+})
+
+test('startWatcher 运行中切模式原地切换：不递增代数、不关闭监听', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-watch-'))
+  const lib = libraryPaths()
+  const prevRoot = lib.root
+
+  t.after(async () => {
+    runWithLibrary(lib, () => stopWatcher())
+    overridePathsForTest({ root: prevRoot })
+    await waitHandleRelease()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  overridePathsForTest({ root: dir })
+  startWatcher()
+  const g1 = currentWatcherGeneration()
+  assert.equal(isWatcherActive(), true)
+
+  // 普通 → 落位采集（同步/导入开始搬运）
+  startWatcher(lib, { onSettledFiles: () => {} })
+  assert.equal(isWatcherActive(), true, '切到采集模式后监听仍常驻')
+  assert.equal(currentWatcherGeneration(), g1, '原地切到采集模式不得 stop/重建底层句柄')
+
+  // 落位采集 → 普通（收尾扫描前切回事件派发）
+  startWatcher(lib)
+  assert.equal(isWatcherActive(), true, '切回普通监听后监听仍常驻')
+  assert.equal(currentWatcherGeneration(), g1, '原地切回普通监听不得 stop/重建底层句柄')
+})
+
+test('startWatcher 落位采集模式用 ignorePath 过滤自身写入根，只回调外部落位文件', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-watch-'))
+  const ownRoot = path.join(dir, 'import')
+  const externalRoot = path.join(dir, 'icloud')
+  fs.mkdirSync(ownRoot, { recursive: true })
+  fs.mkdirSync(externalRoot, { recursive: true })
+  const lib = libraryPaths()
+  const prevRoot = lib.root
+  const collected: string[] = []
+  const isOwnPath = (absPath: string): boolean => {
+    const rel = path.relative(ownRoot, absPath)
+    return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel))
+  }
+
+  t.after(async () => {
+    runWithLibrary(lib, () => stopWatcher())
+    overridePathsForTest({ root: prevRoot })
+    await waitHandleRelease()
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  overridePathsForTest({ root: dir })
+  startWatcher(lib, {
+    onSettledFiles: (paths) => collected.push(...paths),
+    ignorePath: isOwnPath,
+  })
+
+  // 模拟导入自身写入 import/ 根与外部程序往库内写文件：前者必须被过滤，后者正常采集
+  fs.writeFileSync(path.join(ownRoot, 'own.jpg'), 'x')
+  fs.writeFileSync(path.join(externalRoot, 'external.jpg'), 'x')
+
+  const deadline = Date.now() + 6000
+  while (Date.now() < deadline && !collected.some((p) => p.endsWith('external.jpg'))) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(
+    collected.some((p) => p.endsWith('external.jpg')),
+    true,
+    '外部写入应正常进入落位采集回调',
+  )
+  assert.equal(
+    collected.some((p) => p.endsWith('own.jpg')),
+    false,
+    'ignorePath 命中的自身写入根文件不得进入落位采集回调',
+  )
 })
 
 /**

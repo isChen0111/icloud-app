@@ -33,6 +33,13 @@ const {
 } = await import('./sync.js')
 const { getMetaDb, getLibraryById } = await import('../db/libraries.js')
 const { syncStateOf, resetSyncState } = await import('./state.js')
+const { startLocalImport } = await import('../import/index.js')
+const { libraryPathsOf } = await import('../core/libraryRuntime.js')
+const { acquireLibraryTransfer, libraryTransferHolder, resetLibraryTransferLeasesForTest } =
+  await import('../core/libraryTransferLease.js')
+const { currentWatcherGeneration, isWatcherActive, startWatcher, stopWatcher } =
+  await import('../scanner/watcher.js')
+const { closeDbFor } = await import('../db/index.js')
 
 // 重试路径会挂 60s retryTimer、retries 为模块级计数：每个用例后清理，
 // 避免测试进程被残留 timer 拖住不退出、以及重试计数跨用例泄漏
@@ -41,6 +48,7 @@ afterEach(() => {
   resetSyncState(0)
   resetSyncState(999)
   resetRetries()
+  resetLibraryTransferLeasesForTest()
 })
 
 const lib: LibraryRow = {
@@ -411,5 +419,78 @@ test('startSync：authed 且 cookie 在盘 → 放行（守卫不得过度拦截
   } finally {
     config.icloudpdExe = prevExe
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('startSync：同库导入持有租约时在领域层拒绝启动', () => {
+  resetSyncState(995)
+  const dir = cookieDirWithCookie()
+  const held = acquireLibraryTransfer(995, 'import')
+  try {
+    assert.equal(held.ok, true)
+    seedLibrary(995, { account: 'user@example.com', auth_status: 'authed', cookie_dir: dir })
+    const r = startSync(getLibraryById(995)!, 'full')
+    assert.equal(r.ok, false, '同库导入占用租约时同步必须被拒绝')
+    assert.match(r.message, /照片导入进行中/)
+    assert.equal(libraryTransferHolder(995), 'import', '被拒绝的同步不得抢占或破坏导入租约')
+    assert.equal(syncStateOf(995).status, 'idle', '被拒绝不得留下 running 状态')
+  } finally {
+    if (held.ok) held.lease.release()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('startSync：搬运期 watcher 常驻原地切回普通监听，终态释放租约', async () => {
+  resetSyncState(996)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-lease-'))
+  const libRoot = path.join(dir, 'lib')
+  const cacheDir = path.join(dir, 'cache')
+  const cookieDir = path.join(dir, 'cookies')
+  fs.mkdirSync(libRoot, { recursive: true })
+  fs.mkdirSync(cacheDir, { recursive: true })
+  fs.mkdirSync(cookieDir, { recursive: true })
+  fs.writeFileSync(path.join(cookieDir, 'user@example.com'), 'cookie')
+  const prevExe = config.icloudpdExe
+  const row = seedLibrary(996, {
+    account: 'user@example.com',
+    auth_status: 'authed',
+    cookie_dir: cookieDir,
+    library_root: libRoot,
+    cache_dir: cacheDir,
+  })
+  const paths = libraryPathsOf(row)
+  try {
+    config.icloudpdExe = path.join(dir, 'no-such-icloudpd.exe')
+    // 先以普通监听常驻，记录当前代数：搬运期切到落位采集、收尾切回普通监听都必须原地切换，
+    // 若任何一步走了旧实现 stop→start，代数会递增（这里用代数钉住「监听不关闭重建」）。
+    startWatcher(paths)
+    const genIdle = currentWatcherGeneration(paths)
+    assert.equal(isWatcherActive(paths), true)
+
+    const started = startSync(getLibraryById(996)!, 'full')
+    assert.equal(started.ok, true)
+    // startSync 在领域层同步抢占租约：返回瞬间即持有，无需等子进程真正 spawn
+    assert.equal(libraryTransferHolder(996), 'sync', '同步启动瞬间应持有同库租约')
+
+    // 领域层互斥：同步进行中，同库导入必须被拒绝
+    const blocked = startLocalImport(row, path.join(dir, 'src'), 'copy')
+    assert.equal(blocked.ok, false)
+    assert.match(blocked.message, /同步任务执行中/)
+
+    // spawn 失败 → 收尾扫描 → error 终态；期间 watcher 不关闭重建，终态释放租约
+    for (let i = 0; i < 400; i++) {
+      if (syncStateOf(996).status === 'error' && libraryTransferHolder(996) === null) break
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.equal(syncStateOf(996).status, 'error')
+    assert.equal(libraryTransferHolder(996), null, '终态必须释放同库租约')
+    assert.equal(currentWatcherGeneration(paths), genIdle, '搬运与收尾全程不得 stop/重建监听句柄')
+    assert.equal(isWatcherActive(paths), true, '收尾后监听应继续常驻')
+  } finally {
+    config.icloudpdExe = prevExe
+    stopWatcher(paths)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    closeDbFor(paths.dbPath)
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

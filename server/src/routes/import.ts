@@ -33,6 +33,7 @@ import {
 import { checkImportSource } from '../import/guard.js'
 import { isLocalRequest } from '../utils/net.js'
 import { createLogger } from '../core/logger.js'
+import { acquireLibraryTransfer, transferConflictMessage } from '../core/libraryTransferLease.js'
 
 const log = createLogger('import-route')
 
@@ -110,72 +111,86 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     if (isImportBusy()) return reply.code(409).send({ error: '已有导入任务执行中，请等待完成或取消' })
 
     const lib = resolved.lib!
-    const tmpDir = importTempDir(lib.cache_dir, newImportSessionId())
-    await fsp.mkdir(tmpDir, { recursive: true })
-
-    // 流式写盘：逐 part 写进临时目录，保留 webkitRelativePath 相对路径；pipeline 背压不爆内存。
-    // 同时收集前端附带的时间戳字段（mtimes JSON）与落盘清单，写完后统一回设 mtime。
-    let received = 0
-    let mtimesJson: string | undefined
-    const written: { dest: string; rel: string }[] = []
-    /**
-     * 单 part 失败不再中断整批（审查 C-11）：5000 张里 1 个文件写失败，不能让已经传完的
-     * 几个 GB 白费（旧实现在 catch 里连临时目录一起删掉，用户只能从头再传）。
-     * 注：协议层错误（超出总大小限制、连接中断）仍会终止整个请求，那一层不在这里兜。
-     */
-    const failures: { relPath: string; reason: string }[] = []
+    // 上传请求的文件流可能持续数分钟到数十分钟：在开始接收前就占住同库搬运租约，
+    // 期间同库同步/另一次导入都会被领域层拒绝；成功后租约交给导入流水线终态释放。
+    const acquired = acquireLibraryTransfer(lib.id, 'import')
+    if (!acquired.ok) {
+      return reply.code(409).send({ error: transferConflictMessage('import', acquired.heldBy) })
+    }
+    const lease = acquired.lease
+    let leaseHandedOff = false
     try {
-      const parts = request.parts()
-      for await (const part of parts) {
-        if (part.type === 'field') {
-          if (part.fieldname === 'mtimes') mtimesJson = String(part.value ?? '')
-          continue
-        }
-        if (part.type !== 'file') continue
-        try {
-          const rel = sanitizeRelPath(part.filename)
-          const dest = path.join(tmpDir, rel)
-          await fsp.mkdir(path.dirname(dest), { recursive: true })
-          await pipeline(part.file, createWriteStream(dest))
-          written.push({ dest, rel })
-          received++
-        } catch (err) {
-          failures.push({ relPath: part.filename, reason: (err as Error).message })
-        }
-      }
-    } catch (err) {
-      await cleanImportTempDir(tmpDir)
-      return reply.code(400).send({ error: `上传失败：${(err as Error).message}` })
-    }
-    if (received === 0) {
-      await cleanImportTempDir(tmpDir)
-      const first = failures[0]?.reason
-      return reply.code(400).send({ error: first ? `上传失败：${first}` : '未收到任何文件' })
-    }
-    if (failures.length > 0) {
-      log.warn(`[import] 上传阶段 ${failures.length} 个文件失败，其余 ${received} 个继续导入`)
-    }
+      const tmpDir = importTempDir(lib.cache_dir, newImportSessionId())
+      await fsp.mkdir(tmpDir, { recursive: true })
 
-    // 回设 mtime（逐文件容错）：成功恢复的路径传给导入流水线作为「mtime 可信」集合；
-    // 缺失/失败的文件按上传时刻兜底，禁止补写 EXIF。
-    let mtimeInfo: ApplyUploadMtimesResult = { restored: [], missing: [], failed: [] }
-    try {
-      mtimeInfo = await applyUploadMtimes(written, mtimesJson)
-      if (mtimeInfo.failed.length > 0) {
-        log.warn(
-          `[import] 上传时间戳回设失败 ${mtimeInfo.failed.length} 个文件（其余 ${mtimeInfo.restored.length} 个成功）`,
-        )
+      // 流式写盘：逐 part 写进临时目录，保留 webkitRelativePath 相对路径；pipeline 背压不爆内存。
+      // 同时收集前端附带的时间戳字段（mtimes JSON）与落盘清单，写完后统一回设 mtime。
+      let received = 0
+      let mtimesJson: string | undefined
+      const written: { dest: string; rel: string }[] = []
+      /**
+       * 单 part 失败不再中断整批（审查 C-11）：5000 张里 1 个文件写失败，不能让已经传完的
+       * 几个 GB 白费（旧实现在 catch 里连临时目录一起删掉，用户只能从头再传）。
+       * 注：协议层错误（超出总大小限制、连接中断）仍会终止整个请求，那一层不在这里兜。
+       */
+      const failures: { relPath: string; reason: string }[] = []
+      try {
+        const parts = request.parts()
+        for await (const part of parts) {
+          if (part.type === 'field') {
+            if (part.fieldname === 'mtimes') mtimesJson = String(part.value ?? '')
+            continue
+          }
+          if (part.type !== 'file') continue
+          try {
+            const rel = sanitizeRelPath(part.filename)
+            const dest = path.join(tmpDir, rel)
+            await fsp.mkdir(path.dirname(dest), { recursive: true })
+            await pipeline(part.file, createWriteStream(dest))
+            written.push({ dest, rel })
+            received++
+          } catch (err) {
+            failures.push({ relPath: part.filename, reason: (err as Error).message })
+          }
+        }
+      } catch (err) {
+        await cleanImportTempDir(tmpDir)
+        return reply.code(400).send({ error: `上传失败：${(err as Error).message}` })
       }
-    } catch (err) {
-      log.warn('[import] 上传时间戳回设失败:', (err as Error).message)
-    }
+      if (received === 0) {
+        await cleanImportTempDir(tmpDir)
+        const first = failures[0]?.reason
+        return reply.code(400).send({ error: first ? `上传失败：${first}` : '未收到任何文件' })
+      }
+      if (failures.length > 0) {
+        log.warn(`[import] 上传阶段 ${failures.length} 个文件失败，其余 ${received} 个继续导入`)
+      }
 
-    const result = startUploadImport(lib, tmpDir, failures, mtimeInfo)
-    if (!result.ok) {
-      await cleanImportTempDir(tmpDir)
-      return reply.code(409).send({ error: result.message })
+      // 回设 mtime（逐文件容错）：成功恢复的路径传给导入流水线作为「mtime 可信」集合；
+      // 缺失/失败的文件按上传时刻兜底，禁止补写 EXIF。
+      let mtimeInfo: ApplyUploadMtimesResult = { restored: [], missing: [], failed: [] }
+      try {
+        mtimeInfo = await applyUploadMtimes(written, mtimesJson)
+        if (mtimeInfo.failed.length > 0) {
+          log.warn(
+            `[import] 上传时间戳回设失败 ${mtimeInfo.failed.length} 个文件（其余 ${mtimeInfo.restored.length} 个成功）`,
+          )
+        }
+      } catch (err) {
+        log.warn('[import] 上传时间戳回设失败:', (err as Error).message)
+      }
+
+      const result = startUploadImport(lib, tmpDir, failures, mtimeInfo, lease)
+      if (!result.ok) {
+        await cleanImportTempDir(tmpDir)
+        return reply.code(409).send({ error: result.message })
+      }
+      leaseHandedOff = true
+      return reply.send({ ok: true, import: publicImportState(), failures })
+    } finally {
+      // 上传失败/客户端中断/未收到文件/启动被拒：都必须释放提前占住的租约
+      if (!leaseHandedOff) lease.release()
     }
-    return reply.send({ ok: true, import: publicImportState(), failures })
   })
 
   app.get('/api/libraries/:id/import', async (request, reply) => {

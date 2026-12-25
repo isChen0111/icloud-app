@@ -1,19 +1,22 @@
 /**
  * 导入编排入口（路由层调用）
  *
- * 职责：把「停 watcher → importDirectory 归置 → 沿路增量登记 → runScan 收尾兜底 → 恢复 watcher」
- * 串成一条后台任务链。与 icloud 同步**单向**解耦：导入不经过 icloudpd/sync.ts，只复用
- * scanner 的增量登记与完整扫描；但反向不互斥——同步可以在导入进行中启动（审查 C-05/P2-12，尚未修）。
+ * 职责：把「watcher 原地切到落位采集 → importDirectory 归置 → 沿路增量登记 →
+ * watcher 原地切回普通监听 + runScan 收尾兜底」串成一条后台任务链。
+ * 与 icloud 同步共用同库搬运租约（core/libraryTransferLease.ts）：同库同步与导入互斥
+ * （含上传请求仍在流式接收文件的阶段），不同库互不影响。
  *
- * 导入期间停 watcher：归置文件会向 import/ 目录大量写入，watcher 的 awaitWriteFinish
- * 会对每个文件反复 stat 并压成一串重复全库扫描。落位文件由 fsImport 的 onAssetSettled
- * 按「资产组」（主图 + 可选实况视频）直接交给增量登记投递泵，边落位边登记；
- * 收尾仍保留一次完整 runScan 做删除对账、配对兜底与清单收口。
+ * 导入期间监听常驻（不关闭底层句柄）：watcher 原地切到落位采集模式并过滤自身 import/
+ * 目标根，避免批量写入触发整库扫描；落位文件由 fsImport 的 onAssetSettled 按「资产组」
+ * （主图 + 可选实况视频）直接交给增量登记投递泵，边落位边登记；外部写入仍走采集回调。
+ * 收尾先原地切回普通监听，再做一次完整 runScan 做删除对账、配对兜底与清单收口，
+ * 扫描期间的新事件由 watcher 累积 dirty 并在扫描后自动补扫。
  *
  * 运行令牌（审查 C-01）：每次启动分配一个令牌，流水线内部的进度/终态写回都以它为准。
- * 本文件的收尾动作（runScan / 恢复 watcher）同样校验令牌——若已被新任务接管，
- * 这些动作必须交给新任务，否则旧任务会在新导入进行中把 watcher 拉起来。
+ * 本文件的收尾动作（runScan / 切回监听）同样校验令牌——若已被新任务接管，
+ * 这些动作必须交给新任务。
  */
+import path from 'node:path'
 import { importDirectory, cleanupPartFiles, type ImportRunResult } from './fsImport.js'
 import {
   importState,
@@ -23,17 +26,42 @@ import {
   currentImportToken,
   requestImportCancel,
 } from './state.js'
-import { stopWatcher, startWatcher } from '../scanner/watcher.js'
+import { startWatcher } from '../scanner/watcher.js'
 import { runIncrementalRegister, runScan } from '../scanner/index.js'
 import { createRegistrationPump, type RegistrationPump } from '../scanner/registrationPump.js'
 import { libraryImportDir, type LibraryRow } from '../db/libraries.js'
 import type { ImportFailure, ImportMode, ImportOptions } from './types.js'
 import { cleanImportTempDir } from './upload.js'
 import { createLogger } from '../core/logger.js'
-import { libraryPaths, libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, withTaskSlot } from '../core/resources.js'
+import {
+  acquireLibraryTransfer,
+  transferConflictMessage,
+  type LibraryTransferLease,
+} from '../core/libraryTransferLease.js'
 
 const log = createLogger('import')
+
+/** 每个库当前导入任务持有的搬运租约（按任务令牌归属，防止旧任务误释放新任务租约） */
+const importLeases = new Map<number, { token: number; lease: LibraryTransferLease }>()
+
+function attachImportLease(libraryId: number, token: number, lease: LibraryTransferLease): void {
+  importLeases.set(libraryId, { token, lease })
+}
+
+function releaseImportLease(libraryId: number, token: number): void {
+  const entry = importLeases.get(libraryId)
+  if (!entry || entry.token !== token) return
+  importLeases.delete(libraryId)
+  entry.lease.release()
+}
+
+/** 判断 absPath 是否位于 root 目录内（含 root 自身；交给 path.relative 处理盘符/分隔符） */
+function isPathInside(root: string, absPath: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(absPath))
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel))
+}
 
 /**
  * 请求取消当前导入。只置取消信号，**不改 status**：终态由持有令牌的流水线在真正退出时写。
@@ -55,29 +83,38 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
   const owns = (): boolean => token === currentImportToken()
   /** 归置阶段是否已经失败（失败终态优先，不被后面的扫描结果覆盖） */
   let copyFailed = false
-  /** 是否由本任务真的停掉了 watcher（关掉开关时不能误启别人正在用的监听） */
-  let stoppedWatcher = false
   /** 落位路径的增量登记投递泵（边落位边登记；任务结束/被接管时销毁） */
   let registrationPump: RegistrationPump | null = null
   /** 归置阶段的结果（cancelled + 终态文案），由下方统一写入 status */
   let pendingResult: ImportRunResult = { cancelled: false, message: '' }
+  let libPaths: LibraryPaths | null = null
 
   try {
-    const libPaths = libraryPaths()
-    // 搬运期间始终暂停本库 watcher（不再提供用户开关）：fsImport 按资产组回调落位路径，
-    // 直接进增量登记投递泵；收尾完整扫描后恢复监听。避免 awaitWriteFinish 对批量写入反复 stat。
-    stopWatcher()
-    stoppedWatcher = true
+    libPaths = libraryPaths()
+    // 监听常驻：搬运期间原地切到落位采集模式（不 stopWatcher / 不重建底层句柄）。
+    // 过滤自身 import 目标根：这里由 fsImport 按资产组回调落位路径，避免批量写入进待稳定池；
+    // 外部写入（用户/其他程序往库里放文件）仍交给采集回调边落定边登记。
+    const targetRoot = path.resolve(opts.targetRoot)
+    const isOwnImportPath = (absPath: string): boolean => isPathInside(targetRoot, absPath)
     importState.watcherPaused = true
     registrationPump = createRegistrationPump(
       (batch) =>
-        runWithLibrary(libPaths, async () => {
+        runWithLibrary(libPaths!, async () => {
           await runIncrementalRegister('import', batch)
         }),
       {
         onError: (err) =>
           log.warn('[import] 增量登记失败（不影响导入，收尾全量扫描兜底）:', (err as Error).message),
       },
+    )
+    runWithLibrary(libPaths, () =>
+      startWatcher(libPaths!, {
+        onSettledFiles: (absPaths) => {
+          const external = absPaths.filter((p) => !isOwnImportPath(p))
+          if (external.length > 0) registrationPump?.push(external)
+        },
+        ignorePath: isOwnImportPath,
+      }),
     )
     try {
       // 清理上次中断残留的 .part（C-09 的原子写会留下残体）
@@ -113,6 +150,9 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
         : '正在入库…'
     let scanError: Error | null = null
     try {
+      // 先把 watcher 原地切回普通监听（不重建句柄），再投递完增量登记并排收尾完整扫描。
+      // 扫描期间的新写入由普通 watcher 累积 dirty，扫描结束后自动补扫一轮。
+      runWithLibrary(libPaths, () => startWatcher(libPaths!))
       // 先把已落位路径的增量登记全部投递完，再排收尾完整扫描（同库扫描链保证先后顺序）
       await registrationPump?.flush()
       // runScan 与其他扫描源串行（C-05），这里排队等前一轮结束即可。
@@ -136,19 +176,28 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
       }
     }
   } finally {
-    // watcher 恢复放 finally：停 watcher 本身抛错（或被接管）时也不能把库永久置于
-    // 「无监听」状态，否则此后新增文件只能靠手动扫描才发现。
-    // 被接管时不恢复——新任务启动时已 stopWatcher，它自己收尾时再恢复。
-    if (owns()) {
-      // 兜底：任何异常路径都不能让 finishedAt 空着。否则「已取消但未收尾」会永久占住
-      // isImportBusy()，导入与切库/删库全部被卡死，只能重启服务。
-      if (importState.finishedAt == null) importState.finishedAt = new Date().toISOString()
-      importState.phase = 'idle'
-      importState.watcherPaused = false
-      if (stoppedWatcher) startWatcher()
+    try {
+      if (owns()) {
+        // 兜底：任何异常路径都不能让 finishedAt 空着。否则「已取消但未收尾」会永久占住
+        // isImportBusy()，导入与切库/删库全部被卡死，只能重启服务。
+        if (importState.finishedAt == null) importState.finishedAt = new Date().toISOString()
+        importState.phase = 'idle'
+        importState.watcherPaused = false
+        // 兜底恢复普通监听（幂等）：若上面在切回普通监听前就异常退出，这里保证监听仍可用
+        if (libPaths) {
+          try {
+            runWithLibrary(libPaths, () => startWatcher(libPaths!))
+          } catch (err) {
+            log.warn('[import] 恢复目录监听失败:', (err as Error).message)
+          }
+        }
+      }
+    } finally {
+      // 终态/异常路径都必须释放同库搬运租约，否则该库后续同步/导入会一直被 409 拒绝
+      releaseImportLease(opts.libraryId, token)
+      registrationPump?.dispose()
+      registrationPump = null
     }
-    registrationPump?.dispose()
-    registrationPump = null
   }
 }
 
@@ -164,8 +213,13 @@ export function startLocalImport(
   // 显式绑定到目标库作用域：兼容直接调用（测试）与路由请求；同一库互斥、跨库互不影响
   return runWithLibrary(libraryPathsOf(lib), () => {
     if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
+    const acquired = acquireLibraryTransfer(lib.id, 'import')
+    if (!acquired.ok) {
+      return { ok: false, message: transferConflictMessage('import', acquired.heldBy) }
+    }
     resetImportState()
     const token = beginImportRun()
+    attachImportLease(lib.id, token, acquired.lease)
     importState.status = 'running'
     importState.libraryId = lib.id
     importState.source = 'local'
@@ -205,11 +259,24 @@ export function startUploadImport(
   tmpDir: string,
   seedFailures: ImportFailure[] = [],
   mtimeInfo?: { restored: string[]; failed: { rel: string; reason: string }[] },
+  reservedLease?: LibraryTransferLease,
 ): { ok: boolean; message: string } {
   return runWithLibrary(libraryPathsOf(lib), () => {
-    if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
+    if (isImportBusy()) {
+      reservedLease?.release()
+      return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
+    }
+    let lease = reservedLease ?? null
+    if (!lease) {
+      const acquired = acquireLibraryTransfer(lib.id, 'import')
+      if (!acquired.ok) {
+        return { ok: false, message: transferConflictMessage('import', acquired.heldBy) }
+      }
+      lease = acquired.lease
+    }
     resetImportState()
     const token = beginImportRun()
+    attachImportLease(lib.id, token, lease)
     importState.status = 'running'
     importState.libraryId = lib.id
     importState.source = 'upload'

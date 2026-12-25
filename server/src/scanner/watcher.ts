@@ -37,6 +37,8 @@ export { throttleWait }
  */
 export interface WatcherOptions {
   onSettledFiles?: (absPaths: string[]) => void
+  /** 采集模式下的路径过滤（如导入自己写入的目标根）：命中路径不进入待稳定池、不回调 */
+  ignorePath?: (absPath: string) => boolean
 }
 
 const log = createLogger('watcher')
@@ -170,6 +172,8 @@ class WatcherSession {
   scheduler: WatcherScheduler | null = null
   /** 非 null 表示落位采集模式：稳定文件路径走这里，不再 markDirty 派发全库扫描 */
   private collectSink: ((absPaths: string[]) => void) | null = null
+  /** 仅采集模式生效的路径过滤（普通模式恒为 null） */
+  private ignorePath: ((absPath: string) => boolean) | null = null
   private readonly selfUnlinks = new Map<string, number>()
   private selfUnlinkTimer: NodeJS.Timeout | null = null
   private readonly pendingWrites = new Map<string, PendingWrite>()
@@ -227,8 +231,13 @@ class WatcherSession {
     this.settleTimer.unref?.()
   }
 
+  private isModeIgnored(absPath: string): boolean {
+    return this.ignorePath !== null && this.ignorePath(absPath)
+  }
+
   private addPendingWrite(gen: number, absPath: string): void {
     if (gen !== this.gen || !this.active) return
+    if (this.isModeIgnored(absPath)) return
     const existing = this.pendingWrites.get(absPath)
     if (existing) {
       existing.lastChangedAt = Date.now()
@@ -286,6 +295,10 @@ class WatcherSession {
         let ignoredReadOnly = 0
         for (const { absPath, state, st } of results) {
           if (!this.pendingWrites.has(absPath)) continue
+          if (this.isModeIgnored(absPath)) {
+            this.pendingWrites.delete(absPath)
+            continue
+          }
           if (!st) {
             this.pendingWrites.delete(absPath)
             if (!this.collectSink && !consumeSelfUnlink(this.selfUnlinks, absPath)) settledOrGone = true
@@ -358,6 +371,7 @@ class WatcherSession {
     }
     if (isIgnoredRelativePath(rel)) return
     const absPath = path.resolve(root, rel)
+    if (this.isModeIgnored(absPath)) return
 
     if (eventType === 'change') {
       this.addPendingWrite(gen, absPath)
@@ -418,6 +432,7 @@ class WatcherSession {
   private handleChokidarChange(gen: number, root: string, filePath: string): void {
     if (gen !== this.gen || !this.active) return
     const absPath = path.resolve(root, filePath)
+    if (this.isModeIgnored(absPath)) return
     fs.promises.stat(absPath).then(
       (st) => {
         if (gen !== this.gen || !this.active) return
@@ -445,10 +460,12 @@ class WatcherSession {
         ignored: isIgnored,
       })
       const onAddEvent = (p: string): void => {
+        if (this.isModeIgnored(path.resolve(root, p))) return
         if (this.collectSink) this.handleChokidarChange(gen, root, p)
         else this.markDirty(gen, 'chokidar-event')
       }
       const onUnlinkEvent = (p: string): void => {
+        if (this.isModeIgnored(path.resolve(root, p))) return
         if (this.collectSink) return
         if (consumeSelfUnlink(this.selfUnlinks, p)) return
         this.markDirty(gen, 'unlink')
@@ -473,49 +490,75 @@ class WatcherSession {
     }
   }
 
-  /** 启动热监听（同模式幂等；模式不同时先停旧监听再按新模式开启） */
+  /** 创建普通模式的事件派发调度器；采集模式下不创建（返回 null） */
+  private createScheduler(gen: number): WatcherScheduler {
+    return new WatcherScheduler({
+      minIntervalMs: () => config.scanMinIntervalMs,
+      isScanBusy: () => runWithLibrary(this.lib, isScanBusy),
+      waitForScanIdle: () => runWithLibrary(this.lib, waitForScanIdle),
+      dispatch: async (info) => {
+        if (gen !== this.gen || !this.active) return
+        const startedAt = Date.now()
+        log.info(
+          `[watcher] 派发扫描（库 ${this.lib.libraryId ?? '?'}）：合并 ${info.events} 个事件（${info.reasons.join('+') || 'unknown'}${info.followUp ? '，扫描后补扫' : ''}）`,
+        )
+        try {
+          await runWithLibrary(this.lib, () => runScan('watcher', { allowSkipUnchanged: true }))
+          if (gen === this.gen && this.active) {
+            log.info(`[watcher] 扫描完成（耗时 ${Date.now() - startedAt}ms）`)
+          }
+        } catch (err) {
+          if (gen === this.gen && this.active) {
+            log.error(`[watcher] 同步失败: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        }
+      },
+      onError: (err) => {
+        log.error(`[watcher] 调度失败: ${err instanceof Error ? err.message : String(err)}`)
+      },
+    })
+  }
+
+  /**
+   * 启动热监听：
+   *   - 未监听时创建底层句柄；
+   *   - 已监听且同模式幂等（采集模式可更新回调）；
+   *   - 已监听但模式不同时**原地切换**：保留底层句柄、代数与待稳定文件池，
+   *     只替换调度器 / 采集回调，避免收尾切模式时出现监听盲窗口。
+   */
   start(options: WatcherOptions = {}): void {
     const collectSink = options.onSettledFiles ?? null
+    const ignorePath = collectSink ? (options.ignorePath ?? null) : null
     if (this.active) {
       const sameMode = (this.collectSink === null) === (collectSink === null)
-      if (sameMode) return
-      this.stop()
+      if (sameMode) {
+        if (collectSink) {
+          this.collectSink = collectSink
+          this.ignorePath = ignorePath
+        }
+        return
+      }
+      // 原地切模式：不 stop、不递增 gen、不换取 handle
+      if (collectSink) {
+        this.scheduler?.dispose()
+        this.scheduler = null
+      } else {
+        this.scheduler = this.createScheduler(this.gen)
+      }
+      this.collectSink = collectSink
+      this.ignorePath = ignorePath
+      log.info(
+        `[watcher] 监听模式原地切换为${collectSink ? '落位采集（只做增量登记）' : '事件派发扫描'}（保持现有监听句柄，库 ${this.lib.libraryId ?? '?'}）`,
+      )
+      return
     }
     this.collectSink = collectSink
+    this.ignorePath = ignorePath
     this.active = true
     const gen = ++generationCounter
     this.gen = gen
     const root = this.lib.root
-
-    if (!collectSink) {
-      this.scheduler = new WatcherScheduler({
-        minIntervalMs: () => config.scanMinIntervalMs,
-        isScanBusy: () => runWithLibrary(this.lib, isScanBusy),
-        waitForScanIdle: () => runWithLibrary(this.lib, waitForScanIdle),
-        dispatch: async (info) => {
-          if (gen !== this.gen || !this.active) return
-          const startedAt = Date.now()
-          log.info(
-            `[watcher] 派发扫描（库 ${this.lib.libraryId ?? '?'}）：合并 ${info.events} 个事件（${info.reasons.join('+') || 'unknown'}${info.followUp ? '，扫描后补扫' : ''}）`,
-          )
-          try {
-            await runWithLibrary(this.lib, () => runScan('watcher', { allowSkipUnchanged: true }))
-            if (gen === this.gen && this.active) {
-              log.info(`[watcher] 扫描完成（耗时 ${Date.now() - startedAt}ms）`)
-            }
-          } catch (err) {
-            if (gen === this.gen && this.active) {
-              log.error(`[watcher] 同步失败: ${err instanceof Error ? err.message : String(err)}`)
-            }
-          }
-        },
-        onError: (err) => {
-          log.error(`[watcher] 调度失败: ${err instanceof Error ? err.message : String(err)}`)
-        },
-      })
-    } else {
-      this.scheduler = null
-    }
+    this.scheduler = collectSink ? null : this.createScheduler(gen)
 
     const launch = (): void => {
       if (gen !== this.gen || !this.active) return
@@ -558,6 +601,7 @@ class WatcherSession {
     this.gen = ++generationCounter
     this.active = false
     this.collectSink = null
+    this.ignorePath = null
     this.scheduler?.dispose()
     this.scheduler = null
     this.clearPendingWrites()

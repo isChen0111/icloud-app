@@ -76,6 +76,15 @@ test('manifest 集成：第二次自动扫描无变化直接跳过，不写库',
     await runScan('startup', { allowSkipUnchanged: true, enqueueThumbnails: false })
     assert.equal(readManifestHeader(getDb())?.complete, true)
     assert.equal(readMediaManifest(getDb()).size, 1)
+    assert.equal(
+      (
+        getDb().prepare(`SELECT COUNT(*) AS c FROM app_meta WHERE key = 'scan_fingerprint_v1'`).get() as {
+          c: number
+        }
+      ).c,
+      0,
+      '清单体系已独立，扫描不得再写入已废弃的 scan_fingerprint_v1 兼容记录',
+    )
     assert.equal(scanProgress.status, 'done')
     assert.equal(scanProgress.assetsChanged, true, '首轮入库有变化')
     const versionAfterFirst = getDataVersion(getDb())
