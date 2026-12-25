@@ -79,40 +79,39 @@ export function classifySyncFailure(lines: readonly string[]): SyncFailureKind {
 
 export interface StallProgressInput {
   now: number
+  /** 最近一次日志输出或下载文件写入的本地时间戳 */
   lastActivityAt: number
   timeoutMs: number
-  /** 上一次检查观察到的当前下载文件大小；null = 尚未观察到文件 */
-  lastObservedFileSize: number | null
-  /** 本次检查的当前下载文件大小；null = 无法读取（文件尚未出现/已移走） */
-  currentFileSize: number | null
+  /** 下载目录里 .part 临时文件最近一次写入时间；没有临时文件/读不到时为 null */
+  downloadActivityAt?: number | null
 }
 
 export interface StallProgressResult {
   stalled: boolean
   activityAt: number
-  observedFileSize: number | null
 }
 
 /**
  * 同步无进展看门狗的状态推进。
  *
- * 只有「没有任何输出活动，且当前下载文件大小也不变化」才累计停顿；
- * 当前文件在增长（大视频缓慢下载）会刷新活动时间，避免误杀。
+ * 看门狗只认两类真实进展：icloudpd 有新日志输出，或下载目录里的 `.part` 临时文件最近有写入
+ * （由调用方扫描文件 mtime 得到）。两者都没有达到阈值才判定僵死。
+ * 文件时间戳晚于 `now`（时钟偏差或异常 mtime）时忽略，避免每次都刷新到当前时刻导致看门狗永不触发。
  */
 export function evaluateStallProgress(input: StallProgressInput): StallProgressResult {
   let activityAt = input.lastActivityAt
-  let observedFileSize = input.lastObservedFileSize
-
-  if (input.currentFileSize !== null && input.currentFileSize >= 0) {
-    if (input.currentFileSize !== observedFileSize) {
-      observedFileSize = input.currentFileSize
-      activityAt = input.now
-    }
+  const fileActivityAt = input.downloadActivityAt
+  if (
+    typeof fileActivityAt === 'number' &&
+    Number.isFinite(fileActivityAt) &&
+    fileActivityAt <= input.now &&
+    fileActivityAt > activityAt
+  ) {
+    activityAt = fileActivityAt
   }
 
   return {
     stalled: input.timeoutMs > 0 && input.now - activityAt >= input.timeoutMs,
     activityAt,
-    observedFileSize,
   }
 }

@@ -195,6 +195,31 @@ test('handleLine：会话失效输出 → error + 过期文案 + 不自动重试
   assert.match(state.message, /继续拉取/)
 })
 
+test('handleLine：真实带时间戳日志推进阶段文案，Downloaded 才计入已下载', () => {
+  resetSyncState(lib.id)
+  const state = syncStateOf(lib.id)
+  state.status = 'running'
+  state.phase = 'downloading'
+  state.message = '全量拉取开始…'
+
+  handleLine('2026-12-25 12:30:40 DEBUG    Looking up all photos and videos...', lib.id)
+  assert.equal(state.message, '正在读取 iCloud 照片列表…')
+
+  handleLine(
+    '2026-12-25 12:32:18 DEBUG    Downloading F:\\Agent Program\\icloud-app\\d...toLib\\lib1\\icloud\\2025\\02\\24\\IMG_1025.MOV...',
+    lib.id,
+  )
+  assert.equal(state.message, '正在下载 IMG_1025.MOV…')
+  assert.equal(state.downloaded, 0, '开始下载一行不提前计入已下载')
+
+  handleLine(
+    '2026-12-25 12:36:00 INFO     Downloaded F:\\Agent Program\\icloud-app\\icloud-app\\data\\PhotoLib\\lib1\\icloud\\2025\\02\\24\\IMG_1025.MOV',
+    lib.id,
+  )
+  assert.equal(state.downloaded, 1)
+  assert.equal(state.message, '已下载 1 项')
+})
+
 /* ============ 2026-12-24：瞬时网络错误自动重试（2 次：30s / 1m）+ 恢复统一全量 ============ */
 
 function startRunningSync(downloaded: number, kind: 'full' | 'inc' = 'full'): void {

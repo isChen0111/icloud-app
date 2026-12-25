@@ -13,12 +13,13 @@
  *   增量：全量 + --until-found 20
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import fs from 'node:fs'
 import { config } from '../config.js'
 import type { LibraryRow } from '../db/libraries.js'
 import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
 import { syncStateOf, type SyncErrorKind, type SyncTaskState } from './state.js'
 import { classifySyncFailure, evaluateStallProgress, isAuthFailureLine } from './syncFailure.js'
+import { scanDownloadParts } from './downloadActivity.js'
+import { interpretSyncLine } from './progress.js'
 import { cookieExists, isAuthBusyForLibrary } from './auth.js'
 import { isCloudDiffBusyFor } from '../clouddiff/state.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
@@ -77,12 +78,10 @@ interface SyncRuntime {
   registration: RegistrationPump | null
   /** 无进展看门狗定时器 */
   stallTimer: NodeJS.Timeout | null
-  /** 最近一次输出或当前下载文件增长的本地时间戳 */
+  /** 最近一次输出或下载文件写入的本地时间戳 */
   lastActivityAt: number
-  /** 当前正在下载的文件路径（解析自 Downloading 行，用于看门狗判断文件是否还在增长） */
-  activeDownloadPath: string | null
-  /** 上一次看门狗检查观察到的当前下载文件大小 */
-  lastObservedFileSize: number | null
+  /** 本次尝试已核对到的本地已有文件数（仅用于界面阶段文案） */
+  skippedExisting: number
   /** 本次尝试的输出尾部（分类只分析本次尝试） */
   attemptLines: string[]
 }
@@ -106,8 +105,7 @@ function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
       registration: null,
       stallTimer: null,
       lastActivityAt: 0,
-      activeDownloadPath: null,
-      lastObservedFileSize: null,
+      skippedExisting: 0,
       attemptLines: [],
     }
     runtimes.set(libraryId, rt)
@@ -165,8 +163,7 @@ export function resetRetries(libraryId?: number): void {
     rt.networkRetries = 0
     // 单测不经过 spawnProcess，手动清掉本次尝试尾部，模拟真实任务的干净起点
     rt.attemptLines = []
-    rt.activeDownloadPath = null
-    rt.lastObservedFileSize = null
+    rt.skippedExisting = 0
   }
   if (libraryId === undefined) {
     for (const rt of runtimes.values()) resetOne(rt)
@@ -218,35 +215,30 @@ function killProcess(rt: SyncRuntime): void {
 /**
  * 看门狗周期检查（导出供单测注入时间）。
  *
- * 只有进程还活着、没有新输出、下载计数没增长，且当前下载文件大小也没变化达到阈值，
- * 才判定僵死；触发后先杀本地进程树，再按瞬时网络中断进入自动重试。
+ * 判定依据只有两类真实进展：
+ *   1. icloudpd 有新日志输出；
+ *   2. 下载目录里的 `.part` 临时文件最近有写入（按 mtime 判断，不猜日志里的截断路径）。
+ * 两者都超过阈值没有更新，才判定僵死；触发后先杀本地进程树，再按瞬时网络中断自动重试。
  */
 export function checkSyncStall(libraryId: number = currentId(), now: number = Date.now()): boolean {
   const rt = runtimes.get(libraryId)
   const state = syncStateOf(libraryId)
   if (!rt || !rt.proc || state.status !== 'running' || state.phase !== 'downloading') return false
 
-  let currentFileSize: number | null = null
-  if (rt.activeDownloadPath) {
-    try {
-      currentFileSize = fs.statSync(rt.activeDownloadPath).size
-    } catch {
-      currentFileSize = null
-    }
-  }
+  const downloadActivityAt = rt.lib
+    ? scanDownloadParts(libraryIcloudDir(rt.lib.library_root)).newestMtimeMs
+    : null
   const result = evaluateStallProgress({
     now,
     lastActivityAt: rt.lastActivityAt,
     timeoutMs: config.syncStallTimeoutMs,
-    lastObservedFileSize: rt.lastObservedFileSize,
-    currentFileSize,
+    downloadActivityAt,
   })
   rt.lastActivityAt = result.activityAt
-  rt.lastObservedFileSize = result.observedFileSize
   if (!result.stalled) return false
 
   log.warn(
-    `[sync] 看门狗：库 ${libraryId} 超过 ${Math.round(config.syncStallTimeoutMs / 1000)} 秒无进展，终止本地 icloudpd 并按网络中断重试`,
+    `[sync] 看门狗：库 ${libraryId} 超过 ${Math.round(config.syncStallTimeoutMs / 1000)} 秒无日志输出、下载目录也没有临时文件写入，终止本地 icloudpd 并按网络中断重试`,
   )
   const lib = rt.lib
   killProcess(rt)
@@ -329,8 +321,7 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   rt.registration?.dispose()
   rt.registration = null
   rt.lastActivityAt = Date.now()
-  rt.activeDownloadPath = null
-  rt.lastObservedFileSize = null
+  rt.skippedExisting = 0
   rt.attemptLines = []
   spawnOnce(rt, lib, kind)
   return { ok: true, message: '已启动' }
@@ -361,10 +352,9 @@ function spawnOnce(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc', start
 
 function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): void {
   const state = syncStateOf(lib.id)
-  // 每次尝试重置输出尾部与进度观察点：分类只分析本次尝试
+  // 每次尝试重置输出尾部与进度计数：分类只分析本次尝试，阶段提示从本次尝试重新累计
   rt.attemptLines = []
-  rt.activeDownloadPath = null
-  rt.lastObservedFileSize = null
+  rt.skippedExisting = 0
   rt.lastActivityAt = Date.now()
   state.retryAt = null
   const args = [
@@ -652,25 +642,17 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
   }
   if (state.status !== 'running' || state.phase === 'finalizing') return
   rt.lastActivityAt = Date.now()
-  const text = line.trim()
+  const text = raw
 
-  if (/downloading\s+[a-z]:[\\/]/i.test(text)) {
-    state.downloaded += 1
-    state.message = `已下载 ${state.downloaded} 项`
-    // 解析当前下载文件路径，供看门狗在长时间无新日志时判断文件大小是否还在增长
-    const m = text.match(/^Downloading\s+(.+)$/i)
-    if (m) {
-      let candidate = m[1].trim()
-      if (/^["'].*["']$/.test(candidate)) candidate = candidate.slice(1, -1)
-      candidate = candidate.replace(/(?:\.\.\.|…)\s*$/, '')
-      if (/^[a-z]:[\\/]/i.test(candidate)) {
-        rt.activeDownloadPath = candidate
-        rt.lastObservedFileSize = null
-      }
+  // 展示层阶段文案与「已下载」计数：日志解析失败只影响提示，不参与看门狗/调度判断
+  const progress = interpretSyncLine(text, rt)
+  if (progress) {
+    if (progress.completed) {
+      state.downloaded += 1
+      state.message = `已下载 ${state.downloaded} 项`
+    } else if (progress.message) {
+      state.message = progress.message
     }
-    rt.lastActivityAt = Date.now()
-  } else if (/^downloading/i.test(text)) {
-    state.message = '正在下载…'
   }
 
   // Apple 端索引未完成：等待后自动重试（最多 5 次）
