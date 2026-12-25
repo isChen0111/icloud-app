@@ -211,6 +211,27 @@ export function saveMediaManifest(db: Database.Database, files: readonly RawFile
   tx()
 }
 
+/**
+ * 增量登记专用：把已成功入库的文件合并进清单（新增或更新签名），不改清单头。
+ *
+ * 只对已存在 `complete=true` 清单的库才有意义：这样后续扫描看清单时新文件不再算差异，
+ * 收尾全量扫描只需做删除/配对对账；若清单本就不完整，下一次全量扫描会完整重建。
+ */
+export function upsertMediaManifest(db: Database.Database, files: readonly RawFile[]): void {
+  if (files.length === 0) return
+  const tx = db.transaction(() => {
+    const stmt = db.prepare(
+      `INSERT INTO media_manifest (rel_path, kind, size, mtime_ms) VALUES (?, ?, ?, ?)
+       ON CONFLICT(rel_path) DO UPDATE SET
+         kind = excluded.kind, size = excluded.size, mtime_ms = excluded.mtime_ms`,
+    )
+    for (const f of files) {
+      stmt.run(manifestKey(f.relPath), f.kind, f.size, f.mtimeMs)
+    }
+  })
+  tx()
+}
+
 /** 标记清单不可信（头信息置 incomplete），下一次自动扫描将完整重探并重建。 */
 export function markManifestIncomplete(db: Database.Database): void {
   const header = readManifestHeader(db)

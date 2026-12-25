@@ -16,7 +16,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fs from 'node:fs'
 import { getCurrentLibrary } from '../context.js'
 import { getDb } from '../db/index.js'
-import { registerThumbnailCancelled, runInteractiveThumbnail } from '../pipeline/queue.js'
+import {
+  promoteQueuedThumbnail,
+  registerThumbnailCancelled,
+  runInteractiveThumbnail,
+} from '../pipeline/queue.js'
 import {
   ensureThumbnail,
   ensureSize,
@@ -84,6 +88,9 @@ async function generateViaQueue(
   assetId: number,
   size: ThumbSize,
 ): Promise<string | null> {
+  // 视口请求优先：若该资产的后台预热只是排在队列里还没开始，取消它，由本次交互任务接管；
+  // 已开始执行的不抢占，ensureThumbnail 的 in-flight 去重会共享同一份结果。
+  promoteQueuedThumbnail(assetId, size)
   return runInteractiveThumbnail<string | null>(() => {
     // F-02 轻量版：任务开始执行时客户端已断开 → 跳过生成，仅计数（快速滚动离屏请求）
     if (clientDisconnected(req)) {

@@ -107,6 +107,19 @@ describe('gridThumbnailScheduler', () => {
     expect(loaded).toEqual([1])
   })
 
+  it('滚出预载区的待加载项不会被丢弃：滚回来后重新派发（滚动取消恢复）', async () => {
+    const el = makeCell(VIEWPORT + MARGIN + 300) // 远离视口，暂不加载
+    request(1, el)
+    await frame()
+    expect(loaded).toEqual([])
+
+    // 用户滚回这一格的可视范围 → 下一帧恢复派发，无需重新注册
+    stubRect(el, 50, 150)
+    scheduler.onScroll()
+    await frame()
+    expect(loaded).toEqual([1])
+  })
+
   it('可见的优先于预载区的；同档按距离近的优先', async () => {
     scheduler.setMaxConcurrentRequests(1)
     // 先注册远的，再注册可见的：顺序必须由几何决定，而不是注册先后

@@ -2,12 +2,12 @@
  * 导入核心流水线（本机迁移与上传共用）
  *
  * 职责边界：只负责「把文件按拍摄日期归置到 import/YYYY/MM/DD/」，不写 DB、不做配对入库。
- * 落库统一交给 scanner 的 runScan()（由编排层调用），复用缩略图预热与删除对账。
+ * 落库统一交给 scanner 的增量登记 / runScan()（由编排层调用）。
  *
- * 「归置期间也要边导边看」的职责分界（2026-11-03）：本文件**不 import scanner 的
- * runScan**（否则形成 import → scanner 的反向依赖，且每次落位都直接触发全库扫描，
- * 阈值与单飞逻辑会散落在循环里）。改为经 `hooks.onFileSettled` 通知编排层，由它决定
- * 什么时候派发周期扫描。
+ * 「归置期间也要边导边看」的职责分界（2026-11-03，2026-12-25 改为资产组回调）：
+ * 本文件不 import scanner（避免 import → scanner 反向依赖）。改为在**一个资产组**
+ * （主图 + 可选实况视频）全部处理完后，经 `hooks.onAssetSettled` 把本组实际落位的路径
+ * 一次性交给编排层做增量登记——实况主图与视频天然同批登记，不会被拆开入库。
  *
  * 关键正确性（见计划 §四）：
  *   复制时用 fs.cp({ preserveTimestamps: true }) 保留源文件 mtime——无 EXIF 的文件归置到
@@ -142,21 +142,21 @@ export interface ImportRunResult {
 }
 
 /**
- * 归置过程的观察钩子（2026-11-03，为「边导边看」而加）。
+ * 归置过程的观察钩子（为「边导边看」而加）。
  *
- * 本文件只负责归置、不写 DB，所以扫不扫描由**编排层**决定：编排层注入钩子，
- * 在里面按「攒够 N 个文件 + 距上次够久」派发一次 runScan。这样既不用让 fsImport
- * 反向依赖 scanner，也能让本机迁移与上传两条入口共用同一套触发逻辑。
+ * 本文件只负责归置、不写 DB，所以增量登记由**编排层**决定：编排层注入钩子，
+ * 用落位路径直接驱动增量登记；本机迁移与上传两条入口共用同一套逻辑。
  */
 export interface ImportHooks {
   /**
-   * 单个文件「落位 + 补写 EXIF」完成后回调，参数为累计已处理文件数。
+   * 单个资产组（主图 + 可选实况视频）的全部文件处理完后回调一次。
    *
-   * 判重跳过的（skipped）与失败的不回调——它们没有产生新文件，扫描看不到东西。
-   * 调用点在内层文件循环末尾（patchExif 之后），因此回调时该文件已是最终形态；
-   * 回调**不能阻塞归置**（编排层内部用 fire-and-forget），否则每个周期都要停顿一轮扫描。
+   * - 参数 `landedPaths` 只包含本组真正落位成功（新增）的文件绝对路径；判重跳过/失败不放入。
+   * - 本组一个文件都没落位时不回调。
+   * - 实况主图与视频同属一个资产组，因此会一起交给增量登记（即使视频耗时更久，也等同组完成后才回调）。
+   * - 回调**不能阻塞归置**（编排层内部交给投递泵异步处理）。
    */
-  onFileSettled?: (processed: number) => void
+  onAssetSettled?: (processed: number, landedPaths: readonly string[]) => void
 }
 
 /**
@@ -315,11 +315,15 @@ export async function importDirectory(
     }
     const ymd = dateToDir(date.iso)
     const dayDir = path.join(opts.targetRoot, ymd)
+    /** 本资产组实际落位成功的路径（主图 + 实况视频），组处理完后一次性回调 */
+    const assetLandedPaths: string[] = []
 
     for (const f of parts) {
       if (stopped()) break
       /** 这个文件是否真的落位了（判重跳过或复制失败都不算） */
       let landed = false
+      /** 落位后的最终路径（只有 landed=true 时有效），供增量登记定位文件 */
+      let landedPath: string | undefined
       try {
         // 审查 C-08：建目录放在 per-file try 里。旧实现放在循环外的资产循环顶部，
         // 目标盘满 / 目录被占用时异常会直接冲到编排层 → status='error'，
@@ -338,9 +342,11 @@ export async function importDirectory(
         } else if (opts.mode === 'copy') {
           await copyAtomically(f.absPath, targetPath)
           landed = true
+          landedPath = targetPath
         } else {
           await moveFileCrossSafe(f.absPath, targetPath)
           landed = true
+          landedPath = targetPath
         }
         // 补写在落位之后：此时文件已归位，写失败也不会污染源文件；skipped 的不补（上次已补过）。
         // canPatchExif=false（上传时刻兜底）禁止把上传时间固化进 EXIF。
@@ -356,9 +362,11 @@ export async function importDirectory(
       }
       processed++
       if (owns()) importState.processedFiles = processed
-      // 落位后才通知编排层（判重跳过/失败的不算）：它可能据此派发一轮扫描
-      if (landed) hooks.onFileSettled?.(processed)
+      // 落位成功才收进本组路径（判重跳过/失败的不算）
+      if (landed && landedPath) assetLandedPaths.push(landedPath)
     }
+    // 整组（主图 + 实况视频）处理完才回调：实况两半一起登记，避免先后拆成两个资产
+    if (assetLandedPaths.length > 0) hooks.onAssetSettled?.(processed, assetLandedPaths)
     // 每处理若干资产让出一次事件循环，避免大目录导入期间阻塞 HTTP 轮询
     if (processed % 10 === 0) await yieldToEventLoop()
   }

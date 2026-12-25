@@ -23,9 +23,8 @@ import { cookieExists, isAuthBusyForLibrary } from './auth.js'
 import { isCloudDiffBusyFor } from '../clouddiff/state.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, resourceProfile } from '../core/resources.js'
-import { createAdaptivePreviewScan, type AdaptivePreviewScan } from '../scanner/previewScan.js'
-import { runScan } from '../scanner/index.js'
-import { scanProgressOf } from '../scanner/state.js'
+import { runIncrementalRegister, runScan } from '../scanner/index.js'
+import { createRegistrationPump, type RegistrationPump } from '../scanner/registrationPump.js'
 import { startWatcher, stopWatcher } from '../scanner/watcher.js'
 import { createLogger } from '../core/logger.js'
 
@@ -70,12 +69,12 @@ interface SyncRuntime {
   slotRelease: (() => void) | null
   /** 任务绑定的库路径（异步回调里不依赖上下文，始终按库作用域派发扫描/恢复监听） */
   paths: LibraryPaths | null
-  /** 本任务是否真的停掉了 watcher（开关关闭时不能误启/误停） */
+  /** 本任务是否已进入搬运期（watcher 已切到落位采集模式，结束时必须先收尾扫描再恢复普通监听） */
   pausedWatcher: boolean
   /** 是否正在收尾（最终全量扫描 + 恢复监听），防止重入/重复派发 */
   finalizing: boolean
-  /** 搬运期间的自适应预览扫描触发器（仅暂停 watcher 时存在） */
-  preview: AdaptivePreviewScan | null
+  /** 落位路径的增量登记投递泵（watcher 采集模式把稳定文件交给它；收尾前 flush） */
+  registration: RegistrationPump | null
   /** 无进展看门狗定时器 */
   stallTimer: NodeJS.Timeout | null
   /** 最近一次输出或当前下载文件增长的本地时间戳 */
@@ -104,7 +103,7 @@ function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
       paths: null,
       pausedWatcher: false,
       finalizing: false,
-      preview: null,
+      registration: null,
       stallTimer: null,
       lastActivityAt: 0,
       activeDownloadPath: null,
@@ -327,7 +326,8 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   rt.paths = libraryPathsOf(lib)
   rt.pausedWatcher = false
   rt.finalizing = false
-  rt.preview = null
+  rt.registration?.dispose()
+  rt.registration = null
   rt.lastActivityAt = Date.now()
   rt.activeDownloadPath = null
   rt.lastObservedFileSize = null
@@ -381,26 +381,26 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   if (kind === 'inc') args.push('--until-found', String(Math.max(1, lib.until_found || 20)))
   if (lib.recent_limit > 0) args.push('--recent', String(lib.recent_limit))
 
-  // 暂停目录监听：批量下载时 watcher 的 awaitWriteFinish 会反复 stat 每个文件、
-  // 并把扫描压成一串重复全库扫描。暂停后改用自适应预览扫描（首屏快、后续稀）+ 结束时全量扫描。
-  // 默认开启，可在「设置 → 照片库 → 高级/性能」按库关闭以保留实时监听。
-  if (!rt.pausedWatcher && lib.pause_watcher_during_transfer !== 0) {
+  // 搬运期间 watcher 切到落位采集模式（不再提供用户开关）：
+  // 不派发整库扫描，只把写完稳定的媒体文件路径交给投递泵，按事件驱动增量登记
+  // （ADR-0014）；结束时仍做一次完整 runScan 做删除对账/配对兜底，再恢复普通监听。
+  if (!rt.pausedWatcher) {
     const paths = rt.paths ?? libraryPathsOf(lib)
     rt.paths = paths
-    runWithLibrary(paths, () => stopWatcher())
+    const pump = createRegistrationPump(
+      (batch) =>
+        runWithLibrary(paths, async () => {
+          await runIncrementalRegister('sync', batch)
+        }),
+      {
+        onError: (err) =>
+          log.warn('[sync] 增量登记失败（不影响同步，收尾全量扫描兜底）:', (err as Error).message),
+      },
+    )
+    rt.registration = pump
+    runWithLibrary(paths, () => startWatcher(paths, { onSettledFiles: (absPaths) => pump.push(absPaths) }))
     rt.pausedWatcher = true
     state.watcherPaused = true
-    rt.preview = createAdaptivePreviewScan({
-      source: 'sync',
-      everyFiles: config.importScanEveryFiles,
-      minIntervalMs: config.importScanMinIntervalMs,
-      isScanBusy: () => scanProgressOf(lib.id).status === 'scanning',
-      dispatch: () =>
-        runWithLibrary(paths, async () => {
-          await runScan('sync')
-        }),
-      onError: (err) => log.warn('[sync] 预览扫描失败（不影响同步）:', (err as Error).message),
-    })
   }
 
   const child = spawn(config.icloudpdExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
@@ -521,10 +521,10 @@ function handleNetworkInterruption(
 }
 
 /**
- * 收尾（仅当本任务暂停过 watcher 时走这里）：
- * 先按库作用域做最终全量扫描（把下载/取消/异常退出前落盘的文件全部入库），
- * 再恢复 watcher，最后才写终态。期间保持 status='running' + phase='finalizing'，
- * 所以任务仍占着库、不会被新同步/导入误插队，前端也会隐藏取消按钮并展示收尾文案。
+ * 收尾（仅当本任务进入过搬运期时走这里）：
+ * 先停落位采集 watcher 并把投递泵里剩余路径登记完，再按库作用域做最终全量扫描
+ * （删除对账、实况配对兜底、漏事件兜底），然后恢复普通 watcher，最后才写终态。
+ * 期间保持 status='running' + phase='finalizing'，所以任务仍占着库、不会被新同步/导入误插队。
  */
 function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): void {
   if (rt.finalizing) return
@@ -548,6 +548,14 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
   const paths = rt.paths ?? libraryPathsOf(lib)
   void runWithLibrary(paths, async () => {
     try {
+      // 先停采集 watcher，再把已落稳但还没投递的路径登记完，最后排完整扫描兜底
+      stopWatcher()
+      const pump = rt.registration
+      if (pump) {
+        await pump.flush()
+        pump.dispose()
+        rt.registration = null
+      }
       await runScan('sync')
     } catch (err) {
       log.warn('[sync] 收尾全量扫描失败:', (err as Error).message)
@@ -559,6 +567,8 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
     .finally(() => {
       // 已被销毁（删库）时不要恢复监听，也不要写状态
       if (runtimes.get(lib.id) !== rt) return
+      rt.registration?.dispose()
+      rt.registration = null
       try {
         runWithLibrary(paths, () => startWatcher())
       } catch (err) {
@@ -566,7 +576,6 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
       }
       rt.pausedWatcher = false
       rt.finalizing = false
-      rt.preview = null
       applySyncOutcome(lib, state, outcome)
     })
 }
@@ -660,8 +669,6 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
       }
     }
     rt.lastActivityAt = Date.now()
-    // 暂停 watcher 时按自适应节奏做预览扫描：首屏快（少量文件+短间隔），后续逐次变稀
-    rt.preview?.onProgress(state.downloaded)
   } else if (/^downloading/i.test(text)) {
     state.message = '正在下载…'
   }
@@ -754,6 +761,8 @@ export function disposeSyncRuntime(libraryId: number): void {
   if (rt) {
     clearTimers(libraryId)
     killProcess(rt)
+    rt.registration?.dispose()
+    rt.registration = null
     runtimes.delete(libraryId)
   }
 }

@@ -50,7 +50,6 @@ function toPublic(row: LibraryRow) {
     untilFound: row.until_found,
     recentLimit: row.recent_limit,
     detailCacheDays: row.detail_cache_days,
-    pauseWatcherDuringTransfer: row.pause_watcher_during_transfer !== 0,
   }
 }
 
@@ -131,7 +130,6 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
         untilFound: body.untilFound,
         recentLimit: body.recentLimit,
         detailCacheDays: body.detailCacheDays,
-        pauseWatcherDuringTransfer: body.pauseWatcherDuringTransfer,
       })
       const updated = getLibraryById(id)!
       return reply.send({
@@ -140,7 +138,6 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
           untilFound: updated.until_found,
           recentLimit: updated.recent_limit,
           detailCacheDays: updated.detail_cache_days,
-          pauseWatcherDuringTransfer: updated.pause_watcher_during_transfer !== 0,
         },
       })
     },

@@ -18,11 +18,14 @@ import path from 'node:path'
 import sharp from 'sharp'
 import { config } from '../config.js'
 import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
+import { resourceProfile } from '../core/resources.js'
+import { resourceScheduler } from '../core/resourceScheduler.js'
 import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import {
-  beginThumbnailBatch,
+  cancelAssetThumbnailWork,
   clearThumbnailQueue,
+  disposeThumbnailLedger,
   enqueueAsset,
   getQueueMetrics,
   getThumbnailProgress,
@@ -30,8 +33,9 @@ import {
   runInteractiveThumbnail,
   waitForLibraryThumbnailIdle,
   waitForThumbnailIdle,
+  wakeThumbnailQueue,
 } from './queue.js'
-import { inFlightKey } from './thumbnails.js'
+import { assetRevision, inFlightKey, thumbCachePath } from './thumbnails.js'
 
 test('R-06：换代后排队中的任务立即结束，Promise 不悬挂', async () => {
   // 占满全部并发槽位（槽位数 = config.thumbConcurrency，默认 8）
@@ -68,7 +72,7 @@ test('R-06：换代后排队中的任务立即结束，Promise 不悬挂', async
   await Promise.all(blockers)
 })
 
-test('3-6：缩略图账本按库分片，切库不串进度', () => {
+test('3-6：缩略图进度按数据库统计，切库不串进度', () => {
   const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-ledger-a-'))
   const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-ledger-b-'))
   const original = { ...libraryPaths() }
@@ -82,7 +86,7 @@ test('3-6：缩略图账本按库分片，切库不串进度', () => {
     })
   }
   try {
-    // A 库：3 条待生成
+    // A 库：3 条待生成（数据库 pending 即待办，不再需要内存 beginThumbnailBatch）
     useLib(1, dirA)
     const dbA = getDb()
     const insert = dbA.prepare(
@@ -92,25 +96,24 @@ test('3-6：缩略图账本按库分片，切库不串进度', () => {
          480, 'dir', 'dir', 'medium', 'second', '2026-01-01T00:00:00+08:00')`,
     )
     for (let i = 1; i <= 3; i++) insert.run(`a${i}.jpg`, `a${i}.jpg`)
-    beginThumbnailBatch()
     const progressA = getThumbnailProgress()
     assert.equal(progressA.status, 'preparing')
     assert.equal(progressA.pending, 3, 'A 库应有 3 条待生成')
 
-    // 切到 B 库（空库，从没跑过批次）→ 绝不能读到 A 库的数字
+    // 切到 B 库（空库）→ 绝不能读到 A 库的数字
     useLib(2, dirB)
     getDb()
     const progressB = getThumbnailProgress()
     assert.deepEqual(
       progressB,
       { status: 'idle', total: 0, processed: 0, completed: 0, pending: 0, failed: 0 },
-      'B 库账本应是空的',
+      'B 库进度应是空的（从数据库现算）',
     )
 
-    // 切回 A 库 → 原来的进度还在（分片是「各记各的」，不是「切库就清空」）
+    // 切回 A 库 → 数据库里的待办还在
     useLib(1, dirA)
     getDb()
-    assert.deepEqual(getThumbnailProgress(), progressA, '切回 A 库应恢复它自己的账本')
+    assert.deepEqual(getThumbnailProgress(), progressA, '切回 A 库应恢复它自己的进度')
   } finally {
     closeDb()
     overridePathsForTest(original)
@@ -307,4 +310,304 @@ test('R-07：in-flight 键带库标识，不同库的同 id 不共键', () => {
   assert.equal(a, inFlightKey(42, 'grid', '/tmp/lib1/library.db'))
   // 同库同 id 不同档位 → 也必须不同（grid / detail 是两档缓存）
   assert.notEqual(a, inFlightKey(42, 'detail', '/tmp/lib1/library.db'))
+})
+
+/* ---------------- ADR-0014：数据库待办 + 懒加载 + 修订/取消保护 ---------------- */
+
+function makePendingLib(id: number, dir: string): LibraryPaths {
+  return {
+    libraryId: id,
+    root: path.join(dir, 'photos'),
+    cacheDir: path.join(dir, 'cache'),
+    dbPath: path.join(dir, 'cache', 'library.db'),
+    cookieDir: '',
+  }
+}
+
+/** 写一张真实 JPEG 并入库一行（带真实文件签名，供修订校验测试用） */
+async function seedRealPendingAsset(
+  lib: LibraryPaths,
+  relPath = path.join('import', '2026', '01', '01', 'a.jpg'),
+): Promise<{ id: number; rev: string; abs: string }> {
+  const abs = path.join(lib.root, relPath)
+  fs.mkdirSync(path.dirname(abs), { recursive: true })
+  await sharp({ create: { width: 32, height: 32, channels: 3, background: '#808080' } })
+    .jpeg()
+    .toFile(abs)
+  const st = fs.statSync(abs)
+  const size = st.size
+  const mtime = Math.trunc(st.mtimeMs)
+  let id = 0
+  runWithLibrary(lib, () => {
+    const info = getDb()
+      .prepare(
+        `INSERT INTO assets (file_path, type, filename, taken_at_utc, taken_at_local,
+           tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw,
+           file_size, file_mtime)
+         VALUES (?, 'photo', 'a.jpg', '2015-02-19T06:12:00.000Z', '2015-02-19T14:12:00+08:00',
+           480, 'exif', 'exif', 'high', 'second', '2015-02-19T14:12:00+08:00', ?, ?)`,
+      )
+      .run(relPath, size, mtime)
+    id = Number(info.lastInsertRowid)
+  })
+  return { id, rev: assetRevision(size, mtime), abs }
+}
+
+/** 占满全部总计算预算（交互车道），让随后提交的后台任务只能排队 */
+async function occupyAllSlots(lib: LibraryPaths): Promise<() => Promise<void>> {
+  const budget = Math.max(1, resourceProfile.thumb.total)
+  const release: (() => void)[] = []
+  const blockers = runWithLibrary(lib, () =>
+    Array.from({ length: budget }, () =>
+      runInteractiveThumbnail(
+        () =>
+          new Promise<void>((resolve) => {
+            release.push(resolve)
+          }),
+      ),
+    ),
+  )
+  const started = Date.now()
+  while (getQueueMetrics().running < budget) {
+    if (Date.now() - started > 3000) throw new Error('占位任务未在 3s 内占满总预算')
+    await new Promise((r) => setTimeout(r, 5))
+  }
+  return async () => {
+    for (const done of release) done()
+    await Promise.all(blockers)
+    await waitForThumbnailIdle()
+  }
+}
+
+test('ADR-0014：重启恢复——内存无投影时 wake 从数据库 pending 懒加载并生成', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-restart-'))
+  const lib = makePendingLib(301, dir)
+  try {
+    const { id } = await seedRealPendingAsset(lib)
+    runWithLibrary(lib, () => {
+      assert.equal(getThumbnailProgress().pending, 1)
+      // 模拟服务重启后首次打开库：只有内存队列为空 + 数据库 pending
+      wakeThumbnailQueue()
+    })
+    await waitForThumbnailIdle()
+    assert.equal(fs.existsSync(thumbCachePath('grid', id, lib.cacheDir)), true, '重启后应恢复并生成缩略图')
+    runWithLibrary(lib, () => {
+      const row = getDb().prepare(`SELECT thumb_status FROM assets WHERE id = ?`).get(id) as {
+        thumb_status: string
+      }
+      assert.equal(row.thumb_status, 'done')
+      const progress = getThumbnailProgress()
+      assert.equal(progress.status, 'done')
+      assert.equal(progress.completed, 1)
+      assert.equal(progress.pending, 0)
+    })
+  } finally {
+    runWithLibrary(lib, () => clearThumbnailQueue(301))
+    disposeThumbnailLedger(301)
+    closeDb()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ADR-0014：懒加载时发现缓存已存在 → 直接补记 done，不重复生成', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-reconcile-'))
+  const lib = makePendingLib(302, dir)
+  try {
+    let id = 0
+    runWithLibrary(lib, () => {
+      const info = getDb()
+        .prepare(
+          `INSERT INTO assets (file_path, type, filename, taken_at_utc, taken_at_local,
+             tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
+           VALUES ('import/a.jpg', 'photo', 'a.jpg', '2015-02-19T06:12:00.000Z', '2015-02-19T14:12:00+08:00',
+             480, 'exif', 'exif', 'high', 'second', '2015-02-19T14:12:00+08:00')`,
+        )
+        .run()
+      id = Number(info.lastInsertRowid)
+    })
+    fs.mkdirSync(path.dirname(thumbCachePath('grid', id, lib.cacheDir)), { recursive: true })
+    fs.writeFileSync(thumbCachePath('grid', id, lib.cacheDir), 'cached-webp')
+    runWithLibrary(lib, () => wakeThumbnailQueue())
+    await waitForThumbnailIdle()
+    runWithLibrary(lib, () => {
+      const row = getDb().prepare(`SELECT thumb_status, thumb_error FROM assets WHERE id = ?`).get(id) as {
+        thumb_status: string
+        thumb_error: string | null
+      }
+      assert.deepEqual([row.thumb_status, row.thumb_error], ['done', null])
+      assert.equal(getThumbnailProgress().pending, 0)
+    })
+  } finally {
+    runWithLibrary(lib, () => clearThumbnailQueue(302))
+    disposeThumbnailLedger(302)
+    closeDb()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ADR-0014：懒加载只维持有限内存水位，不会把全部待办一次性塞进调度队列', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-watermark-'))
+  const lib = makePendingLib(303, dir)
+  let releaseAll: (() => Promise<void>) | null = null
+  try {
+    const total = 40
+    runWithLibrary(lib, () => {
+      const insert = getDb().prepare(
+        `INSERT INTO assets (file_path, type, filename, taken_at_utc, taken_at_local,
+           tz_offset_minutes, tz_source, date_source, date_confidence, date_precision, date_raw)
+         VALUES (?, 'photo', ?, '2015-02-19T06:12:00.000Z', '2015-02-19T14:12:00+08:00',
+           480, 'exif', 'exif', 'high', 'second', '2015-02-19T14:12:00+08:00')`,
+      )
+      for (let i = 0; i < total; i++) insert.run(`import/${i}.jpg`, `${i}.jpg`)
+    })
+    // 先用占位任务占满预算，确保后台任务全部停在等待队列里、便于观察水位
+    releaseAll = await occupyAllSlots(lib)
+    runWithLibrary(lib, () => wakeThumbnailQueue())
+    await new Promise((r) => setTimeout(r, 30))
+    const waiting = resourceScheduler.snapshot().waiting.thumbnailBackground
+    const highWater = Math.max(8, resourceProfile.thumb.backgroundMax * 2)
+    assert.ok(waiting > 0, '应至少懒加载出一批后台任务')
+    assert.ok(waiting <= highWater, `内存等待水位应受限（实际 ${waiting}，上限 ${highWater}）`)
+    assert.ok(waiting < total, '不应把全部待办一次性入队')
+    await releaseAll()
+    releaseAll = null
+    runWithLibrary(lib, () => {
+      const progress = getThumbnailProgress()
+      assert.equal(progress.pending, 0, '释放后应把懒加载出的待办全部处理完')
+      assert.equal(progress.failed, total, '无源文件的测试资产应进入失败态，而不是卡在待办')
+    })
+  } finally {
+    if (releaseAll) await releaseAll()
+    runWithLibrary(lib, () => clearThumbnailQueue(303))
+    disposeThumbnailLedger(303)
+    closeDb()
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* Windows 偶发占用 */
+    }
+  }
+})
+
+test('ADR-0014：同一资产重复入队只保留一份生成工作', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-dedup-'))
+  const lib = makePendingLib(304, dir)
+  try {
+    const { id } = await seedRealPendingAsset(lib)
+    runWithLibrary(lib, () => {
+      enqueueAsset({ id, type: 'photo' }, 'background')
+      enqueueAsset({ id, type: 'photo' }, 'background')
+      assert.equal(queueSize(), 1, '同库同资产同档位重复入队不得增加第二份工作')
+    })
+    await waitForThumbnailIdle()
+    assert.equal(fs.existsSync(thumbCachePath('grid', id, lib.cacheDir)), true)
+  } finally {
+    runWithLibrary(lib, () => clearThumbnailQueue(304))
+    disposeThumbnailLedger(304)
+    closeDb()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ADR-0014：资产修订变化后，旧修订的排队任务直接跳过且不写坏状态', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-rev-'))
+  const lib = makePendingLib(305, dir)
+  let releaseAll: (() => Promise<void>) | null = null
+  try {
+    const { id, rev } = await seedRealPendingAsset(lib)
+    releaseAll = await occupyAllSlots(lib)
+    runWithLibrary(lib, () => {
+      enqueueAsset({ id, type: 'photo' }, 'background', rev)
+    })
+    // 模拟源文件被覆盖且扫描已更新签名（旧修订任务仍在排队）
+    runWithLibrary(lib, () => {
+      getDb().prepare(`UPDATE assets SET file_mtime = file_mtime + 1 WHERE id = ?`).run(id)
+    })
+    await releaseAll()
+    releaseAll = null
+    assert.equal(
+      fs.existsSync(thumbCachePath('grid', id, lib.cacheDir)),
+      false,
+      '旧修订任务不得用过期签名生成缩略图',
+    )
+    runWithLibrary(lib, () => {
+      const row = getDb().prepare(`SELECT thumb_status FROM assets WHERE id = ?`).get(id) as {
+        thumb_status: string
+      }
+      assert.equal(row.thumb_status, 'pending', '旧修订任务跳过时不得改写当前资产状态')
+    })
+  } finally {
+    if (releaseAll) await releaseAll()
+    runWithLibrary(lib, () => clearThumbnailQueue(305))
+    disposeThumbnailLedger(305)
+    closeDb()
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* Windows 偶发占用 */
+    }
+  }
+})
+
+test('ADR-0014：取消单个资产未开始的缩略图任务（删除资产场景）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-cancel-asset-'))
+  const lib = makePendingLib(306, dir)
+  let releaseAll: (() => Promise<void>) | null = null
+  try {
+    const { id } = await seedRealPendingAsset(lib)
+    releaseAll = await occupyAllSlots(lib)
+    runWithLibrary(lib, () => {
+      enqueueAsset({ id, type: 'photo' }, 'background')
+      cancelAssetThumbnailWork(id)
+    })
+    await releaseAll()
+    releaseAll = null
+    assert.equal(fs.existsSync(thumbCachePath('grid', id, lib.cacheDir)), false)
+    runWithLibrary(lib, () => {
+      const row = getDb().prepare(`SELECT thumb_status FROM assets WHERE id = ?`).get(id) as {
+        thumb_status: string
+      }
+      assert.equal(row.thumb_status, 'pending')
+    })
+  } finally {
+    if (releaseAll) await releaseAll()
+    runWithLibrary(lib, () => clearThumbnailQueue(306))
+    disposeThumbnailLedger(306)
+    closeDb()
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* Windows 偶发占用 */
+    }
+  }
+})
+
+test('ADR-0014：视口请求把尚未开始的后台任务提升为交互优先级，不重复生成', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-promote-'))
+  const lib = makePendingLib(307, dir)
+  let releaseAll: (() => Promise<void>) | null = null
+  try {
+    const { id } = await seedRealPendingAsset(lib)
+    releaseAll = await occupyAllSlots(lib)
+    runWithLibrary(lib, () => {
+      enqueueAsset({ id, type: 'photo' }, 'background')
+      // 模拟视口请求/手动重试：同资产以 user 优先级入队 → 旧后台项未开始，应被提升替换
+      enqueueAsset({ id, type: 'photo' }, 'user')
+    })
+    const snap = resourceScheduler.snapshot()
+    assert.equal(snap.waiting.interactive, 1, '应出现一个交互优先级的等待任务')
+    await releaseAll()
+    releaseAll = null
+    assert.equal(fs.existsSync(thumbCachePath('grid', id, lib.cacheDir)), true)
+  } finally {
+    if (releaseAll) await releaseAll()
+    runWithLibrary(lib, () => clearThumbnailQueue(307))
+    disposeThumbnailLedger(307)
+    closeDb()
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* Windows 偶发占用 */
+    }
+  }
 })

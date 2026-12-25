@@ -183,17 +183,41 @@ export function inFlightKey(
 }
 
 /**
+ * 资产修订号（ADR-0014 首期复用已有签名列，不新增数据库列）。
+ * 队列加载待办时记录当时签名；真正执行前与库中当前签名比对，不一致即为旧修订任务，直接跳过。
+ */
+export function assetRevision(size: number | null | undefined, mtime: number | null | undefined): string {
+  return `${size ?? ''}:${mtime ?? ''}`
+}
+
+/** 读取库中某资产当前修订号；资产不存在/已删返回 null */
+function currentAssetRevision(
+  db: ReturnType<typeof getDb>,
+  assetId: number,
+  ownerDbPath: string,
+): string | null {
+  if (libraryPaths().dbPath !== ownerDbPath) return null
+  const row = db.prepare(`SELECT file_size, file_mtime FROM assets WHERE id = ?`).get(assetId) as
+    { file_size: number | null; file_mtime: number | null } | undefined
+  return row ? assetRevision(row.file_size, row.file_mtime) : null
+}
+
+/**
  * 确保某资产具备指定档位的缩略图；已存在则直接返回路径。
  * 这是「懒生成」的核心入口：API 请求缩略图 → 未命中 → 现场生成。
  *
  * 修复（F-07 系列）：grid 档且用户已忽略（thumb_status='error' + thumb_ignored=1）
  * 的任务不再自动重试——用户已明确放弃该图，重复尝试只会白耗 ffmpeg 并反复失败。
  * 手动「重试」会先把状态置 pending + ignored=0，走正常流程绕过此判断；detail 档不受影响。
+ *
+ * @param expectedRev 队列加载待办时记录的修订号（file_size:file_mtime）。
+ *                    传入时若与库中当前签名不一致，说明是旧修订遗留任务，直接跳过不生成。
  */
 export function ensureThumbnail(
   assetId: number,
   size: ThumbSize,
   priority: 'interactive' | 'background' = 'interactive',
+  expectedRev?: string,
 ): Promise<string | null> {
   /** 本次请求所属的库：下面所有路径与归属判断都以这一份为准 */
   const lib = libraryPaths()
@@ -207,7 +231,7 @@ export function ensureThumbnail(
   const pending = inFlight.get(key)
   if (pending) return pending // 已在生成 → 复用同一个 Promise
 
-  const task = generate(assetId, size, priority, lib).finally(() => inFlight.delete(key))
+  const task = generate(assetId, size, priority, lib, expectedRev).finally(() => inFlight.delete(key))
   inFlight.set(key, task)
   return task
 }
@@ -255,13 +279,17 @@ async function generate(
   size: ThumbSize,
   priority: 'interactive' | 'background',
   lib: LibraryPaths,
+  expectedRev?: string,
 ): Promise<string | null> {
   const outPath = thumbCachePath(size, assetId, lib.cacheDir)
   const db = getDb()
   /** 本次任务开始时所属的库（写库前必须仍等于当前库，见文件头「库归属」） */
   const ownerDbPath = lib.dbPath
   const row = db
-    .prepare(`SELECT file_path, type, width, height, duration FROM assets WHERE id = ?`)
+    .prepare(
+      `SELECT file_path, type, width, height, duration, file_size, file_mtime
+       FROM assets WHERE id = ?`,
+    )
     .get(assetId) as
     | {
         file_path: string
@@ -269,18 +297,42 @@ async function generate(
         width: number | null
         height: number | null
         duration: number | null
+        file_size: number | null
+        file_mtime: number | null
       }
     | undefined
   if (!row) return null
+  const startRev = assetRevision(row.file_size, row.file_mtime)
+  if (expectedRev !== undefined && expectedRev !== startRev) {
+    log.info(`[thumb] 旧修订任务跳过 asset=${assetId}（入队 ${expectedRev}，当前 ${startRev}）`)
+    return null
+  }
 
   const abs = resolveInsideRoot(lib.root, row.file_path)
   if (!abs) return null
+
+  /** 写缓存/写库前复核：库未切走、资产行仍在、签名仍是本次生成开始时的版本 */
+  const revisionStillCurrent = (): boolean => {
+    if (currentAssetRevision(db, assetId, ownerDbPath) !== startRev) return false
+    if (row.file_size == null || row.file_mtime == null) return true
+    try {
+      const st = fs.statSync(abs)
+      return st.size === row.file_size && Math.trunc(st.mtimeMs) === row.file_mtime
+    } catch {
+      return false
+    }
+  }
 
   const target = config.thumbSizes[size]
   const quality = config.thumbQuality[size]
 
   try {
     if (!fs.existsSync(abs)) throw new Error('源文件不存在或无法访问')
+    // 源文件已被覆盖/替换但还没等到下一轮扫描更新库：旧修订任务不再用新文件随意生成
+    if (!revisionStillCurrent()) {
+      log.info(`[thumb] 源文件或库中签名已变化，跳过旧修订任务 asset=${assetId}`)
+      return null
+    }
     fs.mkdirSync(path.dirname(outPath), { recursive: true })
 
     if (row.type === 'video') {
@@ -349,10 +401,11 @@ async function generate(
       )
     }
 
-    // 写库前重新校验库归属：切库了就直接放弃，一条 UPDATE 都不执行。
-    // 缩略图文件写的是旧库 cacheDir，对新库那张同 id 的照片没有任何意义。
-    if (libraryPaths().dbPath !== ownerDbPath) {
-      log.warn(`[thumb] 生成期间切换了照片库，放弃写库 asset=${assetId} size=${size}`)
+    // 写缓存/写库前重新校验库归属与修订号：切库、资产被删或源文件被覆盖，
+    // 都整段放弃，一条 UPDATE 都不执行；已落盘的旧缩略图立即清理，避免被后续请求误命中。
+    if (!revisionStillCurrent()) {
+      fs.rmSync(outPath, { force: true })
+      log.warn(`[thumb] 生成期间库/资产/签名已变化，丢弃旧缩略图 asset=${assetId} size=${size}`)
       return null
     }
     // 更新状态（detail 生成成功时也顺带记录宽高兜底）
@@ -380,7 +433,9 @@ async function generate(
     // 写入已改原子（先 .tmp 再 rename），正常失败不会留下半成品；但这里仍要删——
     // 目标路径可能躺着上次遗留的坏文件（截断但长度非 0），留着会被 isCacheUsable 判为可用
     fs.rmSync(outPath, { force: true })
-    if (size === 'grid' && libraryPaths().dbPath === ownerDbPath) {
+    // 只有资产仍属于本库且仍是本次开始时的修订，才把失败写回该行；
+    // 否则旧修订任务会把刚覆盖的新资产错误标成 error。
+    if (size === 'grid' && revisionStillCurrent()) {
       // grid 失败持久化 thumb_status='error' → 进失败清单（浮层可忽略/重试）。
       // 修复（F-07 系列）：不再覆盖 thumb_ignored——忽略状态由用户显式管理，失败不清除
       db.prepare(`UPDATE assets SET thumb_status='error', thumb_error=? WHERE id=?`).run(

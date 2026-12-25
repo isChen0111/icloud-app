@@ -57,6 +57,16 @@ function pairBaseName(f: PairFile): string {
 }
 
 /**
+ * 文件名兜底配对键：`目录/配对基名`。
+ *
+ * 导出给增量登记使用：它需要在「历史已入库资产」里按同一个键找另一半，
+ * 规则若只在 pairLiveAssets 内部维护，两处迟早会漂移。
+ */
+export function livePairingKey(f: PairFile): string {
+  return `${posixDir(f.relPath)}/${pairBaseName(f)}`
+}
+
+/**
  * 把扁平文件列表组装成资产列表。
  *
  * @param files  本轮扫描/导入看到的全部媒体文件
@@ -104,7 +114,7 @@ export function pairLiveAssets<T extends PairFile>(
   for (const f of files) {
     if (f.kind === 'image' && pairedImage.has(f.relPath)) continue
     if (f.kind === 'video' && consumedVideo.has(f.relPath)) continue
-    const key = `${posixDir(f.relPath)}/${pairBaseName(f)}`
+    const key = livePairingKey(f)
     const arr = byNameKey.get(key)
     if (arr) arr.push(f)
     else byNameKey.set(key, [f])

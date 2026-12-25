@@ -1,6 +1,6 @@
 # ADR-0009：同步/导入期间暂停目录监听 + 自适应预览扫描
 
-- 状态：已采纳；**后续补充（2026-12-21 复核）**：前端设置入口已从「高级 / 性能」迁到照片库卡片的「iCloud 同步设置」，界面正面文案为「同步 / 导入时实时刷新」（关闭 = 暂停目录监听的默认推荐态，开启 = 实时监听）；数据库字段 `pause_watcher_during_transfer` 与后端语义不变
+- 状态：已采纳；**后续补充（2026-12-21 复核）**：前端设置入口已从「高级 / 性能」迁到照片库卡片的「iCloud 同步设置」，界面正面文案为「同步 / 导入时实时刷新」（关闭 = 暂停目录监听的默认推荐态，开启 = 实时监听）；数据库字段 `pause_watcher_during_transfer` 与后端语义不变。**2026-12-25 被 ADR-0014 取代（已实现）**：`previewScan.ts` 自适应预览触发器、`IMPORT_SCAN_EVERY_FILES` / `IMPORT_SCAN_MIN_INTERVAL_MS` 与用户实时刷新开关均已删除；搬运期改为导入按资产组回调 / 同步落位采集 watcher 把稳定路径交给 `registrationPump` 做事件驱动增量登记；历史列 `pause_watcher_during_transfer` 保留但不再参与行为，`watcherPaused` 仅表示 watcher 处于落位采集模式；本文其余内容仅作历史决策记录。
 - 日期：2026-12-18
 - 相关：ADR-0002（watcher 与扫描后刷新）、ADR-0008（dataVersion）
 

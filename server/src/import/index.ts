@@ -1,14 +1,14 @@
 /**
  * 导入编排入口（路由层调用）
  *
- * 职责：把「停 watcher → importDirectory 归置 → runScan 落库 → 恢复 watcher」串成一条
- * 后台任务链。与 icloud 同步**单向**解耦：导入不经过 icloudpd/sync.ts，只复用 scanner 落库；
- * 但反向不互斥——同步可以在导入进行中启动（审查 C-05/P2-12，尚未修）。
+ * 职责：把「停 watcher → importDirectory 归置 → 沿路增量登记 → runScan 收尾兜底 → 恢复 watcher」
+ * 串成一条后台任务链。与 icloud 同步**单向**解耦：导入不经过 icloudpd/sync.ts，只复用
+ * scanner 的增量登记与完整扫描；但反向不互斥——同步可以在导入进行中启动（审查 C-05/P2-12，尚未修）。
  *
- * 导入期间停 watcher（决策 #9）：归置文件会向 import/ 目录大量写入，若 watcher 开着，
- * `awaitWriteFinish` 会为每个待确认文件每 100ms 轮询一次、连查 2s（每秒落几百个文件时
- * 就是上万次 stat），而且事件不停把它压成一串重复的全库扫描。停掉后由下面的
- * **周期扫描触发器**按固定节奏扫（每 N 个文件 + 至少 M 秒，见 importScanEveryFiles）。
+ * 导入期间停 watcher：归置文件会向 import/ 目录大量写入，watcher 的 awaitWriteFinish
+ * 会对每个文件反复 stat 并压成一串重复全库扫描。落位文件由 fsImport 的 onAssetSettled
+ * 按「资产组」（主图 + 可选实况视频）直接交给增量登记投递泵，边落位边登记；
+ * 收尾仍保留一次完整 runScan 做删除对账、配对兜底与清单收口。
  *
  * 运行令牌（审查 C-01）：每次启动分配一个令牌，流水线内部的进度/终态写回都以它为准。
  * 本文件的收尾动作（runScan / 恢复 watcher）同样校验令牌——若已被新任务接管，
@@ -24,14 +24,13 @@ import {
   requestImportCancel,
 } from './state.js'
 import { stopWatcher, startWatcher } from '../scanner/watcher.js'
-import { runScan, scanProgress } from '../scanner/index.js'
-import { createAdaptivePreviewScan } from '../scanner/previewScan.js'
-import { config } from '../config.js'
+import { runIncrementalRegister, runScan } from '../scanner/index.js'
+import { createRegistrationPump, type RegistrationPump } from '../scanner/registrationPump.js'
 import { libraryImportDir, type LibraryRow } from '../db/libraries.js'
 import type { ImportFailure, ImportMode, ImportOptions } from './types.js'
 import { cleanImportTempDir } from './upload.js'
 import { createLogger } from '../core/logger.js'
-import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { libraryPaths, libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
 import { taskSlots, withTaskSlot } from '../core/resources.js'
 
 const log = createLogger('import')
@@ -51,39 +50,44 @@ function targetRootOf(lib: LibraryRow): string {
   return libraryImportDir(lib.library_root)
 }
 
-async function runImportPipeline(opts: ImportOptions, token: number, pauseWatcher: boolean): Promise<void> {
+async function runImportPipeline(opts: ImportOptions, token: number): Promise<void> {
   /** 是否仍持有令牌（被新任务接管后，收尾动作一律交给新任务） */
   const owns = (): boolean => token === currentImportToken()
   /** 归置阶段是否已经失败（失败终态优先，不被后面的扫描结果覆盖） */
   let copyFailed = false
   /** 是否由本任务真的停掉了 watcher（关掉开关时不能误启别人正在用的监听） */
   let stoppedWatcher = false
+  /** 落位路径的增量登记投递泵（边落位边登记；任务结束/被接管时销毁） */
+  let registrationPump: RegistrationPump | null = null
   /** 归置阶段的结果（cancelled + 终态文案），由下方统一写入 status */
   let pendingResult: ImportRunResult = { cancelled: false, message: '' }
 
   try {
-    if (pauseWatcher) {
-      stopWatcher()
-      stoppedWatcher = true
-      importState.watcherPaused = true
-    }
+    const libPaths = libraryPaths()
+    // 搬运期间始终暂停本库 watcher（不再提供用户开关）：fsImport 按资产组回调落位路径，
+    // 直接进增量登记投递泵；收尾完整扫描后恢复监听。避免 awaitWriteFinish 对批量写入反复 stat。
+    stopWatcher()
+    stoppedWatcher = true
+    importState.watcherPaused = true
+    registrationPump = createRegistrationPump(
+      (batch) =>
+        runWithLibrary(libPaths, async () => {
+          await runIncrementalRegister('import', batch)
+        }),
+      {
+        onError: (err) =>
+          log.warn('[import] 增量登记失败（不影响导入，收尾全量扫描兜底）:', (err as Error).message),
+      },
+    )
     try {
       // 清理上次中断残留的 .part（C-09 的原子写会留下残体）
       await cleanupPartFiles(opts.targetRoot)
-      // 预览扫描触发器建在本次流水线闭包内：单飞标记随任务销毁，不会跨任务残留。
-      // 仅在 watcher 暂停时启用；watcher 开着时它自己会按落盘事件扫描，不再重复派发。
-      const periodicScan = pauseWatcher
-        ? createAdaptivePreviewScan({
-            source: 'import',
-            everyFiles: config.importScanEveryFiles,
-            minIntervalMs: config.importScanMinIntervalMs,
-            isScanBusy: () => scanProgress.status === 'scanning',
-            dispatch: () => runScan('import'),
-            onError: (err) => log.warn('[import] 周期扫描失败（不影响导入）:', (err as Error).message),
-          })
-        : null
+      // 落位期间增量登记（ADR-0014）：一个资产组（主图 + 可选实况视频）全部处理完才回调，
+      // 路径交给投递泵合批/单飞登记——实况两半一起入库，不再依赖定时扫描或收尾全量扫描。
       const result = await importDirectory(opts, token, {
-        onFileSettled: (processed) => periodicScan?.onProgress(processed),
+        onAssetSettled: (_processed, landedPaths) => {
+          registrationPump?.push(landedPaths)
+        },
       })
       if (!owns()) return
       // 阶段推进交给下方统一处理
@@ -109,6 +113,8 @@ async function runImportPipeline(opts: ImportOptions, token: number, pauseWatche
         : '正在入库…'
     let scanError: Error | null = null
     try {
+      // 先把已落位路径的增量登记全部投递完，再排收尾完整扫描（同库扫描链保证先后顺序）
+      await registrationPump?.flush()
       // runScan 与其他扫描源串行（C-05），这里排队等前一轮结束即可。
       // source 用 'import'：日志与时序排查要能分清「归置期间补扫」与「人为点扫描」。
       await runScan('import')
@@ -141,6 +147,8 @@ async function runImportPipeline(opts: ImportOptions, token: number, pauseWatche
       importState.watcherPaused = false
       if (stoppedWatcher) startWatcher()
     }
+    registrationPump?.dispose()
+    registrationPump = null
   }
 }
 
@@ -176,7 +184,6 @@ export function startLocalImport(
           source: 'local',
         },
         token,
-        lib.pause_watcher_during_transfer !== 0,
       ),
     )
     return { ok: true, message: '已启动导入' }
@@ -223,7 +230,6 @@ export function startUploadImport(
               trustedMtimePaths: mtimeInfo?.restored ?? [],
             },
             token,
-            lib.pause_watcher_during_transfer !== 0,
           ),
         )
       } finally {

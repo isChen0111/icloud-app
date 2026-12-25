@@ -15,6 +15,13 @@ import { deleteAssetById } from './reconcile.js'
 import { readManifestHeader, readMediaManifest } from './manifest.js'
 import { markAsImported } from '../migrate/candidates.js'
 import { getDataVersion } from '../db/dataVersion.js'
+import {
+  clearThumbnailQueue,
+  getThumbnailProgress,
+  queueSize,
+  waitForThumbnailIdle,
+} from '../pipeline/queue.js'
+import { thumbCachePath } from '../pipeline/thumbnails.js'
 
 const originalConfig = {
   root: initialTestLibraryPaths().root,
@@ -41,6 +48,12 @@ function setup(): Env {
 }
 
 function teardown(env: Env): void {
+  // 先挂起并取消本库缩略图懒加载，避免异步定时器在临时库删除后又触发读取/重建
+  try {
+    clearThumbnailQueue()
+  } catch {
+    // 作用域可能已关闭，忽略清理失败
+  }
   closeDb()
   overridePathsForTest({ root: originalConfig.root })
   overridePathsForTest({ cacheDir: originalConfig.cacheDir })
@@ -129,6 +142,48 @@ test('manifest 集成：强制重探忽略签名复用，可修复异常元数�
       orientation: number | null
     }
     assert.equal(afterForce.orientation, 6)
+  } finally {
+    teardown(env)
+  }
+})
+
+test('ADR-0014：扫描收尾不再全库批量入队，pending 留在数据库由队列懒加载', async () => {
+  const env = setup()
+  try {
+    await writeJpeg(path.join(env.root, 'icloud', '2026', '12', '16', 'A.jpg'))
+    await writeJpeg(path.join(env.root, 'icloud', '2026', '12', '16', 'B.jpg'))
+    await writeJpeg(path.join(env.root, 'icloud', '2026', '12', '16', 'C.jpg'))
+    // 模拟 --no-thumbs/测试隔离：登记写入 pending，但扫描收尾不产生任何队列任务
+    await runScan('manual', { enqueueThumbnails: false })
+    assert.equal(queueSize(), 0, '扫描结束不得残留批量入队的缩略图任务')
+    const progress = getThumbnailProgress()
+    assert.equal(progress.pending, 3, '待办以数据库 thumb_status=pending 保留')
+    const ids = (getDb().prepare(`SELECT id FROM assets ORDER BY id`).all() as { id: number }[]).map(
+      (r) => r.id,
+    )
+    const cacheDir = path.join(env.dir, 'cache')
+    for (const id of ids) {
+      assert.equal(fs.existsSync(thumbCachePath('grid', id, cacheDir)), false)
+    }
+  } finally {
+    teardown(env)
+  }
+})
+
+test('ADR-0014：登记写入后唤醒队列，由懒加载把缩略图补完', async () => {
+  const env = setup()
+  try {
+    await writeJpeg(path.join(env.root, 'icloud', '2026', '12', '16', 'A.jpg'))
+    await runScan('manual') // 默认唤醒缩略图队列
+    await waitForThumbnailIdle()
+    const db = getDb()
+    const row = db.prepare(`SELECT id, thumb_status FROM assets`).get() as {
+      id: number
+      thumb_status: string
+    }
+    assert.equal(row.thumb_status, 'done')
+    assert.equal(fs.existsSync(thumbCachePath('grid', row.id, path.join(env.dir, 'cache'))), true)
+    assert.equal(getThumbnailProgress().pending, 0)
   } finally {
     teardown(env)
   }

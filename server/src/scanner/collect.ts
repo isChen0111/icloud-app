@@ -59,11 +59,16 @@ export interface CollectResult {
  * @param lib   本轮扫描的库路径快照（整轮共用一份，中途切库不受影响）
  * @param limit SCAN_LIMIT>0 时只取前 N 个（测试/调试用；此时调用方必须放弃删除对账）
  */
-export async function collectMediaFiles(lib: LibraryPaths, limit: number): Promise<CollectResult> {
+export async function collectMediaFiles(
+  lib: LibraryPaths,
+  limit: number,
+  options: { silent?: boolean } = {},
+): Promise<CollectResult> {
   const ownerLibraryId = lib.libraryId ?? 0
   // 扫描中途切库时，新库的扫描会重设 scanProgress.libraryId；旧 collect 的进度
   // 不能反向覆盖新库状态（切走后的写库放弃由 scanLibrary 的 librarySwitchedAway 负责）。
   const reportProgress = (scanned: number, total: number, message: string): void => {
+    if (options.silent) return
     if (scanProgress.libraryId !== ownerLibraryId) return
     scanProgress.totalFiles = total
     scanProgress.scannedFiles = scanned

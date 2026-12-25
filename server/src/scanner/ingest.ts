@@ -119,6 +119,8 @@ export interface IngestArgs {
   cacheDir: string
   /** 强制重探：即使签名未变也用本轮探测结果重建该行（修复异常元数据） */
   forceReprobe?: boolean
+  /** 增量登记：不改写 scanProgress（进度只归完整扫描） */
+  silent?: boolean
 }
 
 export interface IngestResult {
@@ -130,6 +132,8 @@ export interface IngestResult {
   skippedUnreadable: number
   /** 本轮实际写入资产表的行数（新增/签名变化/配对或来源修正；稳态跳过写库时为 0） */
   writtenCount: number
+  /** 本轮实际写库覆盖到的文件路径（主文件 + 实况伴生视频，相对库根），供增量登记更新清单 */
+  writtenPaths: string[]
 }
 
 /** 一行待写入的 17 个位置参数（顺序与下方 INSERT 列表严格对应） */
@@ -315,6 +319,7 @@ export async function ingestAssets({
   probe,
   cacheDir,
   forceReprobe = false,
+  silent = false,
 }: IngestArgs): Promise<IngestResult> {
   // RETURNING id：UPSERT 后直接拿到主键，同步 FTS 索引（见下方 upsertFts）
   // F-03 修复：DO UPDATE 同时写入 file_size/file_mtime（签名列）。
@@ -355,12 +360,15 @@ export async function ingestAssets({
   let metaFallbackCount = 0
   let skippedUnreadable = 0
   let writtenCount = 0
+  const writtenPathSet = new Set<string>()
 
   const scanAll = db.transaction((rows: unknown[][]) => {
     for (const r of rows) {
       const { id } = insert.get(...r) as { id: number } // 数组展开为 24 个位置参数（注意：值不能是数组，better-sqlite3 会把数组值再展开）
       const dateLocal = r[COL_TAKEN_AT_LOCAL] as string
       upsertFts.run(id, r[2] as string, dateLocal, toDateCompact(dateLocal)) // filename → search_text（lower 由 SQL 处理），本地日期 + 紧凑日期（R-26：与启动回填共用同一实现）
+      writtenPathSet.add(r[0] as string)
+      if (typeof r[9] === 'string' && r[9]) writtenPathSet.add(r[9])
       // F-03 修复：同路径源文件签名变化 → 状态置 pending（旧缩略图缓存随后统一删除）
       if (changedRelPaths.has(r[0] as string)) {
         resetThumb.run(id)
@@ -449,8 +457,10 @@ export async function ingestAssets({
         ])
         if (batch.length >= BATCH_SIZE) scanAll(batch.splice(0))
       }
-      scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
-      scanProgress.assetsFound++
+      if (!silent) {
+        scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
+        scanProgress.assetsFound++
+      }
       continue
     }
     if (changed) changedRelPaths.add(a.image.relPath)
@@ -459,17 +469,21 @@ export async function ingestAssets({
     if (!built) {
       // 不可读且无目录兜底：本轮跳过本资产（进度照进，否则总数永远差一截）
       skippedUnreadable++
-      scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
+      if (!silent) {
+        scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
+      }
       continue
     }
     if (built.fellBack) metaFallbackCount++
 
     batch.push(built.row)
-    scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
-    scanProgress.assetsFound++
-    // 只有走到这里才是真正的「新增一行」。不能在最前面用 !exist 计数：
-    // 上面的时间兜底链里还有一条 stat 失败 → 跳过，那里并没有写库。
-    if (!exist) scanProgress.assetsAdded++
+    if (!silent) {
+      scanProgress.scannedFiles = Math.min(scanProgress.totalFiles, scanProgress.scannedFiles + fileCount)
+      scanProgress.assetsFound++
+      // 只有走到这里才是真正的「新增一行」。不能在最前面用 !exist 计数：
+      // 上面的时间兜底链里还有一条 stat 失败 → 跳过，那里并没有写库。
+      if (!exist) scanProgress.assetsAdded++
+    }
 
     // 每 200 条批量提交一次（事务提升性能）
     if (batch.length >= BATCH_SIZE) scanAll(batch.splice(0))
@@ -482,5 +496,5 @@ export async function ingestAssets({
     log.warn(`[scan] ${metaFallbackCount} 个签名变化的文件元数据提取为空，已保留库中原值`)
   }
 
-  return { changedIds, metaFallbackCount, skippedUnreadable, writtenCount }
+  return { changedIds, metaFallbackCount, skippedUnreadable, writtenCount, writtenPaths: [...writtenPathSet] }
 }

@@ -4,7 +4,7 @@
  *
  * 每库一张卡片：库名 /「当前」/ 链接状态 / 账号·目录·缓存·会话 / 切换、重新链接、
  * 删除 / 同步四态按钮（与主界面共享全局单任务状态）/ 一张折叠面板
- * （iCloud 同步设置，含「同步/导入期间暂停目录监听」）/ icloudpd 运行日志。
+ * （iCloud 同步设置，含同步/导入期间自动增量登记说明）/ icloudpd 运行日志。
  *
  * 2026-12-18 瘦身：原「高级 / 性能」折叠面板并入同步设置——它只在搬运照片时生效，
  * 和增量参数是同一件事的两面；原「详情大图缓存」面板迁到独立的「详情大图缓存」导航页，
@@ -194,55 +194,6 @@ async function saveConfig(lib: LibraryInfo): Promise<void> {
   } catch (err) {
     d.saving = false
     syncError.value = err instanceof Error ? err.message : String(err)
-  }
-}
-
-/**
- * 「同步 / 导入期间暂停目录监听」开关。
- *
- * 2026-12-18 从独立的「高级 / 性能」折叠面板并入 iCloud 同步设置：它只在搬运照片时
- * 生效，和上面的增量/限量是同一件事的两面；单独一个折叠标题只会把库卡片越拉越长。
- * 文案刻意不写 watcher / 扫描节奏这些词——用户要判断的只是「会不会更卡、照片还看不看得到」。
- */
-const pauseSaving = ref<number | null>(null)
-const pauseMsg = ref<Record<number, string>>({})
-/** 「已保存」自动消失，避免和常驻说明混在一起让人以为状态一直停在保存中 */
-const pauseTimers = new Map<number, number>()
-
-function flashPauseMsg(id: number, text: string): void {
-  pauseMsg.value = { ...pauseMsg.value, [id]: text }
-  const prev = pauseTimers.get(id)
-  if (prev) window.clearTimeout(prev)
-  pauseTimers.set(
-    id,
-    window.setTimeout(() => {
-      pauseMsg.value = { ...pauseMsg.value, [id]: '' }
-      pauseTimers.delete(id)
-    }, 2200),
-  )
-}
-
-onBeforeUnmount(() => {
-  for (const timer of pauseTimers.values()) window.clearTimeout(timer)
-  pauseTimers.clear()
-})
-
-async function savePauseWatcher(lib: LibraryInfo, next: boolean): Promise<void> {
-  if (pauseSaving.value !== null) return
-  pauseSaving.value = lib.id
-  pauseMsg.value = { ...pauseMsg.value, [lib.id]: '' }
-  try {
-    await updateLibraryConfig(lib.id, { pauseWatcherDuringTransfer: next })
-    const idx = libraries.value.findIndex((l) => l.id === lib.id)
-    if (idx >= 0) {
-      libraries.value[idx] = { ...libraries.value[idx], pauseWatcherDuringTransfer: next }
-    }
-    // 这个开关改的是「下次搬运」的行为，不是立刻开始暂停，所以文案只说生效时机
-    flashPauseMsg(lib.id, next ? '已保存 · 下次同步或导入时分批刷新' : '已保存 · 下次同步或导入时实时刷新')
-  } catch (err) {
-    pauseMsg.value = { ...pauseMsg.value, [lib.id]: err instanceof Error ? err.message : String(err) }
-  } finally {
-    pauseSaving.value = null
   }
 }
 
@@ -861,8 +812,6 @@ onBeforeUnmount(() => {
         <span class="config-brief">{{ configBrief(lib) }}</span>
       </button>
       <div v-if="configOpen === lib.id && drafts[lib.id]" class="lib-config">
-        <!-- 两块同级卡片：同步参数（手动保存）与实时刷新（改后即存），
-             同级白底卡片 + 独立标题，避免下方开关看起来从属于上方的「保存」按钮 -->
         <section class="config-section">
           <span class="config-section-title">同步参数</span>
           <div class="config-edit-row">
@@ -919,34 +868,6 @@ onBeforeUnmount(() => {
               <span class="config-key">会话</span
               ><code>cookie 存于各库 cookies 目录，过期后在主界面/本页重新链接</code>
             </div>
-          </div>
-        </section>
-
-        <!-- 搬运期间实时刷新：2026-12-18 从「高级 / 性能」面板并入这里。
-             与上方「同步参数」同级独立卡片，设置行布局（左标题说明、右开关、即改即存）。
-             数据库字段仍是“暂停监听”(pauseWatcherDuringTransfer)；界面按用户更好理解的
-             「实时刷新」正向展示：关闭 = 暂停监听、分批刷新（默认，推荐）。 -->
-        <section class="config-section">
-          <div class="config-switch-row">
-            <div class="config-switch-copy">
-              <span class="config-section-title config-switch-title">同步 / 导入时实时刷新</span>
-              <p class="config-switch-desc">
-                照片墙边下载边更新，但更占服务器资源；关闭实时刷新后，改为分批定时刷新（推荐）。
-              </p>
-              <p v-if="pauseMsg[lib.id]" class="config-flash">{{ pauseMsg[lib.id] }}</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              class="config-switch"
-              :class="{ on: lib.pauseWatcherDuringTransfer === false }"
-              :aria-checked="lib.pauseWatcherDuringTransfer === false"
-              :disabled="pauseSaving === lib.id"
-              aria-label="同步 / 导入时实时刷新照片墙"
-              @click="savePauseWatcher(lib, lib.pauseWatcherDuringTransfer === false)"
-            >
-              <span class="config-switch-thumb" aria-hidden="true" />
-            </button>
           </div>
         </section>
       </div>
@@ -1612,68 +1533,6 @@ onBeforeUnmount(() => {
 .config-readonly {
   padding-bottom: 0;
 }
-/* 实时刷新：成熟设置行布局——左侧标题与说明，右侧开关，即改即存 */
-.config-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.config-switch-copy {
-  min-width: 0;
-}
-.config-section-title.config-switch-title {
-  margin-bottom: 4px;
-  color: var(--text-1);
-}
-.config-switch-desc {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 11px;
-  line-height: 1.55;
-}
-.config-switch {
-  position: relative;
-  flex-shrink: 0;
-  width: 34px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text-3) 38%, transparent);
-  cursor: pointer;
-  transition: background 0.18s ease;
-}
-.config-switch.on {
-  background: var(--accent);
-}
-.config-switch:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.config-switch:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.config-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--bg-panel);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 22%);
-  transition: transform 0.18s ease;
-}
-.config-switch.on .config-switch-thumb {
-  transform: translateX(14px);
-}
-.config-flash {
-  margin: 5px 0 0;
-  color: var(--ok);
-  font-size: 10.5px;
-}
 
 /* 激活库动作栏：「导入照片」与「iCloud 同步」并排——两者都是往库里加内容，
    放同一行比散落在标题行/卡片底部更容易理解。窄屏允许换行，状态说明自然落到下一步 */
@@ -2060,8 +1919,6 @@ onBeforeUnmount(() => {
   }
   .config-toggle .chev,
   .lib-log-toggle .chev,
-  .config-switch,
-  .config-switch-thumb,
   .hint-ico,
   .hint-pop,
   .more-menu,
@@ -2111,9 +1968,6 @@ onBeforeUnmount(() => {
   }
   .config-edit-actions .ui-btn {
     width: 100%;
-  }
-  .config-switch-row {
-    align-items: flex-start;
   }
   .add-lib-btn {
     flex-wrap: wrap;

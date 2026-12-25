@@ -14,7 +14,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
-import { config } from '../config.js'
 import {
   testInLibrary as test,
   initialTestLibraryPaths,
@@ -24,7 +23,7 @@ import { closeDb, getDb } from '../db/index.js'
 import { startLocalImport } from './index.js'
 import { importStateOf, isImportBusy, resetImportState } from './state.js'
 import { stopAllWatchers } from '../scanner/watcher.js'
-import { scanProgressOf } from '../scanner/state.js'
+import { pendingScanCountOf, scanProgressOf } from '../scanner/state.js'
 import { clearThumbnailQueue, waitForThumbnailIdle } from '../pipeline/queue.js'
 import type { LibraryRow } from '../db/libraries.js'
 
@@ -33,8 +32,6 @@ const original = {
   root: initialTestLibraryPaths().root,
   cacheDir: initialTestLibraryPaths().cacheDir,
   dbPath: initialTestLibraryPaths().dbPath,
-  importScanEveryFiles: config.importScanEveryFiles,
-  importScanMinIntervalMs: config.importScanMinIntervalMs,
 }
 
 function countAssets(): number {
@@ -57,8 +54,6 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
     overridePathsForTest({ root: libRoot })
     overridePathsForTest({ cacheDir })
     overridePathsForTest({ dbPath: path.join(cacheDir, 'library.db') })
-    // 本用例不需要周期扫描（只有 3 个文件），关掉以免引入无关的时序
-    config.importScanEveryFiles = 0
 
     resetImportState(1)
     // 只用到 library_root（派生 import/ 目标根），其余字段与本用例无关
@@ -104,25 +99,23 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
     overridePathsForTest({ root: original.root })
     overridePathsForTest({ cacheDir: original.cacheDir })
     overridePathsForTest({ dbPath: original.dbPath })
-    config.importScanEveryFiles = original.importScanEveryFiles
-    config.importScanMinIntervalMs = original.importScanMinIntervalMs
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
 
 /**
- * 边导边看：归置期间就要能扫出入库，照片墙不必等到全部归置结束。
+ * 边导边看：归置期间就要做增量登记，照片墙不必等到全部归置结束。
  *
- * 断言方式是「在 phase 仍是 copying 时观察 scanProgressOf(1).runId」——runId 在
- * doRunScan 一开始就自增，不依赖那轮扫描跑完，所以不会因为扫描比拷贝慢而假红。
- * 若周期扫描被去掉，runIdWhileCopying 会一直停在起始值。
+ * 断言方式是「在 phase 仍是 copying 时观察到库内扫描链出现增量登记任务」：
+ * 200 个文件逐个归置期间，投递泵的毫秒级合批会派发增量登记；
+ * 不再派发整库 runScan（runId 不变），收尾全量扫描只兜底。
  */
-test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片', async () => {
+test('导入归置期间派发增量登记：copying 阶段就触发登记，收尾全量扫描兜底', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-periodic-'))
   const libRoot = path.join(dir, 'lib')
   const src = path.join(dir, 'src')
   const N = 200
-  // 文件够多才有一轮扫描能在归置结束前跑完（3 个文件的拷贝比扫描还快）
+  // 文件够多才有一轮增量登记能在归置结束前被触发（3 个文件的拷贝比触发阈值还快）
   for (let i = 1; i <= N; i++) {
     fs.mkdirSync(src, { recursive: true })
     await sharp({ create: { width: 6, height: 6, channels: 3, background: '#808080' } })
@@ -134,8 +127,6 @@ test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片
     overridePathsForTest({ root: libRoot })
     overridePathsForTest({ cacheDir })
     overridePathsForTest({ dbPath: path.join(cacheDir, 'library.db') })
-    config.importScanEveryFiles = 20
-    config.importScanMinIntervalMs = 0
 
     resetImportState(1)
     const lib = {
@@ -146,25 +137,29 @@ test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片
     } as unknown as LibraryRow
     const runIdStart = scanProgressOf(1).runId
     let runIdWhileCopying = runIdStart
-    let assetsWhileCopying = 0
+    let sawIncrementalWhileCopying = false
 
     assert.equal(startLocalImport(lib, src, 'copy').ok, true)
     for (let i = 0; i < 20_000; i++) {
       if (importStateOf(1).phase === 'copying') {
         runIdWhileCopying = Math.max(runIdWhileCopying, scanProgressOf(1).runId)
-        assetsWhileCopying = Math.max(assetsWhileCopying, countAssets())
+        if (pendingScanCountOf(1) > 0) sawIncrementalWhileCopying = true
       }
       if (importStateOf(1).finishedAt != null) break
       await new Promise((resolve) => setTimeout(resolve, 1))
     }
 
-    assert.ok(runIdWhileCopying > runIdStart, '归置阶段内必须已经派发过扫描（否则照片墙要等到全部归置完）')
-    assert.ok(assetsWhileCopying > 0, '归置还没结束，库里就应该已经有照片了')
+    assert.equal(
+      sawIncrementalWhileCopying,
+      true,
+      '归置阶段内必须已派发增量登记（否则照片墙要等到全部归置完）',
+    )
+    assert.equal(runIdWhileCopying, runIdStart, '归置阶段不再派发整库 runScan，只做增量登记')
     assert.equal(countAssets(), N, '结尾的最终扫描仍要把照片全部收进来')
     assert.equal(importStateOf(1).status, 'done')
   } finally {
     for (let i = 0; i < 600; i++) {
-      if (!isImportBusy() && scanProgressOf(1).status !== 'scanning') break
+      if (!isImportBusy() && scanProgressOf(1).status !== 'scanning' && pendingScanCountOf(1) === 0) break
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
     stopAllWatchers()
@@ -175,8 +170,6 @@ test('导入归置期间就会周期扫描：copying 阶段照片墙已有照片
     overridePathsForTest({ root: original.root })
     overridePathsForTest({ cacheDir: original.cacheDir })
     overridePathsForTest({ dbPath: original.dbPath })
-    config.importScanEveryFiles = original.importScanEveryFiles
-    config.importScanMinIntervalMs = original.importScanMinIntervalMs
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

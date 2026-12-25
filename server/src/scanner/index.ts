@@ -10,13 +10,12 @@
  *   ③④ `ingest.ts`       提取元数据 + UPSERT 入库 + FTS 同步
  *   ⑤ `reconcile.ts`     删除对账 + 空日期目录清理
  *   ⑥ `orphanThumbs.ts`  清理 id 已不属于任何资产的缩略图缓存
- *   ⑦ `finalize.ts`      缩略图状态对账 + 批量入队
+ *   （缩略图待办不再由扫描收尾统一入队：登记写入资产后只唤醒队列，由其按 pending 懒加载）
  *
  * 顺序不能换，每一段都吃掉上一段的产出、并把「没做到的原因」一并交给下一段：
  *   - ① 交出 statFailed，⑤ 才不会把「读不到」当成「已消失」；
  *   - ②′ 交出 UUID，② 才有第一判据，③④ 才有实况配对结果可写；
- *   - ⑤ 交出 validIds，⑥ 才知道哪些缓存该清；
- *   - ③④ 决定「还差多少张缩略图」，⑦ 才能只给真正缺的入队。
+ *   - ⑤ 交出 validIds，⑥ 才知道哪些缓存该清。
  *
  * 幂等性：以 file_path 为唯一键，重复扫描不会产生重复行。
  * 进度：progress 对象写入内存（`scanner/state.ts`），/api/scan 可查询。
@@ -24,7 +23,7 @@
 import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { pairLiveAssets } from './pair.js'
-import { resetThumbnailProgress } from '../pipeline/queue.js'
+import { wakeThumbnailQueue } from '../pipeline/queue.js'
 import { createLogger } from '../core/logger.js'
 import { libraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
@@ -32,9 +31,13 @@ import { resourceScheduler } from '../core/resourceScheduler.js'
 import { collectMediaFiles } from './collect.js'
 import { probeAll } from './probe.js'
 import { ingestAssets, loadExistingMeta, loadLiveVideoCidHints } from './ingest.js'
+import {
+  registerIncrementalLibrary,
+  type IncrementalRegisterOptions,
+  type IncrementalRegisterResult,
+} from './incremental.js'
 import { pruneEmptyDirs, reconcileMissingAssets } from './reconcile.js'
 import { cleanOrphanThumbs } from './orphanThumbs.js'
-import { finishThumbnails } from './finalize.js'
 import { saveStoredFingerprint } from './fingerprint.js'
 import { bumpDataVersion } from '../db/dataVersion.js'
 import {
@@ -65,13 +68,13 @@ export type { RawFile, ExistingMeta, ProbeCache } from './types.js'
 
 export interface RunScanOptions {
   /**
-   * 是否把待生成的缩略图入队预热（默认 true）。
-   * R-20：cli-scan 加 --no-thumbs 时传 false —— 命令行进程扫完就退出，
-   * 预热任务会被立即切断，不如直接不排队。
+   * 登记写入新资产后是否唤醒缩略图队列（默认 true）。
+   * false 供 cli-scan --no-thumbs（扫完就退出，预热会被切断）与测试隔离待办使用。
+   * 注意：扫描收尾不再全库批量入队，这里只决定是否唤醒队列按 pending 懒加载。
    */
   enqueueThumbnails?: boolean
   /**
-   * 清单有效且差异为空时，是否允许跳过探测/入库/删除对账（只补缩略图）。
+   * 清单有效且差异为空时，是否允许跳过探测/入库/删除对账（只做无变化快路径）。
    * 自动扫描（启动/切库/watcher/导入/迁移）默认 true；手动/云端对齐默认 false。
    */
   allowSkipUnchanged?: boolean
@@ -132,20 +135,10 @@ export function disposeScanLibrary(libraryId: number): void {
 }
 
 /**
- * 全量同步入口（按库串行化包装，审查 C-05）。
- *
- * 触发源很多且彼此不知情：`/api/scan`、watcher 防抖、启动对账、导入结束等。
- * 同一个库内按到达顺序依次执行；不同库可并行排队，由全局扫描槽位限制实际并发。
- * 排队中的一轮失败不影响后面排队的（链尾吞掉错误只用于推进队列，本轮拒绝仍通过返回的 Promise 传出）。
- *
- * @param source 触发来源
+ * 把任务挂到同库串行链上（完整扫描与增量登记共用，保证同一库不会并发写库）。
+ * 排队计数同时进入 `pendingScanCountOf`，删库/转移守卫据此识别「扫描/登记未空闲」。
  */
-export function runScan(
-  source: Exclude<ScanSource, 'idle'> = 'manual',
-  options: RunScanOptions = {},
-): Promise<void> {
-  // 在调用点捕获库上下文：watcher 防抖/异步排队后仍固定作用到发起时那个库
-  const lib = libraryPaths()
+function enqueueLibraryTask<T>(lib: LibraryPaths, task: () => Promise<T>): Promise<T> {
   const key = scanChainKey(lib)
   let entry = scanChains.get(key)
   if (!entry) {
@@ -154,22 +147,8 @@ export function runScan(
   }
   const currentEntry = entry
   currentEntry.pending++
-  // 同步记账并标明归属库：即便本轮还排在上一轮后面、scanProgress.status 尚未
-  // 变成 scanning，删库/转移守卫也能从 pending 计数识别出「扫描并未真正空闲」。
   markScanPending(lib.libraryId, 1)
-  runWithLibrary(lib, () => {
-    scanProgress.libraryId = lib.libraryId ?? 0
-  })
-  const run = (): Promise<void> =>
-    runWithLibrary(lib, async () => {
-      // 排队等共享计算池时也让前端看到「正在扫描/排队中」，避免状态显示 idle
-      scanProgress.libraryId = lib.libraryId ?? 0
-      scanProgress.status = 'scanning'
-      scanProgress.message = '排队等待扫描资源…'
-      await resourceScheduler.submit(async () => {
-        await doRunScan(source, options, lib)
-      }, 'scan')
-    })
+  const run = (): Promise<T> => runWithLibrary(lib, task)
   const next = currentEntry.tail.then(run, run)
   // 链尾吞掉错误：只影响「排在它后面的」能否继续，本轮的拒绝仍通过 next 返回给调用方
   currentEntry.tail = next.then(
@@ -184,6 +163,53 @@ export function runScan(
   )
   return next
 }
+
+/**
+ * 全量同步入口（按库串行化包装，审查 C-05）。
+ *
+ * 触发源很多且彼此不知情：`/api/scan`、watcher 防抖、启动对账、导入结束等。
+ * 同一个库内按到达顺序依次执行；不同库可并行排队，由全局扫描槽位限制实际并发。
+ * 排队中的一轮失败不影响后面排队的（链尾吞掉错误只用于推进队列，本轮拒绝仍通过返回的 Promise 传出）。
+ *
+ * @param source 触发来源
+ */
+export function runScan(
+  source: Exclude<ScanSource, 'idle'> = 'manual',
+  options: RunScanOptions = {},
+): Promise<void> {
+  // 在调用点捕获库上下文：watcher 防抖/异步排队后仍固定作用到发起时那个库
+  const lib = libraryPaths()
+  runWithLibrary(lib, () => {
+    scanProgress.libraryId = lib.libraryId ?? 0
+  })
+  return enqueueLibraryTask(lib, async () => {
+    // 排队等共享计算池时也让前端看到「正在扫描/排队中」，避免状态显示 idle
+    scanProgress.libraryId = lib.libraryId ?? 0
+    scanProgress.status = 'scanning'
+    scanProgress.message = '排队等待扫描资源…'
+    await resourceScheduler.submit(async () => {
+      await doRunScan(source, options, lib)
+    }, 'scan')
+  })
+}
+
+/**
+ * 增量登记入口（ADR-0014）：只登记调用方给出的「刚写完稳定」的文件路径
+ * （import 按资产组传落位路径；sync 由 watcher 落位采集模式收集路径后传入）。
+ * 与完整扫描共用同库串行链，不写 scanProgress（短任务静默执行）。
+ */
+export function runIncrementalRegister(
+  source: 'import' | 'sync',
+  relPaths: readonly string[],
+  options: IncrementalRegisterOptions = {},
+): Promise<IncrementalRegisterResult> {
+  const lib = libraryPaths()
+  return enqueueLibraryTask(lib, () =>
+    resourceScheduler.submit(() => registerIncrementalLibrary(lib, source, relPaths, options), 'scan'),
+  )
+}
+
+export type { IncrementalRegisterOptions, IncrementalRegisterResult }
 
 /**
  * 实际扫描：按七段顺序编排。可重复调用（增量幂等）。
@@ -250,23 +276,18 @@ async function scanLibrary(
       log.info(`[scan] 清单不可用（${manifestValidation.reason}），本轮完整重探并重建`)
     }
 
-    // 无变化快速通道：只补缩略图，不探测/不入库/不对账。缩略图收尾失败则退回完整流水线。
+    // 无变化快速通道：不探测/不入库/不对账，也不做缩略图入队（队列由登记/唤醒驱动）。
     if (manifestUsable && diff && allowSkipUnchanged && !forceReprobe && !hasManifestChanges(diff)) {
-      try {
-        finishThumbnails(db, lib.cacheDir, options.enqueueThumbnails !== false)
-        scanProgress.status = 'done'
-        scanProgress.totalFiles = files.length
-        scanProgress.scannedFiles = files.length
-        scanProgress.assetsFound = files.length
-        scanProgress.assetsAdded = 0
-        scanProgress.assetsChanged = false
-        scanProgress.livePairs = 0
-        scanProgress.message = '照片库无变化，跳过扫描'
-        log.info(`[scan] ${scanProgress.message}（${files.length} 个媒体文件，触发源 ${source}，清单无差异）`)
-        return
-      } catch (err) {
-        log.warn(`[scan] 无变化快路径的缩略图收尾失败，退回完整扫描: ${(err as Error).message}`)
-      }
+      scanProgress.status = 'done'
+      scanProgress.totalFiles = files.length
+      scanProgress.scannedFiles = files.length
+      scanProgress.assetsFound = files.length
+      scanProgress.assetsAdded = 0
+      scanProgress.assetsChanged = false
+      scanProgress.livePairs = 0
+      scanProgress.message = '照片库无变化，跳过扫描'
+      log.info(`[scan] ${scanProgress.message}（${files.length} 个媒体文件，触发源 ${source}，清单无差异）`)
+      return
     }
 
     if (manifestUsable && diff) {
@@ -278,7 +299,6 @@ async function scanLibrary(
     if (forceReprobe) log.info(`[scan] 手动强制重探：忽略所有签名复用（${files.length} 个媒体文件）`)
 
     scanProgress.message = '正在遍历目录…'
-    resetThumbnailProgress()
 
     // ②′ 探测：未变化的主资产按签名复用；未变化的实况伴生视频按清单 + 已记录 UUID 复用。
     // 清单不可信、强制重探或没有提示的伴生视频一律重新探测。
@@ -337,8 +357,11 @@ async function scanLibrary(
     // ⑥ 清孤儿缩略图（以⑤之后的有效 id 为准）
     cleanOrphanThumbs(validIds, lib.cacheDir)
 
-    // ⑦ 缩略图状态对账 + 入队
-    finishThumbnails(db, lib.cacheDir, options.enqueueThumbnails !== false)
+    // 登记写入新/变化资产后只唤醒队列；缩略图待办由队列按数据库 pending 分批懒加载，
+    // 扫描收尾不再全库查询并批量 enqueueAsset（ADR-0014）。
+    if (options.enqueueThumbnails !== false && (ingestResult.writtenCount > 0 || orphanCount > 0)) {
+      wakeThumbnailQueue(lib)
+    }
 
     // 完整扫描（且遍历完整、无 stat 失败）才更新旧指纹（保留给现有兼容逻辑）
     if (reconcileSafe && statFailed.size === 0) {

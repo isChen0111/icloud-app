@@ -145,6 +145,8 @@ export interface ProbeOptions {
    * 命中时跳过 ffprobe/ExifTool，避免每次扫描重复探测数千个伴生 MOV。
    */
   liveVideoCidHints?: ReadonlyMap<string, string | null>
+  /** 增量登记等短任务：不改写 scanProgress（扫描进度只属于完整扫描） */
+  silent?: boolean
 }
 
 interface ReusableCid {
@@ -345,7 +347,11 @@ export async function probeAll(
       // message 只有调试接口看得到。不喂的话界面一直停在「已检查 0 个文件」，
       // 看起来就是卡死（2026-11-05 实测：万级文件首扫，前 20 分钟毫无动静）。
       // 第一个文件完成就报一次：首个文件若是慢视频，至少能确认探测已开始，不必再等满 200 个。
-      if ((probed === 1 || probed % 200 === 0) && scanProgress.libraryId === ownerLibraryId) {
+      if (
+        !options.silent &&
+        (probed === 1 || probed % 200 === 0) &&
+        scanProgress.libraryId === ownerLibraryId
+      ) {
         scanProgress.scannedFiles = probed
         scanProgress.message = `读取实况标识 ${probed}/${probeTotal}`
         if (probed % 200 === 0) await yieldToEventLoop()
