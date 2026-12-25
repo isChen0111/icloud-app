@@ -15,6 +15,7 @@ import { getDb } from '../db/index.js'
 import { thumbCachePath } from '../pipeline/thumbnails.js'
 import { clearMarksPointingTo } from '../assets/duplicates.js'
 import { bumpDataVersion } from '../db/dataVersion.js'
+import { cancelAssetThumbnailWork } from '../pipeline/queue.js'
 import { createLogger } from '../core/logger.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import type { WalkResult } from '../core/fsWalk.js'
@@ -93,6 +94,8 @@ export function collectOrphanIds(
  */
 export function deleteAssetById(id: number, cacheDir?: string): void {
   const db = getDb()
+  // 删除前取消该资产尚未开始的缩略图排队任务（已开始的由生成期修订/删行校验兜底丢弃）
+  cancelAssetThumbnailWork(id)
   // 删除前先取出路径：清单里同时记录主资产与实况伴生视频，资产行删掉后就查不到了
   const row = db.prepare(`SELECT file_path, live_video FROM assets WHERE id = ?`).get(id) as
     { file_path: string; live_video: string | null } | undefined

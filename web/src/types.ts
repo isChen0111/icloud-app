@@ -409,8 +409,6 @@ export interface LibraryInfo {
   recentLimit: number
   /** 详情大图缓存保留期（天）：超过 N 天没打开过就淘汰；0 = 永不自动清理 */
   detailCacheDays: number
-  /** 同步/导入期间暂停目录监听：期间用自适应预览扫描，结束全量扫描后恢复监听（默认 true） */
-  pauseWatcherDuringTransfer: boolean
 }
 
 export interface LibrariesResult {
@@ -436,7 +434,7 @@ export interface SyncState {
   status: 'idle' | 'running' | 'waiting_retry' | 'error' | 'cancelled' | 'done'
   /** downloading=拉取/等待重试中 | finalizing=下载已结束，正在做收尾全量扫描并恢复监听 */
   phase: 'idle' | 'downloading' | 'finalizing'
-  /** 搬运期间是否暂停了目录监听（暂停时期间会按自适应节奏刷新预览） */
+  /** 搬运期间目录监听已切换为落位采集模式（只做增量登记，不派发整库扫描） */
   watcherPaused: boolean
   libraryId: number
   kind: 'full' | 'inc'
@@ -506,7 +504,7 @@ export interface ImportState {
   failures: ImportFailure[]
   /** 已收到取消请求但流水线尚未收尾（大文件 cp 可能还要跑一阵） */
   cancelRequested: boolean
-  /** 搬运期间是否暂停了目录监听（暂停时期间会按自适应节奏刷新预览） */
+  /** 搬运期间目录监听已切换为落位采集模式（只做增量登记，不派发整库扫描） */
   watcherPaused: boolean
   startedAt: string | null
   finishedAt: string | null

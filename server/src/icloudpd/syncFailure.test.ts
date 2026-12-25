@@ -51,46 +51,50 @@ test('evaluateStallProgress：无进展达到阈值才判定僵死', () => {
   const base = {
     lastActivityAt: 0,
     timeoutMs: 120_000,
-    lastObservedFileSize: null,
-    currentFileSize: null,
+    downloadActivityAt: null,
   }
   assert.equal(evaluateStallProgress({ ...base, now: 119_999 }).stalled, false)
   assert.equal(evaluateStallProgress({ ...base, now: 120_000 }).stalled, true)
 })
 
-test('evaluateStallProgress：当前下载文件继续增长时刷新活动时间', () => {
+test('evaluateStallProgress：下载目录 .part 最近有写入时刷新活动时间', () => {
   const result = evaluateStallProgress({
     now: 120_000,
     lastActivityAt: 0,
     timeoutMs: 120_000,
-    lastObservedFileSize: 100,
-    currentFileSize: 200,
+    downloadActivityAt: 110_000,
   })
   assert.equal(result.stalled, false)
-  assert.equal(result.activityAt, 120_000)
-  assert.equal(result.observedFileSize, 200)
+  assert.equal(result.activityAt, 110_000)
 })
 
-test('evaluateStallProgress：首次观察到文件大小算活动，之后不变才累计', () => {
-  const first = evaluateStallProgress({
-    now: 110_000,
+test('evaluateStallProgress：临时文件写入时间过旧仍按原活动时间判定', () => {
+  const result = evaluateStallProgress({
+    now: 130_000,
     lastActivityAt: 0,
     timeoutMs: 120_000,
-    lastObservedFileSize: null,
-    currentFileSize: 50,
+    downloadActivityAt: 9_000,
   })
-  assert.equal(first.activityAt, 110_000)
-  assert.equal(first.observedFileSize, 50)
+  assert.equal(result.stalled, true)
+  assert.equal(result.activityAt, 9_000)
+})
+
+test('evaluateStallProgress：异常的未来文件时间被忽略，不会让看门狗永不触发', () => {
+  const first = evaluateStallProgress({
+    now: 10_000,
+    lastActivityAt: 0,
+    timeoutMs: 120_000,
+    downloadActivityAt: 999_999_999,
+  })
+  assert.equal(first.activityAt, 0)
   assert.equal(first.stalled, false)
 
   const later = evaluateStallProgress({
-    now: 230_000,
+    now: 130_000,
     lastActivityAt: first.activityAt,
     timeoutMs: 120_000,
-    lastObservedFileSize: first.observedFileSize,
-    currentFileSize: 50,
+    downloadActivityAt: 999_999_999,
   })
-  assert.equal(later.activityAt, 110_000)
   assert.equal(later.stalled, true)
 })
 
@@ -100,8 +104,7 @@ test('evaluateStallProgress：timeout=0 关闭看门狗', () => {
       now: 10_000_000,
       lastActivityAt: 0,
       timeoutMs: 0,
-      lastObservedFileSize: null,
-      currentFileSize: null,
+      downloadActivityAt: null,
     }).stalled,
     false,
   )

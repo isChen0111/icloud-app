@@ -19,6 +19,7 @@ import { getDb } from '../db/index.js'
 import { startWatcher } from '../scanner/watcher.js'
 import { runScan, scanProgress } from '../scanner/index.js'
 import { cleanStaleTempFiles } from '../pipeline/thumbnails.js'
+import { wakeThumbnailQueue } from '../pipeline/queue.js'
 import { cleanStaleImportTemp } from '../import/upload.js'
 import { createLogger } from './logger.js'
 
@@ -54,6 +55,9 @@ export function ensureLibraryActivated(lib: LibraryRow): void {
       cleanStaleTempFiles(undefined, lib.cache_dir)
       void cleanStaleImportTemp(lib.cache_dir).catch(() => undefined)
       startWatcher(paths)
+      // 重启恢复：内存调度投影已清空，但数据库里仍留着 pending 缩略图待办；
+      // 先唤醒队列再触发启动扫描（扫描优先级高于后台预热，两者互不阻塞）。
+      wakeThumbnailQueue(paths)
       void runScan('startup', { allowSkipUnchanged: true }).catch((err) => {
         scanProgress.status = 'error'
         scanProgress.message = (err as Error).message

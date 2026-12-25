@@ -23,10 +23,21 @@ import { getDb } from '../db/index.js'
 import { isScanBusy, runScan, waitForScanIdle } from './index.js'
 import { manifestKey } from './manifest.js'
 import { createLogger } from '../core/logger.js'
+import { mediaKindOf } from '../core/mediaTypes.js'
 import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { WatcherScheduler, throttleWait } from './watcherScheduler.js'
 
 export { throttleWait }
+
+/**
+ * watcher 运行模式：
+ *   - 普通模式（默认）：写入稳定后 markDirty，按防抖/最小间隔派发一轮完整 `runScan`；
+ *   - 落位采集模式（`onSettledFiles`）：不触发整库扫描，只把写完稳定的**媒体文件绝对路径**
+ *     交给回调（同步下载期间交给增量登记泵）；删除/目录事件忽略，收尾全量扫描兜底。
+ */
+export interface WatcherOptions {
+  onSettledFiles?: (absPaths: string[]) => void
+}
 
 const log = createLogger('watcher')
 
@@ -157,6 +168,8 @@ class WatcherSession {
   handle: WatcherHandle | null = null
   closingPromise: Promise<void> | null = null
   scheduler: WatcherScheduler | null = null
+  /** 非 null 表示落位采集模式：稳定文件路径走这里，不再 markDirty 派发全库扫描 */
+  private collectSink: ((absPaths: string[]) => void) | null = null
   private readonly selfUnlinks = new Map<string, number>()
   private selfUnlinkTimer: NodeJS.Timeout | null = null
   private readonly pendingWrites = new Map<string, PendingWrite>()
@@ -235,6 +248,22 @@ class WatcherSession {
     })
   }
 
+  /** 落位采集模式：把稳定下来的媒体文件路径交给回调（非媒体/目录直接丢掉） */
+  private emitCollected(gen: number, absPaths: string[]): void {
+    if (gen !== this.gen || !this.active) return
+    const sink = this.collectSink
+    if (!sink) return
+    const media = absPaths.filter((p) => mediaKindOf(p) !== null)
+    if (media.length === 0) return
+    try {
+      sink(media)
+    } catch (err) {
+      log.warn(
+        `[watcher] 落位回调失败（收尾全量扫描兜底）: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
+
   /** 轮询待稳定文件：大小和 mtime 连续 WRITE_STABILITY_MS 不变才算写完 */
   private pollPendingWrites(gen: number): void {
     if (gen !== this.gen || !this.active || this.pendingWrites.size === 0) return
@@ -253,23 +282,25 @@ class WatcherSession {
         if (gen !== this.gen || !this.active) return
         const now = Date.now()
         let settledOrGone = false
+        const settledFiles: string[] = []
         let ignoredReadOnly = 0
         for (const { absPath, state, st } of results) {
           if (!this.pendingWrites.has(absPath)) continue
           if (!st) {
             this.pendingWrites.delete(absPath)
-            if (!consumeSelfUnlink(this.selfUnlinks, absPath)) settledOrGone = true
+            if (!this.collectSink && !consumeSelfUnlink(this.selfUnlinks, absPath)) settledOrGone = true
             continue
           }
           if (st.isDirectory()) {
             this.pendingWrites.delete(absPath)
-            settledOrGone = true
+            if (!this.collectSink) settledOrGone = true
             continue
           }
           if (state.size === st.size && state.mtimeMs === st.mtimeMs) {
             if (now - state.lastChangedAt >= WRITE_STABILITY_MS) {
               this.pendingWrites.delete(absPath)
               if (this.isReadOnlyAccess(absPath, st)) ignoredReadOnly++
+              else if (this.collectSink) settledFiles.push(absPath)
               else settledOrGone = true
             }
           } else {
@@ -283,16 +314,23 @@ class WatcherSession {
             `[watcher] 忽略 ${ignoredReadOnly} 个仅访问时间变化的事件（库 ${this.lib.libraryId ?? '?'}）`,
           )
         }
+        if (settledFiles.length > 0) this.emitCollected(gen, settledFiles)
         if (settledOrGone) this.markDirty(gen, 'file-settled')
         if (this.pendingWrites.size > 0) this.scheduleSettlePoll(gen)
       })
       .catch((err: unknown) => {
         if (gen !== this.gen || !this.active) return
-        log.warn(
-          `[watcher] 等待写入稳定时出错，退回触发扫描: ${err instanceof Error ? err.message : String(err)}`,
-        )
+        if (this.collectSink) {
+          log.warn(
+            `[watcher] 落位采集等待写入稳定出错，交给收尾全量扫描兜底: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        } else {
+          log.warn(
+            `[watcher] 等待写入稳定时出错，退回触发扫描: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        }
         this.pendingWrites.clear()
-        this.markDirty(gen, 'settle-error')
+        if (!this.collectSink) this.markDirty(gen, 'settle-error')
       })
   }
 
@@ -309,13 +347,13 @@ class WatcherSession {
   ): void {
     if (gen !== this.gen || !this.active) return
     if (!filename) {
-      this.markDirty(gen, 'no-filename')
+      if (!this.collectSink) this.markDirty(gen, 'no-filename')
       return
     }
     const raw = filename.toString()
     const rel = path.isAbsolute(raw) ? path.relative(root, raw) : raw
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-      this.markDirty(gen, 'invalid-path')
+      if (!this.collectSink) this.markDirty(gen, 'invalid-path')
       return
     }
     if (isIgnoredRelativePath(rel)) return
@@ -330,13 +368,15 @@ class WatcherSession {
       (st) => {
         if (gen !== this.gen || !this.active) return
         if (st.isDirectory()) {
-          this.markDirty(gen, 'directory')
+          if (!this.collectSink) this.markDirty(gen, 'directory')
         } else {
           this.addPendingWrite(gen, absPath)
         }
       },
       () => {
         if (gen !== this.gen || !this.active) return
+        // 采集模式不做删除对账（收尾全量扫描负责）；也不消费自删白名单
+        if (this.collectSink) return
         if (consumeSelfUnlink(this.selfUnlinks, absPath)) return
         this.markDirty(gen, 'unlink')
       },
@@ -350,8 +390,12 @@ class WatcherSession {
       })
       native.on('error', (err: Error) => {
         if (gen !== this.gen || !this.active) return
-        log.error(`[watcher] 原生监听错误，触发一次扫描兜底: ${err.message}`)
-        this.markDirty(gen, 'watch-error')
+        if (this.collectSink) {
+          log.error(`[watcher] 原生监听错误（落位采集可能漏事件，收尾全量扫描兜底）: ${err.message}`)
+        } else {
+          log.error(`[watcher] 原生监听错误，触发一次扫描兜底: ${err.message}`)
+          this.markDirty(gen, 'watch-error')
+        }
       })
       return {
         kind: 'native',
@@ -377,14 +421,17 @@ class WatcherSession {
     fs.promises.stat(absPath).then(
       (st) => {
         if (gen !== this.gen || !this.active) return
-        if (!st.isDirectory() && this.isReadOnlyAccess(absPath, st)) {
+        if (st.isDirectory()) return
+        if (this.isReadOnlyAccess(absPath, st)) {
           log.debug(`[watcher] 忽略仅访问时间变化的事件（库 ${this.lib.libraryId ?? '?'}）: ${absPath}`)
           return
         }
-        this.markDirty(gen, 'chokidar-event')
+        if (this.collectSink) this.emitCollected(gen, [absPath])
+        else this.markDirty(gen, 'chokidar-event')
       },
       () => {
         if (gen !== this.gen || !this.active) return
+        if (this.collectSink) return
         this.markDirty(gen, 'chokidar-event')
       },
     )
@@ -397,12 +444,16 @@ class WatcherSession {
         awaitWriteFinish: { stabilityThreshold: WRITE_STABILITY_MS, pollInterval: 100 },
         ignored: isIgnored,
       })
-      const onFsEvent = (): void => this.markDirty(gen, 'chokidar-event')
+      const onAddEvent = (p: string): void => {
+        if (this.collectSink) this.handleChokidarChange(gen, root, p)
+        else this.markDirty(gen, 'chokidar-event')
+      }
       const onUnlinkEvent = (p: string): void => {
+        if (this.collectSink) return
         if (consumeSelfUnlink(this.selfUnlinks, p)) return
         this.markDirty(gen, 'unlink')
       }
-      w.on('add', onFsEvent)
+      w.on('add', onAddEvent)
       w.on('change', (p: string) => this.handleChokidarChange(gen, root, p))
       w.on('unlink', onUnlinkEvent)
       w.on('unlinkDir', onUnlinkEvent)
@@ -422,39 +473,49 @@ class WatcherSession {
     }
   }
 
-  /** 启动热监听（幂等：同一会话重复调用不重复开监听） */
-  start(): void {
-    if (this.active) return
+  /** 启动热监听（同模式幂等；模式不同时先停旧监听再按新模式开启） */
+  start(options: WatcherOptions = {}): void {
+    const collectSink = options.onSettledFiles ?? null
+    if (this.active) {
+      const sameMode = (this.collectSink === null) === (collectSink === null)
+      if (sameMode) return
+      this.stop()
+    }
+    this.collectSink = collectSink
     this.active = true
     const gen = ++generationCounter
     this.gen = gen
     const root = this.lib.root
 
-    this.scheduler = new WatcherScheduler({
-      minIntervalMs: () => config.scanMinIntervalMs,
-      isScanBusy: () => runWithLibrary(this.lib, isScanBusy),
-      waitForScanIdle: () => runWithLibrary(this.lib, waitForScanIdle),
-      dispatch: async (info) => {
-        if (gen !== this.gen || !this.active) return
-        const startedAt = Date.now()
-        log.info(
-          `[watcher] 派发扫描（库 ${this.lib.libraryId ?? '?'}）：合并 ${info.events} 个事件（${info.reasons.join('+') || 'unknown'}${info.followUp ? '，扫描后补扫' : ''}）`,
-        )
-        try {
-          await runWithLibrary(this.lib, () => runScan('watcher', { allowSkipUnchanged: true }))
-          if (gen === this.gen && this.active) {
-            log.info(`[watcher] 扫描完成（耗时 ${Date.now() - startedAt}ms）`)
+    if (!collectSink) {
+      this.scheduler = new WatcherScheduler({
+        minIntervalMs: () => config.scanMinIntervalMs,
+        isScanBusy: () => runWithLibrary(this.lib, isScanBusy),
+        waitForScanIdle: () => runWithLibrary(this.lib, waitForScanIdle),
+        dispatch: async (info) => {
+          if (gen !== this.gen || !this.active) return
+          const startedAt = Date.now()
+          log.info(
+            `[watcher] 派发扫描（库 ${this.lib.libraryId ?? '?'}）：合并 ${info.events} 个事件（${info.reasons.join('+') || 'unknown'}${info.followUp ? '，扫描后补扫' : ''}）`,
+          )
+          try {
+            await runWithLibrary(this.lib, () => runScan('watcher', { allowSkipUnchanged: true }))
+            if (gen === this.gen && this.active) {
+              log.info(`[watcher] 扫描完成（耗时 ${Date.now() - startedAt}ms）`)
+            }
+          } catch (err) {
+            if (gen === this.gen && this.active) {
+              log.error(`[watcher] 同步失败: ${err instanceof Error ? err.message : String(err)}`)
+            }
           }
-        } catch (err) {
-          if (gen === this.gen && this.active) {
-            log.error(`[watcher] 同步失败: ${err instanceof Error ? err.message : String(err)}`)
-          }
-        }
-      },
-      onError: (err) => {
-        log.error(`[watcher] 调度失败: ${err instanceof Error ? err.message : String(err)}`)
-      },
-    })
+        },
+        onError: (err) => {
+          log.error(`[watcher] 调度失败: ${err instanceof Error ? err.message : String(err)}`)
+        },
+      })
+    } else {
+      this.scheduler = null
+    }
 
     const launch = (): void => {
       if (gen !== this.gen || !this.active) return
@@ -472,10 +533,11 @@ class WatcherSession {
         return
       }
       this.handle = handle
+      const modeText = this.collectSink ? '落位采集模式，只做增量登记' : '原生递归'
       log.info(
         handle.kind === 'native'
-          ? `[watcher] 已开始监听照片库（原生递归，库 ${this.lib.libraryId ?? '?'}）: ${root}`
-          : `[watcher] 已开始监听照片库（chokidar，库 ${this.lib.libraryId ?? '?'}）: ${root}`,
+          ? `[watcher] 已开始监听照片库（${modeText}，库 ${this.lib.libraryId ?? '?'}）: ${root}`
+          : `[watcher] 已开始监听照片库（chokidar，${this.collectSink ? '落位采集模式，只做增量登记' : '事件派发扫描'}，库 ${this.lib.libraryId ?? '?'}）: ${root}`,
       )
     }
 
@@ -495,6 +557,7 @@ class WatcherSession {
   stop(): void {
     this.gen = ++generationCounter
     this.active = false
+    this.collectSink = null
     this.scheduler?.dispose()
     this.scheduler = null
     this.clearPendingWrites()
@@ -524,9 +587,9 @@ function sessionFor(lib: LibraryPaths): WatcherSession {
   return session
 }
 
-/** 启动当前（或指定）库的热监听；每库独立、幂等 */
-export function startWatcher(lib: LibraryPaths = libraryPaths()): void {
-  sessionFor(lib).start()
+/** 启动当前（或指定）库的热监听；每库独立、同模式幂等；可传落位采集模式选项 */
+export function startWatcher(lib: LibraryPaths = libraryPaths(), options?: WatcherOptions): void {
+  sessionFor(lib).start(options)
 }
 
 /** 停止当前（或指定）库的热监听；只影响该库 */

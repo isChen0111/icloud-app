@@ -13,19 +13,19 @@
  *   增量：全量 + --until-found 20
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import fs from 'node:fs'
 import { config } from '../config.js'
 import type { LibraryRow } from '../db/libraries.js'
 import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
 import { syncStateOf, type SyncErrorKind, type SyncTaskState } from './state.js'
 import { classifySyncFailure, evaluateStallProgress, isAuthFailureLine } from './syncFailure.js'
+import { scanDownloadParts } from './downloadActivity.js'
+import { interpretSyncLine } from './progress.js'
 import { cookieExists, isAuthBusyForLibrary } from './auth.js'
 import { isCloudDiffBusyFor } from '../clouddiff/state.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, resourceProfile } from '../core/resources.js'
-import { createAdaptivePreviewScan, type AdaptivePreviewScan } from '../scanner/previewScan.js'
-import { runScan } from '../scanner/index.js'
-import { scanProgressOf } from '../scanner/state.js'
+import { runIncrementalRegister, runScan } from '../scanner/index.js'
+import { createRegistrationPump, type RegistrationPump } from '../scanner/registrationPump.js'
 import { startWatcher, stopWatcher } from '../scanner/watcher.js'
 import { createLogger } from '../core/logger.js'
 
@@ -70,20 +70,18 @@ interface SyncRuntime {
   slotRelease: (() => void) | null
   /** 任务绑定的库路径（异步回调里不依赖上下文，始终按库作用域派发扫描/恢复监听） */
   paths: LibraryPaths | null
-  /** 本任务是否真的停掉了 watcher（开关关闭时不能误启/误停） */
+  /** 本任务是否已进入搬运期（watcher 已切到落位采集模式，结束时必须先收尾扫描再恢复普通监听） */
   pausedWatcher: boolean
   /** 是否正在收尾（最终全量扫描 + 恢复监听），防止重入/重复派发 */
   finalizing: boolean
-  /** 搬运期间的自适应预览扫描触发器（仅暂停 watcher 时存在） */
-  preview: AdaptivePreviewScan | null
+  /** 落位路径的增量登记投递泵（watcher 采集模式把稳定文件交给它；收尾前 flush） */
+  registration: RegistrationPump | null
   /** 无进展看门狗定时器 */
   stallTimer: NodeJS.Timeout | null
-  /** 最近一次输出或当前下载文件增长的本地时间戳 */
+  /** 最近一次输出或下载文件写入的本地时间戳 */
   lastActivityAt: number
-  /** 当前正在下载的文件路径（解析自 Downloading 行，用于看门狗判断文件是否还在增长） */
-  activeDownloadPath: string | null
-  /** 上一次看门狗检查观察到的当前下载文件大小 */
-  lastObservedFileSize: number | null
+  /** 本次尝试已核对到的本地已有文件数（仅用于界面阶段文案） */
+  skippedExisting: number
   /** 本次尝试的输出尾部（分类只分析本次尝试） */
   attemptLines: string[]
 }
@@ -104,11 +102,10 @@ function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
       paths: null,
       pausedWatcher: false,
       finalizing: false,
-      preview: null,
+      registration: null,
       stallTimer: null,
       lastActivityAt: 0,
-      activeDownloadPath: null,
-      lastObservedFileSize: null,
+      skippedExisting: 0,
       attemptLines: [],
     }
     runtimes.set(libraryId, rt)
@@ -166,8 +163,7 @@ export function resetRetries(libraryId?: number): void {
     rt.networkRetries = 0
     // 单测不经过 spawnProcess，手动清掉本次尝试尾部，模拟真实任务的干净起点
     rt.attemptLines = []
-    rt.activeDownloadPath = null
-    rt.lastObservedFileSize = null
+    rt.skippedExisting = 0
   }
   if (libraryId === undefined) {
     for (const rt of runtimes.values()) resetOne(rt)
@@ -219,35 +215,30 @@ function killProcess(rt: SyncRuntime): void {
 /**
  * 看门狗周期检查（导出供单测注入时间）。
  *
- * 只有进程还活着、没有新输出、下载计数没增长，且当前下载文件大小也没变化达到阈值，
- * 才判定僵死；触发后先杀本地进程树，再按瞬时网络中断进入自动重试。
+ * 判定依据只有两类真实进展：
+ *   1. icloudpd 有新日志输出；
+ *   2. 下载目录里的 `.part` 临时文件最近有写入（按 mtime 判断，不猜日志里的截断路径）。
+ * 两者都超过阈值没有更新，才判定僵死；触发后先杀本地进程树，再按瞬时网络中断自动重试。
  */
 export function checkSyncStall(libraryId: number = currentId(), now: number = Date.now()): boolean {
   const rt = runtimes.get(libraryId)
   const state = syncStateOf(libraryId)
   if (!rt || !rt.proc || state.status !== 'running' || state.phase !== 'downloading') return false
 
-  let currentFileSize: number | null = null
-  if (rt.activeDownloadPath) {
-    try {
-      currentFileSize = fs.statSync(rt.activeDownloadPath).size
-    } catch {
-      currentFileSize = null
-    }
-  }
+  const downloadActivityAt = rt.lib
+    ? scanDownloadParts(libraryIcloudDir(rt.lib.library_root)).newestMtimeMs
+    : null
   const result = evaluateStallProgress({
     now,
     lastActivityAt: rt.lastActivityAt,
     timeoutMs: config.syncStallTimeoutMs,
-    lastObservedFileSize: rt.lastObservedFileSize,
-    currentFileSize,
+    downloadActivityAt,
   })
   rt.lastActivityAt = result.activityAt
-  rt.lastObservedFileSize = result.observedFileSize
   if (!result.stalled) return false
 
   log.warn(
-    `[sync] 看门狗：库 ${libraryId} 超过 ${Math.round(config.syncStallTimeoutMs / 1000)} 秒无进展，终止本地 icloudpd 并按网络中断重试`,
+    `[sync] 看门狗：库 ${libraryId} 超过 ${Math.round(config.syncStallTimeoutMs / 1000)} 秒无日志输出、下载目录也没有临时文件写入，终止本地 icloudpd 并按网络中断重试`,
   )
   const lib = rt.lib
   killProcess(rt)
@@ -327,10 +318,10 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   rt.paths = libraryPathsOf(lib)
   rt.pausedWatcher = false
   rt.finalizing = false
-  rt.preview = null
+  rt.registration?.dispose()
+  rt.registration = null
   rt.lastActivityAt = Date.now()
-  rt.activeDownloadPath = null
-  rt.lastObservedFileSize = null
+  rt.skippedExisting = 0
   rt.attemptLines = []
   spawnOnce(rt, lib, kind)
   return { ok: true, message: '已启动' }
@@ -361,10 +352,9 @@ function spawnOnce(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc', start
 
 function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): void {
   const state = syncStateOf(lib.id)
-  // 每次尝试重置输出尾部与进度观察点：分类只分析本次尝试
+  // 每次尝试重置输出尾部与进度计数：分类只分析本次尝试，阶段提示从本次尝试重新累计
   rt.attemptLines = []
-  rt.activeDownloadPath = null
-  rt.lastObservedFileSize = null
+  rt.skippedExisting = 0
   rt.lastActivityAt = Date.now()
   state.retryAt = null
   const args = [
@@ -381,26 +371,26 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   if (kind === 'inc') args.push('--until-found', String(Math.max(1, lib.until_found || 20)))
   if (lib.recent_limit > 0) args.push('--recent', String(lib.recent_limit))
 
-  // 暂停目录监听：批量下载时 watcher 的 awaitWriteFinish 会反复 stat 每个文件、
-  // 并把扫描压成一串重复全库扫描。暂停后改用自适应预览扫描（首屏快、后续稀）+ 结束时全量扫描。
-  // 默认开启，可在「设置 → 照片库 → 高级/性能」按库关闭以保留实时监听。
-  if (!rt.pausedWatcher && lib.pause_watcher_during_transfer !== 0) {
+  // 搬运期间 watcher 切到落位采集模式（不再提供用户开关）：
+  // 不派发整库扫描，只把写完稳定的媒体文件路径交给投递泵，按事件驱动增量登记
+  // （ADR-0014）；结束时仍做一次完整 runScan 做删除对账/配对兜底，再恢复普通监听。
+  if (!rt.pausedWatcher) {
     const paths = rt.paths ?? libraryPathsOf(lib)
     rt.paths = paths
-    runWithLibrary(paths, () => stopWatcher())
+    const pump = createRegistrationPump(
+      (batch) =>
+        runWithLibrary(paths, async () => {
+          await runIncrementalRegister('sync', batch)
+        }),
+      {
+        onError: (err) =>
+          log.warn('[sync] 增量登记失败（不影响同步，收尾全量扫描兜底）:', (err as Error).message),
+      },
+    )
+    rt.registration = pump
+    runWithLibrary(paths, () => startWatcher(paths, { onSettledFiles: (absPaths) => pump.push(absPaths) }))
     rt.pausedWatcher = true
     state.watcherPaused = true
-    rt.preview = createAdaptivePreviewScan({
-      source: 'sync',
-      everyFiles: config.importScanEveryFiles,
-      minIntervalMs: config.importScanMinIntervalMs,
-      isScanBusy: () => scanProgressOf(lib.id).status === 'scanning',
-      dispatch: () =>
-        runWithLibrary(paths, async () => {
-          await runScan('sync')
-        }),
-      onError: (err) => log.warn('[sync] 预览扫描失败（不影响同步）:', (err as Error).message),
-    })
   }
 
   const child = spawn(config.icloudpdExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
@@ -521,10 +511,10 @@ function handleNetworkInterruption(
 }
 
 /**
- * 收尾（仅当本任务暂停过 watcher 时走这里）：
- * 先按库作用域做最终全量扫描（把下载/取消/异常退出前落盘的文件全部入库），
- * 再恢复 watcher，最后才写终态。期间保持 status='running' + phase='finalizing'，
- * 所以任务仍占着库、不会被新同步/导入误插队，前端也会隐藏取消按钮并展示收尾文案。
+ * 收尾（仅当本任务进入过搬运期时走这里）：
+ * 先停落位采集 watcher 并把投递泵里剩余路径登记完，再按库作用域做最终全量扫描
+ * （删除对账、实况配对兜底、漏事件兜底），然后恢复普通 watcher，最后才写终态。
+ * 期间保持 status='running' + phase='finalizing'，所以任务仍占着库、不会被新同步/导入误插队。
  */
 function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): void {
   if (rt.finalizing) return
@@ -548,6 +538,14 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
   const paths = rt.paths ?? libraryPathsOf(lib)
   void runWithLibrary(paths, async () => {
     try {
+      // 先停采集 watcher，再把已落稳但还没投递的路径登记完，最后排完整扫描兜底
+      stopWatcher()
+      const pump = rt.registration
+      if (pump) {
+        await pump.flush()
+        pump.dispose()
+        rt.registration = null
+      }
       await runScan('sync')
     } catch (err) {
       log.warn('[sync] 收尾全量扫描失败:', (err as Error).message)
@@ -559,6 +557,8 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
     .finally(() => {
       // 已被销毁（删库）时不要恢复监听，也不要写状态
       if (runtimes.get(lib.id) !== rt) return
+      rt.registration?.dispose()
+      rt.registration = null
       try {
         runWithLibrary(paths, () => startWatcher())
       } catch (err) {
@@ -566,7 +566,6 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
       }
       rt.pausedWatcher = false
       rt.finalizing = false
-      rt.preview = null
       applySyncOutcome(lib, state, outcome)
     })
 }
@@ -643,27 +642,17 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
   }
   if (state.status !== 'running' || state.phase === 'finalizing') return
   rt.lastActivityAt = Date.now()
-  const text = line.trim()
+  const text = raw
 
-  if (/downloading\s+[a-z]:[\\/]/i.test(text)) {
-    state.downloaded += 1
-    state.message = `已下载 ${state.downloaded} 项`
-    // 解析当前下载文件路径，供看门狗在长时间无新日志时判断文件大小是否还在增长
-    const m = text.match(/^Downloading\s+(.+)$/i)
-    if (m) {
-      let candidate = m[1].trim()
-      if (/^["'].*["']$/.test(candidate)) candidate = candidate.slice(1, -1)
-      candidate = candidate.replace(/(?:\.\.\.|…)\s*$/, '')
-      if (/^[a-z]:[\\/]/i.test(candidate)) {
-        rt.activeDownloadPath = candidate
-        rt.lastObservedFileSize = null
-      }
+  // 展示层阶段文案与「已下载」计数：日志解析失败只影响提示，不参与看门狗/调度判断
+  const progress = interpretSyncLine(text, rt)
+  if (progress) {
+    if (progress.completed) {
+      state.downloaded += 1
+      state.message = `已下载 ${state.downloaded} 项`
+    } else if (progress.message) {
+      state.message = progress.message
     }
-    rt.lastActivityAt = Date.now()
-    // 暂停 watcher 时按自适应节奏做预览扫描：首屏快（少量文件+短间隔），后续逐次变稀
-    rt.preview?.onProgress(state.downloaded)
-  } else if (/^downloading/i.test(text)) {
-    state.message = '正在下载…'
   }
 
   // Apple 端索引未完成：等待后自动重试（最多 5 次）
@@ -754,6 +743,8 @@ export function disposeSyncRuntime(libraryId: number): void {
   if (rt) {
     clearTimers(libraryId)
     killProcess(rt)
+    rt.registration?.dispose()
+    rt.registration = null
     runtimes.delete(libraryId)
   }
 }

@@ -271,7 +271,7 @@ describe('useTopbarStatus', () => {
       expect(bar.importCanCancel.value).toBe(true)
     })
 
-    it('暂停 watcher 时在进度说明里告知用户（期间定时刷新预览）', async () => {
+    it('搬运期间（watcherPaused）不再显示旧的「暂停监听/定时刷新预览」文案', async () => {
       await load(
         makeStats({
           import: {
@@ -283,10 +283,8 @@ describe('useTopbarStatus', () => {
           },
         }),
       )
-      expect(bar.importCountText.value).toContain('已暂停目录监听，期间定时刷新预览')
-    })
+      expect(bar.importCountText.value).toBe('2 / 10')
 
-    it('同步暂停 watcher 时状态行同样告知；收尾阶段文案来自后端 message', async () => {
       await load(
         makeStats({
           sync: {
@@ -297,7 +295,7 @@ describe('useTopbarStatus', () => {
           },
         }),
       )
-      expect(bar.syncDisplayText.value).toContain('已暂停目录监听，期间定时刷新预览')
+      expect(bar.syncDisplayText.value).toBe('已下载 12 项')
 
       await load(
         makeStats({

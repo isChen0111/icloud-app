@@ -13,7 +13,7 @@
 import { listLibraries, getLibraryById } from './db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from './core/libraryRuntime.js'
 import { closeDb } from './db/index.js'
-import { waitForThumbnailIdle } from './pipeline/queue.js'
+import { wakeThumbnailQueue, waitForThumbnailIdle } from './pipeline/queue.js'
 import { runScan, scanProgress } from './scanner/index.js'
 import { createLogger } from './core/logger.js'
 
@@ -55,6 +55,8 @@ runWithLibrary(libraryPathsOf(lib), () => {
       log.info('扫描完成。', scanProgress)
       if (!noThumbs) {
         log.info('等待缩略图预热完成（Ctrl+C 可中断，已写入的缓存不会损坏）…')
+        // 即使本轮扫描无变化，也唤醒一次以处理数据库中遗留的 pending 待办
+        wakeThumbnailQueue()
         await waitForThumbnailIdle()
         log.info('缩略图预热完成。')
       }

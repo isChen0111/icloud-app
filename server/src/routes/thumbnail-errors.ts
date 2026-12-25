@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { getDb } from '../db/index.js'
-import { beginThumbnailBatch, enqueueAsset, type EnqueueItem } from '../pipeline/queue.js'
+import { enqueueAsset, wakeThumbnailQueue, type EnqueueItem } from '../pipeline/queue.js'
 import { scanProgress } from '../scanner/index.js'
 
 interface Selection {
@@ -98,7 +98,8 @@ export async function registerThumbnailErrorRoutes(app: FastifyInstance): Promis
       for (const asset of assets) update.run(asset.id)
     })()
 
-    beginThumbnailBatch()
+    // 失败项重置为 pending 后：先唤醒队列接管其余待办，再把用户点名的项以交互优先级立即排上
+    wakeThumbnailQueue()
     for (const asset of assets) {
       const item: EnqueueItem = {
         id: asset.id,
@@ -127,7 +128,6 @@ export async function registerThumbnailErrorRoutes(app: FastifyInstance): Promis
       for (const asset of assets) update.run(Number(ignored), asset.id)
     })()
 
-    beginThumbnailBatch()
     return reply.send({ updated: assets.length })
   })
 }

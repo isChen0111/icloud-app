@@ -20,7 +20,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { Stats, SyncState, SyncStateLite } from '../types'
+import type { AssetDto, Stats, SyncState, SyncStateLite } from '../types'
 
 vi.mock('../api/client', () => ({
   fetchStats: vi.fn(),
@@ -35,7 +35,7 @@ vi.mock('../api/client', () => ({
   setThumbLibrary: vi.fn(),
 }))
 
-import { cancelImport, cancelSync, fetchAssets, fetchStats, startSync } from '../api/client'
+import { cancelImport, cancelSync, fetchAssets, fetchDates, fetchStats, startSync } from '../api/client'
 import {
   ACTIVE_INTERVAL_MS,
   IDLE_INTERVAL_MS,
@@ -48,6 +48,7 @@ import { makeStats } from '../test/fixtures'
 
 const mockFetchStats = vi.mocked(fetchStats)
 const mockFetchAssets = vi.mocked(fetchAssets)
+const mockFetchDates = vi.mocked(fetchDates)
 const mockStartSync = vi.mocked(startSync)
 const mockCancelSync = vi.mocked(cancelSync)
 const mockCancelImport = vi.mocked(cancelImport)
@@ -77,6 +78,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   mockFetchStats.mockReset()
   mockFetchAssets.mockClear()
+  mockFetchDates.mockClear()
   mockFetchStats.mockResolvedValue(makeStats())
   store = useTaskStore()
 })
@@ -359,6 +361,60 @@ describe('扫描基线与库切换', () => {
 
     await load(makeStats({ library: libA, dataVersion: 2, scan: { status: 'done', runId: 1, libraryId: 1 } }))
     expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
+  })
+
+  it('缩略图完成只改单格，不推进版本、不刷新照片墙、不动已加载页', async () => {
+    // 首个快照是 preparing：冷启动首屏刷新只发生这一次
+    await load(
+      makeStats({
+        library: libA,
+        dataVersion: 1,
+        assets: 2,
+        thumbnails: { status: 'preparing', total: 2, pending: 2, processed: 0, completed: 0 },
+      }),
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const assetStore = useAssetStore()
+    const dto = (id: number): AssetDto => ({
+      id,
+      type: 'photo',
+      filename: `IMG_${id}.jpg`,
+      dateTaken: '2026-12-01T10:00:00+08:00',
+      source: 'icloud',
+      provenance: 'cloud',
+      width: 100,
+      height: 100,
+      duration: null,
+      orientation: null,
+      gpsLat: null,
+      gpsLon: null,
+      rev: 1000 + id,
+    })
+    const page = [dto(1), dto(2)]
+    assetStore.months = [{ ym: '2026-12', label: '2026年12月', count: 2, offset: 0 }]
+    assetStore.pages.set(0, page)
+    // reactive Map 读取时会包一层代理，先取一次作为后续“未被替换”的基准
+    const cachedPage = assetStore.pages.get(0)
+    const cachedFirst = cachedPage?.[0]
+    const assetFetches = mockFetchAssets.mock.calls.length
+    const dateFetches = mockFetchDates.mock.calls.length
+
+    // 后台缩略图全部完成：thumbnails 从 preparing → done，但 dataVersion 不变
+    await load(
+      makeStats({
+        library: libA,
+        dataVersion: 1,
+        assets: 2,
+        thumbnails: { status: 'done', total: 2, pending: 0, processed: 2, completed: 2 },
+      }),
+    )
+    expect(store.thumbsBusy).toBe(false)
+    expect(mockFetchAssets.mock.calls.length).toBe(assetFetches)
+    expect(mockFetchDates.mock.calls.length).toBe(dateFetches)
+    expect(assetStore.pages.get(0)).toBe(cachedPage)
+    expect(assetStore.pages.get(0)?.[0]).toBe(cachedFirst)
   })
 
   it('扫描进行中 dataVersion 变了且照片墙非空：不中途刷，扫描结束后补刷一次', async () => {

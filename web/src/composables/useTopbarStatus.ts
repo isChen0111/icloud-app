@@ -102,7 +102,6 @@ export function useTopbarStatus() {
     const parts = [`${numberFormat.format(i.processedFiles)} / ${numberFormat.format(i.totalFiles)}`]
     if (i.skipped > 0) parts.push(`跳过 ${numberFormat.format(i.skipped)}`)
     if (i.failedCount > 0) parts.push(`失败 ${numberFormat.format(i.failedCount)}`)
-    if (i.watcherPaused) parts.push('已暂停目录监听，期间定时刷新预览')
     return parts.join(' · ')
   })
 
@@ -431,8 +430,8 @@ export function useTopbarStatus() {
     if (s.status === 'waiting_retry' && retryCountdown.value > 0) {
       return `${s.message} · ${retryCountdown.value} 秒后继续`
     }
-    if (s.status === 'running' && s.watcherPaused && s.phase === 'downloading') {
-      return `${s.message || '正在下载…'} · 已暂停目录监听，期间定时刷新预览`
+    if (s.status === 'running' && s.phase === 'downloading') {
+      return s.message || '正在下载…'
     }
     return s.message || ''
   })

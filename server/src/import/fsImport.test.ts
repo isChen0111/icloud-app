@@ -94,7 +94,7 @@ test('importDirectory：copy 模式按日期归置 + 实况同目录 + 保留源
   }
 })
 
-test('importDirectory：onFileSettled 只在文件真正落位后回调，判重跳过不回调', async () => {
+test('importDirectory：onAssetSettled 只在资产组真正落位后回调，判重跳过不回调', async () => {
   const dir = tempDir('import-fs-')
   try {
     const src = path.join(dir, 'src')
@@ -110,14 +110,14 @@ test('importDirectory：onFileSettled 只在文件真正落位后回调，判重
       { libraryId: 1, sourceDir: src, targetRoot: target, mode: 'copy', source: 'local' },
       undefined,
       {
-        onFileSettled: (processed) => {
+        onAssetSettled: (processed) => {
           calls.push(processed)
           landedAtCall.push(countMediaFiles(target))
         },
       },
     )
 
-    assert.deepEqual(calls, [1, 2, 3], '每个落位成功的文件回调一次，序号单调')
+    assert.deepEqual(calls, [1, 2, 3], '每个落位成功的资产组回调一次，序号单调')
     assert.deepEqual(landedAtCall, [1, 2, 3], '回调时必须已经落位（它据此决定要不要派发扫描）')
 
     // 第二次导入整个目录：全部判重跳过，没有产生新文件 → 一次都不该回调
@@ -127,10 +127,45 @@ test('importDirectory：onFileSettled 只在文件真正落位后回调，判重
     await importDirectory(
       { libraryId: 1, sourceDir: src, targetRoot: target, mode: 'copy', source: 'local' },
       undefined,
-      { onFileSettled: (processed) => calls.push(processed) },
+      { onAssetSettled: (processed) => calls.push(processed) },
     )
     assert.equal(importState.skipped, 3)
     assert.deepEqual(calls, [], '跳过的不产生新文件，不应触发扫描')
+  } finally {
+    resetImportState()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('importDirectory：实况主图与视频按同一资产组一次性回调（onAssetSettled）', async () => {
+  const dir = tempDir('import-fs-live-')
+  try {
+    const src = path.join(dir, 'src')
+    const target = path.join(dir, 'import')
+    await writeJpeg(path.join(src, 'LIVE_A.jpg'), 4)
+    // 占位 MOV：这里只验证归置与分组回调，不要求视频可解码（resolveDate 的配对视频读取会容错）
+    fs.writeFileSync(path.join(src, 'LIVE_A.mov'), Buffer.from('not-a-real-mov'))
+    await writeJpeg(path.join(src, 'SOLO_B.jpg'), 4)
+
+    resetImportState()
+    importState.status = 'running'
+    const batches: string[][] = []
+    await importDirectory(
+      { libraryId: 1, sourceDir: src, targetRoot: target, mode: 'copy', source: 'local' },
+      undefined,
+      {
+        onAssetSettled: (_processed, landedPaths) => {
+          batches.push([...landedPaths])
+        },
+      },
+    )
+
+    assert.equal(batches.length, 2, '实况组回调一次，独立照片回调一次')
+    assert.equal(batches[0].length, 2, '实况主图与视频必须在同一批回调里')
+    assert.ok(batches[0].some((p) => p.endsWith('LIVE_A.jpg')))
+    assert.ok(batches[0].some((p) => p.endsWith('LIVE_A.mov')))
+    assert.equal(batches[1].length, 1)
+    assert.ok(batches[1][0].endsWith('SOLO_B.jpg'))
   } finally {
     resetImportState()
     fs.rmSync(dir, { recursive: true, force: true })

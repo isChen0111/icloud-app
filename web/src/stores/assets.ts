@@ -11,6 +11,9 @@
  *   3. ensureRange(start, end)：缺页则发起请求（幂等 + 加载中去重，滚动风暴安全）
  *   4. 跳转 = 设置目标位置后滚动到对应行，可视区自动触发 ensureRange，
  *      不再需要「重置 items + 归零」的旧模型
+ *   5. 数据变更后的 refresh() 做合并更新（ADR-0014）：保留已有页与单图组件，
+ *      只刷新当前可视页；其余已加载页先标为待对账，滚回来时在旧内容上原地更新，
+ *      不再清空整墙导致骨架闪烁与正在加载的缩略图被中断。
  */
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
@@ -32,6 +35,13 @@ export const useAssetStore = defineStore('assets', () => {
 
   /** 页缓存：key = 页全局起点（PAGE 整数倍），value = 该页资产（倒序流切片） */
   const pages = reactive(new Map<number, AssetDto[]>())
+  /**
+   * 待对账的页起点集合（ADR-0014 合并更新）：
+   * 数据版本变化时旧页继续留在缓存里给用户看，但标成 stale；当该页进入可视区，
+   * ensureRange 会重新拉取并在旧内容上原地合并。这样既保留已加载图片与滚动位置，
+   * 又能让滚动到的新区域最终与后端倒序流对齐。
+   */
+  const stalePages = reactive(new Set<number>())
   /** 加载中的页起点集合（并发去重：同页只发一个请求） */
   const pageLoading = reactive(new Set<number>())
   /** 是否有任一请求进行中（工具栏「加载中…」提示） */
@@ -84,6 +94,75 @@ export const useAssetStore = defineStore('assets', () => {
     months.value = list
   }
 
+  /** 字段级比较两份 DTO：完全相同则沿用旧对象，避免无意义地触发子组件更新 */
+  function isSameAsset(a: AssetDto, b: AssetDto): boolean {
+    if (a === b) return true
+    const ak = Object.keys(a) as (keyof AssetDto)[]
+    const bk = Object.keys(b) as (keyof AssetDto)[]
+    if (ak.length !== bk.length) return false
+    for (const k of ak) {
+      if (a[k] !== b[k]) return false
+    }
+    return true
+  }
+
+  /**
+   * 把服务端返回的一页与旧缓存合并：
+   * - 同一 id 且字段未变的资产沿用旧对象引用 → GridItem 的 props / rev 不变，
+   *   已挂载的格子和正在加载的缩略图不会被重挂载或重发请求；
+   * - 新增、消失、顺序变化或字段变化的项才替换/移除；
+   * - 整页完全一致时返回旧数组本身，pages.set 都不用调，整墙零更新。
+   */
+  function mergePageItems(
+    prev: AssetDto[] | undefined,
+    incoming: AssetDto[],
+  ): { items: AssetDto[]; changed: boolean } {
+    if (!prev) return { items: incoming, changed: true }
+    const oldById = new Map(prev.map((a) => [a.id, a]))
+    let changed = prev.length !== incoming.length
+    const merged: AssetDto[] = new Array(incoming.length)
+    for (let i = 0; i < incoming.length; i++) {
+      const next = incoming[i]!
+      const old = oldById.get(next.id)
+      if (old && isSameAsset(old, next)) {
+        merged[i] = old
+        if (prev[i] !== old) changed = true
+      } else {
+        merged[i] = next
+        changed = true
+      }
+    }
+    return changed ? { items: merged, changed: true } : { items: prev, changed: false }
+  }
+
+  /** 写入一页合并结果，并清除其待对账标记 */
+  function applyPage(start: number, incoming: AssetDto[]): void {
+    const prev = pages.get(start)
+    const { items, changed } = mergePageItems(prev, incoming)
+    stalePages.delete(start)
+    if (changed) pages.set(start, items)
+  }
+
+  /** 月份骨架是否完全一致（一致时不动 months，省掉虚拟器一次无谓重测） */
+  function isSameMonths(a: MonthGroup[], b: MonthGroup[]): boolean {
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i]!
+      const y = b[i]!
+      if (
+        x.ym !== y.ym ||
+        x.label !== y.label ||
+        x.count !== y.count ||
+        x.offset !== y.offset ||
+        x.thumbId !== y.thumbId ||
+        x.thumbRev !== y.thumbRev
+      ) {
+        return false
+      }
+    }
+    return true
+  }
+
   /** 取 [start, end) 区间的资产；缺页返回 null（调用方渲染占位并调 ensureRange） */
   function getRange(start: number, end: number): AssetDto[] | null {
     const out: AssetDto[] = []
@@ -97,12 +176,15 @@ export const useAssetStore = defineStore('assets', () => {
     return out
   }
 
-  /** 确保 [start, end) 区间已加载：缺页发起请求（幂等；已加载/加载中/失败重试均处理） */
+  /** 确保 [start, end) 区间已加载：缺页发起请求（幂等；已加载/加载中/失败重试均处理）。
+   *  待对账页（stalePages）虽然已有旧内容，也允许发起一次后台请求并原地合并；
+   *  getRange 在请求完成前继续返回旧内容，避免滚动回来先闪骨架。 */
   function ensureRange(start: number, end: number): void {
     const need: number[] = []
     const now = Date.now()
     for (let p = Math.floor(start / PAGE) * PAGE; p < end; p += PAGE) {
-      if (pages.has(p) || pageLoading.has(p)) continue
+      if (pages.has(p) && !stalePages.has(p)) continue
+      if (pageLoading.has(p)) continue
       // C-20：失败的页在冷却期内跳过（不随每次滚动重发），冷却结束才允许重试
       if (failed.has(p) && now - (failedAt.get(p) ?? 0) < FAILED_RETRY_COOLDOWN_MS) continue
       need.push(p)
@@ -122,7 +204,7 @@ export const useAssetStore = defineStore('assets', () => {
       })
         .then((res) => {
           if (requestVersion !== dataVersion || activeRequests.get(p) !== requestId) return
-          pages.set(p, res.items)
+          applyPage(p, res.items)
           failed.delete(p)
           failedAt.delete(p)
         })
@@ -177,8 +259,8 @@ export const useAssetStore = defineStore('assets', () => {
   /**
    * 整库重置（切换激活库时调用）：骨架 + 全部页缓存清空，等同「换一个数据源」。
    *
-   * 与 refresh() 的分工：refresh 是同一库内的增量对齐——保留当前视口对应的页起点，
-   * 清空后按同一批位置就地重拉；而切库后行数、内容整体换了，旧页起点没有任何对齐
+   * 与 refresh() 的分工：refresh 是同一库内的合并对齐——保留已有页，只立即刷新可视页，
+   * 其余页标脏后滚回来原地更新；而切库后行数、内容整体换了，旧页起点没有任何对齐
    * 意义，必须全清。清空后由重建的 GridScroller 走 init() 从第 0 页重新起步。
    *
    * 在途响应靠 dataVersion / monthsRequestSequence 两个守卫作废：旧库的分页响应
@@ -192,6 +274,7 @@ export const useAssetStore = defineStore('assets', () => {
     failed.clear()
     failedAt.clear()
     pages.clear()
+    stalePages.clear()
     loading.value = false
     months.value = []
     pendingIds.value = new Set() // 换库了，旧库的隐藏 id 没有任何意义
@@ -214,7 +297,8 @@ export const useAssetStore = defineStore('assets', () => {
   /**
    * 本次刷新需要立即重拉的页起点：
    *  - 只有可见视图才发请求（隐藏时由 refresh 标记 hiddenDirty，恢复可见再拉）；
-   *  - 只重拉当前可视窗口覆盖的页（含 overscan），其余页清掉后滚动到时由 ensureRange 按需重拉；
+   *  - 只立即重拉当前可视窗口覆盖的页（含 overscan），其余已加载页保留并标为待对账，
+   *    等滚动进入可视区时由 ensureRange 在旧内容上原地合并；
    *  - 首屏/无可见窗口时兜底拉第 0 页（含空库：保持旧行为用 /api/assets 拿空结果）。
    */
   function hotPageStarts(total: number): number[] {
@@ -230,10 +314,14 @@ export const useAssetStore = defineStore('assets', () => {
   }
 
   /**
-   * 数据变更后的增量刷新（取代旧版「收集所有已加载页 → 全清 → 全部重拉」）：
+   * 数据变更后的合并刷新（ADR-0014；取代旧版「清空全部页 → 只重拉可视页」）：
    *   - 隐藏中（搜索态 / 设置页等）：只记 hiddenDirty，不请求 /api/dates 与分页；
-   *   - 可见中：拉最新月份骨架，清空旧位置流缓存，只立即重拉当前可视页；
-   *     其余页变为缺失状态，滚动到可视区时由 GridScroller 的 ensureRange 按需加载。
+   *   - 可见中：拉最新月份骨架；保留全部已有页内容（已加载图片与滚动位置不动），
+   *     只把已有页标为待对账，并立即重拉当前可视页；
+   *   - 可视页响应回来后按 id 与旧页逐项合并：字段未变的资产沿用旧对象引用，
+   *     只替换新增/变化项；整页一致时连 pages.set 都不触发；
+   *   - 其余待对账页等滚动进入可视区时由 ensureRange 重新拉取并原地合并（请求完成前
+   *     继续显示旧内容，不闪骨架）；若本轮总数缩小，超出范围的旧页直接裁掉。
    */
   async function refresh(): Promise<void> {
     if (!active) {
@@ -260,10 +348,18 @@ export const useAssetStore = defineStore('assets', () => {
     pageLoading.clear()
     failed.clear()
     failedAt.clear()
-    pages.clear()
     loading.value = false
-    initMonths(res.items)
     const total = res.items.reduce((sum, month) => sum + month.count, 0)
+    // 总数缩小后，起点已超出新流的页不再可达，直接裁掉；空库保留第 0 页参与拉取
+    for (const p of [...pages.keys()]) {
+      if (p >= total && !(p === 0 && total === 0)) {
+        pages.delete(p)
+        stalePages.delete(p)
+      }
+    }
+    // 先全部标为待对账：目标页拉取成功后才解除；失败时旧页仍在（标脏等冷却后重试）
+    for (const p of pages.keys()) stalePages.add(p)
+    if (!isSameMonths(months.value, res.items)) initMonths(res.items)
     for (const start of hotPageStarts(total)) {
       ensureRange(start, start + PAGE)
     }
@@ -318,6 +414,7 @@ export const useAssetStore = defineStore('assets', () => {
     // 与骨架月份 count 都已错位且无法定位删除点 → 整体失效，靠下次 init 重拉。
     if (minPage === Infinity) {
       pages.clear()
+      stalePages.clear()
       pageLoading.clear()
       failed.clear()
       failedAt.clear()
@@ -341,8 +438,12 @@ export const useAssetStore = defineStore('assets', () => {
     // 页内少 k 条但页起点仍按 PAGE 对齐 → 该页之后的位置前移了 k 位却无人持有，
     // 页尾 k 个全局位置永久空白（滚动到底也不补，只能整页刷新）。
     pages.delete(minPage)
+    stalePages.delete(minPage)
     for (const p of [...pages.keys()]) {
-      if (p > minPage) pages.delete(p)
+      if (p > minPage) {
+        pages.delete(p)
+        stalePages.delete(p)
+      }
     }
     // 受影响页立即重拉（代价一次请求），保证位置流严格对齐
     retryPages.push(minPage)
