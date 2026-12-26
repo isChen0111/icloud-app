@@ -3,11 +3,11 @@
  * iCloud 认证面板（P0 自绘方案，替代 icloudpd webui）
  *
  * 交互：
- *   ① 新建链接：输入 Apple ID 邮箱 → 开始链接（后端 auth-only 进程启动）
- *   ② 刷新链接（已链接过的库，account 固定）：跳过邮箱步骤，直接进入认证流程
+ *   ① 新建链接：输入 Apple ID（邮箱或手机号）→ 开始链接（后端 auth-only 进程启动）
+ *   ② 刷新链接（已链接过的库，account 固定）：跳过账号步骤，直接进入认证流程
  *   ③ 按后端提示输入密码 → 输入验证码（如需要）→ 完成
  *
- * 已链接库固定邮箱不可改（换邮箱会造成照片库目录/会话错乱）；
+ * 已链接库固定账号不可改（换账号会造成照片库目录/会话错乱）；
  * 凭据只经后端进程 stdin 传递，不落盘、不进日志；本组件不持久化任何输入。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -47,19 +47,19 @@ const stepIndex = computed(() => {
   return 1
 })
 
-/** 开始链接：已链接库用固定邮箱（props.account），新建库用输入邮箱 */
+/** 开始链接：已链接库用固定账号（props.account），新建库用输入账号（邮箱或手机号） */
 async function begin(): Promise<void> {
   // 认证已在进行：拒绝再次启动（后端 startAuth 同步返回，busy 锁太短，需此防连点重复 spawn）
   if (started.value || busy.value) return
-  const email = props.account ?? username.value.trim()
-  if (!props.account && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    message.value = '请输入正确的 Apple ID 邮箱'
+  const account = props.account ?? username.value.trim()
+  if (!props.account && !account) {
+    message.value = '请输入 Apple ID'
     return
   }
   busy.value = true
   message.value = ''
   try {
-    const res = await startAuth(props.libraryId, email)
+    const res = await startAuth(props.libraryId, account)
     // C-18：启动请求期间用户可能已关闭弹窗（handleClose 不再拦 busy）。此时不再
     // 改状态、不启动轮询，否则会为一个已卸载的组件拉起 setInterval 一直轮询。
     if (closed) return
@@ -258,16 +258,16 @@ onMounted(() => {
         <span class="as" :class="{ on: stepIndex === 3 }"> <span class="pill">3</span> 完成 </span>
       </div>
 
-      <!-- 第一步：邮箱（新建链接）；已链接库固定邮箱、直接开始认证 -->
+      <!-- 第一步：Apple ID（新建链接）；已链接库固定账号、直接开始认证 -->
       <form v-if="!started && !props.account" class="auth-form" @submit.prevent="begin">
         <label class="auth-field">
-          <span>Apple ID 邮箱</span>
+          <span>Apple ID</span>
           <input
             v-model="username"
-            type="email"
-            inputmode="email"
+            type="text"
+            inputmode="text"
             autocomplete="username"
-            placeholder="例如 ischen0111@foxmail.com"
+            placeholder="邮箱或手机号（如 8613800138000）"
             :disabled="busy"
           />
         </label>
@@ -280,10 +280,10 @@ onMounted(() => {
         </footer>
       </form>
 
-      <!-- 已链接库：固定邮箱不可改（防换邮箱错乱），挂载即 autoStart 直接认证，无需确认页 -->
+      <!-- 已链接库：固定账号不可改（防换账号错乱），挂载即 autoStart 直接认证，无需确认页 -->
       <form v-else-if="!started && props.account" class="auth-form" @submit.prevent="begin">
         <div class="auth-fixed-account">
-          <span class="auth-fixed-label">Apple ID 邮箱</span>
+          <span class="auth-fixed-label">Apple ID</span>
           <code>{{ props.account }}</code>
         </div>
         <ErrorBox :text="message" />

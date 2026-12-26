@@ -91,14 +91,50 @@ test('POST /api/auth：libraryId 为 0 / 负数 / 小数 / 非数字 → 全部 
   }
 })
 
-test('POST /api/auth：邮箱格式不对 → 400「邮箱格式不正确」', async () => {
+test('POST /api/auth：Apple ID 为空 → 400「请输入 Apple ID」', async () => {
   const { app, cleanup } = await makeApp()
   try {
-    for (const username of ['not-an-email', 'a@b', '', ' a b@c.com ']) {
+    for (const username of ['', '   ', null]) {
       const res = await app.inject({ method: 'POST', url: '/api/auth', payload: { libraryId: 1, username } })
       assert.equal(res.statusCode, 400, `username=${JSON.stringify(username)} 应被拒`)
-      assertBadRequest(res.json(), /邮箱格式不正确/)
+      assertBadRequest(res.json(), /请输入 Apple ID/)
     }
+  } finally {
+    await app.close()
+    cleanup()
+  }
+})
+
+test('POST /api/auth：Apple ID 不再限制邮箱格式，邮箱与带区号手机号都能通过校验', async () => {
+  const { app, cleanup } = await makeApp()
+  try {
+    for (const username of [
+      'a@b.com',
+      '8613383818925',
+      '+8613800138000',
+      '+86 138-0013-8000',
+      '+1 (415) 555-0100',
+    ]) {
+      const res = await app.inject({ method: 'POST', url: '/api/auth', payload: { libraryId: 1, username } })
+      assert.notEqual(res.statusCode, 400, `username=${JSON.stringify(username)} 不应在校验层被拒`)
+      assert.equal(res.statusCode, 404, `临时库不存在，应进入业务路由后返回 404：${JSON.stringify(username)}`)
+    }
+  } finally {
+    await app.close()
+    cleanup()
+  }
+})
+
+test('POST /api/auth：非邮箱且不含数字的 Apple ID → 400', async () => {
+  const { app, cleanup } = await makeApp()
+  try {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth',
+      payload: { libraryId: 1, username: 'abc' },
+    })
+    assert.equal(res.statusCode, 400)
+    assertBadRequest(res.json(), /请输入正确的 Apple ID/)
   } finally {
     await app.close()
     cleanup()

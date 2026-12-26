@@ -16,8 +16,13 @@
  */
 import type { FastifyInstance } from 'fastify'
 import { z, type ZodTypeProvider } from '../core/validation.js'
-import { sendError } from '../core/errors.js'
-import { findLibraryByAccount, getLibraryById, updateLibraryAuth } from '../db/libraries.js'
+import { ErrorCodes, sendError } from '../core/errors.js'
+import {
+  findLibraryByAccount,
+  getLibraryById,
+  normalizeAppleAccount,
+  updateLibraryAuth,
+} from '../db/libraries.js'
 import {
   startAuth,
   sendAuthInput,
@@ -32,10 +37,7 @@ import { isSyncBusy } from '../icloudpd/sync.js'
 
 const authBody = z.object({
   libraryId: z.coerce.number({ message: 'libraryId 无效' }).int('libraryId 无效').positive('libraryId 无效'),
-  username: z
-    .string({ message: '邮箱格式不正确' })
-    .trim()
-    .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, '邮箱格式不正确'),
+  username: z.string({ message: '请输入 Apple ID' }).trim().min(1, '请输入 Apple ID'),
 })
 
 /** 密码/验证码：不 trim（密码里的空格是有效字符），只要求非空 */
@@ -47,7 +49,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
   const typed = app.withTypeProvider<ZodTypeProvider>()
 
   typed.post('/api/auth', { schema: { body: authBody } }, async (request, reply) => {
-    const { libraryId, username } = request.body
+    const { libraryId } = request.body
+    const username = normalizeAppleAccount(request.body.username)
+    if (!username) {
+      return sendError(reply, 400, '请输入正确的 Apple ID（邮箱或手机号）', ErrorCodes.INVALID_ARGUMENT)
+    }
 
     const lib = getLibraryById(libraryId)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
