@@ -250,7 +250,7 @@ test('后缀与自身字节数不符 → 仍进待确认（不认来路不明的
   assert.equal(sizeSuffixOf('IMG_0644-9999999.HEIC'), 9999999)
 })
 
-test('数量不相等时即使能自证大小也不自动对齐（云端可能删了一份）', () => {
+test('云端只剩一份但本地恰好一份精确同名 → 认领它，剩余同键副本归本地独有', () => {
   const result = matchCloudDiff(
     [
       asset({ id: 51, path: 'icloud\\2025\\07\\05\\IMG_0644.HEIC', size: 1353554 }),
@@ -258,8 +258,84 @@ test('数量不相等时即使能自证大小也不自动对齐（云端可能�
     ],
     cloud('2025/07/05/IMG_0644.HEIC'),
   )
-  assert.equal(result.counts.matched, 0, '云端只剩一份，分不清留的是哪份，必须人工看')
+  assert.equal(result.counts.matched, 1, '精确同名那份认领云端唯一项')
+  assert.equal(result.counts.review, 0, '不再是分不清的待确认')
+  assert.equal(result.counts.localOnly, 1)
+  assert.equal(result.groups.localOnly[0].id, 52)
+  assert.equal(result.counts.cloudOnly, 0, '云端项已被认领，不能再漏进云端独有')
+  assert.equal(result.groups.localOnly[0].duplicate?.cause, 'local-extra')
+  assert.equal(result.groups.localOnly[0].duplicate?.matchedFilename, 'IMG_0644.HEIC')
+})
+
+test('iCloudPD EXIF 大小变化导致的重复下载 → 精确认领并带缺陷备注', () => {
+  // 现场样本：cloud 1 份 b2fb...JPG；本地原名与 -1343058 副本均 1,342,926 bytes
+  const name = 'b2fb06dfde87044a05e12294cb034f40.JPG'
+  const result = matchCloudDiff(
+    [
+      asset({ id: 4034, path: `icloud\\2025\\03\\11\\${name}`, size: 1342926 }),
+      asset({
+        id: 4102,
+        path: `icloud\\2025\\03\\11\\${name.replace('.JPG', '-1343058.JPG')}`,
+        size: 1342926,
+      }),
+    ],
+    cloud(`2025/03/11/${name}`),
+  )
+  assert.equal(result.counts.matched, 1)
+  assert.equal(result.counts.localOnly, 1)
+  assert.equal(result.counts.review, 0)
+  assert.equal(result.counts.cloudOnly, 0)
+  assert.equal(result.groups.localOnly[0].id, 4102)
+  const dup = result.groups.localOnly[0].duplicate
+  assert.equal(dup?.cause, 'icloudpd-exif-duplicate')
+  assert.equal(dup?.matchedFilename, name)
+  assert.match(dup?.summary ?? '', /iCloudPD.*重复下载/)
+  assert.match(dup?.note ?? '', /1343058/)
+  assert.match(dup?.note ?? '', /补写 JPEG EXIF/)
+  assert.match(dup?.note ?? '', /不影响云端/)
+})
+
+test('非 JPEG 的普通同键多余副本即使同大小也不归因给 iCloudPD', () => {
+  const result = matchCloudDiff(
+    [
+      asset({ id: 53, path: 'icloud\\2026\\01\\24\\IMG_1.HEIC', size: 5000 }),
+      asset({ id: 54, path: 'icloud\\2026\\01\\24\\IMG_1-7624851.HEIC', size: 5000 }),
+    ],
+    cloud('2026/01/24/IMG_1.HEIC'),
+  )
+  assert.equal(result.counts.matched, 1)
+  assert.equal(result.counts.localOnly, 1)
+  assert.equal(result.groups.localOnly[0].duplicate?.cause, 'local-extra')
+  assert.doesNotMatch(result.groups.localOnly[0].duplicate?.summary ?? '', /iCloudPD/)
+})
+
+test('云端同键 1 份但本地没有精确同名 → 仍待确认（不猜）', () => {
+  const result = matchCloudDiff(
+    [
+      asset({ id: 55, path: 'icloud\\2025\\07\\05\\IMG_0644-1001.HEIC', size: 1000 }),
+      asset({ id: 56, path: 'icloud\\2025\\07\\05\\IMG_0644-2001.HEIC', size: 2001 }),
+    ],
+    cloud('2025/07/05/IMG_0644.HEIC'),
+  )
+  assert.equal(result.counts.matched, 0)
+  assert.equal(result.counts.localOnly, 0)
   assert.equal(result.counts.review, 2)
+  assert.equal(result.groups.review[0]?.reason, 'duplicate')
+  assert.equal(result.counts.cloudOnly, 0)
+})
+
+test('云端同键 1 份但本地精确同名命中多份 → 仍待确认（不猜）', () => {
+  const result = matchCloudDiff(
+    [
+      asset({ id: 57, path: 'icloud\\2025\\07\\05\\IMG_0644.HEIC', size: 1000 }),
+      asset({ id: 58, path: 'icloud\\2025\\07\\05\\IMG_0644.HEIC', size: 1000 }),
+    ],
+    cloud('2025/07/05/IMG_0644.HEIC'),
+  )
+  assert.equal(result.counts.matched, 0)
+  assert.equal(result.counts.localOnly, 0)
+  assert.equal(result.counts.review, 2)
+  assert.equal(result.groups.review[0]?.reason, 'duplicate')
 })
 
 test('云端同路径两条、本地只有一份 → 待确认（缺一份，不猜）', () => {

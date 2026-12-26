@@ -560,6 +560,16 @@ export interface CloudOnlyItem {
   dirDate: string | null
 }
 
+export type LocalDuplicateCause = 'icloudpd-exif-duplicate' | 'local-extra'
+
+/** 云端同键精确认领后剩下的本地多余副本备注 */
+export interface LocalDuplicateInfo {
+  matchedFilename: string
+  cause: LocalDuplicateCause
+  summary: string
+  note: string
+}
+
 export interface LocalOnlyItem {
   id: number
   path: string
@@ -569,6 +579,8 @@ export interface LocalOnlyItem {
   size: number | null
   mtime: number | null
   liveVideo: string | null
+  /** 仅「精确同名认领后剩下的同键副本」带 */
+  duplicate?: LocalDuplicateInfo
 }
 
 export interface ReviewItem {
