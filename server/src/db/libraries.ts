@@ -310,17 +310,39 @@ export class AccountTakenError extends Error {
 }
 
 /**
+ * Apple ID 输入归一化：
+ * - 邮箱：仅去首尾空格，不改写内容（比较时再忽略大小写）；
+ * - 手机号：去掉 +、空格、连字符、括号等非数字字符，只保留数字。
+ *
+ * 已实测 Apple 登录接受不带 + 的「区号+手机号」（如 8613383818925）；icloudpd 只会
+ * 把 --username 转小写，不会帮我们清洗分隔符，所以在保存和传给 icloudpd 前统一归一化。
+ */
+export function normalizeAppleAccount(account: string): string {
+  const trimmed = account.trim()
+  if (trimmed.includes('@')) return trimmed
+  return trimmed.replace(/\D/g, '')
+}
+
+/** 账号比较键：归一化后忽略邮箱大小写；手机号此时只剩数字 */
+function accountCompareKey(account: string): string {
+  return normalizeAppleAccount(account).toLowerCase()
+}
+
+/**
  * 按账号找库，排除自身。**全库范围、不看 owner** —— 这正是 D-3 的口径。
- * 用 `lower()` 比较：Apple ID 是邮箱，大小写不敏感，`a@x.com` 与 `A@X.com` 是同一个账号。
- * 表里最多几十行，用不上索引。
+ * 表里最多几十行，用不上索引；拉出来按归一化比较键匹配，兼容邮箱与带区号手机号。
  */
 export function findLibraryByAccount(
   account: string,
   excludeId = 0,
 ): { id: number; name: string } | undefined {
-  return getMetaDb()
-    .prepare(`SELECT id, name FROM libraries WHERE id <> ? AND lower(account) = lower(?) LIMIT 1`)
-    .get(excludeId, account) as { id: number; name: string } | undefined
+  const targetKey = accountCompareKey(account)
+  if (!targetKey) return undefined
+  const rows = getMetaDb()
+    .prepare(`SELECT id, name, account FROM libraries WHERE id <> ? AND account IS NOT NULL`)
+    .all(excludeId) as { id: number; name: string; account: string }[]
+  const hit = rows.find((row) => accountCompareKey(row.account) === targetKey)
+  return hit ? { id: hit.id, name: hit.name } : undefined
 }
 
 export function updateLibraryAuth(
@@ -330,12 +352,13 @@ export function updateLibraryAuth(
   const sets: string[] = []
   const vals: unknown[] = []
   if (patch.account !== undefined) {
+    const account = normalizeAppleAccount(patch.account)
     // 兜底守卫：路由层已提前拦（为了不起 icloudpd 进程），这里再判一次，
     // 防止将来新增的写入方绕过路由直接调 db。
-    const taken = findLibraryByAccount(patch.account, id)
+    const taken = findLibraryByAccount(account, id)
     if (taken) throw new AccountTakenError(taken.name)
     sets.push('account = ?')
-    vals.push(patch.account)
+    vals.push(account)
   }
   if (patch.auth_status !== undefined) {
     sets.push('auth_status = ?')

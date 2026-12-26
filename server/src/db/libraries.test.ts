@@ -16,6 +16,7 @@ import {
   ensureDirs,
   findLibraryByAccount,
   getMetaDb,
+  normalizeAppleAccount,
   updateLibraryAuth,
   validateLibraryName,
 } from './libraries.js'
@@ -116,6 +117,15 @@ test('ensureDirs：父级路径是文件时记入失败列表且不抛错', () =
   }
 })
 
+test('normalizeAppleAccount：手机号只保留数字，邮箱只去首尾空格', () => {
+  assert.equal(normalizeAppleAccount(' 8613383818925 '), '8613383818925')
+  assert.equal(normalizeAppleAccount('+86 138-0013-8000'), '8613800138000')
+  assert.equal(normalizeAppleAccount('+86 (138) 0013 8000'), '8613800138000')
+  assert.equal(normalizeAppleAccount('（+86）138 0013 8000'), '8613800138000')
+  assert.equal(normalizeAppleAccount('  A@Example.com  '), 'A@Example.com')
+  assert.equal(normalizeAppleAccount('abc'), '', '既无 @ 又无数字的输入归一化后为空，由路由拒绝')
+})
+
 /**
  * D-3：一个 Apple ID 只能绑一个库，**全库范围校验**。
  *
@@ -126,7 +136,7 @@ test('ensureDirs：父级路径是文件时记入失败列表且不抛错', () =
  * 这里直接往 meta.db 插行、不走 createLibrary：后者会真的创建 PhotoLib/lib<id>
  * 目录，测试不该在仓库里留垃圾。
  */
-test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大小写不同也算同一个）', () => {
+test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大小写不同、手机号分隔格式不同也算同一个）', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-acct-'))
   // getMetaDb 是懒加载 + 模块级缓存：先关掉可能已有的连接，再改路径，最后才开会生效。
   // 只改路径不关闭是错的——_meta 已被缓存时，getMetaDb() 会直接返回**旧的**那个库
@@ -144,6 +154,7 @@ test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大�
   )
   ins.run(1, '库A', '/a/photos', '/a/cache', '/a/cache/cookies', 'a@example.com', ts, 1)
   ins.run(2, '库B', '/b/photos', '/b/cache', '/b/cache/cookies', null, ts, 1)
+  ins.run(3, '库C', '/c/photos', '/c/cache', '/c/cache/cookies', '+8613800138000', ts, 1)
 
   // 大小写不同 = 同一个账号（Apple ID 是邮箱，本身大小写不敏感）
   assert.throws(
@@ -163,6 +174,22 @@ test('updateLibraryAuth：同账号绑第二个库 → AccountTakenError（大�
   assert.equal(findLibraryByAccount('B@EXAMPLE.COM')?.id, 2, '查找同样大小写不敏感')
   assert.equal(findLibraryByAccount('b@example.com', 2), undefined, 'excludeId 排除自身')
   assert.equal(findLibraryByAccount('nobody@example.com'), undefined)
+
+  // 手机号账号：忽略 +、空格、连字符和括号等格式差异，统一按纯数字视为同一个账号
+  assert.equal(findLibraryByAccount('8613800138000')?.id, 3, '不带 + 号的实测格式也能找到旧占用记录')
+  assert.equal(findLibraryByAccount('+86 138-0013-8000')?.id, 3, '手机号分隔格式不同也能找到占用库')
+  assert.throws(
+    () => updateLibraryAuth(2, { account: '+86 (138) 0013 8000' }),
+    (err: unknown) => err instanceof AccountTakenError && /已绑定到库「库C」/.test((err as Error).message),
+    '同一手机号换分隔格式也不能绑到第二个库',
+  )
+  // 保存时也归一化：旧记录带 + 号，更新自己后落库为纯数字
+  updateLibraryAuth(3, { account: '+86 (138) 0013 8000' })
+  assert.equal(
+    (meta.prepare(`SELECT account FROM libraries WHERE id = 3`).get() as { account: string }).account,
+    '8613800138000',
+    '手机号写入 meta.db 前应去掉 + 号、空格、连字符和括号',
+  )
 
   // 收尾：关连接 + 还原路径（否则同一进程里后面的用例会继承这个临时路径）
   closeMetaDb()
