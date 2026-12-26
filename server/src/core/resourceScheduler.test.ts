@@ -14,6 +14,7 @@
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { ResourceScheduler } from './resourceScheduler.js'
 
 function delay(ms: number): Promise<void> {
@@ -398,5 +399,40 @@ describe('ResourceScheduler 弹性共享池', () => {
     const after = scheduler.snapshot()
     assert.equal(after.sharedCapacity, 1)
     assert.equal(after.sharedMax, 1)
+  })
+
+  test('异步上下文：排队任务保留提交时的上下文，不跟随派发者也不串库', async () => {
+    const scope = new AsyncLocalStorage<string>()
+    const scheduler = new ResourceScheduler({
+      totalCapacity: 1,
+      interactiveReserved: 0,
+      sharedMin: 1,
+      sharedInitial: 1,
+      sharedMax: 1,
+      scanMaxConcurrent: 1,
+    })
+
+    const blockerGate = makeGate()
+    const blockerStarted = makeGate()
+    const blocker = scope.run('库A', () =>
+      scheduler.submit(async () => {
+        blockerStarted.release()
+        await blockerGate.gate
+        return scope.getStore()
+      }, 'scan'),
+    )
+    await blockerStarted.gate
+
+    // 共享池已被库A任务占满，下面两个任务只能排队等派发
+    const queuedB = scope.run('库B', () => scheduler.submit(() => scope.getStore(), 'scan'))
+    const queuedNone = scheduler.submit(() => scope.getStore(), 'scan')
+
+    // 从第三个上下文释放阻塞任务：任务 A 结束后的 dispatch 不应把自己的上下文传染给排队者
+    scope.run('库C', () => blockerGate.release())
+
+    assert.equal(await blocker, '库A')
+    assert.equal(await queuedB, '库B', '排队任务应看到提交时的上下文，而不是派发时的库A/库C')
+    assert.equal(await queuedNone, undefined, '提交时没有上下文的任务，派发时也不能继承别人的上下文')
+    assert.equal(scheduler.runningTotal, 0)
   })
 })

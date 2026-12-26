@@ -186,9 +186,7 @@ export function runScan(
     scanProgress.libraryId = lib.libraryId ?? 0
     scanProgress.status = 'scanning'
     scanProgress.message = '排队等待扫描资源…'
-    await resourceScheduler.submit(async () => {
-      await doRunScan(source, options, lib)
-    }, 'scan')
+    await resourceScheduler.submit(() => runWithLibrary(lib, () => doRunScan(source, options, lib)), 'scan')
   })
 }
 
@@ -204,7 +202,10 @@ export function runIncrementalRegister(
 ): Promise<IncrementalRegisterResult> {
   const lib = libraryPaths()
   return enqueueLibraryTask(lib, () =>
-    resourceScheduler.submit(() => registerIncrementalLibrary(lib, source, relPaths, options), 'scan'),
+    resourceScheduler.submit(
+      () => runWithLibrary(lib, () => registerIncrementalLibrary(lib, source, relPaths, options)),
+      'scan',
+    ),
   )
 }
 

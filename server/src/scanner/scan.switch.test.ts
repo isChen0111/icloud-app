@@ -16,9 +16,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import nodeTest from 'node:test'
 import sharp from 'sharp'
 import { config } from '../config.js'
 import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
+import { resourceScheduler } from '../core/resourceScheduler.js'
 import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb, getDb } from '../db/index.js'
 import { runScan } from './index.js'
@@ -75,6 +77,14 @@ async function waitFor(pred: () => boolean, timeoutMs: number): Promise<void> {
     if (Date.now() - started > timeoutMs) throw new Error('等待扫描进入探测阶段超时')
     await new Promise((resolve) => setImmediate(resolve))
   }
+}
+
+function makeGate(): { promise: Promise<void>; release: () => void } {
+  let release: () => void = () => {}
+  const promise = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { promise, release }
 }
 
 function countAssets(): number {
@@ -143,6 +153,78 @@ test('runWithLibrary：作用域内 getDb() 固定解析到绑定库，不受外
     assert.equal(readMarker(), 'B', '作用域结束后回到外层当前路径')
   } finally {
     closeDb()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/**
+ * 2026-12-26 回归：新库首次启动扫描在统一计算调度器里排队，若前一个任务结束后的
+ * dispatch 没带提交时的库上下文，扫描会直接抛 LIBRARY_SCOPE_MISSING（状态栏「扫描失败」），
+ * 更坏情况下会拿到别的库的作用域写串数据。这里故意让扫描排队，再从不带库作用域的任务
+ * 结束后派发它，验证扫描始终只写入自己的库。
+ */
+nodeTest('扫描任务在调度器中排队后仍运行在提交时的库作用域内', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-scan-queued-scope-'))
+  const libA = makeLib(dir, 'a', 921)
+  const libB = makeLib(dir, 'b', 922)
+  const pathsA = pathsOf(libA)
+  const pathsB = pathsOf(libB)
+  const originalScanLimit = config.scanLimit
+  const originalScheduler = resourceScheduler.snapshot()
+  config.scanLimit = 0
+  const blockerGate = makeGate()
+  const blockerStarted = makeGate()
+  let blocker: Promise<void> | null = null
+
+  try {
+    await seedPhotos(libA.root, 2)
+    // 收紧到 1 个共享槽位，保证扫描必须排队等前一个任务让位
+    resourceScheduler.reconfigure({
+      totalCapacity: 1,
+      interactiveReserved: 0,
+      sharedInitial: 1,
+      sharedMin: 1,
+      sharedMax: 1,
+      scanMaxConcurrent: 1,
+      thumbnailBackgroundMax: 1,
+    })
+
+    // 该任务在无库作用域下提交，模拟「别的任务结束后由调度器叫号」的场景
+    blocker = resourceScheduler.submit(async () => {
+      blockerStarted.release()
+      await blockerGate.promise
+    }, 'thumbnail-background')
+    await blockerStarted.promise
+
+    const scanning = runWithLibrary(pathsA, () => runScan('manual', { enqueueThumbnails: false }))
+    await waitFor(() => resourceScheduler.snapshot().waiting.scan === 1, 5_000)
+    assert.equal(scanProgressOf(libA.libraryId).status, 'scanning')
+
+    blockerGate.release()
+    await blocker
+    await scanning
+
+    assert.equal(
+      scanProgressOf(libA.libraryId).status,
+      'done',
+      '排队后的扫描应正常完成，而不是作用域丢失报错',
+    )
+    assert.equal(runWithLibrary(pathsA, countAssets), 2, '扫描结果应写入提交时绑定的库 A')
+    assert.equal(runWithLibrary(pathsB, countAssets), 0, '库 B 不应出现库 A 的任何资产')
+  } finally {
+    blockerGate.release()
+    await blocker?.catch(() => undefined)
+    closeDb()
+    config.scanLimit = originalScanLimit
+    resourceScheduler.reconfigure({
+      totalCapacity: originalScheduler.totalCapacity,
+      interactiveReserved: originalScheduler.interactiveReserved,
+      sharedInitial: originalScheduler.sharedCapacity,
+      sharedMin: originalScheduler.sharedMin,
+      sharedMax: originalScheduler.sharedMax,
+      scanMaxConcurrent: originalScheduler.scanMaxConcurrent,
+      thumbnailBackgroundMax: originalScheduler.thumbnailBackgroundMax,
+    })
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

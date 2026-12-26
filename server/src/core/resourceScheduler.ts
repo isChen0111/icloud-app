@@ -21,7 +21,12 @@
  *
  * 说明：槽位/许可是应用层的逻辑预算，不是 CPU 核心或线程本身；最终吞吐由 sharp/ffmpeg
  * 线程数与真实硬件决定，因此资源画像会结合基准测试给出总预算。
+ *
+ * 异步上下文（2026-12-26 修复）：`submit()` 时用 `AsyncLocalStorage.snapshot()` 捕获调用方的
+ * 异步上下文，任务真正被派发时在快照里执行。这样即使任务在队列里等了一会儿、由别的任务
+ * 结束后的 `dispatch()` 叫号，也仍然带着提交时的照片库作用域（不会丢失，也不会串到别的库）。
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { resourceProfile } from './resources.js'
 
 export type WorkClass = 'interactive' | 'scan' | 'thumbnail-background'
@@ -75,6 +80,8 @@ export interface ResourceSchedulerSnapshot {
 
 interface QueueItem {
   job: () => Promise<unknown> | unknown
+  /** 提交时捕获的异步上下文快照（见 submit 说明） */
+  runInContext: <T>(fn: () => T) => T
   resolve: (value: unknown) => void
   reject: (reason: unknown) => void
   cls: WorkClass
@@ -164,9 +171,13 @@ export class ResourceScheduler {
 
   /** 提交一个任务进入对应类别队列；返回其完成结果的 Promise */
   submit<T>(job: () => Promise<T> | T, cls: WorkClass): Promise<T> {
+    // 在提交点捕获当前异步上下文（如 runWithLibrary 绑定的照片库作用域），
+    // 而不是等 dispatch 时再取：派发可能由别的任务结束后触发，那时的上下文不属于本任务。
+    const runInContext = AsyncLocalStorage.snapshot()
     return new Promise<T>((resolve, reject) => {
       const item: QueueItem = {
         job,
+        runInContext,
         resolve: resolve as (value: unknown) => void,
         reject,
         cls,
@@ -344,8 +355,9 @@ export class ResourceScheduler {
   private start(item: QueueItem): void {
     void (async () => {
       try {
-        // 推迟到微任务执行任务体：保持与队列语义一致，避免 submit 内同步执行长任务
-        const value = await Promise.resolve().then(() => item.job())
+        // 推迟到微任务执行任务体：保持与队列语义一致，避免 submit 内同步执行长任务。
+        // 任务体必须在提交时的上下文快照里运行，防止排队后拿到派发者的库作用域。
+        const value = await Promise.resolve().then(() => item.runInContext(() => item.job()))
         this.finish(item.cls)
         item.resolve(value)
       } catch (err) {
