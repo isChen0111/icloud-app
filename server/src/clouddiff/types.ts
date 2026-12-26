@@ -37,6 +37,20 @@ export interface CloudOnlyItem {
   dirDate: string | null
 }
 
+/** 本地多余副本的原因分类 */
+export type LocalDuplicateCause = 'icloudpd-exif-duplicate' | 'local-extra'
+
+/** 同键精确认领后剩下的本地多余副本备注（只出现在这类 localOnly 项上） */
+export interface LocalDuplicateInfo {
+  /** 已被认领的本地原文件名（与云端精确同名） */
+  matchedFilename: string
+  cause: LocalDuplicateCause
+  /** 列表行简短备注 */
+  summary: string
+  /** 右侧详情完整说明 */
+  note: string
+}
+
 /** 本地 `icloud/` 下的资产（一条 = 一个资产，实况含配对视频） */
 export interface LocalOnlyItem {
   id: number
@@ -51,6 +65,8 @@ export interface LocalOnlyItem {
   mtime: number | null
   /** 实况配对视频的原始相对路径；非实况为 null */
   liveVideo: string | null
+  /** 仅「云端同键 1 份、本地精确同名认领后剩下的多余副本」才有 */
+  duplicate?: LocalDuplicateInfo
 }
 
 /** 待人工确认项：可能是同一项（目录漂移）、同名多份、或实况缺一半 */

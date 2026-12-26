@@ -519,6 +519,9 @@ onMounted(() => {
                 <div class="cd-meta">
                   <div class="cd-name">{{ item.filename }}</div>
                   <div class="cd-path">{{ item.path }}</div>
+                  <div v-if="item.duplicate" class="cd-note" :title="item.duplicate.note">
+                    {{ item.duplicate.summary }}
+                  </div>
                 </div>
                 <span v-if="item.type === 'live'" class="cd-tag live">实况</span>
                 <span v-else-if="item.type === 'video'" class="cd-tag">视频</span>
@@ -593,9 +596,18 @@ onMounted(() => {
               <dt>路径</dt>
               <dd class="break">{{ preview.path }}</dd>
               <dt>状态</dt>
-              <dd>云端已无此项</dd>
+              <dd>{{ preview.duplicate ? '本地重复副本（云端仍有同名原文件）' : '云端已无此项' }}</dd>
+              <template v-if="preview.duplicate">
+                <dt>备注</dt>
+                <dd class="break">{{ preview.duplicate.note }}</dd>
+              </template>
             </dl>
-            <p class="cd-hint">
+            <p v-if="preview.duplicate" class="cd-hint">
+              这是本地重复副本，云端仍保留同名原文件「{{
+                preview.duplicate.matchedFilename
+              }}」。删除只影响本地副本，不影响云端。
+            </p>
+            <p v-else class="cd-hint">
               勾选后点右下角「删除所选」，文件会从本地磁盘直接删除，不可恢复。iCloud 云端不受影响。
             </p>
           </template>
@@ -682,7 +694,10 @@ onMounted(() => {
       <ModalShell v-if="confirmApply" :z="Z.nested" name="cloud-diff-confirm" @close="confirmApply = false">
         <div class="cd-confirm" role="dialog" aria-modal="true">
           <h3>删除 {{ selectedCount }} 项本地副本？</h3>
-          <p>这些文件在 iCloud 云端已不存在。删除只作用于本地 icloud 目录，iCloud 云端不受影响。</p>
+          <p>
+            删除只作用于本地 icloud 目录，不会改动 iCloud 云端。标有「疑似 iCloudPD
+            判断缺陷造成的重复下载」备注的项，云端仍保留同名原文件；其余所选项目在云端已不存在。
+          </p>
           <dl class="cd-facts">
             <div>
               <dt>删除项</dt>
@@ -702,7 +717,8 @@ onMounted(() => {
             </div>
           </dl>
           <p class="cd-hint cd-danger-note">
-            删除后不可恢复，也不会进入系统回收站——删的是<b>本机</b>这一份（云端副本早就不在了）。确认这些照片确实不再需要再继续。
+            删除后不可恢复，也不会进入系统回收站——删的是<b>本机</b> icloud 目录里的这一份；如果是标有「疑似
+            iCloudPD 判断缺陷造成的重复下载」备注的项，云端原文件仍保留。确认这些本地副本确实不再需要再继续。
           </p>
           <div class="cd-confirm-btns">
             <button class="ui-btn" type="button" :disabled="applying" @click="confirmApply = false">

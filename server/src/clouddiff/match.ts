@@ -11,6 +11,14 @@
  *   ② 同目录同名多份，但「两侧份数相等且按字节数能一一区分」→ 确定同一项
  *   ③ 同目录同名多份，其余情况                   → 待确认（真歧义，只算这一个目录里的）
  *   ④ 同目录云端没有                             → 本地独有（可清理）
+ *   ④' 云端同键仅 1 份、本地同键多份且恰好一份与云端精确同名 → 认领这一份为一致，
+ *      其余本地同键文件→ 本地独有（多余副本，带备注；不误报成待确认）
+ *
+ * ④' 针对上游 iCloudPD 的已知判断缺陷：固定传 `--set-exif-datetime` 时，给缺日期
+ * JPEG 补写 EXIF 会让本地文件变小；下次同步按「文件名 + 大小」识别已下载文件时
+ * 大小对不上，上游只容错「本地变大 0~1024 字节」，没覆盖「变小」，于是被误判成
+ * 另一张照片而重下为 `原名-<云端大小>.JPG`，再补写 EXIF 后又与原名文件字节级相同。
+ * 云端本来只有 1 份，精确同名那份认领云端项，剩下那个 -数字 副本只是本地多余副本。
  *
  * 曾经还有一条「基名全局唯一、仅目录不同 → 目录漂移」的跨目录兜底，已经删除：
  * 同名密集的库里它几乎永远不成立，只会把「云端没有这一份」误升级成「同名多份」，
@@ -18,7 +26,7 @@
  *
  * 这个文件不读磁盘、不查库，只吃两份清单，便于把每条规则钉进单测。
  */
-import type { CloudOnlyItem, DiffCounts, LocalOnlyItem, ReviewItem } from './types.js'
+import type { CloudOnlyItem, DiffCounts, LocalDuplicateInfo, LocalOnlyItem, ReviewItem } from './types.js'
 
 /** 本地资产（来自 assets 表，source='icloud'） */
 export interface LocalAssetInput {
@@ -99,6 +107,21 @@ export function normalizePath(relPath: string): string {
   return relPath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
 }
 
+/** 本地路径的库内前缀：云端清单是相对探针目录的，不含 `icloud/` */
+const ICLOUD_PREFIX = 'icloud/'
+
+/** 剥掉本地 `icloud/` 前缀后的归一化路径（用于与云端相对路径做精确同名比较） */
+function cloudRelativePath(relPath: string): string {
+  const normalized = normalizePath(relPath)
+  return normalized.startsWith(ICLOUD_PREFIX) ? normalized.slice(ICLOUD_PREFIX.length) : normalized
+}
+
+/** 路径最后一段（保留原始大小写） */
+function filenameOf(relPath: string): string {
+  const posix = relPath.replace(/\\/g, '/')
+  return posix.slice(posix.lastIndexOf('/') + 1)
+}
+
 /** 从 `2026/08/14` 这类目录推断日期；不符合约定返回 null */
 export function dirDateOf(normalizedDir: string): string | null {
   const m = /^(\d{4})\/(\d{2})\/(\d{2})$/.exec(normalizedDir)
@@ -121,8 +144,19 @@ export function kindOf(filename: string): FileKind {
   return /\.(mov|mp4|m4v|avi)$/i.test(filename) ? 'video' : 'photo'
 }
 
+/** 云端同键仅 1 份、本地恰好一份精确同名时，对应的认领信息 */
+interface ExactNameClaim {
+  /** 本地那一份精确同名文件的原始相对路径 */
+  canonicalPath: string
+  canonicalSize: number | null
+  /** 云端原文件名（保留真实大小写） */
+  matchedFilename: string
+  cloudEntry: CloudEntryInput
+}
+
 /** 单个本地文件的匹配结论 */
-type FileVerdict = { kind: 'matched' } | { kind: 'missing' } | { kind: 'duplicate' }
+type FileVerdict =
+  { kind: 'matched' } | { kind: 'missing' } | { kind: 'duplicate' } | { kind: 'extra'; claim: ExactNameClaim }
 
 interface FileRef {
   relPath: string
@@ -136,9 +170,6 @@ interface FileRef {
   role: 'main' | 'live'
 }
 
-/** 本地路径的库内前缀：云端清单是相对探针目录的，不含 `icloud/` */
-const ICLOUD_PREFIX = 'icloud/'
-
 /**
  * 把一条路径拆成「可比较的目录 + 基名 + 键」。
  *
@@ -148,8 +179,7 @@ const ICLOUD_PREFIX = 'icloud/'
  * 「目录漂移」——这是这个功能最容易写错的一处，单测里专门有一条覆盖。
  */
 function compareParts(relPath: string): { dir: string; base: string; kind: FileKind; key: string } {
-  const normalized = normalizePath(relPath)
-  const stripped = normalized.startsWith(ICLOUD_PREFIX) ? normalized.slice(ICLOUD_PREFIX.length) : normalized
+  const stripped = cloudRelativePath(relPath)
   const slash = stripped.lastIndexOf('/')
   const dir = slash >= 0 ? stripped.slice(0, slash) : ''
   const filename = stripped.slice(slash + 1)
@@ -196,6 +226,45 @@ function canPairByNameSize(refs: FileRef[]): boolean {
 }
 
 /**
+ * 给「精确同名认领后剩下的本地多余副本」生成备注。
+ *
+ * 只有当额外副本是 JPEG、带 icloudpd 去重后缀、与已认领原文件字节数完全相同，
+ * 且后缀数字不等于它自身大小时，才归因给 iCloudPD 的 EXIF 补写判断缺陷：
+ * 这正是「后缀是改名前云端大小、补写 EXIF 后本地文件变小」留下的指纹。
+ * 其余本地多余副本只记普通备注，不甩锅给上游。
+ */
+function duplicateInfoFor(extra: FileRef, claim: ExactNameClaim): LocalDuplicateInfo {
+  const extraFilename = filenameOf(extra.relPath)
+  const suffix = sizeSuffixOf(extraFilename)
+  const isIcloudpdExifDuplicate =
+    extra.kind === 'photo' &&
+    /\.jpe?g$/i.test(extraFilename) &&
+    sizeSuffixOf(claim.matchedFilename) === null &&
+    suffix !== null &&
+    extra.size !== null &&
+    claim.canonicalSize !== null &&
+    extra.size === claim.canonicalSize &&
+    suffix !== extra.size
+
+  if (isIcloudpdExifDuplicate) {
+    return {
+      matchedFilename: claim.matchedFilename,
+      cause: 'icloudpd-exif-duplicate',
+      summary: `疑似 iCloudPD 判断缺陷造成的重复下载：云端仅有原文件「${claim.matchedFilename}」`,
+      note:
+        `云端只有同名原文件「${claim.matchedFilename}」。这份带 -${suffix} 后缀的副本与它大小完全相同，` +
+        '疑似 iCloudPD 补写 JPEG EXIF 后文件大小变化、被误判为另一张照片而重复下载。可清理本地副本，不影响云端。',
+    }
+  }
+  return {
+    matchedFilename: claim.matchedFilename,
+    cause: 'local-extra',
+    summary: `本地同键多余副本：云端仅有原文件「${claim.matchedFilename}」`,
+    note: `云端只有同名原文件「${claim.matchedFilename}」，这份是同键的本地多余副本，可清理，不影响云端。`,
+  }
+}
+
+/**
  * 执行对比。
  *
  * @param localAssets 本地 icloud 资产（一条 = 一个资产，实况含配对视频）
@@ -225,6 +294,28 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
   }
 
   /**
+   * 精确同名认领表：仅当云端同键恰好 1 份、本地同键多份，且本地恰好只有一份
+   * 与云端路径精确同名（大小写不敏感，Windows 口径）时成立。
+   *
+   * 精确命中 0 份或多份都不认领——保持原来的保守判定，不猜。
+   */
+  const exactClaims = new Map<string, ExactNameClaim>()
+  for (const [key, cloudRefs] of cloudByKey) {
+    if (cloudRefs.length !== 1) continue
+    const localRefs = localByKey.get(key) ?? []
+    if (localRefs.length <= 1) continue
+    const cloudExact = cloudRelativePath(cloudRefs[0].relPath)
+    const hits = localRefs.filter((r) => cloudRelativePath(r.relPath) === cloudExact)
+    if (hits.length !== 1) continue
+    exactClaims.set(key, {
+      canonicalPath: hits[0].relPath,
+      canonicalSize: hits[0].size,
+      matchedFilename: filenameOf(cloudRefs[0].relPath),
+      cloudEntry: cloudRefs[0],
+    })
+  }
+
+  /**
    * 已被匹配/判定占用的云端条目（归一化路径 → 占用条数）。
    *
    * **必须是计数而不是 Set**：实测 iCloud 里同名不同内容的两个文件，用
@@ -238,12 +329,27 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
   }
   /** 已按大小配对计数过的键，避免同一键被多次 verdict 重复累计 */
   const sizePairedKeys = new Set<string>()
+  /** 精确同名认领的云端条目已占用过的键，避免重复占用 */
+  const claimedCloudKeys = new Set<string>()
   let sizePaired = 0
 
   const verdictOf = (ref: FileRef): FileVerdict => {
     const sameKey = cloudByKey.get(ref.key) ?? []
     const localRefs = localByKey.get(ref.key) ?? []
     const localSameKey = localRefs.length
+
+    // ④' 云端 1 份 + 本地多份，且恰好一份精确同名 → 认领它；其余本地同键文件是多余副本
+    const claim = exactClaims.get(ref.key)
+    if (claim) {
+      if (ref.relPath === claim.canonicalPath) {
+        if (!claimedCloudKeys.has(ref.key)) {
+          markUsed(claim.cloudEntry.relPath)
+          claimedCloudKeys.add(ref.key)
+        }
+        return { kind: 'matched' }
+      }
+      return { kind: 'extra', claim }
+    }
 
     // ① 同目录 + 同基名 + 同类型，两侧各一份
     if (sameKey.length === 1 && localSameKey === 1) {
@@ -314,7 +420,11 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
     }
 
     // 同一个目录里同名多份、分不清哪一份对应哪一份 → 待确认
-    if (mainVerdict.kind === 'duplicate' || liveVerdict?.kind === 'duplicate') {
+    if (
+      mainVerdict.kind === 'duplicate' ||
+      liveVerdict?.kind === 'duplicate' ||
+      (mainVerdict.kind === 'extra' && liveVerdict?.kind === 'extra')
+    ) {
       review.push({
         id: asset.id,
         path: asset.path,
@@ -327,6 +437,12 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
     }
 
     // 这个目录下云端没有（主文件与配对视频都没有）：本地独有
+    // 若它是精确同名认领后剩下的同键副本，带上备注说明它为什么出现在这里
+    const extraVerdict =
+      mainVerdict.kind === 'extra' ? mainVerdict : liveVerdict?.kind === 'extra' ? liveVerdict : null
+    const duplicate = extraVerdict
+      ? duplicateInfoFor(extraVerdict === mainVerdict ? mainRef : liveRef!, extraVerdict.claim)
+      : undefined
     localOnly.push({
       id: asset.id,
       path: asset.path,
@@ -336,6 +452,7 @@ export function matchCloudDiff(localAssets: LocalAssetInput[], cloudEntries: Clo
       size: asset.size,
       mtime: asset.mtime,
       liveVideo: asset.liveVideo,
+      ...(duplicate ? { duplicate } : {}),
     })
   }
 
