@@ -61,7 +61,7 @@
 后端启动顺序见 `server/src/index.ts`，要点：
 
 1. `backupMetaDbOncePerDay()` 必须早于 `getMetaDb()`（迁移前先备份）。
-2. 初始化/升级 `meta.db`（当前 v11：v9 已移除全局 `active` 列，v10 新增每库 `pause_watcher_during_transfer`（历史列，已不参与行为），v11 新增机器级 `app_settings` 存性能预设），引导超管（无用户时留待首启设置页创建）。**启动时不再选择/挂载某个库**：不打开任何 `library.db`、不启动任何 watcher 或扫描。
+2. 初始化/升级 `meta.db`（当前 v12：v9 已移除全局 `active` 列，v10 新增的 `pause_watcher_during_transfer` 历史列已由 v12 删除，v11 新增机器级 `app_settings` 存性能预设），引导超管（无用户时留待首启设置页创建）。**启动时不再选择/挂载某个库**：不打开任何 `library.db`、不启动任何 watcher 或扫描。
 3. 建 Fastify 实例，**先注册**错误契约、输入校验、session、库作用域、库生命周期钩子、审计钩子，**再注册**业务路由（Fastify 钩子只作用于其后注册的路由）。
 4. 托管 `web/dist`（存在时）并监听端口。
 5. 每个库在**首次收到该库 owner 的请求**时由 `core/libraryLifecycle.ts` 懒初始化：建目录、开 `library.db`、清理该库残留临时文件、启动该库 watcher、触发一次允许走无变化快速通道的启动扫描。注册顺序和清理动作按库隔离，异常不会把库标成已激活。

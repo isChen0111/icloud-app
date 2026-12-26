@@ -33,7 +33,7 @@ import {
 import { checkImportSource } from '../import/guard.js'
 import { isLocalRequest } from '../utils/net.js'
 import { createLogger } from '../core/logger.js'
-import { acquireLibraryTransfer, transferConflictMessage } from '../core/libraryTransferLease.js'
+import { acquireLibraryOperation, operationConflictMessage } from '../core/libraryOperationLease.js'
 
 const log = createLogger('import-route')
 
@@ -113,9 +113,9 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     const lib = resolved.lib!
     // 上传请求的文件流可能持续数分钟到数十分钟：在开始接收前就占住同库搬运租约，
     // 期间同库同步/另一次导入都会被领域层拒绝；成功后租约交给导入流水线终态释放。
-    const acquired = acquireLibraryTransfer(lib.id, 'import')
+    const acquired = acquireLibraryOperation(lib.id, 'import')
     if (!acquired.ok) {
-      return reply.code(409).send({ error: transferConflictMessage('import', acquired.heldBy) })
+      return reply.code(409).send({ error: operationConflictMessage('import', acquired.heldBy) })
     }
     const lease = acquired.lease
     let leaseHandedOff = false

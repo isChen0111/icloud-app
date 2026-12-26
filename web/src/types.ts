@@ -435,7 +435,7 @@ export interface SyncState {
   /** downloading=拉取/等待重试中 | finalizing=下载已结束，正在做收尾全量扫描并恢复监听 */
   phase: 'idle' | 'downloading' | 'finalizing'
   /** 搬运期间目录监听已切换为落位采集模式（只做增量登记，不派发整库扫描） */
-  watcherPaused: boolean
+  watcherCollecting: boolean
   libraryId: number
   kind: 'full' | 'inc'
   message: string
@@ -505,7 +505,7 @@ export interface ImportState {
   /** 已收到取消请求但流水线尚未收尾（大文件 cp 可能还要跑一阵） */
   cancelRequested: boolean
   /** 搬运期间目录监听已切换为落位采集模式（只做增量登记，不派发整库扫描） */
-  watcherPaused: boolean
+  watcherCollecting: boolean
   startedAt: string | null
   finishedAt: string | null
 }

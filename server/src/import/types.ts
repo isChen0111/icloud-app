@@ -85,10 +85,10 @@ export interface ImportProgress {
    */
   cancelRequested: boolean
   /**
-   * 搬运期间是否暂停了目录监听（由每库「高级/性能」设置决定，默认暂停）。
-   * 暂停时不会漏数据：期间按自适应节奏做预览扫描，结束时统一全量扫描后恢复监听。
+   * 搬运期间 watcher 是否已原地切到落位采集模式（只做增量登记，不派发整库扫描）。
+   * 监听全程常驻：搬运期采集落稳文件，收尾先切回普通监听再全量扫描。
    */
-  watcherPaused: boolean
+  watcherCollecting: boolean
   startedAt: string | null
   finishedAt: string | null
 }

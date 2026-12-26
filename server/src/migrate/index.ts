@@ -14,7 +14,7 @@
  *   ⑤ icloudpd 侧三键（名 + 大小 + 日期）唯一命中才删，多候选直接跳过；
  *   ⑥ 删除结果先落台账再搬迁 —— 磁盘上必须留有「云端已删」的证据；
  *   ⑦ 搬迁用 rename（同库根同盘，原子），DB 行原地 UPDATE 保留 id；
- *   ⑧ 收尾 runScan 对账，watcher 在 finally 里恢复。
+ *   ⑧ 收尾定向校验 + 必要时 runScan 对账；搬迁期间 watcher 保持常驻维护模式（不 stop/start）。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -23,11 +23,12 @@ import { createLogger } from '../core/logger.js'
 const log = createLogger('migrate')
 import { config } from '../config.js'
 import { getCurrentLibrary } from '../context.js'
-import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { libraryPaths, libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
 import { taskSlots, withTaskSlot } from '../core/resources.js'
+import { acquireLibraryOperation, operationConflictMessage } from '../core/libraryOperationLease.js'
 import { cookieExists } from '../icloudpd/auth.js'
 import { runScan, scanProgress } from '../scanner/index.js'
-import { startWatcher, stopWatcher } from '../scanner/watcher.js'
+import { markSelfMutations, startWatcher } from '../scanner/watcher.js'
 import { moveFileCrossSafe } from '../import/fsImport.js'
 import { getDb } from '../db/index.js'
 import { verifyLocalFile } from '../media/localVerify.js'
@@ -311,25 +312,34 @@ export async function runPrecheck(ids: number[]): Promise<PrecheckOutcome> {
 export async function precheckWithState(ids: number[]): Promise<PrecheckOutcome> {
   const lib = getCurrentLibrary()
   if (!lib) return { ok: false, status: 409, error: '当前没有激活的照片库' }
-  resetMigrateState()
-  migrateState.status = 'running'
-  migrateState.phase = 'prechecking'
-  migrateState.libraryId = lib.id
-  migrateState.message = '正在核对云端…'
-  migrateState.startedAt = new Date().toISOString()
-  migrateState.total = ids.length
+  const acquired = acquireLibraryOperation(lib.id, 'migrate')
+  if (!acquired.ok) {
+    return { ok: false, status: 409, error: operationConflictMessage('migrate', acquired.heldBy) }
+  }
+  const lease = acquired.lease
   try {
-    return await runPrecheck(ids)
-  } finally {
-    // 只有「还在预检」才收尾；若期间被 apply 接管则不要覆盖
-    if (migrateState.status === 'running' && migrateState.phase === 'prechecking') {
-      migrateState.status = 'idle'
-      migrateState.phase = 'idle'
-      migrateState.message = ''
-      migrateState.done = 0
-      migrateState.total = 0
-      migrateState.finishedAt = new Date().toISOString()
+    resetMigrateState()
+    migrateState.status = 'running'
+    migrateState.phase = 'prechecking'
+    migrateState.libraryId = lib.id
+    migrateState.message = '正在核对云端…'
+    migrateState.startedAt = new Date().toISOString()
+    migrateState.total = ids.length
+    try {
+      return await runPrecheck(ids)
+    } finally {
+      // 只有「还在预检」才收尾；若期间被 apply 接管则不要覆盖
+      if (migrateState.status === 'running' && migrateState.phase === 'prechecking') {
+        migrateState.status = 'idle'
+        migrateState.phase = 'idle'
+        migrateState.message = ''
+        migrateState.done = 0
+        migrateState.total = 0
+        migrateState.finishedAt = new Date().toISOString()
+      }
     }
+  } finally {
+    lease.release()
   }
 }
 
@@ -391,49 +401,78 @@ export function startApply(ids: number[]): ApplyOutcome {
     }
   }
 
-  const batch: MigrateBatch = {
-    batchId: newBatchId(),
-    libraryId: lib.id,
-    startedAt: new Date().toISOString(),
-    finishedAt: null,
-    ackAt: null,
-    entries: [],
+  const acquired = acquireLibraryOperation(lib.id, 'migrate')
+  if (!acquired.ok) {
+    return {
+      ok: false,
+      status: 409,
+      error: operationConflictMessage('migrate', acquired.heldBy),
+      moved: 0,
+      failed: [],
+      skipped: 0,
+      cloudOnly: 0,
+    }
   }
-  writeBatch(batch)
+  const lease = acquired.lease
+  let launched = false
+  try {
+    const batch: MigrateBatch = {
+      batchId: newBatchId(),
+      libraryId: lib.id,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      ackAt: null,
+      entries: [],
+    }
+    writeBatch(batch)
 
-  resetMigrateState()
-  migrateState.status = 'running'
-  migrateState.phase = 'deleting'
-  migrateState.libraryId = lib.id
-  migrateState.runId = null
-  migrateState.total = found.length
-  migrateState.done = 0
-  migrateState.startedAt = batch.startedAt
-  migrateState.message =
-    taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
-      ? '排队等待后台任务槽位…'
-      : '正在删除云端原片…'
+    resetMigrateState()
+    migrateState.status = 'running'
+    migrateState.phase = 'deleting'
+    migrateState.libraryId = lib.id
+    migrateState.runId = null
+    migrateState.total = found.length
+    migrateState.done = 0
+    migrateState.startedAt = batch.startedAt
+    migrateState.message =
+      taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
+        ? '排队等待后台任务槽位…'
+        : '正在删除云端原片…'
 
-  // 显式绑定库作用域：异步任务在请求返回后继续运行，不能依赖请求上下文被隐式继承
-  const paths = libraryPathsOf(lib)
-  void withTaskSlot(() =>
-    runWithLibrary(paths, async () => {
-      if (isMigrateCancelled()) {
-        migrateState.status = 'cancelled'
-        migrateState.phase = 'idle'
-        migrateState.finishedAt = new Date().toISOString()
-        return
-      }
-      await runApplyJob(batch, found).catch((err) => {
-        migrateState.status = 'error'
-        migrateState.phase = 'idle'
-        migrateState.message = `迁移失败：${(err as Error).message}`
-        migrateState.finishedAt = new Date().toISOString()
+    // 显式绑定库作用域：异步任务在请求返回后继续运行，不能依赖请求上下文被隐式继承
+    const paths = libraryPathsOf(lib)
+    void withTaskSlot(() =>
+      runWithLibrary(paths, async () => {
+        if (isMigrateCancelled()) {
+          migrateState.status = 'cancelled'
+          migrateState.phase = 'idle'
+          migrateState.finishedAt = new Date().toISOString()
+          return
+        }
+        await runApplyJob(batch, found).catch((err) => {
+          migrateState.status = 'error'
+          migrateState.phase = 'idle'
+          migrateState.message = `迁移失败：${(err as Error).message}`
+          migrateState.finishedAt = new Date().toISOString()
+        })
+      }),
+    )
+      .catch((err) => {
+        log.error('[migrate] 迁移后台任务异常:', err)
+        if (migrateState.status === 'running') {
+          migrateState.status = 'error'
+          migrateState.phase = 'idle'
+          migrateState.message = `迁移失败：${(err as Error).message}`
+          migrateState.finishedAt = new Date().toISOString()
+        }
       })
-    }),
-  )
+      .finally(() => lease.release())
+    launched = true
 
-  return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
+    return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: 0, cloudOnly: 0 }
+  } finally {
+    if (!launched) lease.release()
+  }
 }
 
 /**
@@ -486,48 +525,77 @@ export function startMoveFixups(): ApplyOutcome {
     }
   }
 
-  const batch: MigrateBatch = {
-    batchId: newBatchId(),
-    libraryId: lib.id,
-    startedAt: new Date().toISOString(),
-    finishedAt: null,
-    ackAt: null,
-    entries: [],
+  const acquired = acquireLibraryOperation(lib.id, 'migrate')
+  if (!acquired.ok) {
+    return {
+      ok: false,
+      status: 409,
+      error: operationConflictMessage('migrate', acquired.heldBy),
+      moved: 0,
+      failed: [],
+      skipped: 0,
+      cloudOnly: 0,
+    }
   }
-  writeBatch(batch)
+  const lease = acquired.lease
+  let launched = false
+  try {
+    const batch: MigrateBatch = {
+      batchId: newBatchId(),
+      libraryId: lib.id,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      ackAt: null,
+      entries: [],
+    }
+    writeBatch(batch)
 
-  resetMigrateState()
-  migrateState.status = 'running'
-  migrateState.phase = 'moving'
-  migrateState.libraryId = lib.id
-  migrateState.runId = null
-  migrateState.total = found.length
-  migrateState.done = 0
-  migrateState.startedAt = batch.startedAt
-  migrateState.message =
-    taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
-      ? '排队等待后台任务槽位…'
-      : '正在补搬（不涉及云端）…'
+    resetMigrateState()
+    migrateState.status = 'running'
+    migrateState.phase = 'moving'
+    migrateState.libraryId = lib.id
+    migrateState.runId = null
+    migrateState.total = found.length
+    migrateState.done = 0
+    migrateState.startedAt = batch.startedAt
+    migrateState.message =
+      taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
+        ? '排队等待后台任务槽位…'
+        : '正在补搬（不涉及云端）…'
 
-  const paths = libraryPathsOf(lib)
-  void withTaskSlot(() =>
-    runWithLibrary(paths, async () => {
-      if (isMigrateCancelled()) {
-        migrateState.status = 'cancelled'
-        migrateState.phase = 'idle'
-        migrateState.finishedAt = new Date().toISOString()
-        return
-      }
-      await runFixupJob(batch, found).catch((err) => {
-        migrateState.status = 'error'
-        migrateState.phase = 'idle'
-        migrateState.message = `补搬失败：${(err as Error).message}`
-        migrateState.finishedAt = new Date().toISOString()
+    const paths = libraryPathsOf(lib)
+    void withTaskSlot(() =>
+      runWithLibrary(paths, async () => {
+        if (isMigrateCancelled()) {
+          migrateState.status = 'cancelled'
+          migrateState.phase = 'idle'
+          migrateState.finishedAt = new Date().toISOString()
+          return
+        }
+        await runFixupJob(batch, found).catch((err) => {
+          migrateState.status = 'error'
+          migrateState.phase = 'idle'
+          migrateState.message = `补搬失败：${(err as Error).message}`
+          migrateState.finishedAt = new Date().toISOString()
+        })
+      }),
+    )
+      .catch((err) => {
+        log.error('[migrate] 补搬后台任务异常:', err)
+        if (migrateState.status === 'running') {
+          migrateState.status = 'error'
+          migrateState.phase = 'idle'
+          migrateState.message = `补搬失败：${(err as Error).message}`
+          migrateState.finishedAt = new Date().toISOString()
+        }
       })
-    }),
-  )
+      .finally(() => lease.release())
+    launched = true
 
-  return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: missing.length, cloudOnly: 0 }
+    return { ok: true, batchId: batch.batchId, moved: 0, failed: [], skipped: missing.length, cloudOnly: 0 }
+  } finally {
+    if (!launched) lease.release()
+  }
 }
 
 /** 补搬的收尾（与 runApplyJob 的 ③④ 段同一套做法，但没有删除阶段） */
@@ -538,7 +606,10 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
 
   migrateState.phase = 'moving'
   migrateState.message = '正在搬到导入目录…'
-  stopWatcher()
+  // 监听常驻维护模式：不 stop/start，不派发扫描；自身 rename 路径由 markSelfMutations 屏蔽，
+  // 外部变更累积到退出维护模式后由 watcher 补扫（全程无监听盲窗口）
+  const watchLib = libraryPaths()
+  startWatcher(watchLib, { deferScans: true })
   try {
     for (const a of assets) {
       migrateState.current = a.filename
@@ -561,6 +632,7 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
       try {
         // 与 apply 一致：DB 里的相对路径以「实际落点」为准
         const relTarget = path.relative(lib.library_root, absTarget)
+        markSelfMutations([a.absPath, absTarget])
         await moveOne(a, absTarget, relTarget)
         entry.status = 'moved'
         entry.error = undefined
@@ -573,7 +645,7 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
       writeBatch(batch)
     }
   } finally {
-    startWatcher()
+    startWatcher(watchLib)
   }
 
   // 定向校验；有问题才退回全库扫描（理由同 runApplyJob ④：全库 walk 两万级文件约 14 秒）
@@ -728,13 +800,17 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
   }
 
   if (toMove.length > 0) {
-    stopWatcher()
+    // 监听常驻维护模式（同 runFixupJob）：不关闭底层句柄，自身搬迁事件被屏蔽，
+    // 外部变更进入 deferred dirty，退出后恢复普通监听并自动补扫
+    const watchLib = libraryPaths()
+    startWatcher(watchLib, { deferScans: true })
     try {
       for (const item of toMove) {
         migrateState.current = item.asset.filename
         try {
           // DB 里的相对路径以「实际落点」为准，避免 relTarget 与实际文件不一致
           const relTarget = path.relative(lib.library_root, item.absTarget)
+          markSelfMutations([item.asset.absPath, item.absTarget])
           await moveOne(item.asset, item.absTarget, relTarget)
           item.entry.status = 'moved'
           item.entry.error = undefined
@@ -747,7 +823,7 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
         writeBatch(batch)
       }
     } finally {
-      startWatcher()
+      startWatcher(watchLib)
     }
   }
 

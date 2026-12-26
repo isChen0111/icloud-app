@@ -35,8 +35,8 @@ const { getMetaDb, getLibraryById } = await import('../db/libraries.js')
 const { syncStateOf, resetSyncState } = await import('./state.js')
 const { startLocalImport } = await import('../import/index.js')
 const { libraryPathsOf } = await import('../core/libraryRuntime.js')
-const { acquireLibraryTransfer, libraryTransferHolder, resetLibraryTransferLeasesForTest } =
-  await import('../core/libraryTransferLease.js')
+const { acquireLibraryOperation, libraryOperationHolder, resetLibraryOperationLeasesForTest } =
+  await import('../core/libraryOperationLease.js')
 const { currentWatcherGeneration, isWatcherActive, startWatcher, stopWatcher } =
   await import('../scanner/watcher.js')
 const { closeDbFor } = await import('../db/index.js')
@@ -48,7 +48,7 @@ afterEach(() => {
   resetSyncState(0)
   resetSyncState(999)
   resetRetries()
-  resetLibraryTransferLeasesForTest()
+  resetLibraryOperationLeasesForTest()
 })
 
 const lib: LibraryRow = {
@@ -64,7 +64,6 @@ const lib: LibraryRow = {
   until_found: 20,
   recent_limit: 0,
   detail_cache_days: 90,
-  pause_watcher_during_transfer: 0,
   owner_user_id: 1,
 }
 
@@ -328,8 +327,8 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
   meta
     .prepare(
       `INSERT OR REPLACE INTO libraries
-         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, until_found, recent_limit, owner_user_id, pause_watcher_during_transfer)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, library_root, cache_dir, cookie_dir, account, auth_status, last_sync_at, created_at, until_found, recent_limit, owner_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -344,7 +343,6 @@ function seedLibrary(id: number, patch: Partial<LibraryRow>): LibraryRow {
       row.until_found,
       row.recent_limit,
       row.owner_user_id ?? 1,
-      row.pause_watcher_during_transfer,
     )
   return row
 }
@@ -425,14 +423,14 @@ test('startSync：authed 且 cookie 在盘 → 放行（守卫不得过度拦截
 test('startSync：同库导入持有租约时在领域层拒绝启动', () => {
   resetSyncState(995)
   const dir = cookieDirWithCookie()
-  const held = acquireLibraryTransfer(995, 'import')
+  const held = acquireLibraryOperation(995, 'import')
   try {
     assert.equal(held.ok, true)
     seedLibrary(995, { account: 'user@example.com', auth_status: 'authed', cookie_dir: dir })
     const r = startSync(getLibraryById(995)!, 'full')
     assert.equal(r.ok, false, '同库导入占用租约时同步必须被拒绝')
     assert.match(r.message, /照片导入进行中/)
-    assert.equal(libraryTransferHolder(995), 'import', '被拒绝的同步不得抢占或破坏导入租约')
+    assert.equal(libraryOperationHolder(995), 'import', '被拒绝的同步不得抢占或破坏导入租约')
     assert.equal(syncStateOf(995).status, 'idle', '被拒绝不得留下 running 状态')
   } finally {
     if (held.ok) held.lease.release()
@@ -470,7 +468,7 @@ test('startSync：搬运期 watcher 常驻原地切回普通监听，终态释�
     const started = startSync(getLibraryById(996)!, 'full')
     assert.equal(started.ok, true)
     // startSync 在领域层同步抢占租约：返回瞬间即持有，无需等子进程真正 spawn
-    assert.equal(libraryTransferHolder(996), 'sync', '同步启动瞬间应持有同库租约')
+    assert.equal(libraryOperationHolder(996), 'sync', '同步启动瞬间应持有同库租约')
 
     // 领域层互斥：同步进行中，同库导入必须被拒绝
     const blocked = startLocalImport(row, path.join(dir, 'src'), 'copy')
@@ -479,11 +477,11 @@ test('startSync：搬运期 watcher 常驻原地切回普通监听，终态释�
 
     // spawn 失败 → 收尾扫描 → error 终态；期间 watcher 不关闭重建，终态释放租约
     for (let i = 0; i < 400; i++) {
-      if (syncStateOf(996).status === 'error' && libraryTransferHolder(996) === null) break
+      if (syncStateOf(996).status === 'error' && libraryOperationHolder(996) === null) break
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
     assert.equal(syncStateOf(996).status, 'error')
-    assert.equal(libraryTransferHolder(996), null, '终态必须释放同库租约')
+    assert.equal(libraryOperationHolder(996), null, '终态必须释放同库租约')
     assert.equal(currentWatcherGeneration(paths), genIdle, '搬运与收尾全程不得 stop/重建监听句柄')
     assert.equal(isWatcherActive(paths), true, '收尾后监听应继续常驻')
   } finally {

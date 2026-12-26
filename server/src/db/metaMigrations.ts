@@ -371,10 +371,10 @@ function dropLibraryActiveColumn(db: Database.Database): void {
 }
 
 /**
- * v10：同步/导入期间是否暂停目录监听（默认开启）。历史列：已不参与行为，仅保留兼容旧库。
+ * v10：同步/导入期间是否暂停目录监听（默认开启）。
  *
- * 把 watcher 与批量落盘解耦：停监听后由任务按自适应节奏做预览扫描，结束时兜底全量扫描；
- * 关掉则保留旧行为，让 watcher 实时感知落盘文件。默认 1 兼顾性能与「边导边看」。
+ * 已被 ADR-0014 的事件驱动增量登记取代，开关随之删除；这里仅作为历史迁移保留
+ * （已落账的迁移不回头改），列本身由 v12 删除。
  */
 function pauseWatcherDuringTransfer(db: Database.Database): void {
   addColumnIfMissing(
@@ -400,6 +400,20 @@ function appSettings(db: Database.Database): void {
   `)
 }
 
+/**
+ * v12：删除 v10 遗留的 `libraries.pause_watcher_during_transfer` 历史列。
+ *
+ * 目录监听不再因同步/导入暂停（改为常驻并原地切落位采集模式），该列已无人读取；
+ * 发布前一次清理干净，避免后来者误以为它仍控制行为。幂等：列不存在时跳过。
+ */
+function dropPauseWatcherDuringTransferColumn(db: Database.Database): void {
+  const columns = (
+    db.prepare(`SELECT name FROM pragma_table_info('libraries')`).all() as { name: string }[]
+  ).map((c) => c.name)
+  if (!columns.includes('pause_watcher_during_transfer')) return
+  db.exec(`ALTER TABLE libraries DROP COLUMN pause_watcher_during_transfer`)
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
@@ -412,6 +426,7 @@ export const META_MIGRATIONS: Migration[] = [
   { version: 9, name: 'drop-library-active-column', up: dropLibraryActiveColumn },
   { version: 10, name: 'pause-watcher-during-transfer', up: pauseWatcherDuringTransfer },
   { version: 11, name: 'app-settings', up: appSettings },
+  { version: 12, name: 'drop-pause-watcher-during-transfer', up: dropPauseWatcherDuringTransferColumn },
 ]
 
 /** 打开 meta.db 时初始化 schema */

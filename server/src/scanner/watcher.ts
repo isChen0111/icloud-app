@@ -33,12 +33,17 @@ export { throttleWait }
  * watcher 运行模式：
  *   - 普通模式（默认）：写入稳定后 markDirty，按防抖/最小间隔派发一轮完整 `runScan`；
  *   - 落位采集模式（`onSettledFiles`）：不触发整库扫描，只把写完稳定的**媒体文件绝对路径**
- *     交给回调（同步下载期间交给增量登记泵）；删除/目录事件忽略，收尾全量扫描兜底。
+ *     交给回调（同步下载期间交给增量登记泵）；删除/目录事件忽略，收尾全量扫描兜底；
+ *   - 维护模式（`deferScans`）：迁移等自身批量 rename 期间保持监听常驻，不派发扫描；
+ *     通过 `markSelfMutations` 屏蔽自身搬迁路径，其他外部事件只累积 deferred dirty，
+ *     退出维护模式时恢复普通监听并补扫一轮。这样全程不会出现 stop/start 的监听盲窗口。
  */
 export interface WatcherOptions {
   onSettledFiles?: (absPaths: string[]) => void
   /** 采集模式下的路径过滤（如导入自己写入的目标根）：命中路径不进入待稳定池、不回调 */
   ignorePath?: (absPath: string) => boolean
+  /** 维护模式：保持监听句柄与事件识别，但不派发扫描，把外部事件累计到退出后补扫（采集模式优先） */
+  deferScans?: boolean
 }
 
 const log = createLogger('watcher')
@@ -62,6 +67,7 @@ interface PendingWrite {
 }
 
 const SELF_UNLINK_TTL_MS = 30_000
+const SELF_MUTATION_TTL_MS = 30_000
 
 /** 全局代数计数器：每个会话 start/stop 都递增，旧回调凭代数失效 */
 let generationCounter = 0
@@ -174,8 +180,15 @@ class WatcherSession {
   private collectSink: ((absPaths: string[]) => void) | null = null
   /** 仅采集模式生效的路径过滤（普通模式恒为 null） */
   private ignorePath: ((absPath: string) => boolean) | null = null
+  /** 维护模式：自身批量搬迁期间只记录外部 dirty，不派发扫描 */
+  private maintenance = false
+  /** 维护模式期间是否出现过外部变更（退出维护模式后补扫一轮） */
+  private deferredDirty = false
   private readonly selfUnlinks = new Map<string, number>()
   private selfUnlinkTimer: NodeJS.Timeout | null = null
+  /** 自身搬迁（rename 的源/目标）路径：TTL 内忽略其 add/change/unlink，避免迁移触发整库扫描 */
+  private readonly selfMutations = new Map<string, number>()
+  private selfMutationTimer: NodeJS.Timeout | null = null
   private readonly pendingWrites = new Map<string, PendingWrite>()
   private settleTimer: NodeJS.Timeout | null = null
 
@@ -214,6 +227,48 @@ class WatcherSession {
     return this.selfUnlinks.size
   }
 
+  /** 登记「这批路径是我自己搬的」（迁移 rename 前调用，源路径与目标路径都要登记） */
+  markSelfMutations(paths: readonly (string | null | undefined)[]): void {
+    let marked = 0
+    for (const p of paths) {
+      if (!p) continue
+      const key = normalizeWatchPath(p)
+      this.selfMutations.set(key, (this.selfMutations.get(key) ?? 0) + 1)
+      marked++
+    }
+    if (marked === 0) return
+    if (this.selfMutationTimer) clearTimeout(this.selfMutationTimer)
+    this.selfMutationTimer = setTimeout(() => {
+      this.selfMutationTimer = null
+      this.selfMutations.clear()
+    }, SELF_MUTATION_TTL_MS)
+    this.selfMutationTimer.unref?.()
+  }
+
+  clearSelfMutations(): void {
+    if (this.selfMutationTimer) {
+      clearTimeout(this.selfMutationTimer)
+      this.selfMutationTimer = null
+    }
+    this.selfMutations.clear()
+  }
+
+  private isSelfMutation(absPath: string): boolean {
+    return this.selfMutations.has(normalizeWatchPath(absPath))
+  }
+
+  selfMutationCount(): number {
+    return this.selfMutations.size
+  }
+
+  isMaintenance(): boolean {
+    return this.maintenance
+  }
+
+  hasDeferredDirty(): boolean {
+    return this.deferredDirty
+  }
+
   private clearPendingWrites(): void {
     if (this.settleTimer) {
       clearTimeout(this.settleTimer)
@@ -237,7 +292,7 @@ class WatcherSession {
 
   private addPendingWrite(gen: number, absPath: string): void {
     if (gen !== this.gen || !this.active) return
-    if (this.isModeIgnored(absPath)) return
+    if (this.isModeIgnored(absPath) || this.isSelfMutation(absPath)) return
     const existing = this.pendingWrites.get(absPath)
     if (existing) {
       existing.lastChangedAt = Date.now()
@@ -295,7 +350,7 @@ class WatcherSession {
         let ignoredReadOnly = 0
         for (const { absPath, state, st } of results) {
           if (!this.pendingWrites.has(absPath)) continue
-          if (this.isModeIgnored(absPath)) {
+          if (this.isModeIgnored(absPath) || this.isSelfMutation(absPath)) {
             this.pendingWrites.delete(absPath)
             continue
           }
@@ -306,7 +361,9 @@ class WatcherSession {
           }
           if (st.isDirectory()) {
             this.pendingWrites.delete(absPath)
-            if (!this.collectSink) settledOrGone = true
+            // 维护模式只关心文件级外部变化：Windows 写文件时也会给父目录发 change，
+            // 目录事件不应让迁移的延迟补扫误报；外部文件变化会有独立文件事件。
+            if (!this.collectSink && !this.maintenance) settledOrGone = true
             continue
           }
           if (state.size === st.size && state.mtimeMs === st.mtimeMs) {
@@ -349,6 +406,10 @@ class WatcherSession {
 
   private markDirty(gen: number, reason: string): void {
     if (gen !== this.gen || !this.active) return
+    if (this.maintenance) {
+      this.deferredDirty = true
+      return
+    }
     this.scheduler?.markDirty(reason)
   }
 
@@ -371,7 +432,7 @@ class WatcherSession {
     }
     if (isIgnoredRelativePath(rel)) return
     const absPath = path.resolve(root, rel)
-    if (this.isModeIgnored(absPath)) return
+    if (this.isModeIgnored(absPath) || this.isSelfMutation(absPath)) return
 
     if (eventType === 'change') {
       this.addPendingWrite(gen, absPath)
@@ -382,7 +443,9 @@ class WatcherSession {
       (st) => {
         if (gen !== this.gen || !this.active) return
         if (st.isDirectory()) {
-          if (!this.collectSink) this.markDirty(gen, 'directory')
+          // 维护模式只关心文件级外部变化：迁移自身 mkdir 新目录不应触发延迟补扫；
+          // 外部往新目录里放文件会产生文件事件，不会漏。
+          if (!this.collectSink && !this.maintenance) this.markDirty(gen, 'directory')
         } else {
           this.addPendingWrite(gen, absPath)
         }
@@ -432,7 +495,7 @@ class WatcherSession {
   private handleChokidarChange(gen: number, root: string, filePath: string): void {
     if (gen !== this.gen || !this.active) return
     const absPath = path.resolve(root, filePath)
-    if (this.isModeIgnored(absPath)) return
+    if (this.isModeIgnored(absPath) || this.isSelfMutation(absPath)) return
     fs.promises.stat(absPath).then(
       (st) => {
         if (gen !== this.gen || !this.active) return
@@ -460,12 +523,14 @@ class WatcherSession {
         ignored: isIgnored,
       })
       const onAddEvent = (p: string): void => {
-        if (this.isModeIgnored(path.resolve(root, p))) return
+        const abs = path.resolve(root, p)
+        if (this.isModeIgnored(abs) || this.isSelfMutation(abs)) return
         if (this.collectSink) this.handleChokidarChange(gen, root, p)
         else this.markDirty(gen, 'chokidar-event')
       }
       const onUnlinkEvent = (p: string): void => {
-        if (this.isModeIgnored(path.resolve(root, p))) return
+        const abs = path.resolve(root, p)
+        if (this.isModeIgnored(abs) || this.isSelfMutation(abs)) return
         if (this.collectSink) return
         if (consumeSelfUnlink(this.selfUnlinks, p)) return
         this.markDirty(gen, 'unlink')
@@ -529,9 +594,11 @@ class WatcherSession {
   start(options: WatcherOptions = {}): void {
     const collectSink = options.onSettledFiles ?? null
     const ignorePath = collectSink ? (options.ignorePath ?? null) : null
+    const maintenance = collectSink ? false : options.deferScans === true
     if (this.active) {
-      const sameMode = (this.collectSink === null) === (collectSink === null)
-      if (sameMode) {
+      const currentMode = this.collectSink ? 'collect' : this.maintenance ? 'maintenance' : 'normal'
+      const desiredMode = collectSink ? 'collect' : maintenance ? 'maintenance' : 'normal'
+      if (currentMode === desiredMode) {
         if (collectSink) {
           this.collectSink = collectSink
           this.ignorePath = ignorePath
@@ -539,26 +606,45 @@ class WatcherSession {
         return
       }
       // 原地切模式：不 stop、不递增 gen、不换取 handle
-      if (collectSink) {
+      if (desiredMode === 'collect') {
         this.scheduler?.dispose()
         this.scheduler = null
+        this.maintenance = false
+        this.deferredDirty = false
+      } else if (desiredMode === 'maintenance') {
+        // 进入维护模式前若已有待派发/扫描中的 dirty，转存到退出后补扫，不丢失外部变更
+        if (this.scheduler?.snapshot().dirty) this.deferredDirty = true
+        this.scheduler?.dispose()
+        this.scheduler = null
+        this.maintenance = true
       } else {
+        this.maintenance = false
         this.scheduler = this.createScheduler(this.gen)
+        if (this.deferredDirty) {
+          this.deferredDirty = false
+          this.scheduler.markDirty('maintenance-exit')
+        }
       }
       this.collectSink = collectSink
       this.ignorePath = ignorePath
-      log.info(
-        `[watcher] 监听模式原地切换为${collectSink ? '落位采集（只做增量登记）' : '事件派发扫描'}（保持现有监听句柄，库 ${this.lib.libraryId ?? '?'}）`,
-      )
+      const modeText =
+        desiredMode === 'collect'
+          ? '落位采集（只做增量登记）'
+          : desiredMode === 'maintenance'
+            ? '维护模式（保持监听，延迟补扫）'
+            : '事件派发扫描'
+      log.info(`[watcher] 监听模式原地切换为${modeText}（保持现有监听句柄，库 ${this.lib.libraryId ?? '?'}）`)
       return
     }
     this.collectSink = collectSink
     this.ignorePath = ignorePath
+    this.maintenance = maintenance
+    this.deferredDirty = false
     this.active = true
     const gen = ++generationCounter
     this.gen = gen
     const root = this.lib.root
-    this.scheduler = collectSink ? null : this.createScheduler(gen)
+    this.scheduler = collectSink || maintenance ? null : this.createScheduler(gen)
 
     const launch = (): void => {
       if (gen !== this.gen || !this.active) return
@@ -576,11 +662,15 @@ class WatcherSession {
         return
       }
       this.handle = handle
-      const modeText = this.collectSink ? '落位采集模式，只做增量登记' : '原生递归'
+      const modeText = this.collectSink
+        ? '落位采集模式，只做增量登记'
+        : this.maintenance
+          ? '维护模式，仅记录外部变更并延迟补扫'
+          : '原生递归'
       log.info(
         handle.kind === 'native'
           ? `[watcher] 已开始监听照片库（${modeText}，库 ${this.lib.libraryId ?? '?'}）: ${root}`
-          : `[watcher] 已开始监听照片库（chokidar，${this.collectSink ? '落位采集模式，只做增量登记' : '事件派发扫描'}，库 ${this.lib.libraryId ?? '?'}）: ${root}`,
+          : `[watcher] 已开始监听照片库（chokidar，${modeText}，库 ${this.lib.libraryId ?? '?'}）: ${root}`,
       )
     }
 
@@ -594,7 +684,7 @@ class WatcherSession {
   }
 
   /**
-   * 停止热监听（删库 / 导入与迁移暂停 / 退出前调用）
+   * 停止热监听（删库 / 退出前调用）
    * 代数递增、定时器清理、白名单清空都是同步的，调用返回后旧事件立即失效。
    */
   stop(): void {
@@ -602,10 +692,13 @@ class WatcherSession {
     this.active = false
     this.collectSink = null
     this.ignorePath = null
+    this.maintenance = false
+    this.deferredDirty = false
     this.scheduler?.dispose()
     this.scheduler = null
     this.clearPendingWrites()
     this.clearSelfUnlinks()
+    this.clearSelfMutations()
     const w = this.handle
     this.handle = null
     if (!w) return
@@ -676,9 +769,29 @@ export function markSelfUnlinks(paths: readonly (string | null | undefined)[]): 
   sessionFor(libraryPaths()).markSelfUnlinks(paths)
 }
 
+/** 登记「这批路径是我自己搬的」（迁移 rename 的源路径与目标路径，TTL 内忽略其事件） */
+export function markSelfMutations(paths: readonly (string | null | undefined)[]): void {
+  sessionFor(libraryPaths()).markSelfMutations(paths)
+}
+
 /** 当前库白名单条目数（供测试与诊断） */
 export function selfUnlinkCount(lib: LibraryPaths = libraryPaths()): number {
   return sessions.get(sessionKeyOf(lib))?.selfUnlinkCount() ?? 0
+}
+
+/** 当前库自身搬迁白名单条目数（供测试与诊断） */
+export function selfMutationCount(lib: LibraryPaths = libraryPaths()): number {
+  return sessions.get(sessionKeyOf(lib))?.selfMutationCount() ?? 0
+}
+
+/** 指定库当前是否处于维护模式（保持监听但不派发扫描） */
+export function isWatcherMaintenance(lib: LibraryPaths = libraryPaths()): boolean {
+  return sessions.get(sessionKeyOf(lib))?.isMaintenance() === true
+}
+
+/** 指定库维护模式期间是否累积了待补扫的外部变更（测试与诊断） */
+export function hasWatcherDeferredDirty(lib: LibraryPaths = libraryPaths()): boolean {
+  return sessions.get(sessionKeyOf(lib))?.hasDeferredDirty() === true
 }
 
 /** 测试清理：关闭并移除全部会话（避免测试之间残留定时器/监听） */

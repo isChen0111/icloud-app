@@ -13,8 +13,8 @@ export interface SyncTaskState {
   status: 'idle' | 'running' | 'waiting_retry' | 'error' | 'cancelled' | 'done'
   /** downloading=拉取/等待重试中 | finalizing=下载已结束，正在做最终全量扫描并恢复监听 */
   phase: 'idle' | 'downloading' | 'finalizing'
-  /** 搬运期间是否暂停了目录监听（由每库「高级/性能」设置决定） */
-  watcherPaused: boolean
+  /** 搬运期间 watcher 是否已原地切到落位采集模式（只做增量登记，不派发整库扫描） */
+  watcherCollecting: boolean
   libraryId: number
   kind: 'full' | 'inc'
   message: string
@@ -39,7 +39,7 @@ function emptySyncState(libraryId: number): SyncTaskState {
   return {
     status: 'idle',
     phase: 'idle',
-    watcherPaused: false,
+    watcherCollecting: false,
     libraryId,
     kind: 'full',
     message: '',
@@ -60,7 +60,7 @@ export function publicSyncState(state: SyncTaskState) {
   return {
     status: state.status,
     phase: state.phase,
-    watcherPaused: state.watcherPaused,
+    watcherCollecting: state.watcherCollecting,
     libraryId: state.libraryId,
     kind: state.kind,
     message: state.message,

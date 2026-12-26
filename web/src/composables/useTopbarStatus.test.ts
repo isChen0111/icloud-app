@@ -271,7 +271,7 @@ describe('useTopbarStatus', () => {
       expect(bar.importCanCancel.value).toBe(true)
     })
 
-    it('搬运期间（watcherPaused）不再显示旧的「暂停监听/定时刷新预览」文案', async () => {
+    it('搬运期间（watcherCollecting）不再显示旧的「暂停监听/定时刷新预览」文案', async () => {
       await load(
         makeStats({
           import: {
@@ -279,7 +279,7 @@ describe('useTopbarStatus', () => {
             phase: 'copying',
             totalFiles: 10,
             processedFiles: 2,
-            watcherPaused: true,
+            watcherCollecting: true,
           },
         }),
       )
@@ -290,7 +290,7 @@ describe('useTopbarStatus', () => {
           sync: {
             status: 'running',
             phase: 'downloading',
-            watcherPaused: true,
+            watcherCollecting: true,
             message: '已下载 12 项',
           },
         }),
@@ -302,7 +302,7 @@ describe('useTopbarStatus', () => {
           sync: {
             status: 'running',
             phase: 'finalizing',
-            watcherPaused: true,
+            watcherCollecting: true,
             message: '正在整理已下载的照片…',
           },
         }),

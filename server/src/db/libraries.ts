@@ -38,8 +38,6 @@ export interface LibraryRow {
   recent_limit: number
   /** 详情大图缓存保留期（天）：超过 N 天没打开过就淘汰；0 = 永不自动清理 */
   detail_cache_days: number
-  /** 历史列（meta.db v10）：同步/导入期间是否暂停监听。已废弃、不再参与行为；搬运期统一使用落位采集/增量登记，保留仅为兼容旧库 */
-  pause_watcher_during_transfer: number
   /**
    * 归属用户（阶段 3.5-A；2026-12-14 起 NOT NULL）。
    *
@@ -138,7 +136,6 @@ function toRow(row: Record<string, unknown>): LibraryRow {
     until_found: (row.until_found as number) ?? 20,
     recent_limit: (row.recent_limit as number) ?? 0,
     detail_cache_days: (row.detail_cache_days as number) ?? DETAIL_CACHE_DAYS_DEFAULT,
-    pause_watcher_during_transfer: (row.pause_watcher_during_transfer as number) ?? 1,
     owner_user_id: row.owner_user_id as number,
   }
 }

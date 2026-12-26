@@ -13,8 +13,9 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { libraryPaths, libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
+import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, withTaskSlot } from '../core/resources.js'
+import { acquireLibraryOperation, operationConflictMessage } from '../core/libraryOperationLease.js'
 import { getDb } from '../db/index.js'
 import { getCurrentLibrary } from '../context.js'
 import type { LibraryRow } from '../db/libraries.js'
@@ -61,34 +62,53 @@ export function startCloudDiff(): StartResult {
   if (scanProgress.status === 'scanning') {
     return { ok: false, message: '照片库扫描进行中，请稍候再发起对比' }
   }
+  // 领域层原子抢占同库操作租约（与同步/导入/迁移互斥，关闭路由检查与启动之间的空隙）
+  const acquired = acquireLibraryOperation(lib.id, 'clouddiff')
+  if (!acquired.ok) {
+    return { ok: false, message: operationConflictMessage('clouddiff', acquired.heldBy) }
+  }
+  const lease = acquired.lease
+  let launched = false
+  try {
+    resetCloudDiffState()
+    const runId = newRunId()
+    const paths = libraryPaths()
+    cloudDiffState.status = 'running'
+    cloudDiffState.phase = 'scanning'
+    cloudDiffState.libraryId = lib.id
+    cloudDiffState.runId = runId
+    cloudDiffState.message =
+      taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
+        ? '排队等待后台任务槽位…'
+        : '正在校准本地索引…'
+    cloudDiffState.startedAt = new Date().toISOString()
 
-  resetCloudDiffState()
-  const runId = newRunId()
-  const paths = libraryPaths()
-  cloudDiffState.status = 'running'
-  cloudDiffState.phase = 'scanning'
-  cloudDiffState.libraryId = lib.id
-  cloudDiffState.runId = runId
-  cloudDiffState.message =
-    taskSlots.waiting > 0 || taskSlots.running >= taskSlots.limit
-      ? '排队等待后台任务槽位…'
-      : '正在校准本地索引…'
-  cloudDiffState.startedAt = new Date().toISOString()
-
-  // 任务全程绑定在目标库作用域：其他库同时操作不会改变它读写哪个库/哪份状态；
-  // 槽位满时排队等待，不拒绝请求。
-  void withTaskSlot(() =>
-    runWithLibrary(paths, () =>
-      runJob(lib, runId).catch((err) => {
+    // 任务全程绑定在目标库作用域：其他库同时操作不会改变它读写哪个库/哪份状态；
+    // 槽位满时排队等待，不拒绝请求。取消后旧 job 仍可能退出中，租约等 job 真正结束才释放。
+    void withTaskSlot(() =>
+      runWithLibrary(paths, () =>
+        runJob(lib, runId).catch((err) => {
+          if (isCloudDiffCancelled()) return
+          cloudDiffState.status = 'error'
+          cloudDiffState.phase = 'idle'
+          cloudDiffState.message = `对比失败：${(err as Error).message}`
+          cloudDiffState.finishedAt = new Date().toISOString()
+        }),
+      ),
+    )
+      .catch((err) => {
         if (isCloudDiffCancelled()) return
         cloudDiffState.status = 'error'
         cloudDiffState.phase = 'idle'
         cloudDiffState.message = `对比失败：${(err as Error).message}`
         cloudDiffState.finishedAt = new Date().toISOString()
-      }),
-    ),
-  )
-  return { ok: true, message: '已开始对比', runId }
+      })
+      .finally(() => lease.release())
+    launched = true
+    return { ok: true, message: '已开始对比', runId }
+  } finally {
+    if (!launched) lease.release()
+  }
 }
 
 /** 取消（只对当前任务有效；扫描阶段无法中断，会等扫描结束后退出） */
@@ -339,6 +359,22 @@ export function removeAssetFiles(
 export function applyCleanup(runId: string, ids: number[]): ApplyOutcome {
   /** 本次清理所属的库（报告与文件都在这个库里；中途切库会让复核失配，宁可整体失败） */
   const lib = libraryPaths()
+  if (lib.libraryId === null) {
+    return { ok: false, status: 409, error: '当前没有指定照片库' }
+  }
+  // 清理会同步删除本地文件与 DB 行：同样按同库操作租约原子互斥，防止与同步/导入/迁移并发
+  const acquired = acquireLibraryOperation(lib.libraryId, 'clouddiff')
+  if (!acquired.ok) {
+    return { ok: false, status: 409, error: operationConflictMessage('clouddiff', acquired.heldBy) }
+  }
+  try {
+    return applyCleanupOwned(lib, runId, ids)
+  } finally {
+    acquired.lease.release()
+  }
+}
+
+function applyCleanupOwned(lib: LibraryPaths, runId: string, ids: number[]): ApplyOutcome {
   const report = getActiveReport()
   if (!report || report.runId !== runId) {
     return { ok: false, status: 409, error: '对比结果已过期，请重新执行一次对比' }

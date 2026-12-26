@@ -83,18 +83,30 @@
 
 > 本节记录第 3/4 步落地时对上面「决定 2」中“同步按清单 diff / 保留秒级退避预览扫描”说法的修订，以本节为现状准绳。
 
-- **发现方式改为事件驱动**：删除 `scanner/previewScan.ts`、`IMPORT_SCAN_EVERY_FILES`、`IMPORT_SCAN_MIN_INTERVAL_MS` 及用户可见的“同步 / 导入时实时刷新”开关（`pauseWatcherDuringTransfer` API 字段与 UI 一并移除；仅保留 `meta.db` 历史列兼容）。
+- **发现方式改为事件驱动**：删除 `scanner/previewScan.ts`、`IMPORT_SCAN_EVERY_FILES`、`IMPORT_SCAN_MIN_INTERVAL_MS` 及用户可见的“同步 / 导入时实时刷新”开关（`pauseWatcherDuringTransfer` API 字段与 UI 一并移除；`meta.db` 历史列已由 v12 迁移删除）。
   - 导入：`fsImport` 按资产组（主图 + 可选实况视频）全部落位后回调 `onAssetSettled(landedPaths)` → `scanner/registrationPump.ts`（空闲 150ms 合批、单飞去重、失败回调不阻塞）→ `runIncrementalRegister('import', batch)`；watcher 搬运期原地切到落位采集并过滤自身 `import/` 目标根，收尾先原地切回普通监听，再 `flush()`、完整 `runScan('import')` 兜底。
   - 同步：进程启动前把本库 watcher 原地切为落位采集模式（`startWatcher(lib, { onSettledFiles })`，不关闭底层监听），仍按 size/mtime 连续 2 秒稳定且非只读访问识别落位文件，只把媒体绝对路径交给同一个投递泵 → `runIncrementalRegister('sync', batch)`；收尾先原地切回普通监听 → `flush()` → `runScan('sync')` 兜底。
   - 原因：实测首轮 5 项/2 秒、后续翻倍到 100 项/20 秒的退避阈值让下载期间只在最初两批登记，约 166 个文件达不到下一轮阈值，表现为照片墙、状态数量和缩略图执行器长时间不动，取消后的收尾扫描才集中入库。增量登记已按路径处理，合批只需毫秒级。
 - **`runIncrementalRegister(source, relPaths, options)` 只接收显式路径**，不再按 manifest diff 扫描未传入文件；`ingestAssets` 返回 `writtenPaths` 供同步清单行。
 - **实况主图/视频分批到达的联合配对**：`incremental.ts` 在探测前用库内 `assets` 建立配对索引（同路径 / `livePairingKey` 同目录基名 / 非空 UUID），把命中相关行整行（主图 + 伴生视频）拉进候选，复用 `pairLiveAssets` 规则联合配对：先 HEIC 后 MOV 在原照片行补 `live_video`（保留 id/缩略图）；先 MOV 后 HEIC 或历史拆分行合并为 live、删除旧独立视频行并补回清单签名；同批到齐直接一条 live；两侧 UUID 都存在且冲突时不配对。旧独立视频行缺少签名时标记清单不完整，由收尾完整扫描重建。
-- **`watcherPaused` 字段名保留**，语义为“watcher 处于落位采集模式而非暂停”；前端已移除“已暂停目录监听，期间定时刷新预览”文案。
+- **状态字段命名**：同步/导入状态字段为 `watcherCollecting`（原 `watcherPaused`，已在发布前清理批次改名），语义为“watcher 处于落位采集模式而非暂停”；前端已移除“已暂停目录监听，期间定时刷新预览”文案。
 - **实况配对顺序与已知边缘情况**：icloudpd 1.36.2 单进程逐张处理，先下载主图再下载实况 MOV，因此正常拉取时主图先以普通照片短暂出现，MOV 落稳后在同一条照片行补上 `live_video`（保留 id 与已生成的缩略图）；导入/上传按资产组同批回调登记。仅当视频先于主图到达（如手动只拷入 MOV、第三方工具乱序落盘）时，MOV 会先作为独立视频登记并可能白做一次视频封面抽帧，随后被配对合并删除旧行；首期不增加配对宽限期，作为已知边缘情况保留，后续若乱序场景变多再评估在增量登记层加短宽限期。
-- 后续项状态（2026-12-25 更新）：`scan_fingerprint_v1` 兼容写入已随发布前加固删除；同库搬运互斥与 watcher 收尾监听盲窗口已分别由 `core/libraryTransferLease.ts` 与「监听常驻 + 原地切模式 + dirty 补扫」解决（详见下节）；仍待后续清理批次处理：追加迁移删除历史列 `pause_watcher_during_transfer`、重命名 `watcherPaused`；`migrate`/`clouddiff` 是否也统一事件驱动与复用租约待本轮验收后单独评估。
+- 后续项状态（2026-12-26 更新）：`scan_fingerprint_v1` 兼容写入已随发布前加固删除；同库互斥与 watcher 收尾监听盲窗口已由 `core/libraryOperationLease.ts` 与「监听常驻 + 原地切模式 + dirty 补扫」解决（详见下文两次修订）；历史列 `pause_watcher_during_transfer` 已由 `meta.db v12` 删除，状态字段已改名为 `watcherCollecting`；`migrate`/`clouddiff` 评估结论为不统一接事件驱动增量登记，而是纳入同库操作租约、迁移改为 watcher 维护模式（详见 2026-12-26 修订）。
 
 ## 实施修订（2026-12-25，发布前加固：同库搬运租约与监听常驻）
 
 - **同库搬运租约领域化**：新增 `core/libraryTransferLease.ts`，按 `libraryId` 原子抢占（`sync` / `import` 两类写者），冲突立即拒绝不排队并返回既有 409 人话文案。同步在 `startSync` 返回前持有、终态（`done/error/cancelled`）或销毁运行时释放；本地导入由 `startLocalImport` 持有；上传导入由路由在开始接收 multipart 文件流前预占，失败/中断由路由 `finally` 释放，成功交给 `startUploadImport` / 流水线在终态释放。跨库互不影响；后续 `migrate`/`clouddiff` 可复用。
 - **watcher 常驻与收尾顺序**：`WatcherSession.start` 在已监听且模式不同时改为**原地切换**——保留底层 `handle`、代数 `gen` 与 `pendingWrites`，普通模式重建 `WatcherScheduler`、采集模式可带 `ignorePath` 过滤自身写入根并更新采集回调；不再 `stop→start`。同步收尾与导入收尾都改为「先原地切回普通监听 → flush 投递泵 → `runScan` 全量对账」，扫描期间的新写入由普通 watcher 累积 dirty，扫描结束后由 `WatcherScheduler` 自动补扫一轮；`stopWatcher()` 只用于停监听/删库/退出/测试，不再用于搬运收尾。导入搬运阶段也保持监听常驻（采集模式 + 过滤 `import/` 目标根），不再停 watcher。
 - **移除旧指纹兼容写入**：删除 `scanner/fingerprint.ts`、`fingerprint.test.ts`、`collect.ts` 的 `fingerprint` 字段与 `scanner/index.ts` 扫描末尾的 `saveStoredFingerprint` 调用；`media_manifest` 是扫描跳过与增量判断的唯一事实源。回归测试钉住扫描后 `app_meta` 不再出现 `scan_fingerprint_v1`。
+- **发布前清理批次（`meta.db v12` 与字段改名）**：`metaMigrations.ts` 追加 v12 删除 `libraries.pause_watcher_during_transfer` 历史列（`LibraryRow`、测试夹具与文档同步移除）；同步/导入状态的 `watcherPaused` 改名为 `watcherCollecting`，后端内存状态 `SyncRuntime.watcherCollecting` 同步改名，API、前端类型、测试夹具与文档统一更新。
+
+## 实施修订（2026-12-26，租约扩展到四类操作与迁移监听常驻）
+
+- **每库操作租约**：`core/libraryTransferLease.ts` 更名为 `core/libraryOperationLease.ts`，覆盖 `sync` / `import` / `migrate` / `clouddiff` 四类操作；API 为 `acquireLibraryOperation` / `libraryOperationHolder` / `operationConflictMessage` / `resetLibraryOperationLeasesForTest`。仍按 `libraryId` 原子抢占，同类或跨类冲突立即 409（不排队），文案包含冲突操作与请求动作；不同库互不影响。
+  - `migrate`：预检（`precheckWithState`）、执行（`startApply`）、补搬（`startMoveFixups`）在领域入口获取租约，设置批状态前失败立即释放，后台任务链 `.catch(...).finally(...)` 终态释放，覆盖路由检查与后台启动之间的空隙。
+  - `clouddiff`：`startCloudDiff` 在认证/扫描校验通过后获取，`applyCleanup` 每次执行清理获取并在 `finally` 释放；后台 job 真正结束（含异常/取消）才释放。
+  - 路由层守卫仍保留用于提前提示；领域层租约作为最终正确性守卫。
+- **迁移 watcher 维护模式**：`WatcherOptions` 新增 `deferScans?: boolean`；`migrate` 的 `runFixupJob` / `runApplyJob` 搬迁段不再 `stopWatcher()` → `startWatcher()`，而是让本库 watcher **原地进入维护模式**（不换 handle、不递增代数）：
+  - 每次 `moveOne` 前 `markSelfMutations([源路径, 目标路径])`（TTL 30s），native/chokidar 的 add/change/unlink 与 `pendingWrites` 均检查并忽略自身搬迁路径。
+  - 维护模式下不派发扫描，只把真正的外部文件级事件累积为 `deferredDirty`（忽略 Windows 写文件时父目录的 change 与目录事件）；退出时原地切回普通监听，由调度器把 deferred dirty 转为一轮补扫，随后仍保留定向校验 + 必要时全库扫描兜底。
+  - `stopWatcher()` 只用于停监听/删库/退出/测试。新增 `watcher.test.ts` 维护模式实测与 `migrate/lease.test.ts`、`clouddiff/lease.test.ts` 租约集成测试。
