@@ -194,7 +194,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       sync: {
         status: 'idle' as const,
         phase: 'idle' as const,
-        watcherPaused: false,
+        watcherCollecting: false,
         libraryId: 0,
         kind: 'full' as const,
         message: '',
@@ -224,7 +224,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
         failedCount: 0,
         failures: [],
         cancelRequested: false,
-        watcherPaused: false,
+        watcherCollecting: false,
         startedAt: null,
         finishedAt: null,
       },

@@ -395,7 +395,6 @@ test('写操作规则：owner 可写任意自己的库，managed 一律 403，�
         until_found: 20,
         recent_limit: 0,
         detail_cache_days: 90,
-        pause_watcher_during_transfer: 1,
         owner_user_id: 1,
       }) as never
     const ownerScope = { library: libRow(2), paths: {} as never, role: 'owner' } as LibraryScope
@@ -463,7 +462,6 @@ test('读权限：managed 禁止库内容，owner 放行，未知 API 默认拒�
         until_found: 20,
         recent_limit: 0,
         detail_cache_days: 90,
-        pause_watcher_during_transfer: 1,
         owner_user_id: 1,
       }) as never
     const ownerScope = { library: libRow(3), paths: {} as never, role: 'owner' } as LibraryScope

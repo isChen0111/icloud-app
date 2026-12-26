@@ -16,13 +16,17 @@ import { testInLibrary as test, overridePathsForTest } from '../test-utils/libra
 import {
   consumeSelfUnlink,
   currentWatcherGeneration,
+  hasWatcherDeferredDirty,
   isIgnored,
   isIgnoredRelativePath,
   isReadOnlyAccessEvent,
   isWatcherActive,
+  isWatcherMaintenance,
   manifestSignatureMatches,
+  markSelfMutations,
   markSelfUnlinks,
   normalizeWatchPath,
+  selfMutationCount,
   selfUnlinkCount,
   startWatcher,
   stopWatcher,
@@ -318,4 +322,72 @@ test('isReadOnlyAccessEvent：清单签名一致才忽略；变化/新增/越界
     false,
     '清单表缺失/查询失败时保守触发扫描',
   )
+})
+
+test('markSelfMutations：登记搬迁源/目标路径，stopWatcher 清空', () => {
+  stopWatcher()
+  const src = path.join(os.tmpdir(), 'Lib', 'icloud', '2024', 'IMG_7.MOV')
+  const dst = path.join(os.tmpdir(), 'Lib', 'import', '2024', 'IMG_7.MOV')
+
+  markSelfMutations([src, dst, src, null, undefined])
+  assert.equal(selfMutationCount(), 2, '同一路径去重；null/undefined 不登记')
+
+  markSelfMutations([null, undefined])
+  assert.equal(selfMutationCount(), 2, '整批空值不应改动已有登记')
+
+  stopWatcher()
+  assert.equal(selfMutationCount(), 0, '停监听必须清空自身搬迁白名单')
+})
+
+test('watcher 维护模式：原地切换、屏蔽自身搬迁，外部变更延迟到退出后补扫', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icloud-watch-maint-'))
+  const loadDir = path.join(dir, 'icloud')
+  const importDir = path.join(dir, 'import')
+  fs.mkdirSync(loadDir, { recursive: true })
+  fs.mkdirSync(importDir, { recursive: true })
+  const lib = libraryPaths()
+  const prevRoot = lib.root
+  const prevId = lib.libraryId
+
+  t.after(async () => {
+    runWithLibrary(lib, () => stopWatcher())
+    overridePathsForTest({ root: prevRoot, libraryId: prevId })
+    await waitHandleRelease()
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  overridePathsForTest({ root: dir, libraryId: 4242 })
+  startWatcher(lib)
+  const gen = currentWatcherGeneration(lib)
+  assert.equal(isWatcherActive(lib), true)
+
+  // 普通 → 维护：不递增代数、不关闭监听
+  startWatcher(lib, { deferScans: true })
+  assert.equal(isWatcherMaintenance(lib), true)
+  assert.equal(currentWatcherGeneration(lib), gen, '进入维护模式必须原地切换')
+  assert.equal(hasWatcherDeferredDirty(lib), false)
+
+  // 自身搬迁的源路径/目标路径事件应被屏蔽，不产生 deferred dirty
+  const moved = path.join(importDir, 'moved.MOV')
+  markSelfMutations([path.join(loadDir, 'moved.MOV'), moved])
+  fs.writeFileSync(moved, 'self-move')
+  await new Promise((resolve) => setTimeout(resolve, 2600))
+  assert.equal(hasWatcherDeferredDirty(lib), false, '登记为自身搬迁的路径不应触发延迟补扫')
+
+  // 外部写入必须被记录，但维护模式下不派发扫描
+  fs.writeFileSync(path.join(loadDir, 'external.MOV'), 'external-change')
+  const deadline = Date.now() + 7000
+  while (Date.now() < deadline && !hasWatcherDeferredDirty(lib)) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.equal(hasWatcherDeferredDirty(lib), true, '维护模式期间外部变更应累积 deferred dirty')
+
+  // 退出维护：恢复普通监听并交给调度器补扫（同样原地切换，不换句柄）
+  startWatcher(lib)
+  assert.equal(isWatcherMaintenance(lib), false)
+  assert.equal(currentWatcherGeneration(lib), gen, '退出维护模式必须原地切换')
+  assert.equal(hasWatcherDeferredDirty(lib), false, '退出时 deferred dirty 应转交调度器')
+
+  // 立即停掉，避免测试作用域里真的派发一轮扫描
+  stopWatcher(lib)
 })

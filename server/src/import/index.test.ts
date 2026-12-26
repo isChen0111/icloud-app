@@ -25,7 +25,7 @@ import { importStateOf, isImportBusy, resetImportState } from './state.js'
 import { stopAllWatchers } from '../scanner/watcher.js'
 import { pendingScanCountOf, scanProgressOf } from '../scanner/state.js'
 import { clearThumbnailQueue, waitForThumbnailIdle } from '../pipeline/queue.js'
-import { acquireLibraryTransfer, libraryTransferHolder } from '../core/libraryTransferLease.js'
+import { acquireLibraryOperation, libraryOperationHolder } from '../core/libraryOperationLease.js'
 import type { LibraryRow } from '../db/libraries.js'
 
 /** 用例期间改写测试作用域路径，结束后恢复成初始值 */
@@ -65,8 +65,8 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
       cookie_dir: path.join(dir, 'cookies'),
     } as unknown as LibraryRow
     assert.equal(startLocalImport(lib, src, 'copy').ok, true)
-    assert.equal(libraryTransferHolder(1), 'import', '导入启动后应持有同库搬运租约')
-    const syncConflict = acquireLibraryTransfer(1, 'sync')
+    assert.equal(libraryOperationHolder(1), 'import', '导入启动后应持有同库操作租约')
+    const syncConflict = acquireLibraryOperation(1, 'sync')
     assert.equal(syncConflict.ok, false, '本地导入期间同库同步应被租约拒绝')
     if (!syncConflict.ok) assert.equal(syncConflict.heldBy, 'import')
 
@@ -87,7 +87,7 @@ test('C-06：观察到 status=done 的那一刻，照片已经入库', async () 
     assert.equal(sawScanning, true, '中间应经过 phase=scanning 这个阶段')
     assert.equal(importStateOf(1).phase, 'idle', '终态写回后阶段复位')
     assert.equal(isImportBusy(), false, '结束后忙碌位必须释放，否则切库/删库全被卡死')
-    assert.equal(libraryTransferHolder(1), null, '导入终态后必须释放同库搬运租约')
+    assert.equal(libraryOperationHolder(1), null, '导入终态后必须释放同库操作租约')
   } finally {
     // 先等流水线真正收尾（落库扫描结束）再拆环境：
     // 用例失败时（比如断言在 scanning 阶段就红）流水线还在跑，它的 finally 会 startWatcher()，
@@ -181,7 +181,7 @@ test('导入归置期间派发增量登记：copying 阶段就触发登记，收
 })
 
 test('startLocalImport：领域层拒绝同库已有同步租约', () => {
-  const held = acquireLibraryTransfer(2, 'sync')
+  const held = acquireLibraryOperation(2, 'sync')
   assert.equal(held.ok, true)
   try {
     const lib = {
@@ -193,7 +193,7 @@ test('startLocalImport：领域层拒绝同库已有同步租约', () => {
     const r = startLocalImport(lib, path.join(os.tmpdir(), 'lease-src-2-empty'), 'copy')
     assert.equal(r.ok, false)
     assert.match(r.message, /同步任务执行中/)
-    assert.equal(libraryTransferHolder(2), 'sync', '被拒绝不得影响已有租约')
+    assert.equal(libraryOperationHolder(2), 'sync', '被拒绝不得影响已有租约')
   } finally {
     if (held.ok) held.lease.release()
   }
@@ -220,17 +220,17 @@ test('上传导入预占搬运租约：流式接收阶段即挡住同库同步�
       cookie_dir: path.join(dir, 'cookies'),
     } as unknown as LibraryRow
 
-    // 模拟上传路由：开始接收文件流前先占住同库搬运租约
-    const reserved = acquireLibraryTransfer(1, 'import')
+    // 模拟上传路由：开始接收文件流前先占住同库操作租约
+    const reserved = acquireLibraryOperation(1, 'import')
     assert.equal(reserved.ok, true)
     if (!reserved.ok) return
-    const syncDuringUpload = acquireLibraryTransfer(1, 'sync')
+    const syncDuringUpload = acquireLibraryOperation(1, 'sync')
     assert.equal(syncDuringUpload.ok, false, '上传流式接收阶段同库同步必须被拒绝')
     if (!syncDuringUpload.ok) assert.equal(syncDuringUpload.heldBy, 'import')
 
     const started = startUploadImport(lib, tmpDir, [], undefined, reserved.lease)
     assert.equal(started.ok, true)
-    assert.equal(libraryTransferHolder(1), 'import')
+    assert.equal(libraryOperationHolder(1), 'import')
 
     for (let i = 0; i < 4000; i++) {
       if (importStateOf(1).finishedAt != null) break
@@ -238,7 +238,7 @@ test('上传导入预占搬运租约：流式接收阶段即挡住同库同步�
     }
     assert.equal(importStateOf(1).status, 'done')
     assert.equal(countAssets(), 1)
-    assert.equal(libraryTransferHolder(1), null, '上传导入流水线终态必须释放提前占住的租约')
+    assert.equal(libraryOperationHolder(1), null, '上传导入流水线终态必须释放提前占住的租约')
   } finally {
     for (let i = 0; i < 600; i++) {
       if (!isImportBusy() && scanProgressOf(1).status !== 'scanning' && pendingScanCountOf(1) === 0) break

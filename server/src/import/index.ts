@@ -3,7 +3,7 @@
  *
  * 职责：把「watcher 原地切到落位采集 → importDirectory 归置 → 沿路增量登记 →
  * watcher 原地切回普通监听 + runScan 收尾兜底」串成一条后台任务链。
- * 与 icloud 同步共用同库搬运租约（core/libraryTransferLease.ts）：同库同步与导入互斥
+ * 与 icloud 同步共用同库操作租约（core/libraryOperationLease.ts）：同库同步与导入互斥
  * （含上传请求仍在流式接收文件的阶段），不同库互不影响。
  *
  * 导入期间监听常驻（不关闭底层句柄）：watcher 原地切到落位采集模式并过滤自身 import/
@@ -36,17 +36,17 @@ import { createLogger } from '../core/logger.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, withTaskSlot } from '../core/resources.js'
 import {
-  acquireLibraryTransfer,
-  transferConflictMessage,
-  type LibraryTransferLease,
-} from '../core/libraryTransferLease.js'
+  acquireLibraryOperation,
+  operationConflictMessage,
+  type LibraryOperationLease,
+} from '../core/libraryOperationLease.js'
 
 const log = createLogger('import')
 
 /** 每个库当前导入任务持有的搬运租约（按任务令牌归属，防止旧任务误释放新任务租约） */
-const importLeases = new Map<number, { token: number; lease: LibraryTransferLease }>()
+const importLeases = new Map<number, { token: number; lease: LibraryOperationLease }>()
 
-function attachImportLease(libraryId: number, token: number, lease: LibraryTransferLease): void {
+function attachImportLease(libraryId: number, token: number, lease: LibraryOperationLease): void {
   importLeases.set(libraryId, { token, lease })
 }
 
@@ -96,7 +96,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
     // 外部写入（用户/其他程序往库里放文件）仍交给采集回调边落定边登记。
     const targetRoot = path.resolve(opts.targetRoot)
     const isOwnImportPath = (absPath: string): boolean => isPathInside(targetRoot, absPath)
-    importState.watcherPaused = true
+    importState.watcherCollecting = true
     registrationPump = createRegistrationPump(
       (batch) =>
         runWithLibrary(libPaths!, async () => {
@@ -182,7 +182,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
         // isImportBusy()，导入与切库/删库全部被卡死，只能重启服务。
         if (importState.finishedAt == null) importState.finishedAt = new Date().toISOString()
         importState.phase = 'idle'
-        importState.watcherPaused = false
+        importState.watcherCollecting = false
         // 兜底恢复普通监听（幂等）：若上面在切回普通监听前就异常退出，这里保证监听仍可用
         if (libPaths) {
           try {
@@ -193,7 +193,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
         }
       }
     } finally {
-      // 终态/异常路径都必须释放同库搬运租约，否则该库后续同步/导入会一直被 409 拒绝
+      // 终态/异常路径都必须释放同库操作租约，否则该库后续同步/导入会一直被 409 拒绝
       releaseImportLease(opts.libraryId, token)
       registrationPump?.dispose()
       registrationPump = null
@@ -213,9 +213,9 @@ export function startLocalImport(
   // 显式绑定到目标库作用域：兼容直接调用（测试）与路由请求；同一库互斥、跨库互不影响
   return runWithLibrary(libraryPathsOf(lib), () => {
     if (isImportBusy()) return { ok: false, message: '已有导入任务执行中，请等待完成或取消' }
-    const acquired = acquireLibraryTransfer(lib.id, 'import')
+    const acquired = acquireLibraryOperation(lib.id, 'import')
     if (!acquired.ok) {
-      return { ok: false, message: transferConflictMessage('import', acquired.heldBy) }
+      return { ok: false, message: operationConflictMessage('import', acquired.heldBy) }
     }
     resetImportState()
     const token = beginImportRun()
@@ -259,7 +259,7 @@ export function startUploadImport(
   tmpDir: string,
   seedFailures: ImportFailure[] = [],
   mtimeInfo?: { restored: string[]; failed: { rel: string; reason: string }[] },
-  reservedLease?: LibraryTransferLease,
+  reservedLease?: LibraryOperationLease,
 ): { ok: boolean; message: string } {
   return runWithLibrary(libraryPathsOf(lib), () => {
     if (isImportBusy()) {
@@ -268,9 +268,9 @@ export function startUploadImport(
     }
     let lease = reservedLease ?? null
     if (!lease) {
-      const acquired = acquireLibraryTransfer(lib.id, 'import')
+      const acquired = acquireLibraryOperation(lib.id, 'import')
       if (!acquired.ok) {
-        return { ok: false, message: transferConflictMessage('import', acquired.heldBy) }
+        return { ok: false, message: operationConflictMessage('import', acquired.heldBy) }
       }
       lease = acquired.lease
     }

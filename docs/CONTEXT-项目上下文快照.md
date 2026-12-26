@@ -14,7 +14,7 @@
 - 本机 Node/npm 环境：用户真实安装在 `D:\nodejs`，2026-12-22 已通过管理员权限升级到 Node v26.15.1 + npm 12.2.3（官方 Node zip SHA256 校验通过；zip 自带 npm 11.21.3，在 Node 26 下运行 `npm install -g npm@12.2.3` 报 `Class extends value undefined is not a constructor or null`，改为下载 npm 12.2.3 官方包并校验 SHA512/SHA1 后直接替换 `D:\nodejs\node_modules\npm`；`global` 16 项与 `cache` 均保留）。已验证 `D:\nodejs\node.exe -v`=v26.15.1、`D:\nodejs\npm.cmd -v`=12.2.3、`npx.cmd -v`=12.2.3、`npm pkg get` 正常、better-sqlite3 加载 SQLite 3.53.4 正常、后端测试 689 通过 / 3 skip / 0 fail；用户终端 PATH 命中的是 `D:\nodejs\npm.cmd`。`D:\nodejs` 目录 ACL 对当前用户只读，后续升级仍需管理员权限。此前“本机 npm 10.9.8”是助手工具壳自带运行时，不是用户环境。
 - 已合并到 `main` 的前序状态：CI 在 `windows-latest` 上执行 `scripts/check.sh`（含 `tzutil` 时区步骤）；绿色包首启菜单（默认 `<程序根>\data`，选「指定目录...」后写 `<所选目录>\data`）；默认数据根统一为 `<项目根>/data/{PhotoLib,cache,logs}`（ADR-0011、ADR-0012，一次性迁移工具已移除）。
 - 用户明确暂不做：源码模式 `start:log` / `dev:log`（源码运行仍只输出终端；绿色包启动器写 `<数据根>/logs/server.log`）。
-- 真实库状态：4 个库——id 1「我的相册」（真实数据，禁测试写入）、id 7「测试照片库」、id 8「相册」、id 9「w d」（后三个为假数据）；数据根已统一为 `data/`；当前代码 schema 基线 `meta.db v11` / `library.db v10`。
+- 真实库状态：4 个库——id 1「我的相册」（真实数据，禁测试写入）、id 7「测试照片库」、id 8「相册」、id 9「w d」（后三个为假数据）；数据根已统一为 `data/`；当前代码 schema 基线 `meta.db v12` / `library.db v10`。
 
 ## 二、下一步
 

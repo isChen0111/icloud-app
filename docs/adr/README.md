@@ -17,7 +17,7 @@
 | [0006](./0006-data-root-and-portable-release.md) | 数据根与绿色离线包 | `data-dir.txt`、便携运行、日志与密码重置后路 |
 | [0007](./0007-per-library-runtime-and-adaptive-resources.md) | 多库独立运行时与硬件自适应资源调度 | 移除单活跃库、显式库上下文、每库状态/watcher/队列、全局槽位与 AIMD 后台降载（取代 ADR-0004 中单活跃库部分；固定槽位与自适应部分已由 0010 升级） |
 | [0008](./0008-data-version-change-signal.md) | 用持久化 dataVersion 作为真实数据变更信号 | `app_meta.data_version` 仅真实变更递增、跨重启保持；体积/计数缓存、前端刷新、重复计数统一只认它（取代 ADR-0002/0005 中 `runId`/`assetsChanged` 刷新判定；前端“整页清空重拉”策略将由 ADR-0014 分阶段调整为合并更新） |
-| [0009](./0009-transfer-watcher-pause-adaptive-preview.md) | 同步/导入期间暂停目录监听 + 自适应预览扫描 | 每库默认停 watcher + 自适应预览（首屏快、后续稀），收尾全量扫描并恢复监听；原 `pause_watcher_during_transfer` 用户开关与 `previewScan` 自适应预览触发器及两个 `IMPORT_SCAN_*` 变量已被 ADR-0014 第 3/4 步及事件驱动修订删除（历史列保留但不再参与行为，`watcherPaused` 仅表示落位采集模式） |
+| [0009](./0009-transfer-watcher-pause-adaptive-preview.md) | 同步/导入期间暂停目录监听 + 自适应预览扫描 | 每库默认停 watcher + 自适应预览（首屏快、后续稀），收尾全量扫描并恢复监听；原 `pause_watcher_during_transfer` 用户开关与 `previewScan` 自适应预览触发器及两个 `IMPORT_SCAN_*` 变量已被 ADR-0014 第 3/4 步及事件驱动修订取代：历史列 `pause_watcher_during_transfer` 已由 `meta.db v12` 删除；状态字段已改名 `watcherCollecting`（仅表示 watcher 处于落位采集模式） |
 | [0010](./0010-elastic-qos-resource-scheduler.md) | 弹性 QoS 资源调度 | 总计算预算 + 全共享弹性池 + 交互优先（默认不固定保留，预留动态保留能力）+ 反馈自适应；重型解码优先级队列；`/api/stats.scheduler` 遥测与排队等待统计 |
 | [0011](./0011-unified-default-data-root.md) | 统一默认数据根为 `<项目根>/data` | 默认 `data/{PhotoLib,cache,logs}`、`migrate:data-root` 迁移脚本、启动旧布局守卫（取代 ADR-0006 中默认布局部分；一次性迁移脚本与守卫部分已由 0012 取代） |
 | [0012](./0012-remove-data-root-migration-tooling.md) | 移除一次性数据根迁移工具与旧布局启动守卫 | 删除 `migrate:data-root`、迁移模块与测试、旧布局检测与启动守卫，保留统一默认数据根（取代 ADR-0011 中迁移工具与守卫部分） |

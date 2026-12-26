@@ -29,10 +29,10 @@ import { createRegistrationPump, type RegistrationPump } from '../scanner/regist
 import { startWatcher } from '../scanner/watcher.js'
 import { createLogger } from '../core/logger.js'
 import {
-  acquireLibraryTransfer,
-  transferConflictMessage,
-  type LibraryTransferLease,
-} from '../core/libraryTransferLease.js'
+  acquireLibraryOperation,
+  operationConflictMessage,
+  type LibraryOperationLease,
+} from '../core/libraryOperationLease.js'
 
 const log = createLogger('sync')
 
@@ -76,7 +76,7 @@ interface SyncRuntime {
   /** 任务绑定的库路径（异步回调里不依赖上下文，始终按库作用域派发扫描/恢复监听） */
   paths: LibraryPaths | null
   /** 本任务是否已进入搬运期（watcher 已切到落位采集模式；收尾时先原地切回普通监听再扫描） */
-  pausedWatcher: boolean
+  watcherCollecting: boolean
   /** 是否正在收尾（最终全量扫描 + 恢复监听），防止重入/重复派发 */
   finalizing: boolean
   /** 落位路径的增量登记投递泵（watcher 采集模式把稳定文件交给它；收尾前 flush） */
@@ -89,8 +89,8 @@ interface SyncRuntime {
   skippedExisting: number
   /** 本次尝试的输出尾部（分类只分析本次尝试） */
   attemptLines: string[]
-  /** 本库搬运租约（与导入互斥；进入终态 / 销毁运行时释放） */
-  lease: LibraryTransferLease | null
+  /** 本库操作租约（与导入/迁移/云端对齐互斥；进入终态 / 销毁运行时释放） */
+  lease: LibraryOperationLease | null
 }
 
 /** libraryId → 同步运行时。测试无库作用域时可用 0 号槽位直接驱动状态机 */
@@ -107,7 +107,7 @@ function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
       networkRetries: 0,
       slotRelease: null,
       paths: null,
-      pausedWatcher: false,
+      watcherCollecting: false,
       finalizing: false,
       registration: null,
       stallTimer: null,
@@ -309,16 +309,16 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
     updateLibraryAuth(lib.id, { auth_status: 'expired' })
     return { ok: false, message: 'cookie 文件缺失（可能被清理或迁移过），请重新登录 iCloud 后再同步' }
   }
-  // 同库导入（含仍在接收文件流的上传）与本任务互斥：领域层原子抢占租约，占不到立即拒绝
-  const acquired = acquireLibraryTransfer(lib.id, 'sync')
+  // 同库其他操作（导入含上传、迁移、云端对齐）与本任务互斥：领域层原子抢占租约，占不到立即拒绝
+  const acquired = acquireLibraryOperation(lib.id, 'sync')
   if (!acquired.ok) {
-    return { ok: false, message: transferConflictMessage('sync', acquired.heldBy) }
+    return { ok: false, message: operationConflictMessage('sync', acquired.heldBy) }
   }
 
   // 复位该库状态
   state.status = 'running'
   state.phase = 'downloading'
-  state.watcherPaused = false
+  state.watcherCollecting = false
   state.libraryId = lib.id
   state.kind = kind
   state.message = kind === 'full' ? '全量拉取开始…' : '增量同步开始…'
@@ -337,7 +337,7 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   rt.indexRetries = 0
   rt.networkRetries = 0
   rt.paths = libraryPathsOf(lib)
-  rt.pausedWatcher = false
+  rt.watcherCollecting = false
   rt.finalizing = false
   rt.registration?.dispose()
   rt.registration = null
@@ -395,7 +395,7 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   // 搬运期间 watcher 原地切到落位采集模式（保持监听常驻、不重建底层句柄）：
   // 不派发整库扫描，只把写完稳定的媒体文件路径交给投递泵，按事件驱动增量登记（ADR-0014）；
   // 结束时先在收尾阶段切回普通监听，再做一次完整 runScan 兜底，全程没有监听盲窗口。
-  if (!rt.pausedWatcher) {
+  if (!rt.watcherCollecting) {
     const paths = rt.paths ?? libraryPathsOf(lib)
     rt.paths = paths
     const pump = createRegistrationPump(
@@ -410,8 +410,8 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
     )
     rt.registration = pump
     runWithLibrary(paths, () => startWatcher(paths, { onSettledFiles: (absPaths) => pump.push(absPaths) }))
-    rt.pausedWatcher = true
-    state.watcherPaused = true
+    rt.watcherCollecting = true
+    state.watcherCollecting = true
   }
 
   const child = spawn(config.icloudpdExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
@@ -439,7 +439,7 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
     releaseSyncSlot(rt)
     const message = `无法启动 icloudpd：${err.message}。请检查后点击「继续拉取」重试`
     clearRetryFields(syncStateOf(lib.id))
-    if (rt.pausedWatcher) {
+    if (rt.watcherCollecting) {
       finalizeSync(rt, lib, { status: 'error', message, errorKind: 'unknown' })
       return
     }
@@ -464,7 +464,7 @@ function applySyncOutcome(lib: LibraryRow | null, state: SyncTaskState, outcome:
   state.finishedAt = new Date().toISOString()
   state.pid = null
   state.phase = 'idle'
-  state.watcherPaused = false
+  state.watcherCollecting = false
   state.errorKind = outcome.status === 'error' ? (outcome.errorKind ?? 'unknown') : null
   clearRetryFields(state)
   if (outcome.status === 'done' && lib) {
@@ -526,7 +526,7 @@ function handleNetworkInterruption(
       ? `${label}（已自动重试 ${NETWORK_MAX_RETRIES} 次）`
       : `${label}（已自动重试 ${NETWORK_MAX_RETRIES} 次${opts.exitCode != null ? `，code=${opts.exitCode}` : ''}）`
   const message = interruptedMessage(detail, state.downloaded)
-  if (rt.pausedWatcher) {
+  if (rt.watcherCollecting) {
     finalizeSync(rt, lib, { status: 'error', message, errorKind: 'network' })
     return
   }
@@ -583,7 +583,7 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
       if (runtimes.get(lib.id) !== rt) return
       rt.registration?.dispose()
       rt.registration = null
-      rt.pausedWatcher = false
+      rt.watcherCollecting = false
       rt.finalizing = false
       applySyncOutcome(lib, state, outcome)
     })
@@ -609,7 +609,7 @@ export function handleSyncExit(code: number | null, lib: LibraryRow, child?: Chi
   if (state.status === 'waiting_retry') return
   if (state.status === 'error') return
   if (code === 0) {
-    if (rt?.pausedWatcher) {
+    if (rt?.watcherCollecting) {
       finalizeSync(rt, lib, { status: 'done', message: '同步完成' })
       return
     }
@@ -621,7 +621,7 @@ export function handleSyncExit(code: number | null, lib: LibraryRow, child?: Chi
   if (failureKind === 'auth') {
     updateLibraryAuth(lib.id, { auth_status: 'expired' })
     const message = AUTH_EXPIRED_MESSAGE
-    if (rt?.pausedWatcher) {
+    if (rt?.watcherCollecting) {
       finalizeSync(rt, lib, { status: 'error', message, errorKind: 'auth' })
       return
     }
@@ -637,7 +637,7 @@ export function handleSyncExit(code: number | null, lib: LibraryRow, child?: Chi
   }
 
   const message = interruptedMessage(`icloudpd 异常退出（code=${code}）`, state.downloaded)
-  if (rt?.pausedWatcher) {
+  if (rt?.watcherCollecting) {
     finalizeSync(rt, lib, { status: 'error', message, errorKind: 'unknown' })
     return
   }
@@ -705,7 +705,7 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
       clearTimers(libraryId)
       clearRetryFields(state)
       const message = `iCloud 索引长时间未就绪（已重试 ${MAX_RETRIES} 次），请稍后点击「继续拉取」`
-      if (rt.pausedWatcher && rt.lib) {
+      if (rt.watcherCollecting && rt.lib) {
         if (rt.proc && !rt.proc.killed) killProcess(rt)
         rt.proc = null
         finalizeSync(rt, rt.lib, { status: 'error', message, errorKind: 'unknown' })
@@ -724,7 +724,7 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
     clearTimers(libraryId)
     clearRetryFields(state)
     const message = AUTH_EXPIRED_MESSAGE
-    if (rt.pausedWatcher && rt.lib) {
+    if (rt.watcherCollecting && rt.lib) {
       killProcess(rt)
       finalizeSync(rt, rt.lib, { status: 'error', message, errorKind: 'auth' })
       return
@@ -740,10 +740,15 @@ export function cancelSync(libraryId?: number): void {
   const rt = runtimes.get(id)
   const state = syncStateOf(id)
   if (rt?.finalizing) return
-  if (rt && rt.pausedWatcher && rt.lib && (state.status === 'running' || state.status === 'waiting_retry')) {
+  if (
+    rt &&
+    rt.watcherCollecting &&
+    rt.lib &&
+    (state.status === 'running' || state.status === 'waiting_retry')
+  ) {
     clearTimers(id)
     killProcess(rt)
-    // 暂停过 watcher：不直接落 cancelled，先做收尾扫描并恢复监听，再写取消终态
+    // 采集模式下 watcher 常驻：不直接落 cancelled，先做收尾扫描并切回普通监听，再写取消终态
     finalizeSync(rt, rt.lib, { status: 'cancelled', message: '任务已取消' })
     return
   }
