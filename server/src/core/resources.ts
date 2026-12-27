@@ -24,7 +24,7 @@
  *   TASK_CONCURRENCY / HEAVY_CONCURRENCY
  */
 import os from 'node:os'
-import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks'
+import { monitorEventLoopDelay, type ELDHistogram } from 'node:perf_hooks'
 import {
   cpuBusyRatioBetween,
   eventLoopPercentileToMs,
@@ -608,7 +608,7 @@ export interface AdaptiveSnapshot {
  */
 export class AdaptiveBackgroundController {
   private current: number
-  private histogram: IntervalHistogram | null = null
+  private histogram: ELDHistogram | null = null
   private timer: NodeJS.Timeout | null = null
   private healthyStreak = 0
   private lastAdjustedAt = 0
