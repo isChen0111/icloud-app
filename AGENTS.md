@@ -4,7 +4,7 @@
 
 ## 项目一句话
 
-本地 iCloud 照片库：把 iCloud 装不下的照片和视频搬回自己的硬盘，并通过照片墙浏览。单机本地应用，Node ≥22 + Fastify 5 + SQLite + Vue 3；完整定位见 `docs/产品定位.md`。
+本地 iCloud 照片库：把 iCloud 装不下的照片和视频搬回自己的硬盘，并通过照片墙浏览。单机本地应用，Node 26 LTS + Fastify 5 + SQLite + Vue 3；完整定位见 `docs/产品定位.md`。
 
 ## 常用命令
 
@@ -17,7 +17,7 @@
 - 架构文档站：根目录 `npm run docs:dev`（本地预览）、`npm run docs:build`（构建到 `docs/架构/.vitepress/dist/`）、`npm run docs:check`（文档链接/配置/API 一致性校验）
 - 绿色离线包：根目录 `npm run release`
 - 管理员重置：`cd server && npm run admin:reset`（运行构建产物，需先 `npm run build`）
-- 提交前按 `scripts/check.sh` 全绿（prettier → 文档校验 → 守卫 → 后端 typecheck/build/test → 前端 vue-tsc/vitest → 前端 build）；推送/PR 后 GitHub Actions 在 `windows-latest` 上自动运行同一闸门（`.github/workflows/ci.yml`，Node 22 + npm 12.2.3）；后端装依赖最低需 npm 11.19.1+（`allowScripts`，否则可能触发 `node-gyp`），项目统一基线 npm 12.2.3；`better-sqlite3@13.0.3` 预编译要求 Node ≥22，使用 npm 12.2.3 时 Node 需满足其 engines：22.22.2+（22.x）/ 24.15+（24.x）/ 26+
+- 提交前按 `scripts/check.sh` 全绿（prettier → 文档校验 → 守卫 → 后端 typecheck/build/test → 前端 vue-tsc/vitest → 前端 build）；推送/PR 后 GitHub Actions 在 `windows-latest` 上自动运行同一闸门（`.github/workflows/ci.yml`，Node 26 LTS + npm 12.2.3）；项目统一运行时基线为 Node 26 LTS（`>=26.0.0`，见 ADR-0015），后端装依赖最低需 npm 11.19.1+（`allowScripts`，否则可能触发 `node-gyp`），统一基线 npm 12.2.3。
 
 ## 硬规则
 

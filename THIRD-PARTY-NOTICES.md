@@ -5,7 +5,7 @@
 
 | 组件 | 版本 | 许可 | 在包里的位置 / 说明 |
 | --- | --- | --- | --- |
-| [Node.js](https://nodejs.org/) | 22.x（Windows x64 便携版，仅 `node.exe`） | MIT | 程序根 `node.exe`；许可文本见 <https://github.com/nodejs/node/blob/main/LICENSE> |
+| [Node.js](https://nodejs.org/) | 26.x（Windows x64 便携版，仅 `node.exe`） | MIT | 程序根 `node.exe`；许可文本见 <https://github.com/nodejs/node/blob/main/LICENSE> |
 | [FFmpeg](https://ffmpeg.org/)（BtbN lgpl-shared 构建） | N-130505-g065ec55e1d（2026-12-21 autobuild） | LGPL v2.1+（动态链接） | `server/vendor/ffmpeg/ffmpeg-N-130505-g065ec55e1d-win64-lgpl-shared/`，同目录带 `LICENSE.txt`。本项目只通过命令行调用其可执行文件、动态链接其 DLL，未修改源码 |
 | [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) | 1.36.2 | MIT | `server/vendor/icloudpd-1.36.2-windows-amd64.exe`，作为独立进程调用 |
 | [sharp](https://sharp.pixelplumbing.com/)（含 libvips） | 0.35.x | Apache-2.0（libvips 为 LGPL-2.1+） | `server/node_modules/sharp` 及其平台包 |

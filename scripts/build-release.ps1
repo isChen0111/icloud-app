@@ -19,7 +19,7 @@
 #      ├─ vendor\                      ← ffmpeg + icloudpd（构建机已有，直接拷）
 #      └─ package.json / package-lock.json（去掉 postinstall，安装时不再联网下载二进制）
 #
-# 构建机需要：Node 22+、server\vendor 里已有两份二进制、两端 node_modules 已装好（npm install）。
+# 构建机需要：Node 26 LTS（>=26.0.0）、server\vendor 里已有两份二进制、两端 node_modules 已装好（npm install）。
 # 这个过程只读源码、只写 release\ 与 server\dist\，不改任何源文件。
 
 param(
@@ -52,8 +52,8 @@ $pkg = Get-Content (Join-Path $root 'package.json') -Raw -Encoding UTF8 | Conver
 $version = $pkg.version
 if (-not $NodeVersion) {
     $v = (& node -v).Trim()
-    if ($v -notmatch '^v(\d+)\.(\d+)\.(\d+)') { Fail '找不到 node 命令，请先装 Node 22+' }
-    if ([int]$Matches[1] -lt 22) { Fail "打包需要 Node 22+，当前是 $v" }
+    if ($v -notmatch '^v(\d+)\.(\d+)\.(\d+)') { Fail '找不到 node 命令，请先装 Node 26 LTS（>=26.0.0）' }
+    if ([int]$Matches[1] -lt 26) { Fail "打包需要 Node 26 LTS（>=26.0.0），当前是 $v" }
     $NodeVersion = $v.TrimStart('v')
 }
 Info "版本：$version    便携 Node：v$NodeVersion    win-x64"
@@ -181,7 +181,7 @@ if (-not (Test-Path -LiteralPath $shaFile)) {
     & curl.exe --fail --location --show-error --ssl-no-revoke --max-time 60 --output $shaFile "$baseUrl/SHASUMS256.txt"
     if ($LASTEXITCODE -ne 0) { Fail '下载 SHASUMS256.txt 失败，无法校验 Node 压缩包' }
 }
-# SHASUMS256.txt 每行形如：<64位hash>  node-v22.x.y-win-x64.zip（两空格，个别版本带 * 前缀）
+# SHASUMS256.txt 每行形如：<64位hash>  node-v26.x.y-win-x64.zip（两空格，个别版本带 * 前缀）
 $line = Get-Content -LiteralPath $shaFile -Encoding UTF8 | Where-Object {
     $parts = $_ -split '\s+'
     $parts.Count -ge 2 -and (($parts[-1] -replace '^\*', '') -eq "$nodePkg.zip")
