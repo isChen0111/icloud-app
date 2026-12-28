@@ -16,8 +16,7 @@ import type { LibraryRow } from '../db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from './libraryRuntime.js'
 import { ensureLibraryDirs } from '../context.js'
 import { getDb } from '../db/index.js'
-import { startWatcher } from '../scanner/watcher.js'
-import { runScan, scanProgress } from '../scanner/index.js'
+import { runLibraryScan, scanProgress, startLibraryWatch } from '../scanner/facade.js'
 import { cleanStaleTempFiles } from '../pipeline/thumbnails.js'
 import { wakeThumbnailQueue } from '../pipeline/queue.js'
 import { cleanStaleImportTemp } from '../import/upload.js'
@@ -54,11 +53,11 @@ export function ensureLibraryActivated(lib: LibraryRow): void {
       getDb()
       cleanStaleTempFiles(undefined, lib.cache_dir)
       void cleanStaleImportTemp(lib.cache_dir).catch(() => undefined)
-      startWatcher(paths)
+      startLibraryWatch(paths)
       // 重启恢复：内存调度投影已清空，但数据库里仍留着 pending 缩略图待办；
       // 先唤醒队列再触发启动扫描（扫描优先级高于后台预热，两者互不阻塞）。
       wakeThumbnailQueue(paths)
-      void runScan('startup', { allowSkipUnchanged: true }).catch((err) => {
+      void runLibraryScan(paths, 'startup', { allowSkipUnchanged: true }).catch((err) => {
         scanProgress.status = 'error'
         scanProgress.message = (err as Error).message
         log.error(`[lifecycle] 库 ${lib.name} 首次增量扫描失败: ${(err as Error).message}`)

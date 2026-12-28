@@ -27,8 +27,7 @@ import { libraryPaths, libraryPathsOf, runWithLibrary } from '../core/libraryRun
 import { taskSlots, withTaskSlot } from '../core/resources.js'
 import { acquireLibraryOperation, operationConflictMessage } from '../core/libraryOperationLease.js'
 import { cookieExists } from '../icloudpd/auth.js'
-import { runScan, scanProgress } from '../scanner/index.js'
-import { markSelfMutations, startWatcher } from '../scanner/watcher.js'
+import { enterLibraryMaintenanceWatch, runLibraryScan, scanProgress } from '../scanner/facade.js'
 import { moveFileCrossSafe } from '../core/fsOps.js'
 import { getDb } from '../db/index.js'
 import { verifyLocalFile } from '../media/localVerify.js'
@@ -606,10 +605,10 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
 
   migrateState.phase = 'moving'
   migrateState.message = '正在搬到导入目录…'
-  // 监听常驻维护模式：不 stop/start，不派发扫描；自身 rename 路径由 markSelfMutations 屏蔽，
+  // 监听常驻维护模式：不 stop/start，不派发扫描；自身 rename 路径由作用域标记屏蔽，
   // 外部变更累积到退出维护模式后由 watcher 补扫（全程无监听盲窗口）
   const watchLib = libraryPaths()
-  startWatcher(watchLib, { deferScans: true })
+  const watchScope = enterLibraryMaintenanceWatch(watchLib)
   try {
     for (const a of assets) {
       migrateState.current = a.filename
@@ -632,7 +631,7 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
       try {
         // 与 apply 一致：DB 里的相对路径以「实际落点」为准
         const relTarget = path.relative(lib.library_root, absTarget)
-        markSelfMutations([a.absPath, absTarget])
+        watchScope.markSelfMutations([a.absPath, absTarget])
         await moveOne(a, absTarget, relTarget)
         entry.status = 'moved'
         entry.error = undefined
@@ -645,7 +644,7 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
       writeBatch(batch)
     }
   } finally {
-    startWatcher(watchLib)
+    watchScope.exit()
   }
 
   // 定向校验；有问题才退回全库扫描（理由同 runApplyJob ④：全库 walk 两万级文件约 14 秒）
@@ -661,7 +660,10 @@ async function runFixupJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
     )
     migrateState.message = '正在更新索引…'
     try {
-      await runScan('migrate', { allowSkipUnchanged: false, reuseManifest: true })
+      await runLibraryScan(libraryPathsOf(lib), 'migrate', {
+        allowSkipUnchanged: false,
+        reuseManifest: true,
+      })
     } catch (err) {
       log.warn('[migrate] 补搬收尾扫描失败（下次增量会补上）', (err as Error).message)
     }
@@ -803,14 +805,14 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
     // 监听常驻维护模式（同 runFixupJob）：不关闭底层句柄，自身搬迁事件被屏蔽，
     // 外部变更进入 deferred dirty，退出后恢复普通监听并自动补扫
     const watchLib = libraryPaths()
-    startWatcher(watchLib, { deferScans: true })
+    const watchScope = enterLibraryMaintenanceWatch(watchLib)
     try {
       for (const item of toMove) {
         migrateState.current = item.asset.filename
         try {
           // DB 里的相对路径以「实际落点」为准，避免 relTarget 与实际文件不一致
           const relTarget = path.relative(lib.library_root, item.absTarget)
-          markSelfMutations([item.asset.absPath, item.absTarget])
+          watchScope.markSelfMutations([item.asset.absPath, item.absTarget])
           await moveOne(item.asset, item.absTarget, relTarget)
           item.entry.status = 'moved'
           item.entry.error = undefined
@@ -823,7 +825,7 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
         writeBatch(batch)
       }
     } finally {
-      startWatcher(watchLib)
+      watchScope.exit()
     }
   }
 
@@ -854,7 +856,10 @@ async function runApplyJob(batch: MigrateBatch, assets: AssetForMigrate[]): Prom
       }
     }, 400)
     try {
-      await runScan('migrate', { allowSkipUnchanged: false, reuseManifest: true })
+      await runLibraryScan(libraryPathsOf(lib), 'migrate', {
+        allowSkipUnchanged: false,
+        reuseManifest: true,
+      })
     } catch (err) {
       log.warn('[migrate] 收尾扫描失败（下次增量会补上）', (err as Error).message)
     } finally {

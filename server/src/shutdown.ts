@@ -19,7 +19,7 @@
  *   （下次认证前清掉占着 8080 的旧 icloudpd）。
  */
 import type { FastifyInstance } from 'fastify'
-import { stopAllWatchers } from './scanner/watcher.js'
+import { stopAllLibraryWatches } from './scanner/facade.js'
 import { cancelImport } from './import/index.js'
 import { isImportBusy } from './import/state.js'
 import { cancelSync } from './icloudpd/sync.js'
@@ -72,7 +72,7 @@ export async function shutdown(app: ClosableApp, reason: string): Promise<boolea
   }
 
   // ① 先停监听：否则收尾动作（删临时文件、清队列）会反过来触发新事件与新扫描
-  await step('停止目录监听', () => stopAllWatchers())
+  await step('停止目录监听', () => stopAllLibraryWatches())
   // ② 中止在跑的任务：导入会继续写库、同步会继续写 cookie。
   // 多库模型下任务状态/进程按库隔离，必须逐个已激活的库在其作用域内取消，
   // 否则无作用域调用只会落到默认槽位，其他库的子进程会变成孤儿。

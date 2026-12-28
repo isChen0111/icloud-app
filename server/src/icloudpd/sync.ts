@@ -25,9 +25,12 @@ import { cookieExists, isAuthBusyForLibrary } from './auth.js'
 import { isCloudDiffBusyFor } from '../clouddiff/state.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, resourceProfile } from '../core/resources.js'
-import { runIncrementalRegister, runScan } from '../scanner/index.js'
-import { createRegistrationPump, type RegistrationPump } from '../scanner/registrationPump.js'
-import { startWatcher } from '../scanner/watcher.js'
+import {
+  runLibraryScan,
+  startLibraryWatch,
+  startSettledRegistration,
+  type SettledRegistrationSession,
+} from '../scanner/facade.js'
 import { createLogger } from '../core/logger.js'
 import {
   acquireLibraryOperation,
@@ -85,8 +88,8 @@ interface SyncRuntime {
   watcherCollecting: boolean
   /** 是否正在收尾（最终全量扫描 + 恢复监听），防止重入/重复派发 */
   finalizing: boolean
-  /** 落位路径的增量登记投递泵（watcher 采集模式把稳定文件交给它；收尾前 flush） */
-  registration: RegistrationPump | null
+  /** 搬运期的落位采集会话（监听切采集 + 增量登记泵；收尾 finish 统一切回监听/登记/扫描） */
+  collection: SettledRegistrationSession | null
   /** 无进展看门狗定时器 */
   stallTimer: NodeJS.Timeout | null
   /** 最近一次输出或下载文件写入的本地时间戳 */
@@ -117,7 +120,7 @@ function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
       paths: null,
       watcherCollecting: false,
       finalizing: false,
-      registration: null,
+      collection: null,
       stallTimer: null,
       lastActivityAt: 0,
       skippedExisting: 0,
@@ -349,8 +352,8 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   rt.paths = libraryPathsOf(lib)
   rt.watcherCollecting = false
   rt.finalizing = false
-  rt.registration?.dispose()
-  rt.registration = null
+  rt.collection?.dispose()
+  rt.collection = null
   rt.lastActivityAt = Date.now()
   rt.skippedExisting = 0
   rt.attemptLines = []
@@ -410,18 +413,10 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   if (!rt.watcherCollecting) {
     const paths = rt.paths ?? libraryPathsOf(lib)
     rt.paths = paths
-    const pump = createRegistrationPump(
-      (batch) =>
-        runWithLibrary(paths, async () => {
-          await runIncrementalRegister('sync', batch)
-        }),
-      {
-        onError: (err) =>
-          log.warn('[sync] 增量登记失败（不影响同步，收尾全量扫描兜底）:', (err as Error).message),
-      },
-    )
-    rt.registration = pump
-    runWithLibrary(paths, () => startWatcher(paths, { onSettledFiles: (absPaths) => pump.push(absPaths) }))
+    rt.collection = startSettledRegistration(paths, 'sync', {
+      onError: (err) =>
+        log.warn('[sync] 增量登记失败（不影响同步，收尾全量扫描兜底）:', (err as Error).message),
+    })
     rt.watcherCollecting = true
     state.watcherCollecting = true
   }
@@ -574,15 +569,14 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
   const paths = rt.paths ?? libraryPathsOf(lib)
   void runWithLibrary(paths, async () => {
     try {
-      // 监听常驻：先原地切回普通监听（不 stop/重建 handle），扫描期间的新写入会累积为 dirty 并补扫
-      startWatcher(paths)
-      const pump = rt.registration
-      if (pump) {
-        await pump.flush()
-        pump.dispose()
-        rt.registration = null
+      // 采集会话的 finish 负责固定顺序：先原地切回普通监听，再 flush 增量登记，最后收尾扫描
+      const collection = rt.collection
+      if (collection) {
+        await collection.finish('sync')
+      } else {
+        startLibraryWatch(paths)
+        await runLibraryScan(paths, 'sync')
       }
-      await runScan('sync')
     } catch (err) {
       log.warn('[sync] 收尾全量扫描失败:', (err as Error).message)
     }
@@ -593,8 +587,8 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
     .finally(() => {
       // 已被销毁（删库）时不要写状态（disposeSyncRuntime 已释放租约并关闭监听）
       if (runtimes.get(lib.id) !== rt) return
-      rt.registration?.dispose()
-      rt.registration = null
+      rt.collection?.dispose()
+      rt.collection = null
       rt.watcherCollecting = false
       rt.finalizing = false
       applySyncOutcome(lib, state, outcome)
@@ -792,8 +786,8 @@ export function disposeSyncRuntime(libraryId: number): void {
   if (rt) {
     clearTimers(libraryId)
     killProcess(rt)
-    rt.registration?.dispose()
-    rt.registration = null
+    rt.collection?.dispose()
+    rt.collection = null
     releaseSyncLease(rt)
     runtimes.delete(libraryId)
   }
