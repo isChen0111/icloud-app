@@ -1,4 +1,4 @@
-﻿# 安装 icloudpd exe 到 server/vendor/icloudpd-1.36.2-windows-amd64.exe（P0 照片库同步必需）
+﻿# 安装 icloudpd exe 到 server/vendor/icloudpd-1.37.0-windows-amd64.exe（P0 照片库同步必需）
 #
 # 背景：icloudpd 官方 Release 提供免 Python 的 Windows 单文件 exe；
 #       与 ffmpeg 一致，二进制只放 vendor，代码 spawn 该路径（config.ts 默认 + ICLOUDPD_EXE 可覆盖）。
@@ -12,14 +12,14 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot   # server/
 $vendor = Join-Path $root 'vendor'
-$version = '1.36.2'
+$version = '1.37.0'
 $exeName = "icloudpd-$version-windows-amd64.exe"
 $exe = Join-Path $vendor $exeName
 $pinnedUrl = "https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases/download/v$version/$exeName"
 $releaseMirrorUrl = "https://github.com/isChen0111/icloud-app/releases/download/vendor-binaries/$exeName"
 $mirrorPrefixes = @('https://gh-proxy.com/', 'https://gh-proxy.org/')
-$expectedSize = 22197530
-$expectedSha256 = '41a3767accdb72d336faa0ef61c1739fd309c6cd1b0ea0f44ba598df3398349f'
+$expectedSize = 22180233
+$expectedSha256 = '4e74a5f049b58f48b2f0c5f7c43ec8e79986f9ebe6273d432a714cadb14c4e1f'
 
 function Get-Sha256Hex([string]$Path) {
   # 不用 Get-FileHash：部分 Windows PowerShell 5.1 环境（如从 npm postinstall 启动时）找不到该 cmdlet

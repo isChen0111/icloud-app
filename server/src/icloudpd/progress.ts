@@ -6,7 +6,7 @@
  * 最坏结果只是提示文案停在上一阶段或计数不更新，下载、登记、收尾都不受影响；
  * 升级 icloudpd 时按升级清单核对一次本文件的正则即可。
  *
- * 实际 1.36.2 行样例（带时间戳与级别前缀，路径过长时被 truncate_middle 截成 `...`）：
+ * 实际 1.37.0 行样例（带时间戳与级别前缀，路径过长时被 truncate_middle 截成 `...`）：
  *   2026-12-25 12:30:40 DEBUG    Looking up all photos and videos...
  *   2026-12-25 12:32:18 DEBUG    F:\...\IMG_1026.MOV already exists
  *   2026-12-25 12:32:18 DEBUG    Downloading F:\...\IMG_1025.MOV...
