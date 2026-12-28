@@ -7,10 +7,15 @@
  */
 import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
-import { assertCanStart, assertIdle } from './jobs.js'
+import { assertCanStart, assertIdle, authStartConflict } from './jobs.js'
 import { importState, resetImportState } from '../import/state.js'
-import { resetSyncState, syncState } from '../icloudpd/state.js'
-import { cloudDiffState, resetCloudDiffState } from '../clouddiff/state.js'
+import { disposeSyncState, resetSyncState, syncState, syncStateOf } from '../icloudpd/state.js'
+import {
+  cloudDiffState,
+  cloudDiffStateOf,
+  disposeCloudDiffState,
+  resetCloudDiffState,
+} from '../clouddiff/state.js'
 import { migrateState, resetMigrateState } from '../migrate/state.js'
 import { resetScanState, scanProgress } from '../scanner/state.js'
 
@@ -119,6 +124,38 @@ test('启动守卫 migrate-precheck：迁移自己 → 同步 → 登录 → 对
   assert.equal(assertCanStart('migrate-precheck'), '照片库扫描进行中，请稍候')
   resetScanState()
   assert.equal(assertCanStart('migrate-precheck'), null)
+})
+
+test('认证启动守卫：云端对齐先于同步，文案/错误码逐字保持，按显式库 id 隔离', () => {
+  const cloudA = cloudDiffStateOf(921)
+  const syncA = syncStateOf(921)
+  const syncB = syncStateOf(922)
+  try {
+    assert.equal(authStartConflict(921), null)
+
+    syncA.status = 'waiting_retry'
+    assert.deepEqual(authStartConflict(921), {
+      error: '同步任务执行中，请等待完成或取消后再登录',
+      code: 'SYNC_BUSY',
+    })
+    syncA.status = 'running'
+    assert.deepEqual(authStartConflict(921), {
+      error: '同步任务执行中，请等待完成或取消后再登录',
+      code: 'SYNC_BUSY',
+    })
+
+    cloudA.status = 'running'
+    assert.deepEqual(authStartConflict(921), {
+      error: '云端对齐检查执行中，请等待完成或取消后再登录',
+      code: 'CLOUD_DIFF_BUSY',
+    })
+    assert.equal(authStartConflict(922), null, '其他库的状态不影响本库')
+  } finally {
+    disposeCloudDiffState(921)
+    disposeCloudDiffState(922)
+    disposeSyncState(921)
+    disposeSyncState(922)
+  }
 })
 
 test('assertIdle：可选登录态检查排在长任务之后，不改变原 delete-asset 文案', () => {
