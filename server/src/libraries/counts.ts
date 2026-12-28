@@ -10,8 +10,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import { importState, importStateOf } from '../import/state.js'
-import { scanProgress, scanProgressOf } from '../scanner/state.js'
+import { jobStateToken } from '../core/jobs.js'
 import { readDataVersionByPath } from '../db/dataVersion.js'
 import { createLogger } from '../core/logger.js'
 
@@ -132,10 +131,8 @@ export function resetCountCache(): void {
  * 不传 `libraryId` 时保留「当前请求作用域」语义（单测便利）；无作用域会抛 LIBRARY_SCOPE_MISSING。
  */
 export function countCacheToken(libraryId?: number | null, dbPath?: string): string {
-  const scan = libraryId != null ? scanProgressOf(libraryId) : scanProgress
-  const imp = libraryId != null ? importStateOf(libraryId) : importState
   const dataVersion = dbPath ? readDataVersionByPath(dbPath) : null
-  return `${scan.status}:${imp.status}${dataVersion === null ? '' : `:${dataVersion}`}`
+  return `${jobStateToken(libraryId)}${dataVersion === null ? '' : `:${dataVersion}`}`
 }
 
 /** 带缓存的库计数（导出供测试直接驱动，路由内部使用） */

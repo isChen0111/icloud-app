@@ -121,3 +121,7 @@ test('icloudpd/sync.ts 不直接依赖其他业务模块（启动互斥经 core/
     [],
   )
 })
+
+test('libraries/counts.ts 不直接读取业务任务状态（状态 token 经 core/jobs 统一读取）', () => {
+  assert.deepEqual(offenders(['libraries/counts.ts'], [...BUSINESS_DIRS, 'scanner']), [])
+})
