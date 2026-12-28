@@ -182,8 +182,20 @@ function comparable(raw: string | null): string | null {
   return `${p.y}-${pad(p.mo)}-${pad(p.d)} ${pad(p.h)}:${pad(p.mi)}:${pad(p.s)}`
 }
 
-/** 判断是不是旧版 icloudpd --set-exif-datetime 历史补写的 JPEG（无 OffsetTimeOriginal、三时间一致、与目录/mtime 同秒） */
-export function isIcloudpdPatchedExif(relPath: string, raw: ExifRawDates, mtimeMs: number | null): boolean {
+/**
+ * 判断是不是旧版 icloudpd --set-exif-datetime 历史补写的 JPEG：
+ * - 仅 icloud/ 下的 .jpg/.jpeg，无 OffsetTimeOriginal/OffsetTimeDigitized；
+ * - 三时间一致、与目录/mtime 同秒（旧补写的极简 EXIF 特征）；
+ * - 且文件没有相机/原始拍摄元数据（Make/Model/Software/XMP/曝光/GPS/实况 UUID 等），
+ *   避免把本来就带 EXIF 的原生照片误判为旧补写。
+ */
+export function isIcloudpdPatchedExif(
+  relPath: string,
+  raw: ExifRawDates,
+  mtimeMs: number | null,
+  hasOriginalMetadata = false,
+): boolean {
+  if (hasOriginalMetadata) return false
   const normalized = relPath.replace(/\\/g, '/')
   if (!normalized.startsWith('icloud/')) return false
   const ext = path.extname(normalized).toLowerCase()
@@ -226,7 +238,9 @@ export function resolveFromImageMeta(
     subSecTimeOriginal: null,
     subSecTimeDigitized: null,
   }
-  const patched = opts.relPath ? isIcloudpdPatchedExif(opts.relPath, raw, opts.mtimeMs ?? null) : false
+  const patched = opts.relPath
+    ? isIcloudpdPatchedExif(opts.relPath, raw, opts.mtimeMs ?? null, im.hasOriginalMetadata)
+    : false
 
   const candidates: {
     rawTime: string | null

@@ -16,7 +16,10 @@ import {
 } from './dateResolver.js'
 import type { ImageMeta, VideoMeta } from './index.js'
 
-function img(raw: Partial<NonNullable<ImageMeta['dateRaw']>>): ImageMeta {
+function img(
+  raw: Partial<NonNullable<ImageMeta['dateRaw']>> = {},
+  extra: Partial<ImageMeta> = {},
+): ImageMeta {
   return {
     dateTaken: null,
     dateTimeOriginal: null,
@@ -31,11 +34,13 @@ function img(raw: Partial<NonNullable<ImageMeta['dateRaw']>>): ImageMeta {
       subSecTimeDigitized: null,
       ...raw,
     },
+    hasOriginalMetadata: false,
     orientation: null,
     width: null,
     height: null,
     gps: null,
     contentIdentifier: null,
+    ...extra,
   }
 }
 
@@ -122,6 +127,31 @@ test('icloudpd 补写识别：无偏移、三时间一致、与目录/mtime 同�
     mtimeMs: mtime,
   })
   assert.equal(cam?.dateSource, 'exif-datetime')
+})
+
+test('icloudpd 补写识别：带相机/原始元数据的原生 JPEG 不误判为旧补写', () => {
+  const mtime = new Date(2024, 4, 6, 10, 0, 0).getTime()
+  const raw = {
+    dateTimeOriginal: '2024:05:06 10:00:00',
+    createDate: '2024:05:06 10:00:00',
+    modifyDate: '2024:05:06 10:00:00',
+  }
+  const original = resolveFromImageMeta(img(raw, { hasOriginalMetadata: true }), {
+    relPath: 'icloud/2024/05/06/A.JPG',
+    mtimeMs: mtime,
+  })
+  assert.equal(original?.dateSource, 'exif-datetime')
+  assert.equal(original?.dateConfidence, 'high')
+  assert.equal(original?.datePrecision, 'second')
+  assert.equal(original?.canPatchExif, false)
+
+  // 没有原始元数据的极简三日期 EXIF 仍然按旧补写识别
+  const patched = resolveFromImageMeta(img(raw, { hasOriginalMetadata: false }), {
+    relPath: 'icloud/2024/05/06/A.JPG',
+    mtimeMs: mtime,
+  })
+  assert.equal(patched?.dateSource, 'exif-icloudpd-patched')
+  assert.equal(patched?.dateConfidence, 'medium')
 })
 
 test('视频：Apple Keys creationdate 优先并保留偏移语义；creation_time 为 UTC 中等置信度', () => {
