@@ -10,7 +10,9 @@ test('isListingIncompleteLine：识别 1.37.0 列表数量不一致 WARNING', ()
     true,
   )
   assert.equal(
-    isListingIncompleteLine("iCloud counts 512 items in album Recently Deleted but listed 509; the counts still don't match"),
+    isListingIncompleteLine(
+      "iCloud counts 512 items in album Recently Deleted but listed 509; the counts still don't match",
+    ),
     true,
   )
 })

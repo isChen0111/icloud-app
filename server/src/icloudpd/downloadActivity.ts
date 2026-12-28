@@ -6,7 +6,7 @@
  * 通知），所以看门狗不猜日志里的路径，而是直接扫描下载目录里 `.part` 文件的最新修改时间：
  * 只要最近还有 `.part` 在写入，就说明下载进程有实际进展，不依赖 icloudpd 日志格式与路径截断。
  *
- * `DOWNLOAD_PART_SUFFIX` 来自 icloudpd 默认的 `--temp-suffix`（1.36.2 为 `.part`，项目未覆盖）；
+ * `DOWNLOAD_PART_SUFFIX` 来自 icloudpd 默认的 `--temp-suffix`（1.37.0 为 `.part`，项目未覆盖）；
  * 升级 icloudpd 时若上游改变临时文件命名，需要同步调整这里并核对升级清单。
  */
 import fs from 'node:fs'

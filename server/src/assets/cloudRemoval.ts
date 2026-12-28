@@ -5,12 +5,13 @@
  *   icloudpd 的 `--delete-list` 已经实现了全部安全规则（三键匹配、同名多义跳过、
  *   Apple 拒绝记账），并且用日志逐条告诉我们结果。我们不该再自己发明一套匹配或对位。
  *
- * 上游的日志契约（1.36.2 源码 `delete_from_list()` 已核对）：
+ * 上游的日志契约（1.37.0 源码 `delete_from_list()` 已核对）：
  *   `Deleted X in iCloud`                —— 成功，**不带行号**
  *   `Not found in iCloud (line N)`       —— 第 N 行云端没有
  *   `Ambiguous, K assets in iCloud match (line N)` —— 第 N 行同名多份，跳过
  *   `Could not delete X (line N)`        —— 第 N 行 Apple 拒绝
- *   `Delete list summary: deleted=… not_found=… failed=… ambiguous=…`
+ *   `Delete list summary: deleted=… not_found=… failed=… ambiguous=…`（dry-run 首项为 `would_delete`）
+ *   dry-run 新增的 `Similar photo(s) for line N, not deleted` 只是提示行，不算失败。
  *
  * 关键点：**只有失败的行带行号，成功的行不带**。所以判定用减法就够了：
  *   没删成的行 = 日志里所有带行号的行
