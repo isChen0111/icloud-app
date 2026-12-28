@@ -15,7 +15,7 @@ import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
 import { isAuthBusyForLibrary } from '../icloudpd/auth.js'
 import { applyCleanup, cancelCloudDiff, startCloudDiff } from '../clouddiff/index.js'
-import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
+import { cloudDiffState } from '../clouddiff/state.js'
 import { getActiveReport } from '../clouddiff/store.js'
 import type { DiffGroup } from '../clouddiff/types.js'
 import { busyLibraryName } from './libraries.js'
@@ -131,7 +131,6 @@ export async function registerCloudDiffRoutes(app: FastifyInstance): Promise<voi
   app.post('/api/clouddiff/apply', async (req, reply) => {
     const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
-    if (isCloudDiffBusy()) return reply.code(409).send({ error: '对比任务执行中，请等待完成后再清理' })
 
     const body = req.body as { runId?: unknown; ids?: unknown } | null
     const runId = typeof body?.runId === 'string' ? body.runId : ''

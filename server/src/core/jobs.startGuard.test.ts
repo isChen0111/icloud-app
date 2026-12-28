@@ -158,6 +158,25 @@ test('认证启动守卫：云端对齐先于同步，文案/错误码逐字保�
   }
 })
 
+test('assertIdle(delete-asset)：云端对齐/迁移运行时给出对应拒绝文案', () => {
+  resetAll()
+  cloudDiffState.status = 'running'
+  cloudDiffState.libraryId = 7
+  assert.equal(
+    assertIdle('delete-asset', { nameOf: (id) => (id === 7 ? '我的相册' : null) }),
+    '照片库「我的相册」云端对齐检查执行中，请先等待完成或取消后再删除照片',
+  )
+  resetCloudDiffState()
+
+  migrateState.status = 'running'
+  migrateState.libraryId = 7
+  assert.equal(
+    assertIdle('delete-asset', { nameOf: (id) => (id === 7 ? '我的相册' : null) }),
+    '照片库「我的相册」视频迁移执行中，请先等待完成或停止后再删除照片',
+  )
+  resetAll()
+})
+
 test('assertIdle：可选登录态检查排在长任务之后，不改变原 delete-asset 文案', () => {
   resetAll()
   assert.equal(assertIdle('delete-asset', { authBusy: true }), '正在登录 iCloud，请先完成或取消登录')
