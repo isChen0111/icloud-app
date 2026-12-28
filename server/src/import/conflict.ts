@@ -32,14 +32,6 @@ import path from 'node:path'
  */
 const MTIME_TOLERANCE_MS = 1
 
-/** ISO8601 拍摄日期 → 'YYYY/MM/DD' 目录段（取前 10 字符，'-' 换 '/'） */
-export function dateToDir(iso: string): string {
-  const y = iso.slice(0, 4)
-  const m = iso.slice(5, 7)
-  const d = iso.slice(8, 10)
-  return `${y}/${m}/${d}`
-}
-
 export interface PickResult {
   /** 最终目标绝对路径 */
   targetPath: string

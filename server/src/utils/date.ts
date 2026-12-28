@@ -9,6 +9,14 @@
  * 现在统一走这里，db 回填也改成读完行在 JS 里算（万级行毫秒级，回填本就只在行数不符时发生）。
  */
 
+/** ISO8601 拍摄日期 → 'YYYY/MM/DD' 目录段（取前 10 字符，'-' 换 '/'） */
+export function dateToDir(iso: string): string {
+  const y = iso.slice(0, 4)
+  const m = iso.slice(5, 7)
+  const d = iso.slice(8, 10)
+  return `${y}/${m}/${d}`
+}
+
 /**
  * ISO 时间 → 紧凑形式：只留字母数字（去 - : . 空格），并截掉毫秒与时区后缀。
  *
