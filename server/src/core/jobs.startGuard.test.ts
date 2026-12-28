@@ -54,6 +54,24 @@ test('启动守卫 import：同步 → 扫描 → 导入自己，文案逐字保
   assert.equal(assertCanStart('import'), '已有导入任务执行中，请等待完成或取消')
 })
 
+test('启动守卫 sync：导入 → 同步自己 → 对齐 → 登录，文案逐字保持', () => {
+  resetAll()
+  assert.equal(assertCanStart('sync'), null)
+  assert.equal(assertCanStart('sync', { authBusy: true }), '正在登录 iCloud，请先完成或取消登录后再同步')
+
+  importState.status = 'running'
+  syncState.status = 'waiting_retry'
+  cloudDiffState.status = 'running'
+  assert.equal(assertCanStart('sync', { authBusy: true }), '照片导入进行中，请等待完成或取消后再同步')
+  resetImportState()
+  assert.equal(assertCanStart('sync', { authBusy: true }), '已有同步任务在执行中，请等待或取消')
+  resetSyncState()
+  assert.equal(assertCanStart('sync', { authBusy: true }), '云端对齐检查执行中，请等待完成或取消后再同步')
+  resetCloudDiffState()
+  assert.equal(assertCanStart('sync', { authBusy: true }), '正在登录 iCloud，请先完成或取消登录后再同步')
+  assert.equal(assertCanStart('sync'), null)
+})
+
 test('启动守卫 clouddiff：对齐自己 → 同步 → 登录 → 导入 → 迁移 → 扫描', () => {
   resetAll()
   assert.equal(assertCanStart('clouddiff'), null)

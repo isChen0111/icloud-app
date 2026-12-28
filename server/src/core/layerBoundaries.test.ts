@@ -109,3 +109,10 @@ test('migrate 不反向依赖其他业务模块（只调用技术能力与 iclou
 test('assets/dto.ts 保持纯数据转换，不依赖其他业务模块或 scanner', () => {
   assert.deepEqual(offenders(['assets/dto.ts'], [...BUSINESS_DIRS, 'scanner']), [])
 })
+
+test('icloudpd/sync.ts 不直接依赖其他业务模块（启动互斥经 core/jobs 守卫，领域层租约兜底）', () => {
+  assert.deepEqual(
+    offenders(['icloudpd/sync.ts'], ['assets', 'import', 'clouddiff', 'migrate', 'libraries', 'routes']),
+    [],
+  )
+})

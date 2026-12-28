@@ -462,6 +462,24 @@ test('startSync：同库导入持有租约时在领域层拒绝启动', () => {
   }
 })
 
+test('startSync：同库云端对齐持有租约时在领域层拒绝启动', () => {
+  resetSyncState(997)
+  const dir = cookieDirWithCookie()
+  const held = acquireLibraryOperation(997, 'clouddiff')
+  try {
+    assert.equal(held.ok, true)
+    seedLibrary(997, { account: 'user@example.com', auth_status: 'authed', cookie_dir: dir })
+    const r = startSync(getLibraryById(997)!, 'full')
+    assert.equal(r.ok, false, '同库云端对齐占用租约时同步必须被拒绝')
+    assert.equal(r.message, '云端对齐检查执行中，请等待完成或取消后再同步')
+    assert.equal(libraryOperationHolder(997), 'clouddiff', '被拒绝的同步不得抢占或破坏对齐租约')
+    assert.equal(syncStateOf(997).status, 'idle', '被拒绝不得留下 running 状态')
+  } finally {
+    if (held.ok) held.lease.release()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('startSync：搬运期 watcher 常驻原地切回普通监听，终态释放租约', async () => {
   resetSyncState(996)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-lease-'))
