@@ -16,23 +16,25 @@
   - 本地清理：`release/stage`（约 445 MB）与 `release/.cache`（约 113 MB）已删除；`release/` 仅保留 `iCloudPhoto-v0.1.0-win-x64.zip`（185,543,119 字节，2026-12-28 11:19 基于 `6462757` 的打包检查产物）及 `.sha256`。
 - 运行与验证口径：真实运行环境 `D:\nodejs\node.exe` v26.15.1 + npm 12.2.3（`D:\nodejs` 目录 ACL 只读，升级需管理员）；`scripts/check.sh` 全绿；后端 764 项测试（760 通过 / 4 跳过 / 0 失败）；前端 16 个测试文件 184 条测试全部通过；`web` 生产依赖审计 0 漏洞。
 - 依赖现状：`server` 无待升补丁；`web` 已无待升补丁/小版本，`npm outdated` 只剩跨大版本项（`@vitejs/plugin-vue` 6.1.2、`pinia` 4.1.1、`typescript` 7.1.2、`vite` 8.4.6、`vitest` 5.1.2、`vue-router` 5.7.7）。
-- 真实库状态：4 个库——id 1「我的相册」（真实数据，禁测试写入）、id 7「测试照片库」、id 8「相册」、id 9「w d」（后三个为假数据）；数据根已统一为 `data/`；当前代码 schema 基线 `meta.db v12` / `library.db v10`。
+- 真实库状态：两个真实照片库——id 1「我的相册」、id 3「王凡的相册」（均禁测试写入）；数据根已统一为 `data/`；当前代码 schema 基线 `meta.db v12` / `library.db v10`。
 
 ## 二、下一步
 
 1. 当前无必须收尾项；本轮状态卡更新、清理与 `useLazyImage` 补测已验收合并。
-2. 观察 / 排期（不主动推进）：
+2. 明确待办（后续单独立项，不主动推进）：
+   - **历史补写 EXIF 的 JPEG 清理**：旧版 `--set-exif-datetime` 给缺日期 iCloud JPEG 补写过 EXIF（`date_source='exif-icloudpd-patched'`），两个真实照片库均需清理——lib1「我的相册」102 张、lib3「王凡的相册」58 张，共 160 张（2026-12-28 只读核对）。当前先记录，不动真实库与文件；后续方案另行评估。
+3. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时一次联动升级（Vite 6→8、`@vitejs/plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5），先改工具链再修类型/测试。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
    - B3 TypeScript 5.9→7：等 TS 7 与 `vue-tsc` / `@vitejs/plugin-vue` 兼容验证成熟后再动。
    - B6/B7 与 A5：exiftool / FFmpeg 随上游更新或格式问题触发；VitePress 仅在文档站需要时处理；每月/发版前按 A5 做只读巡检（`npm outdated` + official registry `npm audit`，不要改回镜像 registry）。
-3. 暂不主动推进：业务与技术能力分层重构（`docs/设计/业务与技术能力分层-待办.md`，另出方案再动）；性能低优先级项（SQLite PRAGMA、`/api/stats` 压缩/拆分/SSE、导入有界并发、共享 observer 等，仅实测出现可感知瓶颈才立项）。
-4. 下次发版 / 打包时重新执行 `npm run release`：当前 `release/` 里的 zip 基于 `6462757`，不含之后的前端展示简化与 B4 更新。
+4. 暂不主动推进：业务与技术能力分层重构（`docs/设计/业务与技术能力分层-待办.md`，另出方案再动）；性能低优先级项（SQLite PRAGMA、`/api/stats` 压缩/拆分/SSE、导入有界并发、共享 observer 等，仅实测出现可感知瓶颈才立项）。
+5. 下次发版 / 打包时重新执行 `npm run release`：当前 `release/` 里的 zip 基于 `6462757`，不含之后的前端展示简化与 B4 更新。
 
 ## 三、已确认的行为边界 / 阻塞
 
 - 改动流程硬性：L0 文档/注释/纯样式可直接改；L1/L2 先方案评估 → 用户确认 → 新建分支 → 小步在功能分支本地提交（不必每次等用户说提交）→ 自验/用户手工验收 → 用户明确授权后才合并 `main` / push / 清理旧分支。
-- 数据安全：真实库 `lib1` 仅只读浏览；破坏性测试只用临时库或假库 7/8/9，`TestPhotoLib` 只读使用；真实库目录与当前数据根 `cache/` 禁止写入型实验。
+- 数据安全：真实库 `lib1`、`lib3` 仅只读浏览；破坏性测试只用临时库或假库；真实库目录与当前数据根 `cache/` 禁止写入型实验。
 - 页面/浏览器验证由用户手动点击反馈，助手不自行操作浏览器或截图（有专门测试用例清单约定）。
 - `icloudpd` 下载参数以 `--set-exif-datetime` 为准，不启用 `--xmp-sidecar`；时区口径见 ADR-0001；主动写云端只有两条受控路径（视频迁移、照片墙/详情页同时删除云端），均须本机变更检测与人工确认。
 - 认证会话仍全局唯一（icloudpd 8080 端口冲突），记录 `libraryId` 并只阻塞同库目标/给出他库提示；切库不停，删库精确释放。
