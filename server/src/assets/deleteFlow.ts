@@ -28,8 +28,9 @@ const log = createLogger('delete')
  * 两个删除并发会各自构造清单、各自 spawn 一个 icloudpd，共用同一个 cookie 目录，
  * 清单与令牌互相打乱。前端虽有 `deleting` 拦截，但接口必须自己守住。
  *
- * 释放挂在 reply 的 finish/close 上（见 routes/assets.ts），不在每个 return 前手动解锁 ——
- * 后者迟早被新加的提前返回漏掉，一漏这个库就再也删不了照片。
+ * 释放挂在路由处理函数的 try/finally 上（见 routes/assets.ts），不在每个 return 前手动解锁 ——
+ * 后者迟早被新加的提前返回漏掉，一漏这个库就再也删不了照片；也不能挂在响应 close 上，
+ * 用户中途刷新/关闭页面会提前解锁，后台任务却还在运行。
  */
 let assetDeleteInFlight = false
 
