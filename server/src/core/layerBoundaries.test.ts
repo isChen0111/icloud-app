@@ -82,3 +82,16 @@ test('db/duplicateMarks.ts 只依赖 db 层内部模块', () => {
     .filter((target) => !isUnder(target, 'db'))
   assert.deepEqual(hits, [], `db/duplicateMarks.ts 不应反向依赖 db 之外：${hits.join(', ')}`)
 })
+
+test('scanner 之外的非测试代码只能经 scanner/facade.ts 使用监听与增量登记泵', () => {
+  const guarded = new Set(['scanner/watcher', 'scanner/registrationPump'])
+  const hits: string[] = []
+  for (const file of walkTs('.')) {
+    if (isUnder(file, 'scanner')) continue
+    for (const spec of relativeImportsOf(file)) {
+      const target = resolveImport(file, spec)
+      if (guarded.has(target)) hits.push(`${file}: ${spec} → ${target}`)
+    }
+  }
+  assert.deepEqual(hits, [], `业务代码不得绕过 scanner/facade.ts：${hits.join('; ')}`)
+})

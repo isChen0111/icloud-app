@@ -26,9 +26,12 @@ import {
   currentImportToken,
   requestImportCancel,
 } from './state.js'
-import { startWatcher } from '../scanner/watcher.js'
-import { runIncrementalRegister, runScan } from '../scanner/index.js'
-import { createRegistrationPump, type RegistrationPump } from '../scanner/registrationPump.js'
+import {
+  runLibraryScan,
+  startLibraryWatch,
+  startSettledRegistration,
+  type SettledRegistrationSession,
+} from '../scanner/facade.js'
 import { libraryImportDir, type LibraryRow } from '../db/libraries.js'
 import type { ImportFailure, ImportMode, ImportOptions } from './types.js'
 import { cleanImportTempDir } from './upload.js'
@@ -83,8 +86,8 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
   const owns = (): boolean => token === currentImportToken()
   /** 归置阶段是否已经失败（失败终态优先，不被后面的扫描结果覆盖） */
   let copyFailed = false
-  /** 落位路径的增量登记投递泵（边落位边登记；任务结束/被接管时销毁） */
-  let registrationPump: RegistrationPump | null = null
+  /** 落位采集会话（监听切采集 + 增量登记泵；收尾 finish 统一切回监听/登记/扫描） */
+  let collection: SettledRegistrationSession | null = null
   /** 归置阶段的结果（cancelled + 终态文案），由下方统一写入 status */
   let pendingResult: ImportRunResult = { cancelled: false, message: '' }
   let libPaths: LibraryPaths | null = null
@@ -97,25 +100,12 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
     const targetRoot = path.resolve(opts.targetRoot)
     const isOwnImportPath = (absPath: string): boolean => isPathInside(targetRoot, absPath)
     importState.watcherCollecting = true
-    registrationPump = createRegistrationPump(
-      (batch) =>
-        runWithLibrary(libPaths!, async () => {
-          await runIncrementalRegister('import', batch)
-        }),
-      {
-        onError: (err) =>
-          log.warn('[import] 增量登记失败（不影响导入，收尾全量扫描兜底）:', (err as Error).message),
-      },
-    )
-    runWithLibrary(libPaths, () =>
-      startWatcher(libPaths!, {
-        onSettledFiles: (absPaths) => {
-          const external = absPaths.filter((p) => !isOwnImportPath(p))
-          if (external.length > 0) registrationPump?.push(external)
-        },
-        ignorePath: isOwnImportPath,
-      }),
-    )
+    collection = startSettledRegistration(libPaths, 'import', {
+      ignorePath: isOwnImportPath,
+      filterSettledPaths: (absPaths) => absPaths.filter((p) => !isOwnImportPath(p)),
+      onError: (err) =>
+        log.warn('[import] 增量登记失败（不影响导入，收尾全量扫描兜底）:', (err as Error).message),
+    })
     try {
       // 清理上次中断残留的 .part（C-09 的原子写会留下残体）
       await cleanupPartFiles(opts.targetRoot)
@@ -123,7 +113,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
       // 路径交给投递泵合批/单飞登记——实况两半一起入库，不再依赖定时扫描或收尾全量扫描。
       const result = await importDirectory(opts, token, {
         onAssetSettled: (_processed, landedPaths) => {
-          registrationPump?.push(landedPaths)
+          collection?.push(landedPaths)
         },
       })
       if (!owns()) return
@@ -150,14 +140,14 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
         : '正在入库…'
     let scanError: Error | null = null
     try {
-      // 先把 watcher 原地切回普通监听（不重建句柄），再投递完增量登记并排收尾完整扫描。
-      // 扫描期间的新写入由普通 watcher 累积 dirty，扫描结束后自动补扫一轮。
-      runWithLibrary(libPaths, () => startWatcher(libPaths!))
-      // 先把已落位路径的增量登记全部投递完，再排收尾完整扫描（同库扫描链保证先后顺序）
-      await registrationPump?.flush()
-      // runScan 与其他扫描源串行（C-05），这里排队等前一轮结束即可。
-      // source 用 'import'：日志与时序排查要能分清「归置期间补扫」与「人为点扫描」。
-      await runScan('import')
+      // 采集会话 finish 负责固定顺序：先原地切回普通监听（不重建句柄），
+      // 再投递完增量登记，最后排收尾完整扫描；扫描期间的新写入由普通监听累积 dirty 补扫。
+      if (collection) {
+        await collection.finish('import')
+      } else {
+        startLibraryWatch(libPaths)
+        await runLibraryScan(libPaths, 'import')
+      }
     } catch (err) {
       scanError = err as Error
       log.error('[import] 落库扫描失败:', err)
@@ -186,7 +176,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
         // 兜底恢复普通监听（幂等）：若上面在切回普通监听前就异常退出，这里保证监听仍可用
         if (libPaths) {
           try {
-            runWithLibrary(libPaths, () => startWatcher(libPaths!))
+            startLibraryWatch(libPaths)
           } catch (err) {
             log.warn('[import] 恢复目录监听失败:', (err as Error).message)
           }
@@ -195,8 +185,8 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
     } finally {
       // 终态/异常路径都必须释放同库操作租约，否则该库后续同步/导入会一直被 409 拒绝
       releaseImportLease(opts.libraryId, token)
-      registrationPump?.dispose()
-      registrationPump = null
+      collection?.dispose()
+      collection = null
     }
   }
 }

@@ -19,7 +19,7 @@ import { invalidateDataVersionCache } from '../db/dataVersion.js'
 import { clearDuplicateReviewCache } from '../assets/duplicates.js'
 import { deleteLibrary, listLibraries, type LibraryRow } from '../db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
-import { closeWatcher, stopWatcher } from '../scanner/watcher.js'
+import { closeLibraryWatch, stopLibraryWatch } from '../scanner/facade.js'
 import { disposeScanLibrary } from '../scanner/index.js'
 import { disposeScanState } from '../scanner/state.js'
 import {
@@ -77,13 +77,13 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       //    为什么必须先等在途缩略图：运行中的 ensureThumbnail 会读库、写 thumbs 目录，
       //    它不归 assertIdle 的长任务守卫管；若不等就关库/rm，Windows 上可能 EBUSY/ENOTEMPTY，
       //    或目录删完后任务又把缓存目录建回来。只等本库，不拖累其他库。
-      stopWatcher(paths)
+      stopLibraryWatch(paths)
       clearThumbnailQueue(lib.id)
       await waitForLibraryThumbnailIdle(lib.id)
       closeDbFor(paths.dbPath)
       invalidateDataVersionCache(paths.dbPath)
       clearDuplicateReviewCache(paths.dbPath)
-      await closeWatcher(paths)
+      await closeLibraryWatch(paths)
 
       // ③ 清理该库任务队列与内存状态（按 libraryId，不影响任何其他库）
       disposeThumbnailLedger(lib.id)

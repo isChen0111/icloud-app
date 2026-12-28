@@ -15,7 +15,7 @@ import path from 'node:path'
 import { getDb } from '../db/index.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
 import { deleteAssetById } from '../scanner/index.js'
-import { markSelfUnlinks } from '../scanner/watcher.js'
+import { markLibrarySelfUnlinks } from '../scanner/facade.js'
 import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from './cloudRemoval.js'
 import { selectDeletable, unlinkAssetFiles } from './fileOps.js'
 import { createLogger } from '../core/logger.js'
@@ -139,7 +139,8 @@ export async function runAssetDelete(
   // 不再触发一轮必然空转的全库扫描（⑤ 在同一请求里已同步删掉 DB 行 + FTS +
   // 缩略图，删完库与 DB 就是一致的）。只登记、不预判成败：删失败的文件不会
   // 产生事件，计数留给白名单 TTL 自己过期。
-  markSelfUnlinks(
+  markLibrarySelfUnlinks(
+    lib,
     rows
       .filter((r) => allowed.has(r.id))
       .flatMap((r) => [r.file_path, r.live_video].map((rel) => (rel ? path.join(lib.root, rel) : null))),

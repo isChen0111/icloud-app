@@ -27,7 +27,8 @@ import { getDb } from '../db/index.js'
 import { yieldToEventLoop } from '../core/async.js'
 import { config } from '../config.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
-import { runScan, scanProgress } from '../scanner/index.js'
+import { scanProgress } from '../scanner/index.js'
+import { runLibraryScan } from '../scanner/facade.js'
 import { getThumbnailProgress, getQueueMetrics, queueSize, getAdaptiveSnapshot } from '../pipeline/queue.js'
 import { getHeavySlotMetrics } from '../pipeline/thumbnails.js'
 import { getCurrentLibrary } from '../context.js'
@@ -380,7 +381,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
     }
     // 不阻塞请求：后台执行扫描，前端轮询 /api/stats 看进度。
     // 手动重新扫描是兜底入口：忽略清单签名复用，强制全量重探（用于同名同 mtime 覆盖等异常）。
-    void runScan('manual', { forceReprobe: true }).catch((err) => {
+    void runLibraryScan(libraryPaths(), 'manual', { forceReprobe: true }).catch((err) => {
       scanProgress.status = 'error'
       scanProgress.message = (err as Error).message
       log.error('[scan] failed:', err)

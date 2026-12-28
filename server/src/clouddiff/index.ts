@@ -20,7 +20,8 @@ import { getDb } from '../db/index.js'
 import { getCurrentLibrary } from '../context.js'
 import type { LibraryRow } from '../db/libraries.js'
 import { cookieExists } from '../icloudpd/auth.js'
-import { deleteAssetById, runScan, scanProgress } from '../scanner/index.js'
+import { deleteAssetById, scanProgress } from '../scanner/index.js'
+import { runLibraryScan } from '../scanner/facade.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { collectCloudInventory, cancelInventory, type InventoryResult } from './inventory.js'
 import { matchCloudDiff, type LocalAssetInput } from './match.js'
@@ -133,7 +134,10 @@ async function runJob(lib: LibraryRow, runId: string): Promise<void> {
   const probeDir = probeDirOf(lib.cache_dir, runId)
   try {
     // ① 先对账：DB 与磁盘不一致时，任何对比结论都不可信
-    await runScan('manual', { allowSkipUnchanged: false, reuseManifest: true })
+    await runLibraryScan(libraryPaths(), 'manual', {
+      allowSkipUnchanged: false,
+      reuseManifest: true,
+    })
     if (isCloudDiffCancelled()) return
 
     // ② 云端清单（空探针目录）
