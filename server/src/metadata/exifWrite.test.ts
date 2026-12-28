@@ -74,6 +74,11 @@ test('writeDateTaken：日期可原样读回、mtime 不变、size 会变', asyn
     const afterStat = fs.statSync(jpg)
     assert.equal(afterStat.mtimeMs, before.mtimeMs, 'mtime 必须原样保留（判重键）')
     assert.notEqual(afterStat.size, before.size, 'size 会变——所以判重不能比 size')
+    assert.ok(
+      afterStat.size - before.size < 1024,
+      `只应增加 EXIF 段（实测约 62 字节），实际增加 ${afterStat.size - before.size} 字节` +
+        '（若接近 3 KB 说明误写了 XMP）',
+    )
 
     // 补写后再走导入日期链，来源必须变成 exif-datetime（否则每次导入都会重复补写）
     const resolved = await resolveDate(jpg, 'image')

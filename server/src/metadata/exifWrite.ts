@@ -18,9 +18,14 @@
  * 只写 0x9003 DateTimeOriginal + 0x9004 CreateDate 两个标签，不写 0x0132 ModifyDate：
  *   库里存在 0x0132 与真实拍摄时间相差半个月的实例（2024/10/18/89dc0348….JPG），
  *   该标签不可靠，项目也不读它，写了只会误导别的软件。
+ *
+ * 标签必须带 `EXIF:` 组前缀：ExifTool 对不带组名的日期标签会同时写入 EXIF 和 XMP
+ * （额外生成约 3 KB 的 XMP 段）。带组前缀只写 EXIF 段，实测真实 iPhone JPEG 只增加
+ * 62~63 字节，避免导入补写把文件无谓写胖。
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import type { WriteTags } from 'exiftool-vendored'
 import { getExifTool } from './exiftool.js'
 
 /** 可补写的扩展名（只做 JPEG；HEIC/PNG 的 EXIF 与视频 creation_time 不在本轮范围） */
@@ -71,10 +76,12 @@ export class MtimeRestoreError extends Error {
 export async function writeDateTaken(absPath: string, localIso: string): Promise<void> {
   const exifDt = toExifDateTime(localIso)
   const before = fs.statSync(absPath)
-  await getExifTool().write(absPath, { DateTimeOriginal: exifDt, CreateDate: exifDt }, [
-    '-overwrite_original',
-    '-P',
-  ])
+  // 必须带 EXIF: 组前缀，否则 ExifTool 会同步写 XMP DateCreated，体积暴增约 3 KB
+  const tags: WriteTags = {
+    'EXIF:DateTimeOriginal': exifDt,
+    'EXIF:CreateDate': exifDt,
+  }
+  await getExifTool().write(absPath, tags, ['-overwrite_original', '-P'])
   // 兜底：-P 未生效时手动还原 mtime（判重键不能被写 EXIF 带跑）
   const after = fs.statSync(absPath)
   if (Math.trunc(after.mtimeMs) !== Math.trunc(before.mtimeMs)) {

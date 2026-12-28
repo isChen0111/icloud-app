@@ -7,20 +7,21 @@
 
 ## 一、当前状态
 
-- 分支与工作区：`main` 与 `origin/main` 同步，无未合并功能分支与未提交改动；旧本地分支 `chore/pre-release-cleanup` 已删除（无独有提交）。
+- 分支与工作区：当前在 `fix/no-exif-patch-icloud`，工作区干净；本地 `main` 领先 `origin/main`（未推送）；旧本地分支 `fix/cloud-delete-original-size` 保留未合并，待本分支验收后清理。
+- 进行中/待验收（2026-12-28，分支 `fix/no-exif-patch-icloud`）：iCloud 下载不传 `--set-exif-datetime`、不做收尾补写；导入链路保留 EXIF 补写并限定 `EXIF:` 分组；设置页与 ADR/架构文档同步混合口径；`scripts/check.sh` 全绿。
 - 已完成（2026-12-28，均已合并 `main`）：
   - 依赖安全与治理（ADR-0015）：后端安全依赖升级并复跑 official registry 审计归零；统一 Node 26 LTS 基线（`server` engines `>=26.0.0`、`@types/node` 26.6.12、CI `node-version: 26` + npm 12.2.3）；前端 B4 日常补丁批次（`vue` 3.5.48、`@tanstack/vue-virtual` 3.14.4、`vue-router` 4.6.5、`vite` 6.4.6、`vue-tsc` 3.4.5），`web` 生产依赖审计 0 漏洞。
   - `icloudpd` 1.37.0 升级与列表不完整护栏：固定二进制 `server/vendor/icloudpd-1.37.0-windows-amd64.exe`（22,180,233 字节，SHA256 `4e74a5f049b58f48b2f0c5f7c43ec8e79986f9ebe6273d432a714cadb14c4e1f`）；`listingCheck.ts` 识别列表数量不一致告警，退出码 0 但出现告警判 `error` 且不自动重试；`clouddiff` 清单记同类告警并判不可信。
   - 设置 › 性能与资源（`PerformanceTab.vue`）：实时并发预算只保留总并发占用柱状图，标题旁加“共享池上限”小徽标；仅在共享池上限小于总预算或降额后运行数超过上限时显示补充提示。
   - B8 自研模块补测：新增 `web/src/composables/useLazyImage.test.ts` 6 条回归（离屏不请求、排队派发现读 rev、已加载后 rev 变化换 URL、detail 绕过网格调度器、卸载取消未派发请求、`onLoadFinished` 通知调度器释放名额）。
   - 本地清理：`release/stage`（约 445 MB）与 `release/.cache`（约 113 MB）已删除；`release/` 仅保留 `iCloudPhoto-v0.1.0-win-x64.zip`（185,543,119 字节，2026-12-28 11:19 基于 `6462757` 的打包检查产物）及 `.sha256`。
-- 运行与验证口径：真实运行环境 `D:\nodejs\node.exe` v26.15.1 + npm 12.2.3（`D:\nodejs` 目录 ACL 只读，升级需管理员）；`scripts/check.sh` 全绿；后端 764 项测试（760 通过 / 4 跳过 / 0 失败）；前端 16 个测试文件 184 条测试全部通过；`web` 生产依赖审计 0 漏洞。
+- 运行与验证口径：真实运行环境 `D:\nodejs\node.exe` v26.15.1 + npm 12.2.3（`D:\nodejs` 目录 ACL 只读，升级需管理员）；`scripts/check.sh` 全绿（后端全量测试通过；前端 189 条测试全部通过）；`web` 生产依赖审计 0 漏洞。
 - 依赖现状：`server` 无待升补丁；`web` 已无待升补丁/小版本，`npm outdated` 只剩跨大版本项（`@vitejs/plugin-vue` 6.1.2、`pinia` 4.1.1、`typescript` 7.1.2、`vite` 8.4.6、`vitest` 5.1.2、`vue-router` 5.7.7）。
 - 真实库状态：两个真实照片库——id 1「我的相册」、id 3「王凡的相册」（均禁测试写入）；数据根已统一为 `data/`；当前代码 schema 基线 `meta.db v12` / `library.db v10`。
 
 ## 二、下一步
 
-1. 当前无必须收尾项；本轮状态卡更新、清理与 `useLazyImage` 补测已验收合并。
+1. 当前待用户验收 `fix/no-exif-patch-icloud`（见上）；验收确认后再合并 `main`、推送远程并清理旧分支。
 2. 明确待办（后续单独立项，不主动推进）：
    - **历史补写 EXIF 的 JPEG 清理**：旧版 `--set-exif-datetime` 给缺日期 iCloud JPEG 补写过 EXIF（`date_source='exif-icloudpd-patched'`），两个真实照片库均需清理——lib1「我的相册」102 张、lib3「王凡的相册」58 张，共 160 张（2026-12-28 只读核对）。当前先记录，不动真实库与文件；后续方案另行评估。
 3. 观察 / 排期（不主动推进）：
@@ -36,7 +37,7 @@
 - 改动流程硬性：L0 文档/注释/纯样式可直接改；L1/L2 先方案评估 → 用户确认 → 新建分支 → 小步在功能分支本地提交（不必每次等用户说提交）→ 自验/用户手工验收 → 用户明确授权后才合并 `main` / push / 清理旧分支。
 - 数据安全：真实库 `lib1`、`lib3` 仅只读浏览；破坏性测试只用临时库或假库；真实库目录与当前数据根 `cache/` 禁止写入型实验。
 - 页面/浏览器验证由用户手动点击反馈，助手不自行操作浏览器或截图（有专门测试用例清单约定）。
-- `icloudpd` 下载参数以 `--set-exif-datetime` 为准，不启用 `--xmp-sidecar`；时区口径见 ADR-0001；主动写云端只有两条受控路径（视频迁移、照片墙/详情页同时删除云端），均须本机变更检测与人工确认。
+- `icloudpd` 下载不传 `--set-exif-datetime`、不做收尾补写，保持 `icloud/` 原片与云端字节一致；缺日期 iCloud JPEG 由目录/mtime 兜底；导入/上传链路继续对 `import/` 下缺日期 JPEG 按规则补写 EXIF（`EXIF:` 组前缀，仅改 EXIF 段并保 mtime；上传缺原始时间禁止补写）；不启用 `--xmp-sidecar`；时区口径见 ADR-0001；历史 160 张 `exif-icloudpd-patched` 记入下一步待办；主动写云端只有两条受控路径（视频迁移、照片墙/详情页同时删除云端），均须本机变更检测与人工确认。
 - 认证会话仍全局唯一（icloudpd 8080 端口冲突），记录 `libraryId` 并只阻塞同库目标/给出他库提示；切库不停，删库精确释放。
 - 后台长任务槽位满时只排队不拒绝；视口缩略图任务最高优先；扫描 / 后台缩略图与视口缩略图共享弹性池（ADR-0010）。
 - 页面没有「重新扫描」按钮；`POST /api/scan` 是 `forceReprobe` 强制全量入口。

@@ -9,8 +9,11 @@
  *
  * 命令形态保持不变（默认 download 模式，Copy 不删云端）：
  *   全量：<exe> --username <账号> --directory <库根>/icloud --domain cn
- *              --cookie-directory <库cookie目录> --set-exif-datetime
+ *              --cookie-directory <库cookie目录>
  *   增量：全量 + --until-found 20
+ *
+ * 2026-12-28 起不传 --set-exif-datetime：下载保持云端原片字节不变，缺日期 JPEG 不补写，
+ * 由目录/mtime 兜底；导入目录仍按导入链路规则补写 JPEG EXIF。
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { config } from '../config.js'
@@ -382,14 +385,13 @@ function spawnOnce(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc', start
   })
 }
 
-function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): void {
-  const state = syncStateOf(lib.id)
-  // 每次尝试重置输出尾部与进度计数：分类只分析本次尝试，阶段提示从本次尝试重新累计
-  rt.attemptLines = []
-  rt.listingIncompleteLine = null
-  rt.skippedExisting = 0
-  rt.lastActivityAt = Date.now()
-  state.retryAt = null
+/**
+ * 构造 icloudpd 下载参数（导出供单测锁定：不传 --set-exif-datetime）。
+ *
+ * iCloud 目录保持云端原片字节不变：补写 EXIF 会改变本地大小，导致后续云端删除清单
+ * 与云端记录大小对不上，也会被上游误判为未下载而重下副本。缺日期 JPEG 交给目录/mtime 兜底。
+ */
+export function buildSyncArgs(lib: LibraryRow, kind: 'full' | 'inc'): string[] {
   const args = [
     '--username',
     lib.account!,
@@ -399,10 +401,21 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
     'cn',
     '--cookie-directory',
     lib.cookie_dir,
-    '--set-exif-datetime',
   ]
   if (kind === 'inc') args.push('--until-found', String(Math.max(1, lib.until_found || 20)))
   if (lib.recent_limit > 0) args.push('--recent', String(lib.recent_limit))
+  return args
+}
+
+function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): void {
+  const state = syncStateOf(lib.id)
+  // 每次尝试重置输出尾部与进度计数：分类只分析本次尝试，阶段提示从本次尝试重新累计
+  rt.attemptLines = []
+  rt.listingIncompleteLine = null
+  rt.skippedExisting = 0
+  rt.lastActivityAt = Date.now()
+  state.retryAt = null
+  const args = buildSyncArgs(lib, kind)
 
   // 搬运期间 watcher 原地切到落位采集模式（保持监听常驻、不重建底层句柄）：
   // 不派发整库扫描，只把写完稳定的媒体文件路径交给投递泵，按事件驱动增量登记（ADR-0014）；
