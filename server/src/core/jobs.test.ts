@@ -8,12 +8,20 @@
  */
 import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
-import { activeJob, busyKinds, isAnyJobBusy, isJobBusy, JOB_LABEL, JOB_PRIORITY } from './jobs.js'
-import { importState, resetImportState } from '../import/state.js'
+import {
+  activeJob,
+  busyKinds,
+  isAnyJobBusy,
+  isJobBusy,
+  jobStateToken,
+  JOB_LABEL,
+  JOB_PRIORITY,
+} from './jobs.js'
+import { importState, importStateOf, resetImportState } from '../import/state.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
 import { cloudDiffState, resetCloudDiffState } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
-import { scanProgress } from '../scanner/state.js'
+import { scanProgress, scanProgressOf } from '../scanner/state.js'
 
 /** 每个用例前后把五份状态清干净：这些都是模块级单例，测试之间会互相污染 */
 function resetAll(): void {
@@ -147,5 +155,31 @@ test('jobs: busyKinds 五项齐全且与 isJobBusy 同源', () => {
 test('jobs: JOB_LABEL 五种任务都有中文短名', () => {
   for (const kind of JOB_PRIORITY) {
     assert.ok(JOB_LABEL[kind] && JOB_LABEL[kind].length >= 2, `${kind} 缺文案`)
+  }
+})
+
+test('jobs: jobStateToken 拼接扫描/导入状态，显式库 id 不读当前作用域', () => {
+  resetAll()
+  scanProgress.status = 'done'
+  importState.status = 'running'
+  assert.equal(jobStateToken(), 'done:running')
+  resetAll()
+
+  const scanA = scanProgressOf(903)
+  const impA = importStateOf(903)
+  const scanB = scanProgressOf(904)
+  const impB = importStateOf(904)
+  try {
+    scanA.status = 'scanning'
+    impA.status = 'running'
+    scanB.status = 'idle'
+    impB.status = 'idle'
+    assert.equal(jobStateToken(903), 'scanning:running')
+    assert.equal(jobStateToken(904), 'idle:idle')
+  } finally {
+    scanA.status = 'idle'
+    impA.status = 'idle'
+    scanB.status = 'idle'
+    impB.status = 'idle'
   }
 })

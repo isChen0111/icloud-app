@@ -7,7 +7,10 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { VerdictStore, VERDICT_TTL_MS } from './verdicts.js'
+import { runWithLibrary } from '../core/libraryRuntime.js'
+import { disposeMigrateLibrary } from './index.js'
+import { migrateStateOf } from './state.js'
+import { VerdictStore, VERDICT_TTL_MS, verdictStore } from './verdicts.js'
 
 test('写入后能取到；过期视为没有', () => {
   const s = new VerdictStore()
@@ -70,4 +73,29 @@ test('clear 之后一条不剩（删库/切库路径）', () => {
   s.clear()
   assert.deepEqual(s.snapshot(1000), [])
   assert.equal(s.lastUpdatedAt, null)
+})
+
+test('disposeMigrateLibrary 同时释放迁移状态与预检结论缓存', () => {
+  const lib = {
+    libraryId: 915,
+    root: '/tmp/migrate-dispose-test/PhotoLib',
+    cacheDir: '/tmp/migrate-dispose-test/cache',
+    dbPath: '/tmp/migrate-dispose-test/cache/library.db',
+    cookieDir: '/tmp/migrate-dispose-test/cookies',
+  }
+  try {
+    migrateStateOf(915).status = 'running'
+    runWithLibrary(lib, () => {
+      verdictStore.bindLibrary(915)
+      verdictStore.set(1, { kind: 'ok', at: Date.now(), runId: 'r1' })
+      assert.equal(verdictStore.snapshot().length, 1)
+    })
+
+    disposeMigrateLibrary(915)
+
+    assert.equal(migrateStateOf(915).status, 'idle')
+    runWithLibrary(lib, () => assert.deepEqual(verdictStore.snapshot(), []))
+  } finally {
+    disposeMigrateLibrary(915)
+  }
 })

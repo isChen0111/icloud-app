@@ -83,8 +83,13 @@ test('db/duplicateMarks.ts 只依赖 db 层内部模块', () => {
   assert.deepEqual(hits, [], `db/duplicateMarks.ts 不应反向依赖 db 之外：${hits.join(', ')}`)
 })
 
-test('scanner 之外的非测试代码只能经 scanner/facade.ts 使用监听与增量登记泵', () => {
-  const guarded = new Set(['scanner/watcher', 'scanner/registrationPump'])
+test('scanner 之外的非测试代码只能经 scanner/facade.ts 使用扫描、监听与删除入口', () => {
+  const guarded = new Set([
+    'scanner/index',
+    'scanner/reconcile',
+    'scanner/watcher',
+    'scanner/registrationPump',
+  ])
   const hits: string[] = []
   for (const file of walkTs('.')) {
     if (isUnder(file, 'scanner')) continue
@@ -115,4 +120,15 @@ test('icloudpd/sync.ts 不直接依赖其他业务模块（启动互斥经 core/
     offenders(['icloudpd/sync.ts'], ['assets', 'import', 'clouddiff', 'migrate', 'libraries', 'routes']),
     [],
   )
+})
+
+test('libraries/counts.ts 不直接读取业务任务状态（状态 token 经 core/jobs 统一读取）', () => {
+  assert.deepEqual(offenders(['libraries/counts.ts'], [...BUSINESS_DIRS, 'scanner']), [])
+})
+
+test('libraries/deleteFlow.ts 只经 migrate/index.ts 公开入口清理迁移运行时', () => {
+  const hits = relativeImportsOf('libraries/deleteFlow.ts')
+    .map((spec) => resolveImport('libraries/deleteFlow.ts', spec))
+    .filter((target) => isUnder(target, 'migrate') && target !== 'migrate/index')
+  assert.deepEqual(hits, [], `删库流程不得引用 migrate 内部模块：${hits.join(', ')}`)
 })

@@ -20,8 +20,7 @@ import { getDb } from '../db/index.js'
 import { getCurrentLibrary } from '../context.js'
 import type { LibraryRow } from '../db/libraries.js'
 import { cookieExists } from '../icloudpd/auth.js'
-import { deleteAssetById, scanProgress } from '../scanner/index.js'
-import { runLibraryScan } from '../scanner/facade.js'
+import { deleteLibraryAsset, runLibraryScan, scanProgress } from '../scanner/facade.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { collectCloudInventory, cancelInventory, type InventoryResult } from './inventory.js'
 import { matchCloudDiff, type LocalAssetInput } from './match.js'
@@ -440,7 +439,7 @@ function applyCleanupOwned(lib: LibraryPaths, runId: string, ids: number[]): App
   // DB 行最后删：文件都处理干净了才动记录（与 DELETE /api/assets 的不变量一致）
   if (deletedIds.length > 0) {
     const tx = db.transaction((list: number[]) => {
-      for (const id of list) deleteAssetById(id)
+      for (const id of list) deleteLibraryAsset(id)
     })
     tx(deletedIds)
     deleted = deletedIds.length

@@ -19,8 +19,7 @@ import { invalidateDataVersionCache } from '../db/dataVersion.js'
 import { clearDuplicateReviewCache } from '../assets/duplicates.js'
 import { deleteLibrary, listLibraries, type LibraryRow } from '../db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
-import { closeLibraryWatch, stopLibraryWatch } from '../scanner/facade.js'
-import { disposeScanLibrary } from '../scanner/index.js'
+import { closeLibraryWatch, disposeLibraryScan, stopLibraryWatch } from '../scanner/facade.js'
 import { disposeScanState } from '../scanner/state.js'
 import {
   clearThumbnailQueue,
@@ -33,8 +32,7 @@ import { disposeImportState, requestImportCancel } from '../import/state.js'
 import { disposeCloudDiffState } from '../clouddiff/state.js'
 import { clearActiveReport } from '../clouddiff/store.js'
 import { cancelInventory } from '../clouddiff/inventory.js'
-import { disposeMigrateState } from '../migrate/state.js'
-import { disposeVerdictStore } from '../migrate/verdicts.js'
+import { disposeMigrateLibrary } from '../migrate/index.js'
 import { cancelCloudDelete } from '../icloudpd/cloudDelete.js'
 import { stopAuthForLibrary } from '../icloudpd/auth.js'
 import { assertIdle } from '../core/jobs.js'
@@ -87,15 +85,14 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
 
       // ③ 清理该库任务队列与内存状态（按 libraryId，不影响任何其他库）
       disposeThumbnailLedger(lib.id)
-      disposeScanLibrary(lib.id)
+      disposeLibraryScan(lib.id)
       clearActiveReport(lib.cache_dir)
       disposeSyncRuntime(lib.id)
       disposeSyncState(lib.id)
       disposeScanState(lib.id)
       disposeImportState(lib.id)
       disposeCloudDiffState(lib.id)
-      disposeMigrateState(lib.id)
-      disposeVerdictStore(lib.id)
+      disposeMigrateLibrary(lib.id)
       forgetLibraryActivation(lib.id)
 
       // ④ 删除磁盘目录（缓存永远删；照片根可选）。Windows 上文件可能被短暂占用：

@@ -14,7 +14,7 @@ import { listLibraries, getLibraryById } from './db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from './core/libraryRuntime.js'
 import { closeDb } from './db/index.js'
 import { wakeThumbnailQueue, waitForThumbnailIdle } from './pipeline/queue.js'
-import { runScan, scanProgress } from './scanner/index.js'
+import { runLibraryScan, scanProgress } from './scanner/facade.js'
 import { createLogger } from './core/logger.js'
 
 const log = createLogger('scan-cli')
@@ -49,8 +49,9 @@ function resolveTargetLibrary() {
 const lib = resolveTargetLibrary()
 log.info(`照片库：#${lib.id} ${lib.name} → ${lib.library_root}`)
 
-runWithLibrary(libraryPathsOf(lib), () => {
-  runScan('manual', { enqueueThumbnails: !noThumbs })
+const paths = libraryPathsOf(lib)
+runWithLibrary(paths, () => {
+  runLibraryScan(paths, 'manual', { enqueueThumbnails: !noThumbs })
     .then(async () => {
       log.info('扫描完成。', scanProgress)
       if (!noThumbs) {

@@ -19,11 +19,11 @@
  *     `currentTask()` 完全一致。这顺序不是美学问题——同一时刻可能真的有两个状态为真
  *     （导入收尾时自己的那次扫描还在跑），顶栏必须显示用户更关心的那个。
  */
-import { importState } from '../import/state.js'
+import { importState, importStateOf } from '../import/state.js'
 import { syncState } from '../icloudpd/state.js'
 import { cloudDiffState } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
-import { scanProgress, pendingScanCountOf } from '../scanner/state.js'
+import { scanProgress, scanProgressOf, pendingScanCountOf } from '../scanner/state.js'
 
 /** 五种长任务。同一时刻最多一个「主导」任务（见下方优先级） */
 export type JobKind = 'import' | 'sync' | 'clouddiff' | 'migrate' | 'scan'
@@ -126,6 +126,20 @@ export function busyKinds(): Record<JobKind, boolean> {
 /** 是否有任一长任务在跑（不看是谁） */
 export function isAnyJobBusy(): boolean {
   return JOB_PRIORITY.some((kind) => BUSY[kind].busy())
+}
+
+/**
+ * 扫描 / 导入状态 token（计数缓存等只读快照用）。
+ *
+ * 传 `libraryId` 时直接读该库自己的状态，不依赖请求作用域——库列表与管理台会一次
+ * 展示多个库，不能在无作用域或别的库作用域里读代理状态；不传时读当前作用域代理
+ * （无作用域会抛 LIBRARY_SCOPE_MISSING）。与 `countCacheToken` 约定的格式保持
+ * `${scan.status}:${imp.status}` 不变。
+ */
+export function jobStateToken(libraryId?: number | null): string {
+  const scan = libraryId != null ? scanProgressOf(libraryId) : scanProgress
+  const imp = libraryId != null ? importStateOf(libraryId) : importState
+  return `${scan.status}:${imp.status}`
 }
 
 /**

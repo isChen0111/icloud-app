@@ -40,8 +40,8 @@ import {
   type DeleteEntry,
 } from '../icloudpd/deleteList.js'
 import { collectMoveFixups, getFixups, newBatchId, writeBatch } from './store.js'
-import { isMigrateCancelled, migrateState, resetMigrateState } from './state.js'
-import { verdictStore } from './verdicts.js'
+import { disposeMigrateState, isMigrateCancelled, migrateState, resetMigrateState } from './state.js'
+import { disposeVerdictStore, verdictStore } from './verdicts.js'
 import { classifyTarget } from './target.js'
 import type {
   ApplyOutcome,
@@ -62,8 +62,11 @@ export function clearPrecheck(): void {
   verdictStore.clear()
 }
 
-/** 删除库时释放该库的预检结论存储（避免内存中残留已删库的结论） */
-export { disposeVerdictStore } from './verdicts.js'
+/** 删除库时统一释放该库的迁移运行时与预检结论（公开清理入口，调用方不碰内部存储） */
+export function disposeMigrateLibrary(libraryId: number): void {
+  disposeMigrateState(libraryId)
+  disposeVerdictStore(libraryId)
+}
 
 /** 本次运行的临时目录（清单文件 + 空探针目录），结束即删 */
 function runTmpDir(cacheDir: string, runId: string): string {

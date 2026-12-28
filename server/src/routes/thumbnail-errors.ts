@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { getDb } from '../db/index.js'
 import { enqueueAsset, wakeThumbnailQueue, type EnqueueItem } from '../pipeline/queue.js'
-import { scanProgress } from '../scanner/index.js'
+import { scanProgress } from '../scanner/facade.js'
 
 interface Selection {
   all: boolean

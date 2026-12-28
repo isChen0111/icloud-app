@@ -10,6 +10,10 @@
  *
  * 新增按库资源时的做法：按 `dispose<X>(libraryId)` 命名导出，并接入 deleteFlow.ts
  * （同时把忙碌判断加入 core/jobs.ts 的 BUSY 表）。
+ *
+ * 允许经公开清理入口间接调用（如 `scanner/facade.ts` 的 `disposeLibraryScan`
+ * 转调 `disposeScanLibrary`）：必须在下方 allowlist 中显式登记入口名，且入口函数
+ * 实现与 deleteFlow 调用两处都要能静态对上，新函数默认仍要求直接接入。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -19,6 +23,16 @@ import { fileURLToPath } from 'node:url'
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DELETE_FLOW = path.join(SRC, 'libraries', 'deleteFlow.ts')
+
+/**
+ * 显式登记「经公开清理入口间接调用」的 dispose 函数 → 入口函数名。
+ * 入口必须被 deleteFlow 调用，且其实现内部确实调用了对应 dispose，任一处缺失都算漏清理。
+ */
+const VIA_PUBLIC_ENTRY: Record<string, string> = {
+  'migrate/state.ts → disposeMigrateState': 'disposeMigrateLibrary',
+  'migrate/verdicts.ts → disposeVerdictStore': 'disposeMigrateLibrary',
+  'scanner/index.ts → disposeScanLibrary': 'disposeLibraryScan',
+}
 
 function stripComments(source: string): string {
   let inBlock = false
@@ -67,18 +81,32 @@ test('删库守卫：所有按库 dispose<X>(libraryId) 导出都已接入 delet
   const deleteFlowCode = stripComments(fs.readFileSync(DELETE_FLOW, 'utf8'))
   const missing: string[] = []
   const discovered: string[] = []
+  const files = sourceFiles()
+    .filter((file) => file !== DELETE_FLOW)
+    .map((file) => ({
+      file,
+      rel: path.relative(SRC, file).replace(/\\/g, '/'),
+      code: stripComments(fs.readFileSync(file, 'utf8')),
+    }))
 
-  for (const file of sourceFiles()) {
-    if (file === DELETE_FLOW) continue
-    const code = stripComments(fs.readFileSync(file, 'utf8'))
+  /** 入口函数必须被 deleteFlow 调用，且实现所在文件内确实调用了对应 dispose */
+  function coveredByPublicEntry(entryName: string, disposeName: string): boolean {
+    if (!new RegExp(`\\b${entryName}\\s*\\(`).test(deleteFlowCode)) return false
+    const entryDef = new RegExp(`export\\s+function\\s+${entryName}\\s*\\(`)
+    return files.some(({ code }) => entryDef.test(code) && new RegExp(`\\b${disposeName}\\s*\\(`).test(code))
+  }
+
+  for (const { rel, code } of files) {
     const re = /export\s+function\s+(dispose[A-Z]\w*)\s*\(\s*libraryId\b/g
     let m: RegExpExecArray | null
     while ((m = re.exec(code)) !== null) {
       const name = m[1]!
       discovered.push(name)
-      if (!new RegExp(`\\b${name}\\s*\\(`).test(deleteFlowCode)) {
-        missing.push(`${path.relative(SRC, file)} → ${name}`)
-      }
+      const key = `${rel} → ${name}`
+      if (new RegExp(`\\b${name}\\s*\\(`).test(deleteFlowCode)) continue
+      const entryName = VIA_PUBLIC_ENTRY[key]
+      if (entryName && coveredByPublicEntry(entryName, name)) continue
+      missing.push(key)
     }
   }
 
