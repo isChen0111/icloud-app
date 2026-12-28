@@ -446,8 +446,12 @@ test('startSync：authed 且 cookie 在盘 → 放行（守卫不得过度拦截
     config.icloudpdExe = path.join(dir, 'no-such-icloudpd.exe')
     const r = startSync(getLibraryById(994)!, 'full')
     assert.equal(r.ok, true, '正常库必须能启动，否则守卫就是过度拦截')
-    // 等 spawn 的 error 事件落定，避免异步状态写进后续用例
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // spawn 失败要经过取槽位 → error 事件 → 收尾扫描 → error 终态，不能用固定延时假定落定时刻；
+    // 并发跑全量测试时 50ms 会被机器负载拖过，这里轮询到终态再断言。
+    for (let i = 0; i < 1000; i++) {
+      if (syncStateOf(994).status === 'error') break
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
     assert.equal(syncStateOf(994).status, 'error')
   } finally {
     config.icloudpdExe = prevExe
