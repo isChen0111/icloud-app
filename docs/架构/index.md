@@ -1,13 +1,13 @@
 # 00 · 架构总览
 
 > 状态：现行  
-> 最后校验日期：2026-12-25  
-> 对应代码范围/提交：main `a07bf79` + 分支 `refactor/decouple-thumbnail-queue`（ADR-0014 第 1、2 步，待合并）  
+> 最后校验日期：2026-12-29
+> 对应代码范围/提交：main `5b29616`（2026-12-29）  
 > 唯一事实源声明：本目录是系统架构的唯一事实源；长期决策见 `docs/adr/`，运行环境/配置见 `docs/参考/`，踩坑与分析细节见 `docs/参考/踩坑与实测.md` 与归档设计文档。schema/路由/环境变量默认值以代码为准，本目录不复述清单。
 
 ## 读法
 
-本目录把原单页架构 HTML（`docs/archive/架构设计文档.html`，只读）拆成 5 篇，每篇只讲一类职责；凡与旧 HTML 冲突，以本目录与代码为准。
+本目录把原单页架构 HTML 拆成 5 篇，每篇只讲一类职责；原单页 HTML 已清理（git 历史可查），现行口径以本目录与代码为准。
 
 | 篇 | 回答什么 |
 |---|---|
@@ -43,9 +43,9 @@
 │ 权限矩阵 → 审计(onResponse) → 路由                             │
 ├───────────────────────────────────────────────────────────────┤
 │ 领域层                                                        │
-│ scanner · import · icloudpd · clouddiff · migrate · assets    │
-│ pipeline(thumbnail/detailCache) · metadata · libraries · search│
-│ jobs（任务总线，只读各领域 state）· cancelAll                  │
+│ scanner（经 facade 暴露能力）· import · icloudpd · clouddiff  │
+│ migrate · assets · libraries · media · pipeline · metadata     │
+│ search · jobs（任务总线/互斥守卫，只读各领域 state）· cancelAll│
 ├───────────────────────────────────────────────────────────────┤
 │ 数据层                                                        │
 │ meta.db（用户/会话/库/审计/迁移账本）                         │
@@ -55,6 +55,13 @@
 ```
 
 **核心原则**：把计算提前到入库阶段（一次扫描生成元数据，缩略图按需/后台预热）；渲染交给前端虚拟化（只挂视口附近节点）；传输降为零（本地磁盘 + Range）。安全与删除单独一层：写操作统一过权限矩阵，凡动云端原件前必须先过本机变更检测（见 `docs/adr/0003`）。
+
+**后端分层与依赖方向（2026-12-28 收口）**：
+
+- 业务层（import / icloudpd / clouddiff / migrate / assets / libraries / routes）使用扫描、监听、单条删除与删库扫描清理时只经 `scanner/facade.ts`；`core/layerBoundaries.test.ts` 静态守卫禁止 `scanner/` 之外的非测试代码直接 import `scanner/index.ts`、`scanner/reconcile.ts`、`scanner/watcher.ts`、`scanner/registrationPump.ts`。
+- 云端删除适配统一在 `icloudpd/cloudDelete.ts`、`deleteList.ts`、`deleteArgs.ts`（不在 `migrate/`），禁止反向依赖业务模块；跨业务共享小能力在 `core/fsOps.ts`、`media/livePair.ts`、`db/duplicateMarks.ts`、`utils/date.ts`。
+- 启动/删除/登录互斥判定集中经 `core/jobs.ts`：`assertCanStart()`（import / sync / clouddiff / migrate 预检）、`assertIdle()`（删除/转移/删照片/迁移执行与补搬）、`authStartConflict()`（登录启动 vs 云端对齐/同步）、`jobStateToken()`（库计数缓存）；同库 `sync`/`import`/`migrate`/`clouddiff` 由 `core/libraryOperationLease.ts` 单写者租约最终兜底。路由不再手写状态检查。
+- 依赖方向守卫还覆盖：`media` 不依赖业务或 `scanner`；`migrate` 不依赖 `assets`/`import`/`clouddiff`/`libraries`/`routes`；`icloudpd/sync` 不依赖其他业务；`assets/dto` 保持纯转换。未排期的前端大组件拆分与 `libraries/deleteFlow.ts` 对其他领域清理 API 的直接引用记为待办（见 `docs/设计/业务与技术能力分层-待办.md`），不是现状缺失。
 
 ## 请求生命周期
 
@@ -125,6 +132,6 @@
 | 配置与环境变量 | `docs/参考/配置与环境变量.md`、`server/.env.example`、`server/src/config.ts` |
 | HTTP API | `docs/参考/API.md`、`server/src/routes/` |
 | 踩坑/黑盒行为/实测 | `docs/参考/踩坑与实测.md` |
-| 历史过程文档 | `docs/archive/`（只读） |
+| 历史过程文档 | `docs/archive/`（只读；过期项按 `docs/README.md` 归档约定清理） |
 
 开发闸门 `scripts/check.sh`：Prettier 检查 → 文档校验 → 三条 grep 守卫（HTTP 出站口/组件只经 client/删资产行唯一入口）→ 后端 typecheck + build + 全量测试 → 前端 vue-tsc + vitest → 前端 build；推送到 GitHub 或 PR 后由 `.github/workflows/ci.yml` 在 `windows-latest` 上自动跑同一脚本。`vue-tsc` 不解析模板表达式，构建步骤不可省；测试数量不写进文档，以命令输出为准。

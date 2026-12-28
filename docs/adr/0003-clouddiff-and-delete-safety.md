@@ -1,7 +1,7 @@
 # ADR-0003：云端对齐与删除安全边界
 
 - 状态：已采纳（2026-12-17 校验）
-- 相关代码：`server/src/clouddiff/`、`server/src/media/localVerify.ts`、`server/src/migrate/`、`server/src/routes/assets.ts`
+- 相关代码：`server/src/clouddiff/`、`server/src/media/localVerify.ts`、`server/src/migrate/`、`server/src/icloudpd/cloudDelete.ts`、`server/src/icloudpd/deleteList.ts`、`server/src/icloudpd/deleteArgs.ts`、`server/src/routes/assets.ts`
 - 相关文档：`docs/产品定位.md`、`docs/参考/踩坑与实测.md`
 
 ## 背景

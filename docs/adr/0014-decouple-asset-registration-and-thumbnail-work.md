@@ -1,6 +1,6 @@
 # ADR-0014：扫描登记、缩略图工作队列与照片墙刷新解耦
 
-- 状态：已采纳（2026-12-25，分阶段实施；第 1~4 步与事件驱动修订已落地，待用户验收）
+- 状态：已采纳（2026-12-25，分阶段实施；第 1~4 步与事件驱动修订已落地并验收合并）
 - 相关代码（现状与后续改动）：`server/src/scanner/index.ts`、`server/src/scanner/incremental.ts`、`server/src/scanner/registrationPump.ts`、`server/src/scanner/watcher.ts`、`server/src/media/livePair.ts`、`server/src/pipeline/queue.ts`、`server/src/pipeline/thumbnails.ts`、`server/src/core/resourceScheduler.ts`、`server/src/import/index.ts`、`server/src/import/fsImport.ts`、`server/src/icloudpd/sync.ts`、`web/src/stores/tasks.ts`、`web/src/stores/assets.ts`、`web/src/composables/useLazyImage.ts`
 - 相关文档：ADR-0002（扫描清单与 watcher）、ADR-0008（dataVersion）、ADR-0009（搬运期暂停 watcher 与自适应预览扫描，**该决策已被本文取代**，仅存历史记录）、ADR-0010（弹性 QoS 调度）
 

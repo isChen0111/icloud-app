@@ -1,6 +1,6 @@
 # ADR-0015：依赖治理与自研边界
 
-- 状态：已采纳（2026-12-28；安全依赖升级与 Node 26 基线分阶段实施）
+- 状态：已采纳（2026-12-28；安全依赖升级、Node 26 基线与前端日常补丁已落地，icloudpd 1.37.0 已升级；B1/B2/B3/B6/B7 仍观察/排期，执行进展见评审文档）
 - 相关代码：`server/package.json`、`server/package-lock.json`、`web/package.json`、`web/package-lock.json`、`package.json`、`.github/workflows/ci.yml`、`scripts/build-release.ps1`、`server/src/metadata/mp4Probe.ts`、`server/src/metadata/dateResolver.ts`、`server/src/core/resourceScheduler.ts`、`server/src/core/resources.ts`、`server/src/pipeline/thumbnailScheduler.ts`、`web/src/composables/useLazyImage.ts`、`web/src/composables/gridThumbnailScheduler.ts`、`server/src/icloudpd/progress.ts`、`server/src/icloudpd/downloadActivity.ts`
 - 相关文档：评审证据与分级清单见 [项目代码与依赖长期方案评审-2026-12-28.md](../设计/项目代码与依赖长期方案评审-2026-12-28.md)；相关 ADR：ADR-0001（日期口径）、ADR-0005（先测量后优化）、ADR-0010（弹性 QoS 调度）、ADR-0014（资产登记与缩略图解耦）；相关参考：[技术栈与运行环境.md](../参考/技术栈与运行环境.md)、[第三方二进制升级流程.md](../参考/第三方二进制升级流程.md)
 
