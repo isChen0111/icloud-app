@@ -1,13 +1,13 @@
 # 项目上下文快照（状态卡）
 
 > 状态：现行  
-> 最后校验日期：2026-12-28  
-> 对应代码范围/提交：`main` `1b3c1a8`（历史补写清理已验收合并）；后续以 `git log` 为准
+> 最后校验日期：2026-12-29
+> 对应代码范围/提交：`main` 已推送 `origin/main`（包含历史补写清理合并 `1b3c1a8`）；后续以 `git log` 为准
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：当前在 `main`，工作区干净；`fix/icloudpd-patched-heuristic` 已验收合并并删除；无其他未合并功能分支；本地 `main` 领先 `origin/main`，按用户要求暂未推送。
+- 分支与工作区：当前在 `main`，工作区干净；`fix/icloudpd-patched-heuristic` 已验收合并并删除；无其他未合并功能分支；`main` 已推送至 `origin/main`。
 - 已完成（2026-12-28，均已合并 `main`）：
   - iCloud 下载不传 `--set-exif-datetime`、不做收尾补写，保持原片字节一致；导入链路保留缺日期 JPEG EXIF 补写并限定 `EXIF:` 分组（避免多余 XMP）；设置页与 ADR-0001/架构文档同步混合口径；已验收合并，全量检查通过。
   - 历史补写 EXIF 清理与识别规则修订（已验收合并 `main`，`1b3c1a8`）：lib1 102 条中 8 条与 lib3 58 条（共 66 张）用云端原片替换并同步 DB/manifest/FTS；lib1 其余 94 条经只读核对为原生照片，修正旧启发式（带 `Make`/`Model`/`Software`/XMP/曝光/GPS/实况 UUID 等原始元数据不再判为旧补写）后，将其数据库记录重分类为 `exif-datetime/high`（93 条 second、1 条 subsecond），`taken_at_*` 等字段不变；两个真实库 `exif-icloudpd-patched` 均为 0。重分类前已停服务并备份，账本与备份在 `data/_maintenance/20261228-exif-cleanup/`；验收通过：数据/接口 DTO 抽查、94 张原片解析回归（含 8 张隔离旧补写对照）、信息面板渲染、类型检查、前端 189 条测试与生产构建、格式/文档检查均通过；后端全量测试 790 通过、1 条 `sync.test.ts` 已知 50ms 时序偶发失败（单文件复跑 26/26 通过）。
@@ -22,7 +22,7 @@
 
 ## 二、下一步
 
-1. 当前无必须收尾项：历史补写 EXIF 清理已验收并合并 `main`（`1b3c1a8`），旧分支已清理；未推送远程（按用户要求暂缓）；维护材料与临时文件仍保留在 `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup`，待用户确认后清理。
+1. 当前无必须收尾项：历史补写 EXIF 清理已验收并合并 `main`（`1b3c1a8`），旧分支已清理，已推送 `origin/main`；维护材料与临时文件仍保留在 `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup`，待用户确认后清理。
 2. 明确待办：暂无（lib1/lib3 的 `exif-icloudpd-patched` 均为 0；后续如需修 `sync.test.ts` 的 50ms 时序抖动可单独立项）。
 3. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时一次联动升级（Vite 6→8、`@vitejs/plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5），先改工具链再修类型/测试。
