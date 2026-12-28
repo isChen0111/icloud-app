@@ -32,6 +32,9 @@ const VIA_PUBLIC_ENTRY: Record<string, string> = {
   'migrate/state.ts → disposeMigrateState': 'disposeMigrateLibrary',
   'migrate/verdicts.ts → disposeVerdictStore': 'disposeMigrateLibrary',
   'scanner/index.ts → disposeScanLibrary': 'disposeLibraryScan',
+  'scanner/state.ts → disposeScanState': 'disposeLibraryScan',
+  'icloudpd/sync.ts → disposeSyncRuntime': 'disposeSyncLibrary',
+  'icloudpd/state.ts → disposeSyncState': 'disposeSyncLibrary',
 }
 
 function stripComments(source: string): string {

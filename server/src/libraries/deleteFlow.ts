@@ -20,14 +20,12 @@ import { clearDuplicateReviewCache } from '../assets/duplicates.js'
 import { deleteLibrary, listLibraries, type LibraryRow } from '../db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
 import { closeLibraryWatch, disposeLibraryScan, stopLibraryWatch } from '../scanner/facade.js'
-import { disposeScanState } from '../scanner/state.js'
 import {
   clearThumbnailQueue,
   disposeThumbnailLedger,
   waitForLibraryThumbnailIdle,
 } from '../pipeline/queue.js'
-import { disposeSyncRuntime } from '../icloudpd/sync.js'
-import { disposeSyncState } from '../icloudpd/state.js'
+import { disposeSyncLibrary } from '../icloudpd/sync.js'
 import { disposeImportState, requestImportCancel } from '../import/state.js'
 import { disposeCloudDiffState } from '../clouddiff/state.js'
 import { clearActiveReport } from '../clouddiff/store.js'
@@ -87,9 +85,7 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       disposeThumbnailLedger(lib.id)
       disposeLibraryScan(lib.id)
       clearActiveReport(lib.cache_dir)
-      disposeSyncRuntime(lib.id)
-      disposeSyncState(lib.id)
-      disposeScanState(lib.id)
+      disposeSyncLibrary(lib.id)
       disposeImportState(lib.id)
       disposeCloudDiffState(lib.id)
       disposeMigrateLibrary(lib.id)

@@ -30,6 +30,7 @@ const {
   isSyncBusy,
   cancelSync,
   checkSyncStall,
+  disposeSyncLibrary,
 } = await import('./sync.js')
 const { getMetaDb, getLibraryById } = await import('../db/libraries.js')
 const { syncStateOf, resetSyncState } = await import('./state.js')
@@ -66,6 +67,16 @@ const lib: LibraryRow = {
   detail_cache_days: 90,
   owner_user_id: 1,
 }
+
+test('disposeSyncLibrary：释放运行时并清空该库同步状态', () => {
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'error'
+  syncStateOf(lib.id).message = '残留错误'
+  disposeSyncLibrary(lib.id)
+  const state = syncStateOf(lib.id)
+  assert.equal(state.status, 'idle')
+  assert.equal(state.message, '')
+})
 
 test('handleSyncExit：正常退出 0 → done + 完成时间', () => {
   resetSyncState(lib.id)
