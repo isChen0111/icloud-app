@@ -244,20 +244,10 @@ const totalCells = computed(() => {
   return cells
 })
 
-const sharedCells = computed(() => {
-  // 只画当前并发上限对应的格子；只有降额后运行数临时超过新上限时，才追加斜纹“超出上限”格。
-  const cap = live.value.sharedCapacity
-  const total = Math.max(cap, live.value.sharedRunning)
-  const cells: Array<'on' | 'over' | 'off'> = []
-  for (let i = 0; i < total; i++) {
-    if (i < live.value.sharedRunning) {
-      cells.push(i < cap ? 'on' : 'over')
-    } else {
-      cells.push('off')
-    }
-  }
-  return cells
-})
+/** 只有共享池上限小于总预算或降额后有任务待消化时才补充说明；健康且两者相等时第一排已足够 */
+const showSharedHint = computed(
+  () => live.value.overShared > 0 || live.value.sharedCapacity < live.value.totalCapacity,
+)
 
 function formatMs(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return '—'
@@ -572,7 +562,10 @@ const advRows = computed(() => {
           <div class="budget-body">
             <div class="bar-block">
               <div class="bar-label">
-                <span>总并发占用（视口缩略图 + 扫描 + 全库缩略图预热）</span>
+                <span class="bar-label-main">
+                  总并发占用（视口缩略图 + 扫描 + 全库缩略图预热）
+                  <span class="shared-limit-chip">共享池上限 {{ live.sharedCapacity }}</span>
+                </span>
                 <b
                   >运行 {{ live.runningTotal }} / {{ live.totalCapacity
                   }}{{ live.hasLive && live.idle > 0 ? ` · 空闲 ${live.idle}` : '' }}</b
@@ -587,31 +580,15 @@ const advRows = computed(() => {
                 <span class="legend-item"><i class="legend-dot bg"></i>全库缩略图预热</span>
                 <span class="legend-item"><i class="legend-dot idle"></i>空闲 / 未占用</span>
               </div>
-            </div>
-
-            <div class="bar-block">
-              <div class="bar-label">
-                <span>共享池占用（扫描 + 全库缩略图预热，不含视口缩略图）</span>
-                <b>运行 {{ live.sharedRunning }} / 当前上限 {{ live.sharedCapacity }}</b>
-              </div>
-              <div class="seg-bar">
-                <span
-                  v-for="(seg, idx) in sharedCells"
-                  :key="`s-${idx}`"
-                  class="seg"
-                  :class="`shared-${seg}`"
-                ></span>
-              </div>
-              <div class="shared-caption" :class="{ warn: live.overShared > 0 }">
+              <div v-if="showSharedHint" class="shared-caption" :class="{ warn: live.overShared > 0 }">
                 <template v-if="live.overShared > 0">
-                  共享池运行中 <b>{{ live.sharedRunning }}</b> 个，高于新上限
-                  <b>{{ live.sharedCapacity }}</b>：
-                  不抢占运行中任务，待其自然结束后按新上限派发（斜纹格表示超出新上限、待消化）。
+                  共享池运行中 <b>{{ live.sharedRunning }}</b> 个，高于当前上限
+                  <b>{{ live.sharedCapacity }}</b>： 不抢占运行中任务，待其自然结束后按新上限派发。
                 </template>
                 <template v-else>
-                  共享池当前运行 <b>{{ live.sharedRunning }}</b> 个，当前上限
-                  <b>{{ live.sharedCapacity }}</b>（最大 {{ live.sharedMax }}）。
-                  视口缩略图不占用共享池并发，仅受总并发预算 {{ live.totalCapacity }} 约束。
+                  共享池当前上限 <b>{{ live.sharedCapacity }}</b>，低于总并发预算
+                  <b>{{ live.totalCapacity }}</b>： 差额留给视口缩略图优先使用；扫描与全库缩略图预热共运行
+                  <b>{{ live.sharedRunning }}</b> 个。
                 </template>
               </div>
             </div>
@@ -868,9 +845,6 @@ const advRows = computed(() => {
   --pt-teal: var(--chart-scan);
   --pt-violet: var(--chart-background);
   --pt-seg-idle: var(--chart-idle);
-  --pt-seg-shared: var(--chart-shared);
-  --pt-seg-stripe-a: var(--chart-stripe-a);
-  --pt-seg-stripe-b: var(--chart-stripe-b);
   --pt-chip-bg: var(--chip-bg);
   --pt-chip-selected: var(--chip-selected);
   --pt-metric-bg: var(--metric-bg);
@@ -1359,9 +1333,29 @@ const advRows = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 4px;
   color: var(--text-3);
   font-size: 9.5px;
+}
+.bar-label-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.shared-limit-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--pt-border-soft);
+  border-radius: 999px;
+  background: var(--pt-soft);
+  color: var(--text-2);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 .bar-label b {
   color: var(--text-2);
@@ -1388,21 +1382,6 @@ const advRows = computed(() => {
   background: var(--pt-violet);
 }
 .seg.idle {
-  background: var(--pt-seg-idle);
-}
-.seg.shared-on {
-  background: var(--pt-seg-shared);
-}
-.seg.shared-over {
-  background: repeating-linear-gradient(
-    135deg,
-    var(--pt-seg-stripe-a),
-    var(--pt-seg-stripe-a) 3px,
-    var(--pt-seg-stripe-b) 3px,
-    var(--pt-seg-stripe-b) 6px
-  );
-}
-.seg.shared-off {
   background: var(--pt-seg-idle);
 }
 .legend {
