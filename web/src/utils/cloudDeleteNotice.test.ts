@@ -1,6 +1,6 @@
 /**
  * 云端删除等待提示文案与结果说明：
- * - 等待 30 秒后原地更新为“可能正在重扫”，包含不要重复点击/关闭页面的建议；
+ * - 等待 30 秒后原地更新为“可能正在重扫”，给出 3–5 分钟预期与“无需重复点击/关闭页面不中断后台”的说明；
  * - 结果里有 cloud='missing' 时才说明触发过全库重扫。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -29,13 +29,14 @@ afterEach(() => {
 })
 
 describe('cloudDeleteNotice', () => {
-  it('等待提示说明可能正在重扫，并建议不要重复点击或关闭页面', () => {
+  it('等待提示说明可能正在重扫及预计耗时，并解释无需重复点击、关闭页面不中断后台', () => {
     const message = cloudDeleteRescanHintMessage()
     expect(message).toContain('30 秒')
     expect(message).toContain('可能正在重扫 iCloud 相册')
-    expect(message).toContain('请勿重复点击或关闭页面')
-    expect(CLOUD_DELETE_RESCAN_HINT_DETAIL).toContain('3–5 分钟')
-    expect(CLOUD_DELETE_RESCAN_HINT_DETAIL).toContain('完成后会自动提示结果')
+    expect(message).toContain('通常需要 3–5 分钟')
+    expect(message).not.toContain('请勿')
+    expect(CLOUD_DELETE_RESCAN_HINT_DETAIL).toContain('无需重复点击')
+    expect(CLOUD_DELETE_RESCAN_HINT_DETAIL).toContain('关闭页面不会中断后台删除，但会错过完成通知')
   })
 
   it('结果说明只在存在云端未找到匹配时出现，并给出条数与无需重复删除建议', () => {

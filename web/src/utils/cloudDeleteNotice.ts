@@ -3,7 +3,7 @@
  *
  * 背景：icloudpd 的 --delete-list 在清单里有条目匹配不上时，会自动重扫整个云端相册，
  * 耗时可能从十几秒变成 3–5 分钟。icloudpd 没有实时「开始重扫」信号，因此：
- *   - 等待超过 30 秒时把 loading 通知原地更新为「可能正在重扫」的提醒，并劝用户别重复点击/关页面；
+ *   - 等待超过 30 秒时把 loading 通知原地更新为「可能正在重扫」的提醒，说明通常需要 3–5 分钟；
  *   - 请求结束后若结果的 outcomes 里确实有 cloud='missing'，再明确说明本次触发过全库重扫。
  */
 import type { DeleteAssetOutcome } from '../api/assets'
@@ -13,11 +13,11 @@ import { toast } from '../stores/toast'
 export const CLOUD_DELETE_HINT_DELAY_MS = 30_000
 
 export function cloudDeleteRescanHintMessage(elapsedSeconds = CLOUD_DELETE_HINT_DELAY_MS / 1000): string {
-  return `云端仍在处理（已等待 ${elapsedSeconds} 秒）：可能正在重扫 iCloud 相册，请勿重复点击或关闭页面…`
+  return `云端仍在处理（已等待 ${elapsedSeconds} 秒）：可能正在重扫 iCloud 相册，通常需要 3–5 分钟，请耐心等待…`
 }
 
 export const CLOUD_DELETE_RESCAN_HINT_DETAIL =
-  '通常只需十几秒；如果清单里有照片在云端找不到匹配（例如已在手机端删除或改动），icloudpd 会自动重扫整个云端相册，通常需要 3–5 分钟。完成后会自动提示结果。'
+  '如果清单里有照片在云端找不到匹配（例如已在手机端删除或改动），icloudpd 会自动重扫整个云端相册，因此会比平时慢。完成后会自动提示结果，无需重复点击；关闭页面不会中断后台删除，但会错过完成通知。'
 
 /**
  * 结果回来后，若本次确实有云端未找到匹配的条目，生成耗时说明。
