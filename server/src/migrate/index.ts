@@ -29,7 +29,7 @@ import { acquireLibraryOperation, operationConflictMessage } from '../core/libra
 import { cookieExists } from '../icloudpd/auth.js'
 import { runScan, scanProgress } from '../scanner/index.js'
 import { markSelfMutations, startWatcher } from '../scanner/watcher.js'
-import { moveFileCrossSafe } from '../import/fsImport.js'
+import { moveFileCrossSafe } from '../core/fsOps.js'
 import { getDb } from '../db/index.js'
 import { verifyLocalFile } from '../media/localVerify.js'
 import { loadAssetsForMigrate, markAsImported, type AssetForMigrate } from './candidates.js'
