@@ -8,6 +8,7 @@
  *   - 对齐检查对齐的是「本地 icloud/ vs 云端」，只读云端、只动能回收区的本地文件；
  *   - 本模块是唯一会**主动写云端**（删除）的功能，参数白名单单独一份，互不引用。
  */
+import type { CloudDeleteSummary } from '../icloudpd/deleteList.js'
 
 /** 任务状态（与 clouddiff / import 保持同一套字面量，前端轮询逻辑可复用） */
 export type MigrateStatus = 'idle' | 'running' | 'done' | 'error' | 'cancelled'
@@ -78,16 +79,6 @@ export interface PrecheckItem {
   kind: VerdictKind
   /** 补充说明（同名大小、云端候选数等），前端折叠区展示 */
   detail?: string
-}
-
-/** 云端删除命令的汇总行解析结果 */
-export interface CloudDeleteSummary {
-  /** dry-run 下是 would_delete，真删时是 deleted */
-  deleted: number
-  notFound: number
-  failed: number
-  ambiguous: number
-  raw: string
 }
 
 export interface PrecheckReport {

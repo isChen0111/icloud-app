@@ -1,5 +1,8 @@
 /**
- * 视频迁移：跑 icloudpd 执行删除（dry-run / 真删）
+ * icloudpd 云端删除适配：跑 icloudpd 执行删除（dry-run / 真删）
+ *
+ * 视频迁移和照片墙删除云端共用这一条受控路径；实现只关心 icloudpd 命令与日志契约，
+ * 不读任何业务状态、不拼业务文案。
  *
  * 刻意与 clouddiff/inventory.ts 分开：那个是「只读清单」，这个是「唯一会写云端的进程」。
  * 两者共用的是 spawn 的细节（Windows 编码、杀进程树、超时），但**参数来源与安全边界完全不同**，
@@ -11,7 +14,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { config } from '../config.js'
-import { assertSafeDeleteArgs, buildDeleteArgs, type DeleteArgsInput } from './args.js'
+import { assertSafeDeleteArgs, buildDeleteArgs, type DeleteArgsInput } from './deleteArgs.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
 
 /** 删除超时：100 条在 CN 区实测秒级到分钟级，10 分钟足够；超时视为失败，不做「部分成功」推断 */
