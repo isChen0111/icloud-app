@@ -14,8 +14,7 @@
 import path from 'node:path'
 import { getDb } from '../db/index.js'
 import type { LibraryPaths } from '../core/libraryRuntime.js'
-import { deleteAssetById } from '../scanner/index.js'
-import { markLibrarySelfUnlinks } from '../scanner/facade.js'
+import { deleteLibraryAsset, markLibrarySelfUnlinks } from '../scanner/facade.js'
 import { removeCloudCopies, type RemovalAsset, type RemovalOutcome } from './cloudRemoval.js'
 import { selectDeletable, unlinkAssetFiles } from './fileOps.js'
 import { createLogger } from '../core/logger.js'
@@ -167,9 +166,9 @@ export async function runAssetDelete(
   // 这正是 2026-12-09 实测里「云端失败、本地却被删」的成因，别再只改上半截。
   const deletable = selectDeletable(rows, allowed, unlinkFailedIds)
   const delTx = db.transaction((existIds: number[]) => {
-    // 指向这些行的重复标记由 deleteAssetById 自己清（见 scanner/reconcile.ts 的注释）：
+    // 指向这些行的重复标记由扫描删除入口自己清（见 scanner/reconcile.ts 的注释）：
     // 那是不变量不是调用点的责任，这里再写一遍只会让人以为别处可能漏。
-    for (const id of existIds) deleteAssetById(id)
+    for (const id of existIds) deleteLibraryAsset(id)
   })
   delTx(deletable.map((r) => r.id))
 

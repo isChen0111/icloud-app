@@ -19,10 +19,11 @@
  * 边界：本文件只做能力编排，不读业务状态、不写业务文案；底层仍由
  * `scanner/watcher.ts`、`scanner/registrationPump.ts`、`scanner/index.ts` 实现。
  * `core/layerBoundaries.test.ts` 守卫会拦住 scanner 之外的非测试代码绕过本门面
- * 直接 import watcher 或 registrationPump。
+ * 直接 import `scanner/index.ts`、`scanner/reconcile.ts`、watcher 或 registrationPump。
  */
 import { runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
-import { runIncrementalRegister, runScan, type RunScanOptions } from './index.js'
+import { disposeScanLibrary, runIncrementalRegister, runScan, type RunScanOptions } from './index.js'
+import { deleteAssetById } from './reconcile.js'
 import { createRegistrationPump } from './registrationPump.js'
 import type { ScanSource } from './state.js'
 import {
@@ -36,6 +37,19 @@ import {
 
 export { scanProgress } from './state.js'
 export type { ScanSource } from './state.js'
+
+/**
+ * 删除单条资产记录：统一走扫描对账的删除入口，保证清理 FTS / 缩略图缓存 /
+ * 指向它的重复标记这件不变量不会在业务调用点遗漏。
+ */
+export function deleteLibraryAsset(id: number, cacheDir?: string): void {
+  deleteAssetById(id, cacheDir)
+}
+
+/** 删库时释放该库的扫描链（调用前由删库守卫确认该库无扫描在途） */
+export function disposeLibraryScan(libraryId: number): void {
+  disposeScanLibrary(libraryId)
+}
 
 /** 落位采集会话目前只服务两条事件驱动登记链路（同步下载 / 本机或上传导入） */
 export type SettledRegistrationSource = 'sync' | 'import'

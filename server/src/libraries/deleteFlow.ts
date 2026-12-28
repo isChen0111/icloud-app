@@ -19,8 +19,7 @@ import { invalidateDataVersionCache } from '../db/dataVersion.js'
 import { clearDuplicateReviewCache } from '../assets/duplicates.js'
 import { deleteLibrary, listLibraries, type LibraryRow } from '../db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
-import { closeLibraryWatch, stopLibraryWatch } from '../scanner/facade.js'
-import { disposeScanLibrary } from '../scanner/index.js'
+import { closeLibraryWatch, disposeLibraryScan, stopLibraryWatch } from '../scanner/facade.js'
 import { disposeScanState } from '../scanner/state.js'
 import {
   clearThumbnailQueue,
@@ -87,7 +86,7 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
 
       // ③ 清理该库任务队列与内存状态（按 libraryId，不影响任何其他库）
       disposeThumbnailLedger(lib.id)
-      disposeScanLibrary(lib.id)
+      disposeLibraryScan(lib.id)
       clearActiveReport(lib.cache_dir)
       disposeSyncRuntime(lib.id)
       disposeSyncState(lib.id)
