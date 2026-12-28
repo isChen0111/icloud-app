@@ -117,11 +117,17 @@ export interface DeleteAssetOutcome {
   note?: string
 }
 
+/**
+ * 含云端删除时前端等待上限：后端 icloudpd 删除超时 10 分钟，多留 1 分钟余量。
+ * 20 秒统一超时只适合普通接口，会在云端正常删除时误报超时并把后台请求留在运行。
+ */
+export const DELETE_CLOUD_TIMEOUT_MS = 11 * 60_000
+
 export function deleteAssets(ids: number[], deleteCloud = false): Promise<DeleteAssetsResult> {
   // 后端会返回可读文案（如「照片库扫描进行中，请稍候再删除照片」），del() 已按
   // error 字段透出——这也是它必须走统一出口的原因：手写 fetch 既没有超时，
   // 也不触发 401 兜底，删到一半被踢下线会停在「删除失败」上
-  return del('/assets', { ids, deleteCloud })
+  return del('/assets', { ids, deleteCloud }, deleteCloud ? DELETE_CLOUD_TIMEOUT_MS : undefined)
 }
 
 export type { AssetDto }

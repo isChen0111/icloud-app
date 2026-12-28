@@ -21,7 +21,7 @@ import InfoPanel from '../components/detail/InfoPanel.vue'
 import { useAssetStore } from '../stores/assets'
 import { useSearchStore } from '../stores/search'
 import { useFilterStore } from '../stores/filter'
-import { deleteAssets } from '../api/client'
+import { deleteAssets, RequestTimeoutError } from '../api/client'
 import { toast } from '../stores/toast'
 import DeleteConfirm from '../components/DeleteConfirm.vue'
 
@@ -198,7 +198,12 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
     toast.update(progress, {
       kind: 'error',
       message: err instanceof Error ? err.message : '删除失败，请检查后端服务',
-      detail: '照片和云端原片都还在原处。',
+      detail:
+        err instanceof RequestTimeoutError
+          ? deleteCloud
+            ? '后台可能仍在删除云端原片，请稍后刷新确认，不要立即重复删除。'
+            : '后台可能仍在处理，请稍后刷新确认后再重试。'
+          : '照片和云端原片都还在原处。',
     })
   } finally {
     deleting.value = false

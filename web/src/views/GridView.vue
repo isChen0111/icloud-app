@@ -17,7 +17,7 @@
  *    不在当前这面墙里，顶栏却仍显示已选 N 项」——删了都不知道删的是哪几张。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { deleteAssets } from '../api/client'
+import { deleteAssets, RequestTimeoutError } from '../api/client'
 import { useAssetStore } from '../stores/assets'
 import { useFilterStore } from '../stores/filter'
 import { useSearchStore } from '../stores/search'
@@ -285,7 +285,12 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
     toast.update(progress, {
       kind: 'error',
       message: err instanceof Error ? err.message : '删除失败，请检查后端服务',
-      detail: '照片和云端原片都还在原处，可以稍后重试。',
+      detail:
+        err instanceof RequestTimeoutError
+          ? deleteCloud
+            ? '后台可能仍在删除云端原片，请稍后刷新确认，不要立即重复删除。'
+            : '后台可能仍在处理，请稍后刷新确认后再重试。'
+          : '照片和云端原片都还在原处，可以稍后重试。',
     })
   } finally {
     deleting.value = false
