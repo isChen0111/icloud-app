@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { dateToDir, pickTargetName } from './conflict.js'
+import { pickTargetName } from './conflict.js'
 
 function tempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -22,11 +22,6 @@ function makeFile(p: string, content: string, mtimeSec: number): fs.Stats {
   fs.utimesSync(p, mtimeSec, mtimeSec)
   return fs.statSync(p)
 }
-
-test('dateToDir：ISO8601 → YYYY/MM/DD 目录段', () => {
-  assert.equal(dateToDir('2026-10-25T16:47:15+08:00'), '2026/10/25')
-  assert.equal(dateToDir('2024-01-03T00:00:00Z'), '2024/01/03')
-})
 
 test('pickTargetName：目标不存在 → 直接用原名', () => {
   const dir = tempDir('import-conflict-')

@@ -6,7 +6,7 @@
  *   ② `routes/libraries.ts` 的 `libraryBusyGuard()`：同一组判定，但多带「导入三个阶段」的文案分支
  *   ③ 各 domain 模块内部各自 `isXxxBusy()`
  * 三份并存 → 新增第六种任务时必然漏改一处。这里把①的口径收成一份，②在 3-2 接过来。
- * 第二批 2B 起，import / clouddiff / migrate 路由各自的启动互斥检查也收口到这里
+ * 第二批 2B 与第三批 3A 起，import / sync / clouddiff / migrate 路由各自的启动互斥检查也收口到这里
  * （`assertCanStart()` 与 `assertIdle()`），路由不再手写状态判断。
  *
  * 设计约束（都是刻意为之）：
@@ -166,8 +166,8 @@ export interface IdleGuardOptions {
   authBusy?: boolean
 }
 
-/** 启动守卫的动作：只覆盖原先手写 busy 检查的三类启动入口 */
-export type StartAction = 'import' | 'clouddiff' | 'migrate-precheck'
+/** 启动守卫的动作：import / clouddiff / migrate 路由与 sync 启动的统一入口 */
+export type StartAction = 'import' | 'sync' | 'clouddiff' | 'migrate-precheck'
 
 export interface StartGuardOptions {
   /** 同 IdleGuardOptions.authBusy：只有共用该库 cookie 的启动动作需要传 */
@@ -253,7 +253,7 @@ function isScanRunning(): boolean {
 }
 
 /**
- * 启动互斥守卫（第二批 2B 从 import / clouddiff / migrate 路由收口而来）。
+ * 启动互斥守卫（第二批 2B 从 import / clouddiff / migrate 路由收口而来，第三批 3A 补 sync）。
  *
  * 路由只负责把当前库的登录态（authBusy）算好传进来，不再各自按不同顺序拼状态判断。
  * 返回 null = 可以启动；返回字符串 = 409 的人话原因，调用方原样返回。
@@ -268,6 +268,14 @@ export function assertCanStart(action: StartAction, opts: StartGuardOptions = {}
     if (isJobBusy('sync')) return '同步任务执行中，请先等待完成或取消后再导入'
     if (isScanRunning()) return '照片库扫描进行中，请稍候再导入'
     if (isJobBusy('import')) return '已有导入任务执行中，请等待完成或取消'
+    return null
+  }
+
+  if (action === 'sync') {
+    if (isJobBusy('import')) return '照片导入进行中，请等待完成或取消后再同步'
+    if (isJobBusy('sync')) return '已有同步任务在执行中，请等待或取消'
+    if (isJobBusy('clouddiff')) return '云端对齐检查执行中，请等待完成或取消后再同步'
+    if (opts.authBusy) return '正在登录 iCloud，请先完成或取消登录后再同步'
     return null
   }
 

@@ -22,7 +22,6 @@ import { scanDownloadParts } from './downloadActivity.js'
 import { interpretSyncLine } from './progress.js'
 import { isListingIncompleteLine } from './listingCheck.js'
 import { cookieExists, isAuthBusyForLibrary } from './auth.js'
-import { isCloudDiffBusyFor } from '../clouddiff/state.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, resourceProfile } from '../core/resources.js'
 import {
@@ -302,10 +301,8 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   if (isBusyState(lib.id)) {
     return { ok: false, message: '已有同步任务在执行中，请等待或取消' }
   }
-  // 云端对齐检查与同步共用该库 cookie 目录，两个 icloudpd 并发会互相覆盖 session token
-  if (isCloudDiffBusyFor(lib.id)) {
-    return { ok: false, message: '云端对齐检查执行中，请等待完成或取消后再同步' }
-  }
+  // 云端对齐检查与同步共用该库 cookie 目录：路由层先由 assertCanStart('sync') 给出
+  // 同文案的提前拒绝；直接调用本函数时由下方同库操作租约（clouddiff 持有）原子兜底。
   if (isAuthBusyForLibrary(lib.id)) {
     return { ok: false, message: '正在登录 iCloud，请先完成或取消登录后再同步' }
   }

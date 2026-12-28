@@ -11,7 +11,8 @@ import type { FastifyInstance } from 'fastify'
 import { getLibraryById } from '../db/libraries.js'
 import { startSync, cancelSync } from '../icloudpd/sync.js'
 import { publicSyncState, syncState } from '../icloudpd/state.js'
-import { isImportBusy } from '../import/state.js'
+import { isAuthBusyForLibrary } from '../icloudpd/auth.js'
+import { assertCanStart } from '../core/jobs.js'
 
 /** 状态对外形态（不含 pid 等内部字段） */
 function publicState(state: Parameters<typeof publicSyncState>[0]) {
@@ -28,8 +29,10 @@ export async function registerSyncRoutes(app: FastifyInstance): Promise<void> {
     const lib = getLibraryById(id)
     if (!lib) return reply.code(404).send({ error: '库不存在' })
 
-    // 同库导入与同步共用库目录，不能并发；其他库导入不影响本库
-    if (isImportBusy()) return reply.code(409).send({ error: '照片导入进行中，请等待完成或取消后再同步' })
+    // 同库导入 / 同步自己 / 云端对齐 / 登录态互斥统一由 core/jobs.ts 守卫；
+    // 其他库的任务不影响本库，领域层仍会原子抢占同库操作租约兜底。
+    const busy = assertCanStart('sync', { authBusy: isAuthBusyForLibrary(lib.id) })
+    if (busy) return reply.code(409).send({ error: busy })
 
     const result = startSync(lib, kind)
     if (!result.ok) return reply.code(409).send({ error: result.message })

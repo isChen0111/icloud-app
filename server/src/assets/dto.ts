@@ -4,9 +4,11 @@
  * 抽出来的理由：`search` 路由与照片墙必须给同一个形状。以前 search 直接从
  * routes/assets.ts 里 import toDto，等于两个路由互相依赖；挪到 domain 层之后
  * 两边都依赖这个模块，路由之间不再有横向依赖。
+ *
+ * 这里保持纯数据转换：迁移台账的已迁移 id 由路由/编排层读取后传入，本文件不 import
+ * 其他业务模块（`core/layerBoundaries.test.ts` 守卫防止回流）。
  */
 import type { AssetSource } from '../utils/path.js'
-import { getMovedIds } from '../migrate/store.js'
 
 /** 输出给前端的资产结构（不含内部状态字段） */
 export interface AssetDto {
@@ -91,19 +93,14 @@ export interface AssetDetailRow extends AssetRow {
   live_video: string | null
 }
 
-const EMPTY_MOVED_IDS: ReadonlySet<number> = new Set()
+/** 没有迁移台账记录时共享的空集合（避免每行/每页新建 Set） */
+export const EMPTY_MOVED_IDS: ReadonlySet<number> = new Set()
 
 /**
- * 单行资产的迁移台账集合：只有 import 行才需要读台账，icloud 行直接返回空集合。
- * 照片墙/搜索等批量场景请改用 `toDtoList()`，整页共享一次读取。
+ * 批量转 DTO：`movedIds` 由调用方（路由/编排层）按请求取一次后传入，整页共享。
+ * 页内全是 icloud 行时可传 `EMPTY_MOVED_IDS`，不必读台账。
  */
-export function movedIdsForRow(row: AssetRow): ReadonlySet<number> {
-  return row.source === 'import' ? getMovedIds() : EMPTY_MOVED_IDS
-}
-
-/** 批量转 DTO：整页最多取一次台账（且页内全是 icloud 行时完全不读） */
-export function toDtoList(rows: readonly AssetRow[]): AssetDto[] {
-  const movedIds = rows.some((r) => r.source === 'import') ? getMovedIds() : EMPTY_MOVED_IDS
+export function toDtoList(rows: readonly AssetRow[], movedIds: ReadonlySet<number>): AssetDto[] {
   return rows.map((row) => toDto(row, movedIds))
 }
 

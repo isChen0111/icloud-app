@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { unlinkAssetFiles, filterDeletable, selectDeletable } from '../assets/fileOps.js'
 import { resolveProvenance, toDto, toDtoList, type AssetRow } from '../assets/dto.js'
-import { newBatchId, writeBatch } from '../migrate/store.js'
+import { getMovedIds, newBatchId, writeBatch } from '../migrate/store.js'
 import { assertIdle } from '../core/jobs.js'
 import { scanProgress } from '../scanner/index.js'
 import { syncState, resetSyncState } from '../icloudpd/state.js'
@@ -159,7 +159,7 @@ function assetRow(over: Partial<AssetRow> & { id: number }): AssetRow {
   }
 }
 
-test('toDtoList：整页共享一次台账；import 按 migrated/local 区分，icloud 恒为 cloud', () => {
+test('toDtoList：调用方传入一次台账；import 按 migrated/local 区分，icloud 恒为 cloud', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assets-dto-'))
   try {
     overridePathsForTest({ cacheDir: dir })
@@ -185,11 +185,14 @@ test('toDtoList：整页共享一次台账；import 按 migrated/local 区分，
       ],
     })
 
-    const items = toDtoList([
-      assetRow({ id: 1, source: 'icloud' }),
-      assetRow({ id: 2, source: 'import' }),
-      assetRow({ id: 3, source: 'import' }),
-    ])
+    const items = toDtoList(
+      [
+        assetRow({ id: 1, source: 'icloud' }),
+        assetRow({ id: 2, source: 'import' }),
+        assetRow({ id: 3, source: 'import' }),
+      ],
+      getMovedIds(),
+    )
     assert.deepEqual(
       items.map((i) => i.provenance),
       ['cloud', 'migrated', 'local'],
