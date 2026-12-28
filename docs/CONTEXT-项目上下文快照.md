@@ -2,14 +2,14 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-28  
-> 对应代码范围/提交：`main` `5332efb` 之后的 2026-12-28 收尾批次（状态卡更新 + `useLazyImage` 回归测试）；后续以 `git log` 为准  
+> 对应代码范围/提交：`main` 2026-12-28 混合 EXIF 口径收口及之前批次（`d2dd1b4`）；后续以 `git log` 为准  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：当前在 `fix/no-exif-patch-icloud`，工作区干净；本地 `main` 领先 `origin/main`（未推送）；旧本地分支 `fix/cloud-delete-original-size` 保留未合并，待本分支验收后清理。
-- 进行中/待验收（2026-12-28，分支 `fix/no-exif-patch-icloud`）：iCloud 下载不传 `--set-exif-datetime`、不做收尾补写；导入链路保留 EXIF 补写并限定 `EXIF:` 分组；设置页与 ADR/架构文档同步混合口径；`scripts/check.sh` 全绿。
+- 分支与工作区：当前在 `main`，工作区干净；无未合并功能分支（`fix/no-exif-patch-icloud` 已合并后删除，旧分支 `fix/cloud-delete-original-size` 已清理）；本地 `main` 领先 `origin/main`，按用户要求暂未推送。
 - 已完成（2026-12-28，均已合并 `main`）：
+  - iCloud 下载不传 `--set-exif-datetime`、不做收尾补写，保持原片字节一致；导入链路保留缺日期 JPEG EXIF 补写并限定 `EXIF:` 分组（避免多余 XMP）；设置页与 ADR-0001/架构文档同步混合口径；已验收合并，全量检查通过。
   - 依赖安全与治理（ADR-0015）：后端安全依赖升级并复跑 official registry 审计归零；统一 Node 26 LTS 基线（`server` engines `>=26.0.0`、`@types/node` 26.6.12、CI `node-version: 26` + npm 12.2.3）；前端 B4 日常补丁批次（`vue` 3.5.48、`@tanstack/vue-virtual` 3.14.4、`vue-router` 4.6.5、`vite` 6.4.6、`vue-tsc` 3.4.5），`web` 生产依赖审计 0 漏洞。
   - `icloudpd` 1.37.0 升级与列表不完整护栏：固定二进制 `server/vendor/icloudpd-1.37.0-windows-amd64.exe`（22,180,233 字节，SHA256 `4e74a5f049b58f48b2f0c5f7c43ec8e79986f9ebe6273d432a714cadb14c4e1f`）；`listingCheck.ts` 识别列表数量不一致告警，退出码 0 但出现告警判 `error` 且不自动重试；`clouddiff` 清单记同类告警并判不可信。
   - 设置 › 性能与资源（`PerformanceTab.vue`）：实时并发预算只保留总并发占用柱状图，标题旁加“共享池上限”小徽标；仅在共享池上限小于总预算或降额后运行数超过上限时显示补充提示。
@@ -21,7 +21,7 @@
 
 ## 二、下一步
 
-1. 当前待用户验收 `fix/no-exif-patch-icloud`（见上）；验收确认后再合并 `main`、推送远程并清理旧分支。
+1. 当前无必须收尾项；`fix/no-exif-patch-icloud` 已验收合并 `main` 并清理分支，推送远程按用户要求暂缓。
 2. 明确待办（后续单独立项，不主动推进）：
    - **历史补写 EXIF 的 JPEG 清理**：旧版 `--set-exif-datetime` 给缺日期 iCloud JPEG 补写过 EXIF（`date_source='exif-icloudpd-patched'`），两个真实照片库均需清理——lib1「我的相册」102 张、lib3「王凡的相册」58 张，共 160 张（2026-12-28 只读核对）。当前先记录，不动真实库与文件；后续方案另行评估。
 3. 观察 / 排期（不主动推进）：
