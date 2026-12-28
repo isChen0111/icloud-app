@@ -12,13 +12,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
 import { bumpDataVersion } from '../db/dataVersion.js'
+import { clearMarksPointingTo, getDuplicateReviewRevision } from '../db/duplicateMarks.js'
 import { initializeLibraryDb } from '../db/libraryMigrations.js'
 import {
   DuplicateMarkError,
   clearDuplicateReviewCache,
-  clearMarksPointingTo,
   findSuspectedDuplicates,
-  getDuplicateReviewRevision,
   ignoreDuplicate,
   listIgnoredDuplicates,
   listResolvedDuplicates,
