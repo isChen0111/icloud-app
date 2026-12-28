@@ -32,8 +32,7 @@ import { disposeImportState, requestImportCancel } from '../import/state.js'
 import { disposeCloudDiffState } from '../clouddiff/state.js'
 import { clearActiveReport } from '../clouddiff/store.js'
 import { cancelInventory } from '../clouddiff/inventory.js'
-import { disposeMigrateState } from '../migrate/state.js'
-import { disposeVerdictStore } from '../migrate/verdicts.js'
+import { disposeMigrateLibrary } from '../migrate/index.js'
 import { cancelCloudDelete } from '../icloudpd/cloudDelete.js'
 import { stopAuthForLibrary } from '../icloudpd/auth.js'
 import { assertIdle } from '../core/jobs.js'
@@ -93,8 +92,7 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       disposeScanState(lib.id)
       disposeImportState(lib.id)
       disposeCloudDiffState(lib.id)
-      disposeMigrateState(lib.id)
-      disposeVerdictStore(lib.id)
+      disposeMigrateLibrary(lib.id)
       forgetLibraryActivation(lib.id)
 
       // ④ 删除磁盘目录（缓存永远删；照片根可选）。Windows 上文件可能被短暂占用：

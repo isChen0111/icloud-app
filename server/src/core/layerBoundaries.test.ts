@@ -125,3 +125,10 @@ test('icloudpd/sync.ts 不直接依赖其他业务模块（启动互斥经 core/
 test('libraries/counts.ts 不直接读取业务任务状态（状态 token 经 core/jobs 统一读取）', () => {
   assert.deepEqual(offenders(['libraries/counts.ts'], [...BUSINESS_DIRS, 'scanner']), [])
 })
+
+test('libraries/deleteFlow.ts 只经 migrate/index.ts 公开入口清理迁移运行时', () => {
+  const hits = relativeImportsOf('libraries/deleteFlow.ts')
+    .map((spec) => resolveImport('libraries/deleteFlow.ts', spec))
+    .filter((target) => isUnder(target, 'migrate') && target !== 'migrate/index')
+  assert.deepEqual(hits, [], `删库流程不得引用 migrate 内部模块：${hits.join(', ')}`)
+})
