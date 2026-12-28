@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
-import { importDirectory, collectSourceFiles, copyAtomically, importDoneMessage } from './fsImport.js'
+import { importDirectory, collectSourceFiles, importDoneMessage } from './fsImport.js'
 import { importState, resetImportState, beginImportRun, requestImportCancel, isImportBusy } from './state.js'
 import { toLocalIso } from '../utils/date.js'
 import { closeExifTool, isExifToolAvailable } from '../metadata/exiftool.js'
@@ -416,56 +416,7 @@ function findFile(root: string, fileName: string): string | null {
 
 /* ============ 审查 C-07 / C-08 / C-09：归置阶段的健壮性 ============ */
 
-test('C-07/C-09：原子复制保留源 mtime，且正式路径上不留 .part', async () => {
-  const dir = tempDir('import-atomic-')
-  try {
-    const src = path.join(dir, 'a.jpg')
-    const dst = path.join(dir, 'out', 'a.jpg')
-    fs.mkdirSync(path.join(dir, 'out'), { recursive: true })
-    await writeJpeg(src, 5)
-    // 固定一个足够旧的 mtime：不保留时间戳的拷贝会变成「现在」
-    const old = new Date(2019, 4, 6, 7, 8, 9)
-    fs.utimesSync(src, old, old)
-
-    await copyAtomically(src, dst)
-
-    assert.ok(fs.existsSync(dst), '目标文件应存在')
-    assert.equal(
-      Math.trunc(fs.statSync(dst).mtimeMs),
-      Math.trunc(fs.statSync(src).mtimeMs),
-      'C-07：必须保留源 mtime（否则无 EXIF 文件日期退化成今天）',
-    )
-    const leftovers = fs.readdirSync(path.join(dir, 'out')).filter((n) => n.endsWith('.part'))
-    assert.deepEqual(leftovers, [], 'C-09：成功后不应留下 .part')
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-/**
- * ⚠️ 平台差异：Windows 的 `fs.copyFile` 走 CopyFileW，**本身就复制时间戳**，
- * 所以在 Windows 上「保留 mtime」这条断言区分不出 `copyFile` 与 `fs.cp`——
- * 把实现改成 copyFile 这个用例仍然会绿。C-07 的真实风险平台是 Linux/macOS
- * （POSIX rename/copy 不搬运 mtime），这条断言在那里才有区分力。
- * 这里保留它是因为它同时守住「rename 搬 .part 不会破坏 mtime」这一层。
- */
-
-test('C-09：复制失败 → 正式文件名上不留截断文件，也不留 .part', async () => {
-  const dir = tempDir('import-atomic-fail-')
-  try {
-    const dst = path.join(dir, 'out', 'missing.jpg')
-    fs.mkdirSync(path.join(dir, 'out'), { recursive: true })
-
-    await assert.rejects(
-      copyAtomically(path.join(dir, 'does-not-exist.jpg'), dst),
-      '源文件不存在时应抛错（由调用方记入失败清单）',
-    )
-    assert.equal(fs.existsSync(dst), false, '正式路径上不得留下半成品（否则会被扫描当成正常资产）')
-    assert.deepEqual(fs.readdirSync(path.join(dir, 'out')), [], '临时文件也要清掉')
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
+/* ============ 审查 C-08：归置阶段的目录健壮性 ============ */
 
 test('C-08：目标日期目录不可建时，只影响当天那批文件，后续资产照常导入', async () => {
   const dir = tempDir('import-mkdir-')
@@ -507,45 +458,6 @@ test('C-08：目标日期目录不可建时，只影响当天那批文件，后�
     assert.ok(findFile(target, 'ok.jpg'), '同批其它日期的文件必须照常导入（C-08 的核心）')
   } finally {
     resetImportState()
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('C-09：复制途中正式文件名不存在（先写 .part，最后才 rename）', async () => {
-  const dir = tempDir('import-atomic-progress-')
-  try {
-    const src = path.join(dir, 'big.jpg')
-    const outDir = path.join(dir, 'out')
-    const dst = path.join(outDir, 'big.jpg')
-    fs.mkdirSync(outDir, { recursive: true })
-    // 足够大的文件，才能在这一毫秒级的窗口里观察到「正在写」
-    fs.writeFileSync(src, Buffer.alloc(24 * 1024 * 1024))
-
-    const running = copyAtomically(src, dst)
-    // 轮询到「.part 正在写」这一刻再断言（fs.cp 是异步的，调用返回时文件可能还没建）
-    let sawPart = false
-    for (let i = 0; i < 600; i++) {
-      const names = fs.readdirSync(outDir)
-      if (names.includes('big.jpg')) break // 已经落位（或旧实现直接写正式名）
-      if (names.some((n) => n.endsWith('.part'))) {
-        sawPart = true
-        // 这一条才是 C-09 的实质：旧实现直接写正式名，断电/中断就留下截断文件，
-        // 紧接着的 runScan 会把它当正常资产入库（永远打不开的图）。
-        assert.equal(fs.existsSync(dst), false, '复制途中正式名上不得出现文件')
-        break
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1))
-    }
-    assert.ok(sawPart, '应能观察到 .part 写入阶段（否则说明没走原子写）')
-
-    await running
-    assert.ok(fs.existsSync(dst), '完成后才出现正式名')
-    assert.equal(
-      fs.readdirSync(outDir).filter((n) => n.endsWith('.part')).length,
-      0,
-      '完成后 .part 应被 rename 走',
-    )
-  } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

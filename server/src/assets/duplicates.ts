@@ -20,33 +20,8 @@
  */
 import type Database from 'better-sqlite3'
 import path from 'node:path'
-import { bumpDataVersion, getDataVersion } from '../db/dataVersion.js'
-
-/** 重复评审缓存专用版本：与 dataVersion 分开记录，未来 duplicate 写操作若不再影响照片墙，缓存仍能失效 */
-export const DUP_REVIEW_REVISION_KEY = 'dup_review_revision'
-
-/** 读取重复标记版本（旧库/表不存在时视为 0） */
-export function getDuplicateReviewRevision(db: Database.Database): number {
-  try {
-    const row = db.prepare(`SELECT value FROM app_meta WHERE key = ?`).get(DUP_REVIEW_REVISION_KEY) as
-      { value: string } | undefined
-    const version = row ? Number.parseInt(row.value, 10) : 0
-    return Number.isFinite(version) && version >= 0 ? version : 0
-  } catch {
-    return 0
-  }
-}
-
-function bumpDuplicateReviewRevision(db: Database.Database): number {
-  db.exec(`CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
-  const info = db
-    .prepare(`UPDATE app_meta SET value = CAST(value AS INTEGER) + 1 WHERE key = ?`)
-    .run(DUP_REVIEW_REVISION_KEY)
-  if (info.changes === 0) {
-    db.prepare(`INSERT INTO app_meta (key, value) VALUES (?, '1')`).run(DUP_REVIEW_REVISION_KEY)
-  }
-  return getDuplicateReviewRevision(db)
-}
+import { getDataVersion } from '../db/dataVersion.js'
+import { bumpDuplicateState, getDuplicateReviewRevision } from '../db/duplicateMarks.js'
 
 /** 一条重复候选 */
 export interface DuplicatePair {
@@ -258,11 +233,6 @@ export function clearDuplicateReviewCache(dbPath?: string): void {
   reviewCache.delete(process.platform === 'win32' ? resolved.toLowerCase() : resolved)
 }
 
-function bumpDuplicateState(db: Database.Database): void {
-  bumpDataVersion(db)
-  bumpDuplicateReviewRevision(db)
-}
-
 /**
  * 把 `id` 标为 `keepId` 的重复项。
  *
@@ -311,16 +281,4 @@ export function unignoreDuplicate(db: Database.Database, id: number): boolean {
   const info = db.prepare(`UPDATE assets SET dup_ignored = 0 WHERE id = ?`).run(id)
   if (info.changes > 0) bumpDuplicateState(db)
   return info.changes > 0
-}
-
-/**
- * 删除资产前清掉指向它的标记（避免 dup_of 指向已不存在的行）。
- * 在删除流程里调用；返回被清掉的行数。
- */
-export function clearMarksPointingTo(db: Database.Database, ids: number[]): number {
-  if (ids.length === 0) return 0
-  const placeholders = ids.map(() => '?').join(', ')
-  const info = db.prepare(`UPDATE assets SET dup_of = NULL WHERE dup_of IN (${placeholders})`).run(...ids)
-  if (info.changes > 0) bumpDuplicateState(db)
-  return info.changes
 }

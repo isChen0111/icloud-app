@@ -22,7 +22,7 @@
  */
 import { config } from '../config.js'
 import { getDb } from '../db/index.js'
-import { pairLiveAssets } from './pair.js'
+import { pairLiveAssets } from '../media/livePair.js'
 import { wakeThumbnailQueue } from '../pipeline/queue.js'
 import { createLogger } from '../core/logger.js'
 import { libraryPaths, runWithLibrary } from '../core/libraryRuntime.js'
@@ -321,7 +321,7 @@ async function scanLibrary(
       liveVideoCidHints: reuseManifest && manifestUsable ? liveVideoCidHints : undefined,
     })
 
-    // ② 配对：UUID 优先、文件名兜底（判据与取舍见 scanner/pair.ts）
+    // ② 配对：UUID 优先、文件名兜底（判据与取舍见 media/livePair.ts）
     const { assets, livePairs } = pairLiveAssets(files, (f) => probe.cidOf.get(f.relPath) ?? null)
     scanProgress.livePairs = livePairs
 

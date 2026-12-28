@@ -1,0 +1,84 @@
+/**
+ * 分层依赖方向守卫测试
+ *
+ * 这里不是测运行行为，而是把架构约束变成提交前闸门能拦住的回归测试：
+ * 技术能力层（scanner / media）不得反向 import 业务模块；抽出的纯技术小件
+ * 不得重新带业务依赖。若未来确实需要例外，先在 reviews/设计里讨论并更新本测试，
+ * 不要直接绕过。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const BUSINESS_DIRS = ['assets', 'import', 'migrate', 'icloudpd', 'clouddiff', 'libraries', 'routes'] as const
+
+function walkTs(dirRel: string): string[] {
+  const absDir = path.join(srcRoot, dirRel)
+  if (!fs.existsSync(absDir)) return []
+  const out: string[] = []
+  for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+    const rel = path.posix.join(dirRel, entry.name)
+    if (entry.isDirectory()) out.push(...walkTs(rel))
+    else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) out.push(rel)
+  }
+  return out
+}
+
+/** 提取一个源文件里的相对 import 说明符（不解析非相对模块与测试文件） */
+function relativeImportsOf(relFile: string): string[] {
+  const text = fs.readFileSync(path.join(srcRoot, relFile), 'utf8')
+  const specs: string[] = []
+  const pattern = /(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g
+  for (const match of text.matchAll(pattern)) {
+    const spec = match[1]
+    if (spec.startsWith('.')) specs.push(spec)
+  }
+  return specs
+}
+
+/** 把相对说明符解析成 `server/src` 下的模块路径（去掉 .js 后缀） */
+function resolveImport(fromRelFile: string, spec: string): string {
+  const fromDir = path.posix.dirname(fromRelFile.replace(/\\/g, '/'))
+  return path.posix.normalize(path.posix.join(fromDir, spec)).replace(/\.js$/, '')
+}
+
+function isUnder(target: string, dir: string): boolean {
+  return target === dir || target.startsWith(`${dir}/`)
+}
+
+function offenders(files: string[], forbiddenDirs: readonly string[]): string[] {
+  const hits: string[] = []
+  for (const file of files) {
+    for (const spec of relativeImportsOf(file)) {
+      const target = resolveImport(file, spec)
+      if (forbiddenDirs.some((dir) => isUnder(target, dir))) {
+        hits.push(`${file}: ${spec} → ${target}`)
+      }
+    }
+  }
+  return hits
+}
+
+test('技术能力层 scanner 不反向 import 业务模块', () => {
+  assert.deepEqual(offenders(walkTs('scanner'), BUSINESS_DIRS), [])
+})
+
+test('共享 media 能力不依赖业务模块或 scanner', () => {
+  assert.deepEqual(offenders(walkTs('media'), [...BUSINESS_DIRS, 'scanner']), [])
+})
+
+test('core/fsOps.ts 只依赖 Node 内置模块，不反向依赖项目业务', () => {
+  const specs = relativeImportsOf('core/fsOps.ts')
+  assert.deepEqual(specs, [], `core/fsOps.ts 不应有相对 import，实际：${specs.join(', ')}`)
+})
+
+test('db/duplicateMarks.ts 只依赖 db 层内部模块', () => {
+  const hits = relativeImportsOf('db/duplicateMarks.ts')
+    .map((spec) => resolveImport('db/duplicateMarks.ts', spec))
+    .filter((target) => !isUnder(target, 'db'))
+  assert.deepEqual(hits, [], `db/duplicateMarks.ts 不应反向依赖 db 之外：${hits.join(', ')}`)
+})
