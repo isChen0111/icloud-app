@@ -20,6 +20,7 @@ import { syncStateOf, type SyncErrorKind, type SyncTaskState } from './state.js'
 import { classifySyncFailure, evaluateStallProgress, isAuthFailureLine } from './syncFailure.js'
 import { scanDownloadParts } from './downloadActivity.js'
 import { interpretSyncLine } from './progress.js'
+import { isListingIncompleteLine } from './listingCheck.js'
 import { cookieExists, isAuthBusyForLibrary } from './auth.js'
 import { isCloudDiffBusyFor } from '../clouddiff/state.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
@@ -57,6 +58,11 @@ function interruptedMessage(detail: string, downloaded: number): string {
   return `下载中断：${detail}。已下载 ${downloaded} 项并已保存，请稍后点击「继续拉取」补齐缺失文件`
 }
 
+/** icloudpd 报告列表条数与云端总数不一致（1.37.0+ 退出码仍为 0）时的终态文案 */
+function listingIncompleteMessage(downloaded: number): string {
+  return `云端列表不完整（icloudpd 报告云端数量与列表条数不一致），可能有项目未下载。已下载 ${downloaded} 项并已保存，请稍后点击「继续拉取」补齐缺失文件`
+}
+
 function clearRetryFields(state: SyncTaskState): void {
   state.retryAttempt = 0
   state.retryMax = 0
@@ -89,6 +95,8 @@ interface SyncRuntime {
   skippedExisting: number
   /** 本次尝试的输出尾部（分类只分析本次尝试） */
   attemptLines: string[]
+  /** 本次尝试中 icloudpd 报告云端列表不完整的告警行（1.37.0+ 可能仍退出 0） */
+  listingIncompleteLine: string | null
   /** 本库操作租约（与导入/迁移/云端对齐互斥；进入终态 / 销毁运行时释放） */
   lease: LibraryOperationLease | null
 }
@@ -114,6 +122,7 @@ function runtimeOf(libraryId: number, lib?: LibraryRow): SyncRuntime {
       lastActivityAt: 0,
       skippedExisting: 0,
       attemptLines: [],
+      listingIncompleteLine: null,
       lease: null,
     }
     runtimes.set(libraryId, rt)
@@ -177,6 +186,7 @@ export function resetRetries(libraryId?: number): void {
     rt.networkRetries = 0
     // 单测不经过 spawnProcess，手动清掉本次尝试尾部，模拟真实任务的干净起点
     rt.attemptLines = []
+    rt.listingIncompleteLine = null
     rt.skippedExisting = 0
   }
   if (libraryId === undefined) {
@@ -344,6 +354,7 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   rt.lastActivityAt = Date.now()
   rt.skippedExisting = 0
   rt.attemptLines = []
+  rt.listingIncompleteLine = null
   spawnOnce(rt, lib, kind)
   return { ok: true, message: '已启动' }
 }
@@ -375,6 +386,7 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   const state = syncStateOf(lib.id)
   // 每次尝试重置输出尾部与进度计数：分类只分析本次尝试，阶段提示从本次尝试重新累计
   rt.attemptLines = []
+  rt.listingIncompleteLine = null
   rt.skippedExisting = 0
   rt.lastActivityAt = Date.now()
   state.retryAt = null
@@ -609,6 +621,16 @@ export function handleSyncExit(code: number | null, lib: LibraryRow, child?: Chi
   if (state.status === 'waiting_retry') return
   if (state.status === 'error') return
   if (code === 0) {
+    // icloudpd 1.37.0+ 遇到列表数量不一致只告警并退出 0；不能把漏项的清单当成同步完成
+    if (rt?.listingIncompleteLine) {
+      const message = listingIncompleteMessage(state.downloaded)
+      if (rt.watcherCollecting) {
+        finalizeSync(rt, lib, { status: 'error', message, errorKind: 'unknown' })
+        return
+      }
+      applySyncOutcome(lib, state, { status: 'error', message, errorKind: 'unknown' })
+      return
+    }
     if (rt?.watcherCollecting) {
       finalizeSync(rt, lib, { status: 'done', message: '同步完成' })
       return
@@ -657,6 +679,9 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
     rt.attemptLines.push(raw)
     if (rt.attemptLines.length > MAX_ATTEMPT_LINES) {
       rt.attemptLines.splice(0, rt.attemptLines.length - MAX_ATTEMPT_LINES)
+    }
+    if (isListingIncompleteLine(raw)) {
+      rt.listingIncompleteLine = raw
     }
   }
   if (state.status !== 'running' || state.phase === 'finalizing') return

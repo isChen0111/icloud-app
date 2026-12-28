@@ -13,6 +13,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { config } from '../config.js'
 import { buildInventoryArgs } from './args.js'
+import { isListingIncompleteLine } from '../icloudpd/listingCheck.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
 
 /** 清单超时：万级资产在 CN 区实测分钟级，15 分钟足够，超时视为失败而不是「云端空了」 */
@@ -37,6 +38,8 @@ export interface InventoryResult {
   unparsed: string[]
   /** stderr 尾部（失败时拼进错误信息） */
   stderr: string[]
+  /** 输出中出现的「云端数量与列表不一致 / 列表提前结束」告警（去重前的原行，最多留 5 条） */
+  listingWarnings: string[]
   timedOut: boolean
 }
 
@@ -129,11 +132,17 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
 
     const files: CloudFile[] = []
     const unparsed: string[] = []
+    const listingWarnings: string[] = []
     let stdoutLines = 0
     let stderr: string[] = []
     let stdoutBuf = ''
     let stderrBuf = ''
     let timedOut = false
+
+    const recordListingWarning = (text: string): void => {
+      if (!isListingIncompleteLine(text)) return
+      if (listingWarnings.length < 5) listingWarnings.push(text.slice(0, 300))
+    }
 
     const timer = setTimeout(() => {
       timedOut = true
@@ -143,6 +152,7 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
     const handleLine = (line: string): void => {
       const raw = line.replace(/\r$/, '')
       if (!raw.trim()) return
+      recordListingWarning(raw)
       stdoutLines++
       const rel = toRelFromProbe(opts.probeDir, raw)
       if (!rel) {
@@ -167,6 +177,7 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
       for (const part of parts) {
         const text = part.trim()
         if (!text) continue
+        recordListingWarning(text)
         stderr.push(text)
         if (stderr.length > STDERR_TAIL) stderr.shift()
       }
@@ -183,7 +194,7 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
       if (activeProcs.get(ownerKey) === child) activeProcs.delete(ownerKey)
       // 最后一行可能没有换行符
       if (stdoutBuf.trim()) handleLine(stdoutBuf)
-      resolve({ exitCode: code, files, stdoutLines, unparsed, stderr, timedOut })
+      resolve({ exitCode: code, files, stdoutLines, unparsed, stderr, listingWarnings, timedOut })
     })
   })
 }
