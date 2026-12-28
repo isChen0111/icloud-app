@@ -76,6 +76,30 @@ test('handleSyncExit：正常退出 0 → done + 完成时间', () => {
   assert.ok(syncStateOf(lib.id).finishedAt, '应记录完成时间')
 })
 
+test('handleLine + handleSyncExit：列表数量不一致告警 + exit 0 → error 而非 done（1.37.0 护栏）', () => {
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
+  handleLine(
+    "2026-12-28 01:00:00 WARNING  iCloud counts 3 items in the library but listed 1. Asking again where the listing ended and at the last counted position returned nothing new, so the run goes on as complete, but the counts still don't match",
+    lib.id,
+  )
+  handleSyncExit(0, lib)
+  const state = syncStateOf(lib.id)
+  assert.equal(state.status, 'error')
+  assert.equal(state.errorKind, 'unknown')
+  assert.match(state.message, /云端列表不完整/)
+  assert.match(state.message, /继续拉取/)
+})
+
+test('resetRetries：上一轮的列表告警不污染下一轮正常退出', () => {
+  resetSyncState(lib.id)
+  syncStateOf(lib.id).status = 'running'
+  handleLine("iCloud counts 5 items in the library but listed 3; the counts still don't match", lib.id)
+  resetRetries(lib.id)
+  handleSyncExit(0, lib)
+  assert.equal(syncStateOf(lib.id).status, 'done')
+})
+
 test('handleSyncExit：非零退出 → error + 带退出码与继续拉取文案', () => {
   resetSyncState(lib.id)
   syncStateOf(lib.id).status = 'running'

@@ -25,6 +25,9 @@ export function evaluateIntegrity(input: { inventory: InventoryResult; localFile
   if (inventory.stderr.some((line) => /has not finished indexing/i.test(line))) {
     reasons.push('iCloud 索引尚未就绪，云端清单可能不完整')
   }
+  if (inventory.listingWarnings.length > 0) {
+    reasons.push('icloudpd 报告云端数量与列表条数不一致（或列表提前结束），云端清单可能漏项')
+  }
   if (inventory.files.length === 0) {
     reasons.push('云端清单为空（多半是认证或网络问题，而不是云端真的没有照片）')
   }

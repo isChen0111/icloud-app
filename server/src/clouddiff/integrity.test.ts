@@ -16,6 +16,7 @@ function inventory(over: Partial<InventoryResult> = {}): InventoryResult {
     stdoutLines: files.length,
     unparsed: [],
     stderr: [],
+    listingWarnings: [],
     timedOut: false,
     ...over,
     files,
@@ -51,6 +52,17 @@ test('输出含 has not finished indexing → 不可信', () => {
   })
   assert.equal(result.ok, false)
   assert.ok(result.reasons.some((r) => /索引/.test(r)))
+})
+
+test('输出含列表数量不一致告警 → 不可信（1.37.0+ 可能退出码为 0，不能只靠 exitCode）', () => {
+  const result = evaluateIntegrity({
+    inventory: inventory({
+      listingWarnings: ["iCloud counts 3 items in the library but listed 1; the counts still don't match"],
+    }),
+    localFiles: 500,
+  })
+  assert.equal(result.ok, false)
+  assert.ok(result.reasons.some((r) => /云端数量与列表条数不一致/.test(r)))
 })
 
 test('云端清单为空 → 不可信（认证/网络问题不等于云端真的没照片）', () => {
