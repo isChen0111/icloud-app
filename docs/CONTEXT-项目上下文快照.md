@@ -2,28 +2,28 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-28  
-> 对应代码范围/提交：`main` `adb685f`；功能分支 `fix/icloudpd-patched-heuristic` 领先 2 个提交（`2fad64c`、`e4b4ec2`），待用户验收后合并；后续以 `git log` 为准
+> 对应代码范围/提交：`main` `1b3c1a8`（历史补写清理已验收合并）；后续以 `git log` 为准
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：当前在 `fix/icloudpd-patched-heuristic`，工作区干净；该分支基于本地 `main`（`adb685f`）领先 2 个提交，等待用户验收后合并；未推送远程（按用户要求暂不推送）；无其他未合并功能分支（`fix/no-exif-patch-icloud`、`fix/cloud-delete-original-size` 已清理）。
+- 分支与工作区：当前在 `main`，工作区干净；`fix/icloudpd-patched-heuristic` 已验收合并并删除；无其他未合并功能分支；本地 `main` 领先 `origin/main`，按用户要求暂未推送。
 - 已完成（2026-12-28，均已合并 `main`）：
   - iCloud 下载不传 `--set-exif-datetime`、不做收尾补写，保持原片字节一致；导入链路保留缺日期 JPEG EXIF 补写并限定 `EXIF:` 分组（避免多余 XMP）；设置页与 ADR-0001/架构文档同步混合口径；已验收合并，全量检查通过。
-  - 历史补写 EXIF 清理与识别规则修订（数据修复已完成，代码在 `fix/icloudpd-patched-heuristic` 待验收）：lib1 102 条中 8 条与 lib3 58 条（共 66 张）用云端原片替换并同步 DB/manifest/FTS；lib1 其余 94 条经只读核对为原生照片，修正旧启发式（带 `Make`/`Model`/`Software`/XMP/曝光/GPS/实况 UUID 等原始元数据不再判为旧补写）后，将其数据库记录重分类为 `exif-datetime/high`（93 条 second、1 条 subsecond），`taken_at_*` 等字段不变；两个真实库 `exif-icloudpd-patched` 均为 0。重分类前已停服务并备份，账本与备份在 `data/_maintenance/20261228-exif-cleanup/`；元数据专项测试、`typecheck`、Prettier 通过，后端全量测试 790 通过、1 条 `sync.test.ts` 并发偶发失败（单文件复跑 26/26 通过）。
+  - 历史补写 EXIF 清理与识别规则修订（已验收合并 `main`，`1b3c1a8`）：lib1 102 条中 8 条与 lib3 58 条（共 66 张）用云端原片替换并同步 DB/manifest/FTS；lib1 其余 94 条经只读核对为原生照片，修正旧启发式（带 `Make`/`Model`/`Software`/XMP/曝光/GPS/实况 UUID 等原始元数据不再判为旧补写）后，将其数据库记录重分类为 `exif-datetime/high`（93 条 second、1 条 subsecond），`taken_at_*` 等字段不变；两个真实库 `exif-icloudpd-patched` 均为 0。重分类前已停服务并备份，账本与备份在 `data/_maintenance/20261228-exif-cleanup/`；验收通过：数据/接口 DTO 抽查、94 张原片解析回归（含 8 张隔离旧补写对照）、信息面板渲染、类型检查、前端 189 条测试与生产构建、格式/文档检查均通过；后端全量测试 790 通过、1 条 `sync.test.ts` 已知 50ms 时序偶发失败（单文件复跑 26/26 通过）。
   - 依赖安全与治理（ADR-0015）：后端安全依赖升级并复跑 official registry 审计归零；统一 Node 26 LTS 基线（`server` engines `>=26.0.0`、`@types/node` 26.6.12、CI `node-version: 26` + npm 12.2.3）；前端 B4 日常补丁批次（`vue` 3.5.48、`@tanstack/vue-virtual` 3.14.4、`vue-router` 4.6.5、`vite` 6.4.6、`vue-tsc` 3.4.5），`web` 生产依赖审计 0 漏洞。
   - `icloudpd` 1.37.0 升级与列表不完整护栏：固定二进制 `server/vendor/icloudpd-1.37.0-windows-amd64.exe`（22,180,233 字节，SHA256 `4e74a5f049b58f48b2f0c5f7c43ec8e79986f9ebe6273d432a714cadb14c4e1f`）；`listingCheck.ts` 识别列表数量不一致告警，退出码 0 但出现告警判 `error` 且不自动重试；`clouddiff` 清单记同类告警并判不可信。
   - 设置 › 性能与资源（`PerformanceTab.vue`）：实时并发预算只保留总并发占用柱状图，标题旁加“共享池上限”小徽标；仅在共享池上限小于总预算或降额后运行数超过上限时显示补充提示。
   - B8 自研模块补测：新增 `web/src/composables/useLazyImage.test.ts` 6 条回归（离屏不请求、排队派发现读 rev、已加载后 rev 变化换 URL、detail 绕过网格调度器、卸载取消未派发请求、`onLoadFinished` 通知调度器释放名额）。
   - 本地清理：`release/stage`（约 445 MB）与 `release/.cache`（约 113 MB）已删除；`release/` 仅保留 `iCloudPhoto-v0.1.0-win-x64.zip`（185,543,119 字节，2026-12-28 11:19 基于 `6462757` 的打包检查产物）及 `.sha256`。
-- 运行与验证口径：真实运行环境 `D:\nodejs\node.exe` v26.15.1 + npm 12.2.3（`D:\nodejs` 目录 ACL 只读，升级需管理员）；`scripts/check.sh` 全绿（后端全量测试通过；前端 189 条测试全部通过）；`web` 生产依赖审计 0 漏洞。
+- 运行与验证口径：真实运行环境 `D:\nodejs\node.exe` v26.15.1 + npm 12.2.3（`D:\nodejs` 目录 ACL 只读，升级需管理员）；本轮验收：后端 `typecheck`、元数据专项、`sync.test.ts` 单文件、前端 189 条测试与生产构建、格式/文档检查全部通过；后端全量测试 790 通过 + 1 条 `sync.test.ts` 50ms 时序偶发失败（单文件 26/26 通过）；`web` 生产依赖审计 0 漏洞。
 - 依赖现状：`server` 无待升补丁；`web` 已无待升补丁/小版本，`npm outdated` 只剩跨大版本项（`@vitejs/plugin-vue` 6.1.2、`pinia` 4.1.1、`typescript` 7.1.2、`vite` 8.4.6、`vitest` 5.1.2、`vue-router` 5.7.7）。
 - 真实库状态：两个真实照片库——id 1「我的相册」、id 3「王凡的相册」（均禁测试写入）；数据根已统一为 `data/`；当前代码 schema 基线 `meta.db v12` / `library.db v10`。
 
 ## 二、下一步
 
-1. 当前待办：等待用户手动验收 `fix/icloudpd-patched-heuristic`（页面抽查日期来源：`IMG_1492.JPG`、`IMG_1809.JPG`、DJI 文件名等）；验收确认后再合并 `main`、按用户指示决定是否推送远程并清理分支，维护材料与临时文件待确认后清理。
-2. 明确待办：暂无（历史补写 EXIF 清理已完成并核验：lib1/lib3 的 `exif-icloudpd-patched` 均为 0）。
+1. 当前无必须收尾项：历史补写 EXIF 清理已验收并合并 `main`（`1b3c1a8`），旧分支已清理；未推送远程（按用户要求暂缓）；维护材料与临时文件仍保留在 `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup`，待用户确认后清理。
+2. 明确待办：暂无（lib1/lib3 的 `exif-icloudpd-patched` 均为 0；后续如需修 `sync.test.ts` 的 50ms 时序抖动可单独立项）。
 3. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时一次联动升级（Vite 6→8、`@vitejs/plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5），先改工具链再修类型/测试。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
