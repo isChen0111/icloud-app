@@ -18,6 +18,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { deleteAssets, RequestTimeoutError } from '../api/client'
+import { cloudDeleteRescanResultDetail, scheduleCloudDeleteHint } from '../utils/cloudDeleteNotice'
 import { useAssetStore } from '../stores/assets'
 import { useFilterStore } from '../stores/filter'
 import { useSearchStore } from '../stores/search'
@@ -221,9 +222,11 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
   const progress = toast.loading(
     deleteCloud ? `正在删除 ${ids.length} 项（含 iCloud 云端原片）…` : `正在删除 ${ids.length} 项…`,
   )
+  const stopRescanHint = deleteCloud ? scheduleCloudDeleteHint(progress) : () => {}
 
   try {
     const result = await deleteAssets(ids, deleteCloud)
+    const rescanNote = cloudDeleteRescanResultDetail(result.outcomes)
     const failedIds = new Set((result.failed ?? []).map((f) => f.id))
     const cloudBad = (result.outcomes ?? []).filter(
       (o) => o.cloud === 'failed' || o.cloud === 'ambiguous' || o.cloud === 'skipped-local-missing',
@@ -248,6 +251,7 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
       // 重载失败不能让流程掉进 catch——那会被误报成「整体失败」，而实际是部分成功
       await (searchActive.value ? searchStore.init() : assetStore.refresh()).catch(() => {})
       const reasons = [
+        ...(rescanNote ? [rescanNote] : []),
         ...cloudBad.map((o) => o.note),
         ...(result.failed ?? []).map((f) => `${f.path}（${f.code}）`),
       ]
@@ -273,6 +277,7 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
           deleteCloud && (result.cloudDeleted ?? 0) > 0
             ? `已删除 ${removedCount} 项，其中 ${result.cloudDeleted} 项的 iCloud 云端原片也已删除。`
             : `已删除 ${removedCount} 项。`,
+        detail: rescanNote ?? undefined,
       })
     }
     emit('deleted')
@@ -293,6 +298,7 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
           : '照片和云端原片都还在原处，可以稍后重试。',
     })
   } finally {
+    stopRescanHint()
     deleting.value = false
     // 兜底：任何分支漏掉都不会让照片永久隐身
     assetStore.clearHidden()
