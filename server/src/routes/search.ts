@@ -25,7 +25,8 @@
 import type { FastifyInstance } from 'fastify'
 import { parseOffset } from '../utils/paging.js'
 import { getDb } from '../db/index.js'
-import { toDtoList, type AssetRow } from '../assets/dto.js'
+import { EMPTY_MOVED_IDS, toDtoList, type AssetRow } from '../assets/dto.js'
+import { getMovedIds } from '../migrate/store.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
 
@@ -240,6 +241,8 @@ export async function registerSearchRoutes(app: FastifyInstance): Promise<void> 
       }
     }
 
-    return reply.send({ query: q ?? '', total, months, items: toDtoList(rows), offset })
+    // 迁移台账只在结果含 import 行时读取，由路由层取一次后交给纯 DTO 组装
+    const movedIds = rows.some((r) => r.source === 'import') ? getMovedIds() : EMPTY_MOVED_IDS
+    return reply.send({ query: q ?? '', total, months, items: toDtoList(rows, movedIds), offset })
   })
 }

@@ -14,9 +14,10 @@ import { config } from '../config.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
 import { parseOffset } from '../utils/paging.js'
 import { type AssetSource, type AssetType, parseSourceParam, parseTypeParam } from '../utils/path.js'
-import { type AssetDetailRow, type AssetRow, movedIdsForRow, toDto, toDtoList } from '../assets/dto.js'
+import { type AssetDetailRow, type AssetRow, EMPTY_MOVED_IDS, toDto, toDtoList } from '../assets/dto.js'
 import { decodeCursor, encodeCursor } from '../assets/cursor.js'
 import { endAssetDelete, parseDeleteBody, runAssetDelete, tryBeginAssetDelete } from '../assets/deleteFlow.js'
+import { getMovedIds } from '../migrate/store.js'
 import { isMigrateBusy } from '../migrate/state.js'
 import { busyLibraryName } from './libraries.js'
 import { assertIdle } from '../core/jobs.js'
@@ -95,9 +96,11 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     const hasMore = rows.length > limit
     const page = rows.slice(0, limit)
     const last = page[page.length - 1]
+    // 迁移台账只在页内有 import 行时读取，由路由层取一次后交给纯 DTO 组装
+    const movedIds = page.some((r) => r.source === 'import') ? getMovedIds() : EMPTY_MOVED_IDS
 
     return reply.send({
-      items: toDtoList(page),
+      items: toDtoList(page, movedIds),
       offset, // 本页在全局倒序流中的起始位置（前端跳转后记录，供下一次续载定位）
       // 还有下一页时，用本页最后一条的位置编码游标（offset 跳页后同样无缝接续）
       nextCursor: hasMore && last ? encodeCursor(last.taken_at_utc, last.id) : null,
@@ -183,8 +186,9 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
         .get(...filterArgs, rowSort, row.id) as { c: number }
     ).c
 
+    const movedIds = row.source === 'import' ? getMovedIds() : EMPTY_MOVED_IDS
     return reply.send({
-      ...toDto(row, movedIdsForRow(row)),
+      ...toDto(row, movedIds),
       liveVideo,
       prevId: prev?.id ?? null,
       nextId: next?.id ?? null,

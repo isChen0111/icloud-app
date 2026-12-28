@@ -105,3 +105,7 @@ test('icloudpd 云端删除适配不反向依赖业务模块', () => {
 test('migrate 不反向依赖其他业务模块（只调用技术能力与 icloudpd 适配）', () => {
   assert.deepEqual(offenders(walkTs('migrate'), ['assets', 'import', 'clouddiff', 'libraries', 'routes']), [])
 })
+
+test('assets/dto.ts 保持纯数据转换，不依赖其他业务模块或 scanner', () => {
+  assert.deepEqual(offenders(['assets/dto.ts'], [...BUSINESS_DIRS, 'scanner']), [])
+})
