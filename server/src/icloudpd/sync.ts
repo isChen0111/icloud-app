@@ -16,7 +16,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { config } from '../config.js'
 import type { LibraryRow } from '../db/libraries.js'
 import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
-import { syncStateOf, type SyncErrorKind, type SyncTaskState } from './state.js'
+import { disposeSyncState, syncStateOf, type SyncErrorKind, type SyncTaskState } from './state.js'
 import { classifySyncFailure, evaluateStallProgress, isAuthFailureLine } from './syncFailure.js'
 import { scanDownloadParts } from './downloadActivity.js'
 import { interpretSyncLine } from './progress.js'
@@ -775,6 +775,12 @@ export function cancelSync(libraryId?: number): void {
   if (state.status === 'running' || state.status === 'waiting_retry') {
     applySyncOutcome(rt?.lib ?? null, state, { status: 'cancelled', message: '任务已取消' })
   }
+}
+
+/** 删除库时释放该库的同步运行时与同步状态（对外统一清理入口） */
+export function disposeSyncLibrary(libraryId: number): void {
+  disposeSyncRuntime(libraryId)
+  disposeSyncState(libraryId)
 }
 
 /** 删除库时释放该库的同步运行时（先取消再清理） */

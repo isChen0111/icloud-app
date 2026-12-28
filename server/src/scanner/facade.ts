@@ -25,7 +25,7 @@ import { runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { disposeScanLibrary, runIncrementalRegister, runScan, type RunScanOptions } from './index.js'
 import { deleteAssetById } from './reconcile.js'
 import { createRegistrationPump } from './registrationPump.js'
-import type { ScanSource } from './state.js'
+import { disposeScanState, type ScanSource } from './state.js'
 import {
   closeWatcher,
   markSelfMutations,
@@ -46,9 +46,10 @@ export function deleteLibraryAsset(id: number, cacheDir?: string): void {
   deleteAssetById(id, cacheDir)
 }
 
-/** 删库时释放该库的扫描链（调用前由删库守卫确认该库无扫描在途） */
+/** 删库时释放该库的扫描链与扫描状态（调用前由删库守卫确认该库无扫描在途） */
 export function disposeLibraryScan(libraryId: number): void {
   disposeScanLibrary(libraryId)
+  disposeScanState(libraryId)
 }
 
 /** 落位采集会话目前只服务两条事件驱动登记链路（同步下载 / 本机或上传导入） */

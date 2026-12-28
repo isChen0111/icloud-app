@@ -6,8 +6,8 @@
  *   ② `routes/libraries.ts` 的 `libraryBusyGuard()`：同一组判定，但多带「导入三个阶段」的文案分支
  *   ③ 各 domain 模块内部各自 `isXxxBusy()`
  * 三份并存 → 新增第六种任务时必然漏改一处。这里把①的口径收成一份，②在 3-2 接过来。
- * 第二批 2B 与第三批 3A 起，import / sync / clouddiff / migrate 路由各自的启动互斥检查也收口到这里
- * （`assertCanStart()` 与 `assertIdle()`），路由不再手写状态判断。
+ * 第二批 2B 与第三批 3A/3C 起，import / sync / clouddiff / migrate / auth 路由各自的启动互斥检查
+ * 也收口到这里（`assertCanStart()`、`assertIdle()` 与 `authStartConflict()`），路由不再手写状态判断。
  *
  * 设计约束（都是刻意为之）：
  *   - **只 import 各 domain 的 `state.ts`（叶子模块）**。若 import `scanner/index.ts` 这类
@@ -20,8 +20,8 @@
  *     （导入收尾时自己的那次扫描还在跑），顶栏必须显示用户更关心的那个。
  */
 import { importState, importStateOf } from '../import/state.js'
-import { syncState } from '../icloudpd/state.js'
-import { cloudDiffState } from '../clouddiff/state.js'
+import { syncState, syncStateOf } from '../icloudpd/state.js'
+import { cloudDiffState, cloudDiffStateOf } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
 import { scanProgress, scanProgressOf, pendingScanCountOf } from '../scanner/state.js'
 
@@ -188,6 +188,12 @@ export interface StartGuardOptions {
   authBusy?: boolean
 }
 
+/** 认证启动冲突：文案与错误码一起返回，路由原样 409 回去 */
+export interface AuthStartConflict {
+  error: string
+  code: 'CLOUD_DIFF_BUSY' | 'SYNC_BUSY'
+}
+
 /** 动作在文案里的说法（「再 + 做什么」） */
 function actionTail(action: GuardedAction): string {
   if (action === 'delete-asset') return '再删除照片'
@@ -264,6 +270,24 @@ export function assertIdle(action: GuardedAction, opts: IdleGuardOptions = {}): 
 /** 启动守卫里的「扫描进行中」口径：保持旧路由只看 status，不把 pending 队列算进来 */
 function isScanRunning(): boolean {
   return scanProgress.status === 'scanning'
+}
+
+/**
+ * 认证启动互斥（POST /api/auth 专用）。
+ *
+ * 认证请求的目标库来自 body.libraryId，不在目标库的请求作用域内，因此必须按显式
+ * libraryId 读状态；判定顺序、文案与错误码逐字保持：云端对齐运行中先于同步
+ * （running/waiting_retry 都算占着 cookie）。返回 null = 可以启动认证。
+ */
+export function authStartConflict(libraryId: number): AuthStartConflict | null {
+  if (cloudDiffStateOf(libraryId).status === 'running') {
+    return { error: '云端对齐检查执行中，请等待完成或取消后再登录', code: 'CLOUD_DIFF_BUSY' }
+  }
+  const sync = syncStateOf(libraryId)
+  if (sync.status === 'running' || sync.status === 'waiting_retry') {
+    return { error: '同步任务执行中，请等待完成或取消后再登录', code: 'SYNC_BUSY' }
+  }
+  return null
 }
 
 /**

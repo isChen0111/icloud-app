@@ -15,8 +15,42 @@ import { libraryPaths, runWithLibrary, type LibraryPaths } from '../core/library
 import { testInLibrary as test, overridePathsForTest } from '../test-utils/libraryScope.js'
 import { closeDb } from '../db/index.js'
 import { assertIdle, isJobBusy } from '../core/jobs.js'
-import { pendingScanCountOf, resetAllScanStatesForTest, scanProgress } from './state.js'
+import {
+  markScanPending,
+  pendingScanCountOf,
+  resetAllScanStatesForTest,
+  resetScanState,
+  scanProgress,
+  scanProgressOf,
+} from './state.js'
+import { disposeLibraryScan } from './facade.js'
 import { runScan } from './index.js'
+
+test('disposeLibraryScan：同时释放扫描链与扫描状态', () => {
+  const paths: LibraryPaths = {
+    libraryId: 77,
+    root: path.join(os.tmpdir(), 'scan-dispose-photos'),
+    cacheDir: path.join(os.tmpdir(), 'scan-dispose-cache'),
+    dbPath: path.join(os.tmpdir(), 'scan-dispose-cache', 'library.db'),
+    cookieDir: '',
+  }
+  resetAllScanStatesForTest()
+  try {
+    runWithLibrary(paths, () => {
+      resetScanState(77)
+      scanProgressOf(77).status = 'done'
+      scanProgressOf(77).totalFiles = 12
+      markScanPending(77, 1)
+    })
+    disposeLibraryScan(77)
+    assert.equal(pendingScanCountOf(77), 0)
+    const state = scanProgressOf(77)
+    assert.equal(state.status, 'idle')
+    assert.equal(state.totalFiles, 0)
+  } finally {
+    resetAllScanStatesForTest()
+  }
+})
 
 test('扫描刚入队、status 尚未变为 scanning 时，守卫仍能识别扫描忙碌', async () => {
   const original = { ...libraryPaths() }

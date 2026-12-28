@@ -32,8 +32,7 @@ import {
   isAuthStageBusy,
   isAnyAuthBusy,
 } from '../icloudpd/auth.js'
-import { isCloudDiffBusyFor } from '../clouddiff/state.js'
-import { isSyncBusy } from '../icloudpd/sync.js'
+import { authStartConflict } from '../core/jobs.js'
 
 const authBody = z.object({
   libraryId: z.coerce.number({ message: 'libraryId 无效' }).int('libraryId 无效').positive('libraryId 无效'),
@@ -95,12 +94,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       })
     }
 
-    // 同库互斥：云对比/同步都会共用该库 cookie 目录
-    if (isCloudDiffBusyFor(lib.id)) {
-      return sendError(reply, 409, '云端对齐检查执行中，请等待完成或取消后再登录', 'CLOUD_DIFF_BUSY')
-    }
-    if (isSyncBusy(lib.id)) {
-      return sendError(reply, 409, '同步任务执行中，请等待完成或取消后再登录', 'SYNC_BUSY')
+    // 同库互斥：云对比/同步都会共用该库 cookie 目录（顺序、文案与错误码收口在 core/jobs.ts）
+    const conflict = authStartConflict(lib.id)
+    if (conflict) {
+      return sendError(reply, 409, conflict.error, conflict.code)
     }
 
     // 认证成功 → 进程退出那一刻就把库状态落为已认证（onSuccess 回调）

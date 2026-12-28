@@ -132,3 +132,10 @@ test('libraries/deleteFlow.ts 只经 migrate/index.ts 公开入口清理迁移�
     .filter((target) => isUnder(target, 'migrate') && target !== 'migrate/index')
   assert.deepEqual(hits, [], `删库流程不得引用 migrate 内部模块：${hits.join(', ')}`)
 })
+
+test('routes/auth.ts 不直接读取云端对齐或同步状态（登录启动互斥经 core/jobs 守卫）', () => {
+  const hits = relativeImportsOf('routes/auth.ts')
+    .map((spec) => resolveImport('routes/auth.ts', spec))
+    .filter((target) => isUnder(target, 'clouddiff') || target === 'icloudpd/sync')
+  assert.deepEqual(hits, [], `认证路由不得直接依赖云端对齐/同步运行时：${hits.join(', ')}`)
+})

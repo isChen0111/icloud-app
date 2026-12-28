@@ -18,7 +18,6 @@ import { type AssetDetailRow, type AssetRow, EMPTY_MOVED_IDS, toDto, toDtoList }
 import { decodeCursor, encodeCursor } from '../assets/cursor.js'
 import { endAssetDelete, parseDeleteBody, runAssetDelete, tryBeginAssetDelete } from '../assets/deleteFlow.js'
 import { getMovedIds } from '../migrate/store.js'
-import { isMigrateBusy } from '../migrate/state.js'
 import { busyLibraryName } from './libraries.js'
 import { assertIdle } from '../core/jobs.js'
 
@@ -229,8 +228,6 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     //    同步在途时 icloudpd 正在写同一目录 —— 两者都等结束后再删。
     const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
     if (busy) return reply.code(409).send({ error: busy })
-    // 迁移会删云端并搬文件，与本接口共用同一个 iCloud 账号与 cookie：并发会互相打乱清单
-    if (isMigrateBusy()) return reply.code(409).send({ error: '视频迁移正在进行，请结束后再删除' })
     // 上一批还没删完（同一份清单文件、同一个 icloudpd 会话），并发会互相打乱
     if (!tryBeginAssetDelete()) {
       return reply.code(409).send({ error: '上一批删除还在进行中，请等它完成后再删' })
