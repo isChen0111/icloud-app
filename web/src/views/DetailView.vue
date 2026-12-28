@@ -21,7 +21,8 @@ import InfoPanel from '../components/detail/InfoPanel.vue'
 import { useAssetStore } from '../stores/assets'
 import { useSearchStore } from '../stores/search'
 import { useFilterStore } from '../stores/filter'
-import { deleteAssets } from '../api/client'
+import { deleteAssets, RequestTimeoutError } from '../api/client'
+import { cloudDeleteRescanResultDetail, scheduleCloudDeleteHint } from '../utils/cloudDeleteNotice'
 import { toast } from '../stores/toast'
 import DeleteConfirm from '../components/DeleteConfirm.vue'
 
@@ -155,9 +156,11 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
   const progress = toast.loading(
     deleteCloud ? '正在删除这张照片（含 iCloud 云端原片）…' : '正在删除这张照片…',
   )
+  const stopRescanHint = deleteCloud ? scheduleCloudDeleteHint(progress) : () => {}
 
   try {
     const result = await deleteAssets([id], deleteCloud)
+    const rescanNote = cloudDeleteRescanResultDetail(result.outcomes)
     // R-15：文件删不掉时后端保留 DB 行 → 本地也不移除，提示可重试
     const failedIds = new Set((result.failed ?? []).map((f) => f.id))
     if (failedIds.has(id)) {
@@ -180,9 +183,14 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
         message: untrusted
           ? '本机这份照片不在或已变化，云端原片没有删除。'
           : '云端原片未能删除，本地文件已保留。',
-        detail: untrusted
-          ? `${cloudBad.note ?? '本机副本不可信'}。先确认照片盘已挂载、再重新扫描，之后可以重试。`
-          : (cloudBad.note ?? '原因未知'),
+        detail: [
+          untrusted
+            ? `${cloudBad.note ?? '本机副本不可信'}。先确认照片盘已挂载、再重新扫描，之后可以重试。`
+            : (cloudBad.note ?? '原因未知'),
+          rescanNote,
+        ]
+          .filter(Boolean)
+          .join('\n'),
       })
       return
     }
@@ -193,14 +201,21 @@ async function onConfirmDelete(deleteCloud: boolean): Promise<void> {
     toast.update(progress, {
       kind: 'success',
       message: deleteCloud ? '已删除，iCloud 云端原片也已删除。' : '已删除。',
+      detail: rescanNote ?? undefined,
     })
   } catch (err) {
     toast.update(progress, {
       kind: 'error',
       message: err instanceof Error ? err.message : '删除失败，请检查后端服务',
-      detail: '照片和云端原片都还在原处。',
+      detail:
+        err instanceof RequestTimeoutError
+          ? deleteCloud
+            ? '后台可能仍在删除云端原片，请稍后刷新确认，不要立即重复删除。'
+            : '后台可能仍在处理，请稍后刷新确认后再重试。'
+          : '照片和云端原片都还在原处。',
     })
   } finally {
+    stopRescanHint()
     deleting.value = false
     // 兜底：失败或异常分支都不能让这张永久隐身
     assetStore.clearHidden()

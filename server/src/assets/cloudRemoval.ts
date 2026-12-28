@@ -31,11 +31,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { libraryPaths } from '../core/libraryRuntime.js'
+import { createLogger } from '../core/logger.js'
 import { getCurrentLibrary } from '../context.js'
 import { cookieExists } from '../icloudpd/auth.js'
 import { verifyLocalFile, type LocalVerdict } from '../media/localVerify.js'
 import { runCloudDelete } from '../icloudpd/cloudDelete.js'
 import { buildDeleteList, parseDeleteLog, type DeleteEntry } from '../icloudpd/deleteList.js'
+
+const log = createLogger('delete')
 
 /** 一条待处理的资产（来自 DB，绝不来自前端） */
 export interface RemovalAsset {
@@ -283,6 +286,7 @@ export async function removeCloudCopies(
     // —— ② 真删：清单与行号一一对应，不再预检 ——
     // 预检算的是和真删同一套东西，却没有判定价值（真删会重算一遍），
     // 两次全库扫描把十几秒变成几分钟。上游的逐条日志本来就是最终依据。
+    const startedAt = Date.now()
     const res = await run({
       account: env.account,
       directory: emptyDir,
@@ -291,6 +295,31 @@ export async function removeCloudCopies(
       max: built.ids.length,
       dryRun: false,
     })
+    const durationSeconds = ((Date.now() - startedAt) / 1000).toFixed(1)
+    const parsed = parseDeleteLog(res.lines)
+    if (res.timedOut) {
+      log.warn(`[delete] 云端删除 icloudpd 超时：耗时 ${durationSeconds} 秒，清单 ${built.ids.length} 条`)
+    } else if (parsed.summary) {
+      const problems = [...parsed.byLine.entries()]
+        .slice(0, 5)
+        .map(([line, bad]) => {
+          const id = built.ids[line - 1]
+          const outcome = id !== undefined ? outcomeOf.get(id) : undefined
+          return `${outcome?.filename ?? `第 ${line} 条`}(${bad.kind})`
+        })
+        .join('、')
+      const s = parsed.summary
+      log.info(
+        `[delete] 云端删除 icloudpd 完成：耗时 ${durationSeconds} 秒，清单 ${built.ids.length} 条，` +
+          `deleted=${s.deleted} not_found=${s.notFound} failed=${s.failed} ambiguous=${s.ambiguous}` +
+          (problems ? `，未成功/未匹配条目：${problems}` : ''),
+      )
+    } else {
+      log.warn(
+        `[delete] 云端删除 icloudpd 未返回汇总行：耗时 ${durationSeconds} 秒，` +
+          `退出码 ${res.exitCode ?? 'null'}，清单 ${built.ids.length} 条`,
+      )
+    }
 
     if (res.timedOut) {
       // 超时 = 结果未知。此时**不能**删本地：云端可能删了一部分
@@ -318,7 +347,6 @@ export async function removeCloudCopies(
       }
     }
 
-    const parsed = parseDeleteLog(res.lines)
     if (!parsed.summary) {
       // 没有汇总行 = 进程异常中断（崩溃 / 被打断），逐条结论不可信
       failAll(built.ids, '云端没有返回可核对的结论（本地已保留）')

@@ -30,6 +30,19 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 请求超过本次等待上限。
+ *
+ * 单独成类而不是只靠中文文案判断：云端删除这类长接口超时后服务端可能仍在跑，
+ * 页面要据此提示「稍后刷新确认、不要立即重复删除」，不能当成普通业务失败回滚。
+ */
+export class RequestTimeoutError extends Error {
+  constructor() {
+    super('请求超时，请稍后重试')
+    this.name = 'RequestTimeoutError'
+  }
+}
+
 /** 把一次失败响应折成 ApiError（body 不是 JSON 时用状态码兜底） */
 async function toApiError(path: string, res: Response): Promise<ApiError> {
   const fallback = `API ${path} → ${res.status}`
@@ -65,7 +78,7 @@ export async function fetchWithTimeout(
     return await fetch(input, { ...init, signal: init.signal ?? ctrl.signal })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('请求超时，请稍后重试')
+      throw new RequestTimeoutError()
     }
     throw err
   } finally {
@@ -160,13 +173,17 @@ export async function postWithTimeout<T>(path: string, body: unknown, timeoutMs:
   return res.json() as Promise<T>
 }
 
-/** DELETE + JSON body：Fastify 支持 DELETE 带 body，这里统一处理错误文案 */
-export async function del<T>(path: string, body: unknown): Promise<T> {
-  const res = await request(path, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body ?? {}),
-  })
+/** DELETE + JSON body：Fastify 支持 DELETE 带 body，这里统一处理错误文案；长接口可传 timeoutMs */
+export async function del<T>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
+  const res = await request(
+    path,
+    {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    },
+    timeoutMs,
+  )
   if (!res.ok) throw await toApiError(path, res)
   return res.json() as Promise<T>
 }

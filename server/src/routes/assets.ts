@@ -232,15 +232,18 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
     if (!tryBeginAssetDelete()) {
       return reply.code(409).send({ error: '上一批删除还在进行中，请等它完成后再删' })
     }
-    // 上锁后必须保证解锁：挂在响应结束事件上，任何提前返回都会走到（漏一次这个库就删不了照片）
-    reply.raw.once('finish', endAssetDelete)
-    reply.raw.once('close', endAssetDelete)
 
-    const { ids, wantCloud } = parseDeleteBody(req.body)
-    if (ids.length === 0) return reply.code(400).send({ error: 'ids required' })
+    // 锁必须在任务真正结束后才释放：不能挂在响应 finish/close 上，否则用户刷新/关闭页面
+    // 会提前解锁，后台 icloudpd 还在跑时又放进来第二批删除；try/finally 同时覆盖 400 提前返回。
+    try {
+      const { ids, wantCloud } = parseDeleteBody(req.body)
+      if (ids.length === 0) return reply.code(400).send({ error: 'ids required' })
 
-    // 库快照：这次删除自始至终只认这一个库（详见 assets/deleteFlow.ts 的说明）
-    const result = await runAssetDelete(libraryPaths(), ids, wantCloud)
-    return reply.code(result.status).send(result.body)
+      // 库快照：这次删除自始至终只认这一个库（详见 assets/deleteFlow.ts 的说明）
+      const result = await runAssetDelete(libraryPaths(), ids, wantCloud)
+      return reply.code(result.status).send(result.body)
+    } finally {
+      endAssetDelete()
+    }
   })
 }
