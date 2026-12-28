@@ -1,7 +1,7 @@
 /**
  * 实况照片配对（导入源目录专用）
  *
- * 判据与扫描链路完全共用一份实现（scanner/pair.ts）：UUID 优先、文件名兜底、
+ * 判据与扫描链路完全共用一份实现（media/livePair.ts）：UUID 优先、文件名兜底、
  * 两侧 UUID 冲突则不配。这里只负责把结果适配成导入用的类型，不再维护第二套规则。
  *
  * 为什么导入阶段不查 UUID：
@@ -12,7 +12,7 @@
  *   等哪天真的需要「导入时就按 UUID 拆组」，把这里换成真正的查询函数即可，
  *   规则本身不用动。
  */
-import { pairLiveAssets } from '../scanner/pair.js'
+import { pairLiveAssets } from '../media/livePair.js'
 
 /** 源目录里一个待导入的媒体文件 */
 export interface RawImportFile {
@@ -36,7 +36,7 @@ export interface ImportAsset {
 
 /**
  * 把扁平文件列表组装成资产列表。
- * 规则见 scanner/pair.ts：组内有图片时第一张为主资产、第一个候选视频为实况视频；
+ * 规则见 media/livePair.ts：组内有图片时第一张为主资产、第一个候选视频为实况视频；
  * 多余图片、多余视频独立入库，不丢弃。
  */
 export function groupByPair(files: RawImportFile[]): ImportAsset[] {

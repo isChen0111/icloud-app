@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pairLiveAssets, type PairFile } from './pair.js'
+import { pairLiveAssets, type PairFile } from './livePair.js'
 
 const U1 = '02DCEE37-674E-45DB-8827-6F9247450230'
 const U2 = '21B3E117-0541-40BF-9A0C-1BD54F121F96'
