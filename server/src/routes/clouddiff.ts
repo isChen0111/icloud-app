@@ -13,17 +13,13 @@
  */
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
-import { isSyncBusy } from '../icloudpd/sync.js'
 import { isAuthBusyForLibrary } from '../icloudpd/auth.js'
-import { isImportBusy } from '../import/state.js'
-import { isMigrateBusy } from '../migrate/state.js'
-import { scanProgress } from '../scanner/index.js'
 import { applyCleanup, cancelCloudDiff, startCloudDiff } from '../clouddiff/index.js'
 import { cloudDiffState, isCloudDiffBusy } from '../clouddiff/state.js'
 import { getActiveReport } from '../clouddiff/store.js'
 import type { DiffGroup } from '../clouddiff/types.js'
 import { busyLibraryName } from './libraries.js'
-import { assertIdle } from '../core/jobs.js'
+import { assertCanStart, assertIdle } from '../core/jobs.js'
 
 const GROUPS: DiffGroup[] = ['cloudOnly', 'localOnly', 'review']
 
@@ -55,23 +51,9 @@ function currentReport(): ReturnType<typeof getActiveReport> {
   return report
 }
 
-/**
- * 统一的前置互斥检查。
- * 缺一条都会出现「两个 icloudpd 同时写 cookie」或「扫描与删除互相踩」。
- */
-function busyReason(includeSelf: boolean): string | null {
-  if (includeSelf && isCloudDiffBusy()) return '已有对比任务在执行，请等待完成或取消'
-  if (isSyncBusy()) return '同步任务执行中，请先等待完成或取消'
-  if (authBusy()) return '正在登录 iCloud，请先完成或取消登录'
-  if (isImportBusy()) return '照片导入进行中，请等待完成或取消'
-  if (isMigrateBusy()) return '视频迁移执行中，请先等待完成或停止'
-  if (scanProgress.status === 'scanning') return '照片库扫描进行中，请稍候'
-  return null
-}
-
 export async function registerCloudDiffRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/clouddiff/scan', async (_req, reply) => {
-    const reason = busyReason(true)
+    const reason = assertCanStart('clouddiff', { authBusy: authBusy() })
     if (reason) return reply.code(409).send({ error: reason })
     const result = startCloudDiff()
     if (!result.ok) return reply.code(409).send({ error: result.message })

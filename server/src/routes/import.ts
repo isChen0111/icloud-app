@@ -19,9 +19,8 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getLibraryById } from '../db/libraries.js'
 import { startLocalImport, startUploadImport, cancelImport } from '../import/index.js'
-import { isImportBusy, publicImportState } from '../import/state.js'
-import { isSyncBusy } from '../icloudpd/sync.js'
-import { scanProgress } from '../scanner/index.js'
+import { publicImportState } from '../import/state.js'
+import { assertCanStart } from '../core/jobs.js'
 import {
   importTempDir,
   newImportSessionId,
@@ -43,13 +42,6 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     const lib = getLibraryById(id)
     if (!lib) return { error: '库不存在' }
     return { lib }
-  }
-
-  /** 同库同步/扫描在途守卫（状态按当前请求绑定的库读取） */
-  function inFlightGuard(): string | null {
-    if (isSyncBusy()) return '同步任务执行中，请先等待完成或取消后再导入'
-    if (scanProgress.status === 'scanning') return '照片库扫描进行中，请稍候再导入'
-    return null
   }
 
   app.post('/api/libraries/:id/import/scan', async (request, reply) => {
@@ -91,7 +83,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     })
     if (!guard.ok) return reply.code(400).send({ error: guard.reason })
 
-    const busy = inFlightGuard()
+    const busy = assertCanStart('import')
     if (busy) return reply.code(409).send({ error: busy })
 
     const result = startLocalImport(resolved.lib!, sourceDir, mode)
@@ -106,9 +98,8 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     if (resolved.error) return reply.code(404).send({ error: resolved.error })
     if (!request.isMultipart()) return reply.code(400).send({ error: '需要 multipart 上传' })
 
-    const busy = inFlightGuard()
+    const busy = assertCanStart('import')
     if (busy) return reply.code(409).send({ error: busy })
-    if (isImportBusy()) return reply.code(409).send({ error: '已有导入任务执行中，请等待完成或取消' })
 
     const lib = resolved.lib!
     // 上传请求的文件流可能持续数分钟到数十分钟：在开始接收前就占住同库搬运租约，

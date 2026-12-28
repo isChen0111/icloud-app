@@ -34,8 +34,8 @@ import { libraryPaths } from '../core/libraryRuntime.js'
 import { getCurrentLibrary } from '../context.js'
 import { cookieExists } from '../icloudpd/auth.js'
 import { verifyLocalFile, type LocalVerdict } from '../media/localVerify.js'
-import { runCloudDelete } from '../migrate/cloudDelete.js'
-import { buildDeleteList, parseDeleteLog, type DeleteEntry } from '../migrate/deleteList.js'
+import { runCloudDelete } from '../icloudpd/cloudDelete.js'
+import { buildDeleteList, parseDeleteLog, type DeleteEntry } from '../icloudpd/deleteList.js'
 
 /** 一条待处理的资产（来自 DB，绝不来自前端） */
 export interface RemovalAsset {

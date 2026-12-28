@@ -1,5 +1,5 @@
 /**
- * 视频迁移：delete-list 的构造与日志解析（纯函数，可单测）
+ * icloudpd 云端删除适配：delete-list 的构造与日志解析（纯函数，可单测）
  *
  * 为什么不把这两件事写在 cloudDelete.ts 里：
  *   清单格式和日志文案是「外部黑盒的契约」，任何一个字错了都会导致
@@ -15,7 +15,15 @@
  *
  * 因此：文件名里一旦出现 Tab / 换行，整行就会错位 → 该条必须跳过（不猜、不转义）。
  */
-import type { CloudDeleteSummary } from './types.js'
+/** 云端删除命令的汇总行解析结果（属于 icloudpd 适配层契约，不属于迁移业务类型） */
+export interface CloudDeleteSummary {
+  /** dry-run 下是 would_delete，真删时是 deleted */
+  deleted: number
+  notFound: number
+  failed: number
+  ambiguous: number
+  raw: string
+}
 
 /** 一条待删记录（来自 DB，绝不来自前端） */
 export interface DeleteEntry {

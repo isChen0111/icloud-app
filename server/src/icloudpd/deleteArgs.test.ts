@@ -1,5 +1,5 @@
 /**
- * 视频迁移：删除命令参数白名单单测
+ * icloudpd 云端删除适配：删除命令参数白名单单测
  *
  * 这是「唯一会写云端」的命令行，白名单必须被测试钉死：
  * 任何人想顺手加一个 `--auto-delete`（清空最近删除）都会在这里红。
@@ -11,7 +11,7 @@ import {
   buildDeleteArgs,
   findForbiddenDeleteArgs,
   FORBIDDEN_DELETE_FLAGS,
-} from './args.js'
+} from './deleteArgs.js'
 
 const base = {
   account: 'someone@example.com',

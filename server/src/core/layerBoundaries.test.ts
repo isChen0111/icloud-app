@@ -95,3 +95,9 @@ test('scanner 之外的非测试代码只能经 scanner/facade.ts 使用监听�
   }
   assert.deepEqual(hits, [], `业务代码不得绕过 scanner/facade.ts：${hits.join('; ')}`)
 })
+
+test('icloudpd 云端删除适配不反向依赖业务模块', () => {
+  const adapterFiles = ['icloudpd/cloudDelete.ts', 'icloudpd/deleteList.ts', 'icloudpd/deleteArgs.ts']
+  const businessDirs = BUSINESS_DIRS.filter((dir) => dir !== 'icloudpd')
+  assert.deepEqual(offenders(adapterFiles, businessDirs), [])
+})

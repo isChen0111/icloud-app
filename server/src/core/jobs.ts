@@ -6,6 +6,8 @@
  *   ② `routes/libraries.ts` 的 `libraryBusyGuard()`：同一组判定，但多带「导入三个阶段」的文案分支
  *   ③ 各 domain 模块内部各自 `isXxxBusy()`
  * 三份并存 → 新增第六种任务时必然漏改一处。这里把①的口径收成一份，②在 3-2 接过来。
+ * 第二批 2B 起，import / clouddiff / migrate 路由各自的启动互斥检查也收口到这里
+ * （`assertCanStart()` 与 `assertIdle()`），路由不再手写状态判断。
  *
  * 设计约束（都是刻意为之）：
  *   - **只 import 各 domain 的 `state.ts`（叶子模块）**。若 import `scanner/index.ts` 这类
@@ -155,6 +157,23 @@ export function activeJob(ctx: JobContext = {}): JobInfo | null {
  */
 export type GuardedAction = 'delete' | 'delete-asset' | 'transfer'
 
+export interface IdleGuardOptions {
+  nameOf?: LibraryNameOf
+  /**
+   * 当前库是否有活跃的 iCloud 登录会话。
+   * 由调用方按当前库读取后传入，避免 core 直接依赖 icloudpd/auth.ts 与 context。
+   */
+  authBusy?: boolean
+}
+
+/** 启动守卫的动作：只覆盖原先手写 busy 检查的三类启动入口 */
+export type StartAction = 'import' | 'clouddiff' | 'migrate-precheck'
+
+export interface StartGuardOptions {
+  /** 同 IdleGuardOptions.authBusy：只有共用该库 cookie 的启动动作需要传 */
+  authBusy?: boolean
+}
+
 /** 动作在文案里的说法（「再 + 做什么」） */
 function actionTail(action: GuardedAction): string {
   if (action === 'delete-asset') return '再删除照片'
@@ -186,8 +205,8 @@ function tag(name: string | null): string {
  * 判定顺序不动：即便同一时刻真有两条状态为真（导入收尾时它自己那次扫描还在跑），
  * 也必须报用户更该等的那一条。
  */
-export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameOf }): string | null {
-  const nameOf = opts?.nameOf ?? (() => null)
+export function assertIdle(action: GuardedAction, opts: IdleGuardOptions = {}): string | null {
+  const nameOf = opts.nameOf ?? (() => null)
 
   // 导入任务在跑时拒绝切库/删库/删照片（导入会向 import/ 目录写文件并依赖 runScan 落库）
   if (isJobBusy('import')) {
@@ -223,5 +242,51 @@ export function assertIdle(action: GuardedAction, opts?: { nameOf?: LibraryNameO
     if (action === 'transfer') return `${prefix}扫描进行中，请稍候再转移`
     return `${prefix}扫描进行中，请稍候再删除`
   }
+  // 迁移执行/补搬历史上在 assertIdle 之后再单独查一次登录态；这里收成可选分支，顺序不变
+  if (opts.authBusy) return '正在登录 iCloud，请先完成或取消登录'
+  return null
+}
+
+/** 启动守卫里的「扫描进行中」口径：保持旧路由只看 status，不把 pending 队列算进来 */
+function isScanRunning(): boolean {
+  return scanProgress.status === 'scanning'
+}
+
+/**
+ * 启动互斥守卫（第二批 2B 从 import / clouddiff / migrate 路由收口而来）。
+ *
+ * 路由只负责把当前库的登录态（authBusy）算好传进来，不再各自按不同顺序拼状态判断。
+ * 返回 null = 可以启动；返回字符串 = 409 的人话原因，调用方原样返回。
+ *
+ * 注意：各启动入口的历史提示顺序不同（例如导入先报同步再报扫描，对齐先报自己再报
+ * 同步），且启动守卫对扫描只认 `scanProgress.status === 'scanning'`（与旧路由一致，
+ * 不像 assertIdle 那样把排队扫描也算忙），所以按入口分别保留，不要合并成全局
+ * JOB_PRIORITY。领域层的操作租约（core/libraryOperationLease.ts）仍是最终竞态守卫。
+ */
+export function assertCanStart(action: StartAction, opts: StartGuardOptions = {}): string | null {
+  if (action === 'import') {
+    if (isJobBusy('sync')) return '同步任务执行中，请先等待完成或取消后再导入'
+    if (isScanRunning()) return '照片库扫描进行中，请稍候再导入'
+    if (isJobBusy('import')) return '已有导入任务执行中，请等待完成或取消'
+    return null
+  }
+
+  if (action === 'clouddiff') {
+    if (isJobBusy('clouddiff')) return '已有对比任务在执行，请等待完成或取消'
+    if (isJobBusy('sync')) return '同步任务执行中，请先等待完成或取消'
+    if (opts.authBusy) return '正在登录 iCloud，请先完成或取消登录'
+    if (isJobBusy('import')) return '照片导入进行中，请等待完成或取消'
+    if (isJobBusy('migrate')) return '视频迁移执行中，请先等待完成或停止'
+    if (isScanRunning()) return '照片库扫描进行中，请稍候'
+    return null
+  }
+
+  // migrate-precheck：迁移自己的占用最先报，避免已有迁移任务时被同步/登录提示盖住
+  if (isJobBusy('migrate')) return '已有迁移任务在执行，请等待完成或停止'
+  if (isJobBusy('sync')) return '同步任务执行中，请先等待完成或取消'
+  if (opts.authBusy) return '正在登录 iCloud，请先完成或取消登录'
+  if (isJobBusy('clouddiff')) return '云端对齐检查执行中，请先等待完成或取消'
+  if (isJobBusy('import')) return '照片导入进行中，请等待完成或取消'
+  if (isScanRunning()) return '照片库扫描进行中，请稍候'
   return null
 }

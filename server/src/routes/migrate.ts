@@ -8,24 +8,20 @@
  *   DELETE /api/migrate/apply        取消
  *   GET    /api/migrate/state        任务状态 + 进度 + 上一批结果（前端 1s 轮询）
  *
- * 所有写操作先过 assertIdle：导入/同步/对齐检查/扫描在跑时一律 409。
- * 这里额外检查「迁移自己在跑」，避免同一批文件被两次删除。
+ * 所有写操作先过 `core/jobs.ts` 统一守卫：执行/补搬复用 `assertIdle('delete-asset')`
+ * （并附带本库登录态检查），预检用 `assertCanStart('migrate-precheck')`；
+ * 导入/同步/对齐检查/扫描在跑时一律 409。这里不再手写状态判断。
  */
 import type { FastifyInstance } from 'fastify'
 import { getCurrentLibrary } from '../context.js'
-import { isSyncBusy } from '../icloudpd/sync.js'
-import { isAuthBusyForLibrary } from '../icloudpd/auth.js'
-import { isImportBusy } from '../import/state.js'
-import { scanProgress } from '../scanner/index.js'
-import { isCloudDiffBusy } from '../clouddiff/state.js'
+import { cookieExists, isAuthBusyForLibrary } from '../icloudpd/auth.js'
 import { cancelMigrate, precheckWithState, startApply, startMoveFixups } from '../migrate/index.js'
 import { verdictStore } from '../migrate/verdicts.js'
-import { isMigrateBusy, migrateState } from '../migrate/state.js'
+import { migrateState } from '../migrate/state.js'
 import { buildProgress, listCandidates, MAX_BATCH, MIN_SIZE_OPTIONS } from '../migrate/candidates.js'
 import { getLedgerSnapshot, listFixups } from '../migrate/store.js'
-import { cookieExists } from '../icloudpd/auth.js'
 import { busyLibraryName } from './libraries.js'
-import { assertIdle } from '../core/jobs.js'
+import { assertCanStart, assertIdle } from '../core/jobs.js'
 
 /** 对外状态（去掉 pid 这类内部字段） */
 function publicState(): Record<string, unknown> {
@@ -52,17 +48,6 @@ function canMigrateNow(): boolean {
 
 function authBusy(): boolean {
   return isAuthBusyForLibrary(getCurrentLibrary()?.id ?? null)
-}
-
-/** 与 clouddiff 同一套互斥口径（共用 cookie 目录，且都会动同一批文件） */
-function busyReason(includeSelf: boolean): string | null {
-  if (includeSelf && isMigrateBusy()) return '已有迁移任务在执行，请等待完成或停止'
-  if (isSyncBusy()) return '同步任务执行中，请先等待完成或取消'
-  if (authBusy()) return '正在登录 iCloud，请先完成或取消登录'
-  if (isCloudDiffBusy()) return '云端对齐检查执行中，请先等待完成或取消'
-  if (isImportBusy()) return '照片导入进行中，请等待完成或取消'
-  if (scanProgress.status === 'scanning') return '照片库扫描进行中，请稍候'
-  return null
 }
 
 /** 前端传上来的 id 数组：去重、过滤非法值、按单批上限截断 */
@@ -94,7 +79,7 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
   })
 
   app.post('/api/migrate/precheck', async (req, reply) => {
-    const reason = busyReason(true)
+    const reason = assertCanStart('migrate-precheck', { authBusy: authBusy() })
     if (reason) return reply.code(409).send({ error: reason })
     const body = req.body as { ids?: unknown } | null
     const ids = parseIds(body?.ids)
@@ -105,10 +90,8 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
   })
 
   app.post('/api/migrate/apply', async (req, reply) => {
-    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
+    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName, authBusy: authBusy() })
     if (busy) return reply.code(409).send({ error: busy })
-    const reason = busyReason(true)
-    if (reason) return reply.code(409).send({ error: reason })
 
     // 不再要求 runId：准入条件变成「每个 id 都有新鲜的 ok 结论」（见 startApply）。
     // 这样用户可以分几次预检（先 2 项、再加 1 项），最后一次执行，不必整批重跑。
@@ -133,10 +116,8 @@ export async function registerMigrateRoutes(app: FastifyInstance): Promise<void>
    * 这样既不会漏掉用户看不见的条目，也不会让前端有机会指定任意 assetId。
    */
   app.post('/api/migrate/fixups/move', async (_req, reply) => {
-    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName })
+    const busy = assertIdle('delete-asset', { nameOf: busyLibraryName, authBusy: authBusy() })
     if (busy) return reply.code(409).send({ error: busy })
-    const reason = busyReason(true)
-    if (reason) return reply.code(409).send({ error: reason })
     const outcome = startMoveFixups()
     if (!outcome.ok) return reply.code(outcome.status ?? 400).send({ error: outcome.error })
     return reply.code(202).send({

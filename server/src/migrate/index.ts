@@ -32,8 +32,13 @@ import { moveFileCrossSafe } from '../core/fsOps.js'
 import { getDb } from '../db/index.js'
 import { verifyLocalFile } from '../media/localVerify.js'
 import { loadAssetsForMigrate, markAsImported, type AssetForMigrate } from './candidates.js'
-import { cancelCloudDelete, currentDeletePid, runCloudDelete } from './cloudDelete.js'
-import { buildDeleteList, mapSucceededToLines, parseDeleteLog, type DeleteEntry } from './deleteList.js'
+import { cancelCloudDelete, currentDeletePid, runCloudDelete } from '../icloudpd/cloudDelete.js'
+import {
+  buildDeleteList,
+  mapSucceededToLines,
+  parseDeleteLog,
+  type DeleteEntry,
+} from '../icloudpd/deleteList.js'
 import { collectMoveFixups, getFixups, newBatchId, writeBatch } from './store.js'
 import { isMigrateCancelled, migrateState, resetMigrateState } from './state.js'
 import { verdictStore } from './verdicts.js'

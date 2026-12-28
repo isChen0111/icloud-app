@@ -17,7 +17,7 @@ import { removeCloudCopies, cloudReady, type RemovalAsset } from './cloudRemoval
 import { config } from '../config.js'
 import { closeMetaDb, getLibraryById, getMetaDb } from '../db/libraries.js'
 import { libraryPathsOf, runWithLibrary } from '../core/libraryRuntime.js'
-import type { CloudDeleteResult } from '../migrate/cloudDelete.js'
+import type { CloudDeleteResult } from '../icloudpd/cloudDelete.js'
 
 /** 构造一条资产；默认是云端目录的普通照片 */
 function asset(over: Partial<RemovalAsset> = {}): RemovalAsset {

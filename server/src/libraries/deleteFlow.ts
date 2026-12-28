@@ -35,7 +35,7 @@ import { clearActiveReport } from '../clouddiff/store.js'
 import { cancelInventory } from '../clouddiff/inventory.js'
 import { disposeMigrateState } from '../migrate/state.js'
 import { disposeVerdictStore } from '../migrate/verdicts.js'
-import { cancelCloudDelete } from '../migrate/cloudDelete.js'
+import { cancelCloudDelete } from '../icloudpd/cloudDelete.js'
 import { stopAuthForLibrary } from '../icloudpd/auth.js'
 import { assertIdle } from '../core/jobs.js'
 import {

@@ -42,7 +42,7 @@
 | `server/src/metadata/dateResolver.ts`、`utils/date.ts`、`import/resolveDate.ts` | 拍摄日期判定是业务规则：EXIF 优先级、Offset/SubSec、哨兵过滤、icloudpd 补写识别、视频创建日期、目录/mtime 兜底、实况配对回填与保守合并 | 保持保守合并与「上传时刻禁止补写」等安全规则；不把通用日期库当成业务规则引擎 |
 | `server/src/core/resourceScheduler.ts`、`pipeline/thumbnailScheduler.ts`、`core/resources.ts` | 实现 ADR-0010 的统一预算、交互/扫描/后台车道、共享池、非抢占、等待统计、过载降额与库作用域快照 | 调度参数与降额规则继续以 ADR-0010 与实测为准，不因方便移除约束 |
 | `web/src/composables/useLazyImage.ts`、`gridThumbnailScheduler.ts` | 懒加载、快速拖动跳过中间请求、取消过期请求、rev 刷新，并与后端并发预算对齐 | 前后端并发口径一致；补充离屏不请求、切换刷新与取消的回归测试 |
-| `server/src/icloudpd/progress.ts`、`downloadActivity.ts`、`migrate/deleteList.ts` | 对 icloudpd 黑盒日志、临时文件与 `--delete-list` 契约的适配 | 以夹具测试锁住上游输出契约；升级 icloudpd 前先补新告警的护栏 |
+| `server/src/icloudpd/progress.ts`、`downloadActivity.ts`、`deleteList.ts` | 对 icloudpd 黑盒日志、临时文件与 `--delete-list` 契约的适配 | 以夹具测试锁住上游输出契约；升级 icloudpd 前先补新告警的护栏 |
 
 - 新增自研前必须写明「标准库/成熟库为何不够」与可测量收益；每季度巡检时复核替代方案、测试覆盖与维护成本。
 - 禁止重复实现已有工具（如再写一套日期格式/时区转换、第二个文件遍历调度器）。
