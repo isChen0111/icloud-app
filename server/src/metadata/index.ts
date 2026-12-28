@@ -63,6 +63,12 @@ export interface ImageMeta {
   createDate: string | null
   /** 原始 EXIF 日期字段（未复活/未翻译），供统一 Resolver 解析偏移、亚秒与 icloudpd 补写特征 */
   dateRaw?: ExifRawDates
+  /**
+   * 是否带有相机/原始拍摄元数据（厂商、型号、软件、XMP、镜头曝光、GPS、实况 UUID 等）。
+   * 旧版 icloudpd --set-exif-datetime 只会往极简 EXIF 里补三个日期；带这些字段的是原生/已编辑照片，
+   * 不应被 isIcloudpdPatchedExif 误判为历史补写。
+   */
+  hasOriginalMetadata: boolean
   /** EXIF 方向 1~8 */
   orientation: number | null
   /** 像素尺寸（可能为 null，此时需 sharp 兜底） */
@@ -96,6 +102,9 @@ export interface ExifToolImageTags {
   ContentIdentifier?: unknown
   Make?: unknown
   Model?: unknown
+  Software?: unknown
+  CreatorTool?: unknown
+  XMPToolkit?: unknown
   LensModel?: unknown
   ISO?: unknown
   FNumber?: unknown
@@ -243,6 +252,7 @@ function emptyImageMeta(): ImageMeta {
       subSecTimeOriginal: null,
       subSecTimeDigitized: null,
     },
+    hasOriginalMetadata: false,
     orientation: null,
     width: null,
     height: null,
@@ -267,16 +277,33 @@ export function imageMetaFromExifToolTags(tags: ExifToolImageTags): ImageMeta {
   }
   const dateTimeOriginal = normalizeDate(dateRaw.dateTimeOriginal)
   const createDate = normalizeDate(dateRaw.createDate)
+  const gps = gpsFromTags(tags)
+  const contentIdentifier = uuidOrNull(tags.ContentIdentifier)
+  const hasOriginalMetadata =
+    !!tagText(tags.Make) ||
+    !!tagText(tags.Model) ||
+    !!tagText(tags.Software) ||
+    !!tagText(tags.CreatorTool) ||
+    !!tagText(tags.XMPToolkit) ||
+    !!tagText(tags.LensModel) ||
+    numberFromTag(tags.ISO) != null ||
+    numberFromTag(tags.FNumber) != null ||
+    numberFromTag(tags.FocalLength) != null ||
+    numberFromTag(tags.ExposureTime) != null ||
+    numberFromTag(tags.ExposureCompensation) != null ||
+    gps != null ||
+    contentIdentifier != null
   return {
     dateTaken: dateTimeOriginal ?? createDate,
     dateTimeOriginal,
     createDate,
     dateRaw,
+    hasOriginalMetadata,
     orientation: integerFromTag(tags.Orientation),
     width: integerFromTag(tags.ImageWidth),
     height: integerFromTag(tags.ImageHeight),
-    gps: gpsFromTags(tags),
-    contentIdentifier: uuidOrNull(tags.ContentIdentifier),
+    gps,
+    contentIdentifier,
   }
 }
 

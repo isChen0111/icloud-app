@@ -2,14 +2,15 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-28  
-> 对应代码范围/提交：`main` 2026-12-28 混合 EXIF 口径收口及之前批次（`d2dd1b4`）；后续以 `git log` 为准  
+> 对应代码范围/提交：`main` `adb685f`；功能分支 `fix/icloudpd-patched-heuristic` 领先 2 个提交（`2fad64c`、`e4b4ec2`），待用户验收后合并；后续以 `git log` 为准
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：当前在 `main`，工作区干净；无未合并功能分支（`fix/no-exif-patch-icloud` 已合并后删除，旧分支 `fix/cloud-delete-original-size` 已清理）；本地 `main` 领先 `origin/main`，按用户要求暂未推送。
+- 分支与工作区：当前在 `fix/icloudpd-patched-heuristic`，工作区干净；该分支基于本地 `main`（`adb685f`）领先 2 个提交，等待用户验收后合并；未推送远程（按用户要求暂不推送）；无其他未合并功能分支（`fix/no-exif-patch-icloud`、`fix/cloud-delete-original-size` 已清理）。
 - 已完成（2026-12-28，均已合并 `main`）：
   - iCloud 下载不传 `--set-exif-datetime`、不做收尾补写，保持原片字节一致；导入链路保留缺日期 JPEG EXIF 补写并限定 `EXIF:` 分组（避免多余 XMP）；设置页与 ADR-0001/架构文档同步混合口径；已验收合并，全量检查通过。
+  - 历史补写 EXIF 清理与识别规则修订（数据修复已完成，代码在 `fix/icloudpd-patched-heuristic` 待验收）：lib1 102 条中 8 条与 lib3 58 条（共 66 张）用云端原片替换并同步 DB/manifest/FTS；lib1 其余 94 条经只读核对为原生照片，修正旧启发式（带 `Make`/`Model`/`Software`/XMP/曝光/GPS/实况 UUID 等原始元数据不再判为旧补写）后，将其数据库记录重分类为 `exif-datetime/high`（93 条 second、1 条 subsecond），`taken_at_*` 等字段不变；两个真实库 `exif-icloudpd-patched` 均为 0。重分类前已停服务并备份，账本与备份在 `data/_maintenance/20261228-exif-cleanup/`；元数据专项测试、`typecheck`、Prettier 通过，后端全量测试 790 通过、1 条 `sync.test.ts` 并发偶发失败（单文件复跑 26/26 通过）。
   - 依赖安全与治理（ADR-0015）：后端安全依赖升级并复跑 official registry 审计归零；统一 Node 26 LTS 基线（`server` engines `>=26.0.0`、`@types/node` 26.6.12、CI `node-version: 26` + npm 12.2.3）；前端 B4 日常补丁批次（`vue` 3.5.48、`@tanstack/vue-virtual` 3.14.4、`vue-router` 4.6.5、`vite` 6.4.6、`vue-tsc` 3.4.5），`web` 生产依赖审计 0 漏洞。
   - `icloudpd` 1.37.0 升级与列表不完整护栏：固定二进制 `server/vendor/icloudpd-1.37.0-windows-amd64.exe`（22,180,233 字节，SHA256 `4e74a5f049b58f48b2f0c5f7c43ec8e79986f9ebe6273d432a714cadb14c4e1f`）；`listingCheck.ts` 识别列表数量不一致告警，退出码 0 但出现告警判 `error` 且不自动重试；`clouddiff` 清单记同类告警并判不可信。
   - 设置 › 性能与资源（`PerformanceTab.vue`）：实时并发预算只保留总并发占用柱状图，标题旁加“共享池上限”小徽标；仅在共享池上限小于总预算或降额后运行数超过上限时显示补充提示。
@@ -21,9 +22,8 @@
 
 ## 二、下一步
 
-1. 当前无必须收尾项；`fix/no-exif-patch-icloud` 已验收合并 `main` 并清理分支，推送远程按用户要求暂缓。
-2. 明确待办（后续单独立项，不主动推进）：
-   - **历史补写 EXIF 的 JPEG 清理**：旧版 `--set-exif-datetime` 给缺日期 iCloud JPEG 补写过 EXIF（`date_source='exif-icloudpd-patched'`），两个真实照片库均需清理——lib1「我的相册」102 张、lib3「王凡的相册」58 张，共 160 张（2026-12-28 只读核对）。当前先记录，不动真实库与文件；后续方案另行评估。
+1. 当前待办：等待用户手动验收 `fix/icloudpd-patched-heuristic`（页面抽查日期来源：`IMG_1492.JPG`、`IMG_1809.JPG`、DJI 文件名等）；验收确认后再合并 `main`、按用户指示决定是否推送远程并清理分支，维护材料与临时文件待确认后清理。
+2. 明确待办：暂无（历史补写 EXIF 清理已完成并核验：lib1/lib3 的 `exif-icloudpd-patched` 均为 0）。
 3. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时一次联动升级（Vite 6→8、`@vitejs/plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5），先改工具链再修类型/测试。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
@@ -35,9 +35,9 @@
 ## 三、已确认的行为边界 / 阻塞
 
 - 改动流程硬性：L0 文档/注释/纯样式可直接改；L1/L2 先方案评估 → 用户确认 → 新建分支 → 小步在功能分支本地提交（不必每次等用户说提交）→ 自验/用户手工验收 → 用户明确授权后才合并 `main` / push / 清理旧分支。
-- 数据安全：真实库 `lib1`、`lib3` 仅只读浏览；破坏性测试只用临时库或假库；真实库目录与当前数据根 `cache/` 禁止写入型实验。
+- 数据安全：真实库 `lib1`、`lib3` 日常仅只读浏览；破坏性测试只用临时库或假库；真实库维护写入须用户明确授权，操作前停服务、备份数据库并保留账本/隔离材料。
 - 页面/浏览器验证由用户手动点击反馈，助手不自行操作浏览器或截图（有专门测试用例清单约定）。
-- `icloudpd` 下载不传 `--set-exif-datetime`、不做收尾补写，保持 `icloud/` 原片与云端字节一致；缺日期 iCloud JPEG 由目录/mtime 兜底；导入/上传链路继续对 `import/` 下缺日期 JPEG 按规则补写 EXIF（`EXIF:` 组前缀，仅改 EXIF 段并保 mtime；上传缺原始时间禁止补写）；不启用 `--xmp-sidecar`；时区口径见 ADR-0001；历史 160 张 `exif-icloudpd-patched` 记入下一步待办；主动写云端只有两条受控路径（视频迁移、照片墙/详情页同时删除云端），均须本机变更检测与人工确认。
+- `icloudpd` 下载不传 `--set-exif-datetime`、不做收尾补写，保持 `icloud/` 原片与云端字节一致；缺日期 iCloud JPEG 由目录/mtime 兜底；导入/上传链路继续对 `import/` 下缺日期 JPEG 按规则补写 EXIF（`EXIF:` 组前缀，仅改 EXIF 段并保 mtime；上传缺原始时间禁止补写）；不启用 `--xmp-sidecar`；时区口径见 ADR-0001；历史 160 条已清理（66 张用云端原片替换，lib1 94 条原生记录重分类为 `exif-datetime/high`，两库 `exif-icloudpd-patched` 为 0；备份/账本/隔离文件在 `data/_maintenance/20261228-exif-cleanup/`）；主动写云端只有两条受控路径（视频迁移、照片墙/详情页同时删除云端），均须本机变更检测与人工确认。
 - 认证会话仍全局唯一（icloudpd 8080 端口冲突），记录 `libraryId` 并只阻塞同库目标/给出他库提示；切库不停，删库精确释放。
 - 后台长任务槽位满时只排队不拒绝；视口缩略图任务最高优先；扫描 / 后台缩略图与视口缩略图共享弹性池（ADR-0010）。
 - 页面没有「重新扫描」按钮；`POST /api/scan` 是 `forceReprobe` 强制全量入口。

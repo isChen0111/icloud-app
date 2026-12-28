@@ -134,6 +134,35 @@ test('imageMetaFromExifToolTags：非 UUID 的 ContentIdentifier 丢弃，空标
   assert.equal(meta.dateTaken, null)
   assert.equal(meta.gps, null)
   assert.equal(meta.orientation, null)
+  assert.equal(meta.hasOriginalMetadata, false)
+})
+
+test('imageMetaFromExifToolTags：识别相机/原始拍摄元数据，极简日期 EXIF 不算原始元数据', () => {
+  const minimal = imageMetaFromExifToolTags({
+    DateTimeOriginal: '2024:05:06 10:00:00',
+    CreateDate: '2024:05:06 10:00:00',
+    ModifyDate: '2024:05:06 10:00:00',
+    Orientation: 1,
+  })
+  assert.equal(minimal.hasOriginalMetadata, false)
+
+  for (const tags of [
+    { Make: 'DJI' },
+    { Model: 'FC3170' },
+    { Software: '10.05.19.06' },
+    { CreatorTool: 'Lightroom' },
+    { XMPToolkit: 'XMP Core 6.0.0' },
+    { LensModel: 'iPhone 17 back camera' },
+    { ISO: 100 },
+    { FNumber: 1.8 },
+    { FocalLength: '6.0 mm' },
+    { ExposureTime: '1/100' },
+    { ExposureCompensation: 0 },
+    { GPSLatitude: 32.7, GPSLongitude: 111.9 },
+    { ContentIdentifier: UUID },
+  ]) {
+    assert.equal(imageMetaFromExifToolTags(tags).hasOriginalMetadata, true, JSON.stringify(tags))
+  }
 })
 
 test('imageFullMetaFromExifToolTags：信息面板字段映射（焦距单位/快门分数/曝光补偿）', () => {
