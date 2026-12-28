@@ -58,7 +58,7 @@
 
 ## 禁区
 
-- 不要修改 `docs/archive/` 下文件；不要用 `--set-exif-datetime` 以外的方式改 `icloud/` 原文件（目前只允许导入链路按规则补写 `import/`）。
+- 不要修改 `docs/archive/` 下文件；不要改写 `icloud/` 原文件（同步不传 `--set-exif-datetime`，也不做项目收尾补写；目前只允许导入链路按规则补写 `import/`）。
 - 不要默认开启 `--xmp-sidecar`；不要给 icloudpd 加 `--delete-list` 等写云端参数（仅限两条受控路径：视频迁移 `migrate/cloudDelete.ts` 与照片墙/详情页删云端 `assets/cloudRemoval.ts`）。
 - 不要把轮询改成 WebSocket/SSE、不要加内存全量资产缓存、不要调 `synchronous=OFF`、不要移除对账/校验换速度。
 - 不要把 `POST /api/scan` 当作普通验收手段（它会强制全量重探）。

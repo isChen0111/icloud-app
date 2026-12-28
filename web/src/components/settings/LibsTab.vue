@@ -862,7 +862,8 @@ onBeforeUnmount(() => {
               <span class="config-key">目录结构</span><code>%Y/%m/%d（固定不可更改，代码按此读取）</code>
             </div>
             <div class="config-row">
-              <span class="config-key">EXIF</span><code>--set-exif-datetime（写入拍摄时间标签）</code>
+              <span class="config-key">EXIF</span
+              ><code>不传 --set-exif-datetime（保持云端原片字节不变，缺日期由目录/mtime 兜底）</code>
             </div>
             <div class="config-row">
               <span class="config-key">会话</span

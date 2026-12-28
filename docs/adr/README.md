@@ -9,7 +9,7 @@
 
 | 编号 | 标题 | 主题 |
 |---|---|---|
-| [0001](./0001-date-timezone-and-icloudpd.md) | 日期时间口径与 icloudpd 下载参数 | 日期模型、时区、`--set-exif-datetime`、不启用 `--xmp-sidecar` |
+| [0001](./0001-date-timezone-and-icloudpd.md) | 日期时间口径与 icloudpd 下载参数 | 日期模型、时区、iCloud 不传 `--set-exif-datetime`（导入仍补写）、不启用 `--xmp-sidecar` |
 | [0002](./0002-scan-manifest-and-watcher.md) | 扫描清单、热监听与扫描后刷新策略 | `media_manifest` 增量对账、watcher 调度、`assetsChanged`（切库扫描部分已由 0007 取代，刷新判定已由 0008 取代） |
 | [0003](./0003-clouddiff-and-delete-safety.md) | 云端对齐与删除安全边界 | 单向对齐、变更检测、两条删云端受控路径、保留对账 |
 | [0004](./0004-user-library-security.md) | 用户与库权限边界 | 库归属人、超管范围、单会话、无库级共享（单活跃库部分已由 0007 取代） |

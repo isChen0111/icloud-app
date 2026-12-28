@@ -6,8 +6,9 @@
  *   - takenAtLocal 库/运行机器本地时区的壁钟时间 + 偏移（用于展示、按月分组、归档目录）
  *   - 来源 / 置信度 / 精度 / 原始值
  *
- * 用户确认口径（2026-12-17）：保留 icloudpd 的 --set-exif-datetime，默认以运行机器本地时区
- * 作为日期展示与计算口径；若部署在海外时区机器，中国拍摄的照片会按机器时区换算，属已知限制。
+ * 用户确认口径（2026-12-28）：默认以运行机器本地时区作为日期展示与计算口径；iCloud 下载
+ * 不传 --set-exif-datetime、不改写原片，缺日期 JPEG 由目录/mtime 兜底；导入链路仍可补写
+ * JPEG EXIF。若部署在海外时区机器，中国拍摄的照片会按机器时区换算，属已知限制。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -181,7 +182,7 @@ function comparable(raw: string | null): string | null {
   return `${p.y}-${pad(p.mo)}-${pad(p.d)} ${pad(p.h)}:${pad(p.mi)}:${pad(p.s)}`
 }
 
-/** 判断是不是 icloudpd --set-exif-datetime 补写的 JPEG（无 OffsetTimeOriginal、三时间一致、与目录/mtime 同秒） */
+/** 判断是不是旧版 icloudpd --set-exif-datetime 历史补写的 JPEG（无 OffsetTimeOriginal、三时间一致、与目录/mtime 同秒） */
 export function isIcloudpdPatchedExif(relPath: string, raw: ExifRawDates, mtimeMs: number | null): boolean {
   const normalized = relPath.replace(/\\/g, '/')
   if (!normalized.startsWith('icloud/')) return false
