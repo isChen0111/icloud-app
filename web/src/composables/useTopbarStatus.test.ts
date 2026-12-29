@@ -2,11 +2,11 @@
  * 顶栏状态派生的单测（阶段 5-1 首批）
  *
  * 这些用例守的是**已经踩过的坑**，不是"覆盖率好看"。三条最要紧：
- *   ① 落库中（搬运文件）但扫描没跑 → 扫描行必须说「等待落库完成后扫描」，
- *      不能显示上一轮残留的「扫描完成」；
- *   ② 预览图行**不能**跟着扫描行走 —— 同步期间「上一轮扫完、批次在跑」是常态，
+ *   ① 搬运中（同步/导入在跑）但完整扫描没跑 → 扫描行必须说「完成后全量对账」，
+ *      不能显示上一轮残留的「扫描完成」，也不能说新文件还没入库；
+ *   ② 预览图行**不能**跟着扫描行走 —— 同步期间「上一轮扫完、缩略图队列在跑」是常态，
  *      绑在一起就会出现「正在生成 40%」上面写着「等待扫描完成」；
- *   ③ 顶栏摘要的优先级：扫描 > 落库 > 其它长任务 > 预览图 > 已同步。
+ *   ③ 顶栏摘要的优先级：扫描 > 搬运 > 其它长任务 > 预览图 > 已同步。
  *      顺序错了会出现「正在迁移 30 个视频」被「照片库已同步」盖住。
  *
  * 测法：mock 掉 `api/client` 的 `fetchStats`，用真实 store 的 `refresh()` 落地快照。
@@ -79,7 +79,7 @@ describe('useTopbarStatus', () => {
       expect(bar.statusSummary.value).toBe('正在扫描 · 我的相册 · 正在遍历目录…')
     })
 
-    it('落库中（同步在跑、还没开始扫描）说「正在下载新照片」，不能说「已同步」', async () => {
+    it('同步下载中（还没开始收尾扫描）说「正在下载新照片」，不能说「已同步」', async () => {
       await load(
         makeStats({
           // 上一轮扫描留下的 done + 旧计数，正是这里的陷阱
@@ -197,19 +197,21 @@ describe('useTopbarStatus', () => {
     })
   })
 
-  describe('scanPhase：落库等待态', () => {
-    it('同步在搬文件、扫描还没开始 → waiting（不是 done）', async () => {
+  describe('scanPhase：搬运等待态', () => {
+    it('同步在下载、收尾扫描还没开始 → waiting（不是 done），且说明会边落位边增量登记', async () => {
       await load(makeStats({ scan: { status: 'done', totalFiles: 650 }, sync: { status: 'running' } }))
       expect(bar.scanPhase.value).toBe('waiting')
-      expect(bar.scanTitle.value).toBe('等待落库完成后扫描')
+      expect(bar.scanTitle.value).toBe('下载中 · 完成后全量对账')
+      expect(bar.scanHint.value).toBe('新文件落稳后会增量登记入库，下载结束后再做全量对账扫描')
     })
 
-    it('导入落库阶段的提示词与同步不同：说清是谁完成后扫描', async () => {
+    it('导入落位阶段的提示词与同步不同：说清登记在归置期间持续发生', async () => {
       await load(makeStats({ scan: { status: 'done' }, import: { status: 'running', phase: 'copying' } }))
-      expect(bar.scanHint.value).toBe('导入的照片归置完成后会自动扫描')
+      expect(bar.scanTitle.value).toBe('归置中 · 完成后全量对账')
+      expect(bar.scanHint.value).toBe('照片按组落位后增量登记入库，归置结束后再做全量对账扫描')
     })
 
-    it('扫描出错优先于「正在落库」：异常不该被等待态盖掉', async () => {
+    it('扫描出错优先于「搬运中」：异常不该被等待态盖掉', async () => {
       await load(makeStats({ scan: { status: 'error' }, sync: { status: 'running' } }))
       expect(bar.scanPhase.value).toBe('error')
     })
@@ -231,21 +233,23 @@ describe('useTopbarStatus', () => {
       expect(bar.thumbnailPercent.value).toBe(40)
     })
 
-    it('扫描进行中 → 预览图行说「扫描后统计」，不给假百分比', async () => {
+    it('扫描进行中 → 预览图行沿用扫描态，不再声称要等扫描结束才入后台队列', async () => {
       await load(makeStats({ scan: { status: 'scanning' } }))
       expect(bar.thumbPhase.value).toBe('scanning')
-      expect(bar.thumbHint.value).toContain('扫描结束后进入后台队列')
+      expect(bar.thumbHint.value).toContain('入库后会自动加入后台队列')
+      expect(bar.thumbHint.value).not.toContain('扫描结束后')
     })
 
-    it('库里没有待生成项且不在落库 → 「暂无预览图任务」', async () => {
+    it('库里没有待生成项且不在搬运 → 「暂无预览图任务」', async () => {
       await load(makeStats())
       expect(bar.thumbPhase.value).toBe('empty')
       expect(bar.thumbTitle.value).toBe('暂无预览图任务')
     })
 
-    it('库里没有待生成项但正在落库 → 「等待新照片入库」（说「已就绪」像在敷衍）', async () => {
+    it('库里没有待生成项但正在搬运 → 「等待新照片入库」（说「已就绪」像在敷衍）', async () => {
       await load(makeStats({ sync: { status: 'running' } }))
       expect(bar.thumbTitle.value).toBe('等待新照片入库')
+      expect(bar.thumbHint.value).toBe('新照片入库后会自动准备预览图')
     })
   })
 
@@ -256,7 +260,7 @@ describe('useTopbarStatus', () => {
       expect(bar.importPhaseText.value).toBe('正在准备导入')
     })
 
-    it('落库（scanning）阶段不可取消，已请求取消时也锁住', async () => {
+    it('收尾全量对账（scanning）阶段不可取消，已请求取消时也锁住', async () => {
       await load(
         makeStats({ import: { status: 'running', phase: 'scanning', totalFiles: 10, processedFiles: 10 } }),
       )

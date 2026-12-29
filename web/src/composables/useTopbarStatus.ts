@@ -8,14 +8,15 @@
  * 为什么单独抽出来：
  *   ① 它们原本散在 `App.vue` 的 script 里，与路由、库切换、认证、设置页的流程控制
  *      混在一起，改一句文案要在大文件里上下找半天；
- *   ② 这是全项目**最值得写单测**的一段——「扫描中 + 落库中」该显示什么，
+ *   ② 这是全项目**最值得写单测**的一段——「扫描中 + 搬运中」该显示什么，
  *      「同步完成但有预览图失败」算哪种颜色，全是输入输出明确的判断，
  *      不需要挂载任何组件（阶段 5 的 vitest 首批直接测这里）。
  *
- * 一条贯穿始终的口径（原注释保留）：`stats.scan.status` 单独一个字段**不足以**描述
- * 「现在在干什么」。导入/同步都分两段——① 搬运文件 ② 落库扫描，第 ① 段根本没有扫描
- * 在跑，而 scanProgress 是模块级单例，会保留上一轮的 `status='done'` 与旧计数。
- * 所以这里到处出现 `landingBusy`（导入或同步在搬文件）来把这层区分补回来。
+ * 一条贯穿始终的口径（ADR-0014 事件驱动增量登记后更新）：`stats.scan.status` 单独
+ * 一个字段**不足以**描述「现在在干什么」。导入/同步分两段——① 搬运文件（期间持续
+ * 做增量登记入库与缩略图准备，但没有完整扫描在跑）② 收尾全量对账扫描；而 scanProgress
+ * 是模块级单例，会保留上一轮的 `status='done'` 与旧计数。所以这里到处出现
+ * `landingBusy`（导入或同步在搬运/收尾）来把这层区分补回来。
  */
 import { computed, watch } from 'vue'
 import { useTaskStore } from '../stores/tasks'
@@ -28,8 +29,8 @@ export type ScanPhase = 'idle' | 'scanning' | 'waiting' | 'error' | 'done'
 
 /**
  * 预览图行的五态。
- * 刻意**不挂在 ScanPhase 上**：两者不同源——批次是每轮扫描末尾入队的，
- * 同步期间常见稳态是「上一轮扫完、批次在跑、下一轮还没开始」，
+ * 刻意**不挂在 ScanPhase 上**：两者不同源——缩略图队列在资产登记成功后即被唤醒，
+ * 同步期间常见稳态是「上一轮扫完、队列在跑、下一轮还没开始」，
  * 把两行绑在一起会让「正在生成 11 项」的进度条上方写着「等待扫描完成」。
  */
 export type ThumbPhase = 'scanning' | 'preparing' | 'failed' | 'ready' | 'empty'
@@ -48,11 +49,12 @@ export function useTopbarStatus() {
   const photoCount = computed(() => (stats.value ? stats.value.photos + stats.value.livePhotos : 0))
   const videoCount = computed(() => stats.value?.videos ?? 0)
 
-  /* ---------------- 落库（导入归置 / iCloud 下载） ---------------- */
+  /* ---------------- 搬运中（导入归置 / iCloud 下载） ---------------- */
 
   /**
-   * 落库中：导入归置（本地导入/上传）或 iCloud 下载。这两段都没有扫描在跑，
-   * 但磁盘上的照片确实在增加——顶栏与扫描行都必须照实说「在忙什么」。
+   * 搬运中：导入归置（本地导入/上传）或 iCloud 下载/收尾。这一段没有完整扫描在跑，
+   * 但文件会持续增量登记入库、缩略图队列也会被唤醒——顶栏与扫描行都要照实说
+   * 「在忙什么」以及「结束前/结束后分别做什么」，不能再说要等落库完成才入库。
    */
   const landingBusy = computed(() => tasks.importBusy || tasks.syncBusy)
 
@@ -68,7 +70,7 @@ export function useTopbarStatus() {
     return Math.min(100, Math.floor((i.processedFiles / i.totalFiles) * 100))
   })
 
-  /** 落库阶段（文件已归置完，正在 runScan 入库）：不可取消，进度也不归它管 */
+  /** 收尾全量对账阶段（文件已归置完，增量登记已在归置期间持续完成）：不可取消，进度也不归它管 */
   const importScanning = computed(() => importState.value?.phase === 'scanning')
   /** 已请求取消、后端流水线还在收尾（文件可能正卡在一个大文件的拷贝中） */
   const importCancelling = computed(() => importState.value?.cancelRequested === true)
@@ -77,7 +79,7 @@ export function useTopbarStatus() {
   const importPhaseText = computed(() => {
     const i = importState.value
     if (!i) return '正在导入新照片'
-    // 落库阶段只报「归置的结果」，过程交给扫描行——此前这里写「正在写入照片库 /
+    // 收尾对账阶段只报「归置的结果」，过程交给扫描行——此前这里写「正在写入照片库 /
     // 正在建立索引」，与扫描行的「照片库扫描中 / 更新图库」是同一个 runScan 的两套措辞
     if (i.phase === 'scanning') return '照片已归置完成'
     if (i.cancelRequested) return '正在取消导入'
@@ -85,7 +87,7 @@ export function useTopbarStatus() {
     return '正在导入新照片'
   })
 
-  /** 顶栏摘要：写入照片库阶段没有百分比（全库遍历的进度在扫描行里） */
+  /** 顶栏摘要：收尾全量对账阶段没有百分比（全库遍历的进度在扫描行里） */
   const importSummary = computed(() => {
     const pct = importPercent.value
     if (importPhaseText.value !== '正在导入新照片' || pct === null) return importPhaseText.value
@@ -96,7 +98,7 @@ export function useTopbarStatus() {
   const importCountText = computed(() => {
     const i = importState.value
     if (!i) return ''
-    // 落库阶段只给结果（共导入多少），进度看扫描行，避免同一件事两处各说一遍
+    // 收尾对账阶段只给结果（共归置多少），进度看扫描行，避免同一件事两处各说一遍
     if (i.phase === 'scanning') return `共 ${numberFormat.format(i.processedFiles)} 个文件`
     if (i.totalFiles <= 0) return '正在遍历源目录，统计待导入的文件'
     const parts = [`${numberFormat.format(i.processedFiles)} / ${numberFormat.format(i.totalFiles)}`]
@@ -105,11 +107,11 @@ export function useTopbarStatus() {
     return parts.join(' · ')
   })
 
-  /** 可取消：落库阶段后端会 409，已请求取消时按钮也该锁住（否则用户会反复点） */
+  /** 可取消：收尾对账阶段后端会 409，已请求取消时按钮也该锁住（否则用户会反复点） */
   const importCanCancel = computed(() => tasks.importBusy && !importScanning.value && !importCancelling.value)
 
   /**
-   * 落库中的一句话——顶栏摘要与浮层大标题的**唯一来源**。
+   * 搬运中的一句话——顶栏摘要与浮层大标题的**唯一来源**。
    *
    * 之前「正在下载新照片」在 statusSummary 与 headingTitle 里各硬编码一次，靠人工
    * 保持一致；导入那边又是第三套（importPhaseText / importSummary）。这里收成一处：
@@ -134,7 +136,7 @@ export function useTopbarStatus() {
   })
 
   /**
-   * 扫描 / 落库的库名后缀。
+   * 扫描 / 搬运任务的库名后缀。
    *
    * 这两类任务**一定作用在当前激活库上**（同步与导入的接口都按激活库校验，
    * 切库前必须先空闲），所以取 `stats.library.name` 而不是 `task.libraryName`：
@@ -164,7 +166,7 @@ export function useTopbarStatus() {
       return `正在扫描${currentLibSuffix.value} · 已检查 ${numberFormat.format(scan.scannedFiles)} / ${numberFormat.format(scan.totalFiles)} 个文件`
     }
     if (scan.status === 'error') return '照片库扫描失败'
-    // 落库优先于「已同步」：搬运文件时图库在变，不能显示成静止的已完成状态。
+    // 搬运中优先于「已同步」：文件正在落位、增量登记和缩略图队列都在跑，不能显示成静止的已完成状态。
     // 导入要说清进度（关掉导入弹窗后，这行是唯一的常驻可见位置）
     if (landingBusy.value) return `${landingSentence(true)}${currentLibSuffix.value}`
     // 对齐检查 / 迁移不落进上面两支（它们既不扫描也不搬运），但同样在占着库
@@ -201,8 +203,8 @@ export function useTopbarStatus() {
     if (!stats.value) return 'idle'
     const { scan, thumbnails } = stats.value
     if (scan.status === 'error') return 'error'
-    // 落库中（导入归置 / 同步下载）也算「有活儿在跑」，顶栏圆点要跟着亮，
-    // 否则照片正在往库里拷、顶栏却是个静止的「已完成」勾
+    // 搬运中（导入归置 / 同步下载）也算「有活儿在跑」，顶栏圆点要跟着亮，
+    // 否则文件正在往库里拷、顶栏却是个静止的「已完成」勾
     if (scan.status === 'scanning' || landingBusy.value) return 'active'
     // 对齐检查 / 迁移也在占库：圆点不能是静止的勾，否则用户以为可以随便切库
     if (stats.value.task) return 'active'
@@ -220,7 +222,7 @@ export function useTopbarStatus() {
     const s = stats.value?.scan
     if (!s) return 'idle'
     if (s.status === 'scanning') return 'scanning'
-    // 上一轮扫描出错比「正在落库」更值得提示：先让用户看到异常
+    // 上一轮扫描出错比「搬运中」更值得提示：先让用户看到异常
     if (s.status === 'error') return 'error'
     if (landingBusy.value) return 'waiting'
     return s.status === 'idle' ? 'idle' : 'done'
@@ -231,7 +233,7 @@ export function useTopbarStatus() {
       case 'scanning':
         return '照片库扫描中'
       case 'waiting':
-        return '等待落库完成后扫描'
+        return tasks.importBusy ? '归置中 · 完成后全量对账' : '下载中 · 完成后全量对账'
       case 'error':
         return '扫描未完成'
       case 'idle':
@@ -246,9 +248,10 @@ export function useTopbarStatus() {
       case 'scanning':
         return '检查本机文件变化并更新图库'
       case 'waiting':
-        // 落库期间扫描行不再只说「待开始」：右侧值直接给「现在能看多少」，
-        // 说明文字写清下一步会做什么
-        return tasks.importBusy ? '导入的照片归置完成后会自动扫描' : '同步下载完成后会自动扫描'
+        // 搬运期间正在边落位边增量登记入库，说明文字要写清收尾阶段做什么
+        return tasks.importBusy
+          ? '照片按组落位后增量登记入库，归置结束后再做全量对账扫描'
+          : '新文件落稳后会增量登记入库，下载结束后再做全量对账扫描'
       case 'error':
         return '本次扫描中断，资源计数可能尚未完整'
       case 'idle':
@@ -276,8 +279,8 @@ export function useTopbarStatus() {
   const thumbPhase = computed<ThumbPhase>(() => {
     const t = stats.value?.thumbnails
     if (!t) return 'scanning'
-    // 直接看 scan.status，不绕 scanPhase：这一行只关心「批次建立了没有」，
-    // 而 scanPhase 还夹着 landingBusy（落库中→waiting）这种与本行无关的语义
+    // 直接看 scan.status，不绕 scanPhase：这一行只关心「缩略图队列是否已有进度」，
+    // 而 scanPhase 还夹着 landingBusy（搬运中→waiting）这种与本行无关的语义
     if (stats.value?.scan.status === 'scanning') return 'scanning'
     if (t.status === 'preparing') return 'preparing'
     if (t.failed > 0) return 'failed'
@@ -301,7 +304,7 @@ export function useTopbarStatus() {
         return '部分预览图未生成'
       case 'ready':
         return '预览图已就绪'
-      // empty：库里确实没有待生成项。落库中说明新照片还没入库，
+      // empty：库里确实没有待生成项。搬运中说明还没有新登记的待生成项，
       // 说「已就绪」会像在敷衍，如实说「等待新照片入库」
       default:
         return landingBusy.value ? '等待新照片入库' : '暂无预览图任务'
@@ -311,7 +314,7 @@ export function useTopbarStatus() {
   const thumbHint = computed(() => {
     switch (thumbPhase.value) {
       case 'scanning':
-        return '浏览中的照片按需准备；其余项目在扫描结束后进入后台队列'
+        return '浏览中的照片按需准备，其余项目入库后会自动加入后台队列'
       case 'preparing':
         return '用于照片墙浏览，不会修改原始照片'
       case 'failed':
@@ -319,11 +322,11 @@ export function useTopbarStatus() {
       case 'ready':
         return '无需生成的项目会直接跳过'
       default:
-        return landingBusy.value ? '落库完成后会自动准备预览图' : '库里还没有需要生成预览图的项目'
+        return landingBusy.value ? '新照片入库后会自动准备预览图' : '库里还没有需要生成预览图的项目'
     }
   })
 
-  /** 预览图行图标配色：跟随 thumbPhase（不是 scan.status）——同步期间批次照常在跑时
+  /** 预览图行图标配色：跟随 thumbPhase（不是 scan.status）——同步期间队列照常在跑时
    *  要亮成活跃蓝，否则「正在生成」配一个静默灰点，正是本次要修的错位感。
    *  ready 走 done（绿底）：完成态若还是灰点，右侧却是绿色对勾，两个信号自相矛盾 */
   const thumbnailIconTone = computed<RowTone>(() => {
@@ -334,7 +337,7 @@ export function useTopbarStatus() {
         return 'warning'
       case 'ready':
         return 'done'
-      // scanning（批次还没建立）/ empty（没有要生成的项目）都不是「完成」，保持中性
+      // scanning（防抖扫描中，前端沿用扫描态）/ empty（没有要生成的项目）都不是「完成」，保持中性
       default:
         return 'neutral'
     }
@@ -342,7 +345,7 @@ export function useTopbarStatus() {
 
   /* ---------------- 浮层大标题 ---------------- */
 
-  /** 与顶栏 statusSummary 同口径：落库中要照实说在忙什么，见 landingSentence */
+  /** 与顶栏 statusSummary 同口径：搬运中要照实说在忙什么，见 landingSentence */
   const headingTitle = computed(() => {
     const scan = stats.value?.scan
     if (!scan) return '正在连接照片库'
