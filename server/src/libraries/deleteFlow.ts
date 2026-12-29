@@ -26,10 +26,8 @@ import {
   waitForLibraryThumbnailIdle,
 } from '../pipeline/queue.js'
 import { disposeSyncLibrary } from '../icloudpd/sync.js'
-import { disposeImportState, requestImportCancel } from '../import/state.js'
-import { disposeCloudDiffState } from '../clouddiff/state.js'
-import { clearActiveReport } from '../clouddiff/store.js'
-import { cancelInventory } from '../clouddiff/inventory.js'
+import { cancelImport, disposeImportLibrary } from '../import/index.js'
+import { cancelCloudDiffForLibrary, disposeCloudDiffLibrary } from '../clouddiff/index.js'
 import { disposeMigrateLibrary } from '../migrate/index.js'
 import { cancelCloudDelete } from '../icloudpd/cloudDelete.js'
 import { stopAuthForLibrary } from '../icloudpd/auth.js'
@@ -63,10 +61,10 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
     try {
       // ① 停止该库专用任务与外部进程
       stopAuthForLibrary(lib.id)
-      cancelInventory(lib.id)
+      cancelCloudDiffForLibrary(lib.id)
       cancelCloudDelete(lib.id)
       // 取消导入（guard 正常已挡住；兜底避免测试直调留下子任务写盘）
-      requestImportCancel()
+      cancelImport()
 
       // ② 先停 watcher（同步失效事件），取消排队缩略图并等在途缩略图结束，
       //    再关 DB 连接、等待 watcher 异步 close。
@@ -84,10 +82,9 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       // ③ 清理该库任务队列与内存状态（按 libraryId，不影响任何其他库）
       disposeThumbnailLedger(lib.id)
       disposeLibraryScan(lib.id)
-      clearActiveReport(lib.cache_dir)
+      disposeCloudDiffLibrary(lib.id, lib.cache_dir)
       disposeSyncLibrary(lib.id)
-      disposeImportState(lib.id)
-      disposeCloudDiffState(lib.id)
+      disposeImportLibrary(lib.id)
       disposeMigrateLibrary(lib.id)
       forgetLibraryActivation(lib.id)
 

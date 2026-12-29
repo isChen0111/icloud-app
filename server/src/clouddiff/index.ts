@@ -25,8 +25,14 @@ import { resolveInsideRoot } from '../utils/path.js'
 import { collectCloudInventory, cancelInventory, type InventoryResult } from './inventory.js'
 import { matchCloudDiff, type LocalAssetInput } from './match.js'
 import { evaluateIntegrity } from './integrity.js'
-import { cloudDiffState, isCloudDiffBusy, isCloudDiffCancelled, resetCloudDiffState } from './state.js'
-import { getActiveReport, newRunId, saveReport } from './store.js'
+import {
+  cloudDiffState,
+  isCloudDiffBusy,
+  isCloudDiffCancelled,
+  resetCloudDiffState,
+  disposeCloudDiffState,
+} from './state.js'
+import { getActiveReport, newRunId, saveReport, clearActiveReport } from './store.js'
 import type { DiffIntegrity, DiffReport, LocalOnlyItem } from './types.js'
 
 /* ============ 启动与取消 ============ */
@@ -120,6 +126,17 @@ export function cancelCloudDiff(): void {
     cloudDiffState.message = '任务已取消'
     cloudDiffState.finishedAt = new Date().toISOString()
   }
+}
+
+/** 删库用：停止指定库在途的云端清单进程，不影响其他库 */
+export function cancelCloudDiffForLibrary(libraryId: number): void {
+  cancelInventory(libraryId)
+}
+
+/** 删库用：释放指定库的对比状态与内存报告 */
+export function disposeCloudDiffLibrary(libraryId: number, cacheDir: string): void {
+  clearActiveReport(cacheDir)
+  disposeCloudDiffState(libraryId)
 }
 
 /** 探针目录：每次对比一个全新的空目录（必须为空，否则已有文件会被 icloudpd 跳过） */

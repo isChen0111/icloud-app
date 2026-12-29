@@ -61,7 +61,7 @@
 - 业务层（import / icloudpd / clouddiff / migrate / assets / libraries / routes）使用扫描、监听、单条删除与删库扫描清理时只经 `scanner/facade.ts`；`core/layerBoundaries.test.ts` 静态守卫禁止 `scanner/` 之外的非测试代码直接 import `scanner/index.ts`、`scanner/reconcile.ts`、`scanner/watcher.ts`、`scanner/registrationPump.ts`。
 - 云端删除适配统一在 `icloudpd/cloudDelete.ts`、`deleteList.ts`、`deleteArgs.ts`（不在 `migrate/`），禁止反向依赖业务模块；跨业务共享小能力在 `core/fsOps.ts`、`media/livePair.ts`、`db/duplicateMarks.ts`、`utils/date.ts`。
 - 启动/删除/登录互斥判定集中经 `core/jobs.ts`：`assertCanStart()`（import / sync / clouddiff / migrate 预检）、`assertIdle()`（删除/转移/删照片/迁移执行与补搬）、`authStartConflict()`（登录启动 vs 云端对齐/同步）、`jobStateToken()`（库计数缓存）；同库 `sync`/`import`/`migrate`/`clouddiff` 由 `core/libraryOperationLease.ts` 单写者租约最终兜底。路由不再手写状态检查。
-- 依赖方向守卫还覆盖：`media` 不依赖业务或 `scanner`；`migrate` 不依赖 `assets`/`import`/`clouddiff`/`libraries`/`routes`；`icloudpd/sync` 不依赖其他业务；`assets/dto` 保持纯转换。未排期的前端大组件拆分与 `libraries/deleteFlow.ts` 对其他领域清理 API 的直接引用记为待办（见 `docs/设计/业务与技术能力分层-待办.md`），不是现状缺失。
+- 依赖方向守卫还覆盖：`media` 不依赖业务或 `scanner`；`migrate` 不依赖 `assets`/`import`/`clouddiff`/`libraries`/`routes`；`icloudpd/sync` 不依赖其他业务；`assets/dto` 保持纯转换；`libraries/deleteFlow.ts` 清理其他领域状态只允许经各自 `index.ts` 公开入口。第四批剩余项（删库清理入口、`stores/tasks.ts` 与照片墙刷新解耦、五个前端大组件拆分）已实施并验收合并（2026-12-29），详见 `docs/设计/业务与技术能力分层-待办.md`。
 
 ## 请求生命周期
 

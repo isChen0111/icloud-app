@@ -22,28 +22,15 @@
  * 任务完成（不排队）；态（disabled），全局任务释放后自动恢复。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { deleteLibrary, updateLibraryConfig } from '../../api/client'
+import { deleteLibrary } from '../../api/client'
 import { selectedLibraryId, setSelectedLibrary } from '../../stores/librarySelection'
-import { deleteDialogCopy } from '../../utils/deleteDialogCopy'
-/** 弹窗未打开时的占位来源计数（避免 computed 里反复写 {photos:0,videos:0}） */
-const EMPTY_SOURCE = { photos: 0, videos: 0 }
-import {
-  canSync,
-  libAuthAction,
-  libAuthHint,
-  libAuthLabel,
-  libAuthState,
-  libAuthTone,
-} from '../../utils/libAuth'
 import { useTaskStore } from '../../stores/tasks'
 import { useSuspectedDuplicates } from '../../composables/useSuspectedDuplicates'
-import type { DuplicateCountSummary, LibraryInfo, SourceCounts } from '../../types'
-import SyncButton from '../SyncButton.vue'
+import type { DuplicateCountSummary, LibraryInfo } from '../../types'
 import ImportDialog from '../ImportDialog.vue'
 import DuplicateReviewDialog from './DuplicateReviewDialog.vue'
-import ModalShell from '../base/ModalShell.vue'
-import ErrorBox from '../base/ErrorBox.vue'
-import { Z } from '../../utils/layers'
+import LibraryCard from './library/LibraryCard.vue'
+import DeleteLibraryDialog from './library/DeleteLibraryDialog.vue'
 
 /**
  * 任务状态（同步进度、全局是否忙碌）统一从 tasks store 读 ——
@@ -117,26 +104,9 @@ const syncLogLines = computed(() => stats.value?.sync.log ?? [])
 const syncError = ref('')
 /** 删除确认弹窗（仅本地删除；复选框决定是否连同本地照片副本一起删） */
 const deleteTarget = ref<LibraryInfo | null>(null)
-/** 「同时删除本地照片副本」默认不勾选（R-21：安全默认值，每次打开弹窗重置） */
-const removePhotos = ref(false)
-/** 勾选删照片后的二次确认：第一次点「删除」只做武装，第二次才真正执行 */
-const photoConfirmArmed = ref(false)
 const deleting = ref(false)
 const deleteError = ref('')
 
-/**
- * 删库弹窗的文案（按来源分述）。
- *
- * 判断逻辑抽在 `utils/deleteDialogCopy.ts` 里并有单测：它是用户做决定的唯一依据，
- * 不能只是模板里几个三元表达式。见该文件的注释——老文案对导入库说了假话。
- */
-const deleteCopy = computed(() =>
-  deleteDialogCopy(deleteTarget.value?.imported ?? EMPTY_SOURCE, deleteTarget.value?.icloud ?? EMPTY_SOURCE, {
-    removePhotos: removePhotos.value,
-    armed: photoConfirmArmed.value,
-    deleting: deleting.value,
-  }),
-)
 /** 正在切换的库 id（「切换照片库」按钮的 loading 态，兼防连点） */
 const switchingId = ref<number | null>(null)
 /** 最近一次切换失败的库 id（把 409 文案挂到该库卡片下） */
@@ -156,75 +126,46 @@ let pulseTimer: number | undefined
 /** 待导入的照片库（打开 ImportDialog；null=关闭） */
 const importTarget = ref<LibraryInfo | null>(null)
 
-/** 配置区草稿（每库一份）：展开配置时初始化，保存成功后回写 libraries */
-type ConfigDraft = { untilFound: number; recentLimit: number; saving: boolean; saved: boolean }
-const drafts = ref<Record<number, ConfigDraft>>({})
-
-function openConfig(lib: LibraryInfo): void {
+function toggleConfig(lib: LibraryInfo): void {
   configOpen.value = configOpen.value === lib.id ? null : lib.id
-  if (configOpen.value === lib.id && !drafts.value[lib.id]) {
-    drafts.value[lib.id] = {
-      untilFound: lib.untilFound ?? 20,
-      recentLimit: lib.recentLimit ?? 0,
-      saving: false,
-      saved: false,
+}
+
+/** 子组件保存同步设置成功：回写本地库列表（唯一数据源仍在父级） */
+function onConfigSaved(payload: { id: number; untilFound: number; recentLimit: number }): void {
+  const idx = libraries.value.findIndex((l) => l.id === payload.id)
+  if (idx >= 0) {
+    libraries.value[idx] = {
+      ...libraries.value[idx],
+      untilFound: payload.untilFound,
+      recentLimit: payload.recentLimit,
     }
   }
 }
 
-async function saveConfig(lib: LibraryInfo): Promise<void> {
-  const d = drafts.value[lib.id]
-  if (!d || d.saving) return
-  const untilFound = Math.max(1, Math.floor(Number(d.untilFound) || 20))
-  const recentLimit = Math.max(0, Math.floor(Number(d.recentLimit) || 0))
-  d.saving = true
-  d.saved = false
-  try {
-    await updateLibraryConfig(lib.id, { untilFound, recentLimit })
-    d.saving = false
-    d.saved = true
-    // 回写本地列表
-    const idx = libraries.value.findIndex((l) => l.id === lib.id)
-    if (idx >= 0) {
-      libraries.value[idx] = { ...libraries.value[idx], untilFound, recentLimit }
-    }
-    window.setTimeout(() => {
-      d.saved = false
-    }, 1500)
-  } catch (err) {
-    d.saving = false
-    syncError.value = err instanceof Error ? err.message : String(err)
-  }
+function onConfigError(message: string): void {
+  syncError.value = message
 }
 
 function openDelete(lib: LibraryInfo): void {
   deleteTarget.value = lib
-  // 安全默认值（R-21）：每次打开都从「不删照片副本」开始，删整库原片必须手动勾选 + 二次确认
-  removePhotos.value = false
-  photoConfirmArmed.value = false
   deleteError.value = ''
 }
 
-async function confirmDelete(): Promise<void> {
+async function confirmDelete(removePhotos: boolean): Promise<void> {
   const lib = deleteTarget.value
   if (!lib || deleting.value) return
-  // 勾选了「同时删除照片副本」→ 第一次点击只是二次确认（防一次误点递归删掉整库原片）
-  if (removePhotos.value && !photoConfirmArmed.value) {
-    photoConfirmArmed.value = true
-    return
-  }
   deleting.value = true
   deleteError.value = ''
   try {
     const wasSelected = isSelected(lib)
     /**
-     * 二次确认已经点过了，所以这里直接把 `confirmImportLoss` 置 true。
+     * 二次确认已经在弹窗里点过了，所以这里直接把 `confirmImportLoss` 置 true。
      *
      * 为什么不「先不带、等 409 再重发」：那会让用户点一次按钮却什么都没发生，
      * 然后凭空冒出一条错误——他刚刚已经在红字下面确认过了。
      * 后端那道 409 是给「脚本/改坏了的前端」兜底的，不是正常路径的必经环节。
      */
-    await deleteLibrary(lib.id, removePhotos.value, removePhotos.value)
+    await deleteLibrary(lib.id, removePhotos, removePhotos)
     // 仅从前端列表移除并通知 App：删的是当前选中库时由 App 切到剩余第一个库（不再整页刷新）
     libraries.value = libraries.value.filter((l) => l.id !== lib.id)
     deleteTarget.value = null
@@ -237,46 +178,9 @@ async function confirmDelete(): Promise<void> {
   }
 }
 
-/** 全局同步任务是否忙碌（主界面与设置中心共享同一份任务快照） */
-function globalBusy(): boolean {
-  return tasks.syncBusy
-}
-/** 某库自己是否正在执行任务 */
-function thisLibBusy(id: number): boolean {
-  return globalBusy() && stats.value?.sync.libraryId === id
-}
-function otherBusy(_id: number): boolean {
-  // 多库运行时每个库可以独立同步（stats 只展示当前选中库），不存在「其他库占用导致本库不能同步」
-  return false
-}
-/** 本库的 iCloud 链接状态（四态；判断统一走 utils/libAuth，见那里的注释） */
-function authState(lib: LibraryInfo): ReturnType<typeof libAuthState> {
-  return libAuthState(lib)
-}
-/** 本库能否发起同步：纯本地 / 待完成登录 / 会话过期一律前端锁死（后端也会 409，但没必要让用户白点） */
-function authLocked(lib: LibraryInfo): boolean {
-  return !canSync(authState(lib))
-}
-function authLockHint(lib: LibraryInfo): string {
-  return libAuthHint(authState(lib))
-}
-/** 状态行颜色：蓝=进行中 黄=等待 绿=完成 红=失败 */
-function syncStatusClass(status?: string): string {
-  if (status === 'running') return 'info'
-  if (status === 'waiting_retry') return 'warn'
-  if (status === 'done') return 'ok'
-  if (status === 'error') return 'err'
-  return ''
-}
-
 function pickSync(libId: number, kind: 'full' | 'inc'): void {
   pick.value = { ...pick.value, [libId]: kind }
   syncError.value = ''
-}
-
-/** 中断后可恢复：错误终态且未被登录态锁死（内部统一全量补漏，界面只叫「继续拉取」） */
-function syncResumable(lib: LibraryInfo): boolean {
-  return stats.value?.sync.libraryId === lib.id && stats.value?.sync.status === 'error' && !authLocked(lib)
 }
 
 async function resumeSync(libId: number): Promise<void> {
@@ -378,38 +282,6 @@ watch(
 
 watch(libraries, tryOpenPendingImport)
 
-/**
- * 「导入照片」按钮的文案：该库正在导入时直接显示进度。
- *
- * 这是关掉导入弹窗后最容易被发现的落点——用户到设置页想再导入一次，看到按钮上写着
- * 「导入中 37%」就知道任务还在跑，点一下即可回到进度视图（弹窗会自己识别进行中）。
- */
-function importButtonText(lib: LibraryInfo): string {
-  const i = stats.value?.import
-  if (!i || i.libraryId !== lib.id) return '导入照片'
-  const busy = i.status === 'running' || (i.status === 'cancelled' && i.finishedAt == null)
-  if (!busy) return '导入照片'
-  if (i.phase === 'scanning') return '正在入库…'
-  if (i.totalFiles > 0) {
-    return `导入中 ${Math.min(100, Math.floor((i.processedFiles / i.totalFiles) * 100))}%`
-  }
-  return '导入中…'
-}
-
-/**
- * 千分位格式化：一万多张照片写成 12190 很难一眼读出量级，分隔后是「12,190」。
- * 顶栏统计（App.vue）早就在用同一套格式，设置页跟上，两处数字看起来才是一家人。
- */
-const numberFormat = new Intl.NumberFormat('zh-CN')
-function fmt(n: number): string {
-  return numberFormat.format(n)
-}
-
-/** 「N 项 · N 张照片 · N 个视频」——来源两行共用；总量行拆成主副两段，见模板 */
-function countText(c: SourceCounts): string {
-  return `${fmt(c.photos + c.videos)} 项 · ${fmt(c.photos)} 张照片 · ${fmt(c.videos)} 个视频`
-}
-
 /** 刚复制了哪个字段（`libId:root|cache|cookie`），用于按钮上「已复制」的短暂反馈 */
 const copiedKey = ref('')
 
@@ -444,25 +316,6 @@ async function copyPath(lib: LibraryInfo, field: 'root' | 'cache' | 'cookie'): P
   } catch {
     // 复制失败不阻断：路径文本本身可手动选中
   }
-}
-
-/**
- * iCloud 同步设置摘要（折叠状态下也显示）：把两个最常调、也最容易忘的参数摆在明面上。
- * - 连续命中数：只作用于增量同步（--until-found），是「停」的条件而不是数量；
- * - 下载限量：--recent，全量与增量都会追加，0 = 全部。
- */
-function configBrief(lib: LibraryInfo): string {
-  const untilFound = lib.untilFound ?? 20
-  const recentLimit = lib.recentLimit ?? 0
-  return `增量：命中 ${untilFound} 个即停 · 下载：${recentLimit > 0 ? `最近 ${recentLimit} 张` : '全部'}`
-}
-
-/** 摘要行的完整解释（hover 提示），把「作用范围」也讲清楚 */
-function configBriefTitle(lib: LibraryInfo): string {
-  const untilFound = lib.untilFound ?? 20
-  const recentLimit = lib.recentLimit ?? 0
-  const limitText = recentLimit > 0 ? `只处理最近 ${recentLimit} 张` : '全部（不限数量）'
-  return `增量同步：往回扫描时连续遇到 ${untilFound} 个本地已存在的文件即停止。下载限量：${limitText}，全量与增量同步都生效。`
 }
 
 /* 详情大图缓存的统计 / 保留期 / 清理已迁到独立导航页 `DetailCacheTab.vue`
@@ -559,336 +412,41 @@ onBeforeUnmount(() => {
   </p>
 
   <TransitionGroup name="lib-list" tag="div" class="lib-list">
-    <article
+    <LibraryCard
       v-for="lib in orderedLibraries"
       :key="lib.id"
-      class="lib-card"
-      :class="{ current: isSelected(lib), swapped: justSwitchedId === lib.id }"
-    >
-      <div class="lib-card-head">
-        <div class="lib-card-title-wrap">
-          <strong class="lib-card-name">{{ lib.name }}</strong>
-          <!-- 两个状态维度并列：是否当前库 / iCloud 是否已链接。
-               两边都有底色，多个库之间扫一眼就能比出差异 -->
-          <span class="pill" :class="isSelected(lib) ? 'current' : 'idle'">{{
-            isSelected(lib) ? '当前' : '未选中'
-          }}</span>
-          <span class="pill" :class="libAuthTone(authState(lib))">
-            {{ libAuthLabel(authState(lib)) }}
-          </span>
-        </div>
-        <div class="lib-card-actions">
-          <!-- 三种「还不能同步」都有入口，但文案不同：纯本地库是「绑定 iCloud」（可稍后），
-               未完登录是「继续登录」，过期是「重新登录」。已链接后的低频重登收进「更多」 -->
-          <button
-            v-if="libAuthAction(authState(lib))"
-            class="ui-btn ui-btn-primary"
-            type="button"
-            :title="authLockHint(lib)"
-            @click="emit('open-auth', { id: lib.id, name: lib.name, account: lib.account })"
-          >
-            {{ libAuthAction(authState(lib)) }}
-          </button>
-          <div class="more-wrap">
-            <button
-              class="ui-btn ui-btn-ghost more"
-              type="button"
-              :aria-expanded="menuLibId === lib.id"
-              aria-haspopup="menu"
-              title="更多操作"
-              @click.stop="toggleMenu(lib.id)"
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="3.4" cy="8" r="1.5" />
-                <circle cx="8" cy="8" r="1.5" />
-                <circle cx="12.6" cy="8" r="1.5" />
-              </svg>
-            </button>
-            <div v-if="menuLibId === lib.id" class="more-menu" role="menu">
-              <!-- 未链接/过期已经在标题行放了按钮，这里只留「已链接库的重登」入口 -->
-              <button
-                v-if="authState(lib) === 'authed'"
-                type="button"
-                role="menuitem"
-                @click.stop="authFromMenu(lib)"
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M6.2 2.2a5.8 5.8 0 1 0 3.6 10.6" />
-                  <path d="M9.6 2.4h4.2v4.2" />
-                  <path d="m13.6 2.6-5 5" />
-                </svg>
-                重新登录 iCloud
-              </button>
-              <button class="danger" type="button" role="menuitem" @click.stop="deleteFromMenu(lib)">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M2.6 4.2h10.8" />
-                  <path d="M6.2 4.2V2.9a.8.8 0 0 1 .8-.8h2a.8.8 0 0 1 .8.8v1.3" />
-                  <path d="M4 4.2v8.2a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.2" />
-                  <path d="M6.6 6.8v4M9.4 6.8v4" />
-                </svg>
-                删除照片库
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-      <!-- 三行是同一份统计快照的三个切口：总量在上，iCloud / 导入目录在下一档。
-           不必担心「总量 ≠ 两来源相加」——后端用一次 GROUP BY 同时算出来，
-           口径与主页一致（照片含实况、视频不含实况附件），来不了这种数 -->
-      <div class="lib-card-count">
-        <span class="count-total">共 {{ fmt(lib.photos + lib.videos) }} 项</span>
-        <span class="count-rest">{{ fmt(lib.photos) }} 张照片 · {{ fmt(lib.videos) }} 个视频</span>
-      </div>
-      <div class="lib-card-breakdown">
-        <span class="bd-key">云端备份目录</span>
-        <span>{{ countText(lib.icloud) }}</span>
-        <span class="bd-key">本地导入目录</span>
-        <span>{{ countText(lib.imported) }}</span>
-      </div>
-      <!-- 补绑 iCloud 之后同一张照片会在 icloud/ 与 import/ 各存一份，照片墙显示两遍。
-           只在当前库、且真有候选时出现；处理入口在弹窗里逐项确认 -->
-      <div v-if="isSelected(lib) && dupTotal > 0" class="lib-card-dup">
-        <span class="dup-key">疑似重复</span>
-        <span class="dup-desc">
-          <template v-if="dupCount > 0"
-            >{{ dupCount }} 项可能是同一张照片（云端备份目录与本地导入目录各一份，文件都还在）</template
-          >
-          <template v-else>已处理 {{ dupHandled }} 项重复，可随时撤销</template>
-        </span>
-        <button class="settings-link" type="button" @click="dupOpen = true">
-          {{ dupCount > 0 ? '逐项确认' : '查看' }}
-        </button>
-      </div>
-      <div class="lib-card-meta">
-        <div class="meta-row">
-          <span class="meta-key">账号</span><code>{{ lib.account ?? '—' }}</code>
-        </div>
-        <!-- 展示这三条路径是为了让用户能翻找、备份（只读用途）。写入必须走导入，
-             否则库里会出现任意目录结构、任意 mtime、同名不同内容等无法判定的状态。
-             这句话不占一整行，收在「目录」旁的提示图标里 -->
-        <div class="meta-row">
-          <span class="meta-key">
-            目录
-            <span class="hint-wrap" tabindex="0" aria-label="目录说明">
-              <svg class="hint-ico" viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="8" cy="8" r="6.4" />
-                <path d="M8 7.2v4" />
-                <path d="M8 4.9v.1" />
-              </svg>
-              <span class="hint-pop" role="tooltip">
-                <code>icloud/</code> 是云端备份目录，随着云端保持同步；<code>import/</code>
-                是本地导入目录，迁移过来和其他来源的资源都放这里。要加自己的照片请用「导入」，直接复制进去会让日期取错、重复照片认不出来。
-              </span>
-            </span>
-          </span>
-          <code>{{ lib.libraryRoot ?? '—' }}</code>
-          <button v-if="lib.libraryRoot" class="meta-copy" type="button" @click="copyPath(lib, 'root')">
-            {{ copiedKey === `${lib.id}:root` ? '已复制' : '复制' }}
-          </button>
-        </div>
-        <div class="meta-row">
-          <span class="meta-key">缓存</span>
-          <code>{{ lib.cacheDir ?? '—' }}</code>
-          <button v-if="lib.cacheDir" class="meta-copy" type="button" @click="copyPath(lib, 'cache')">
-            {{ copiedKey === `${lib.id}:cache` ? '已复制' : '复制' }}
-          </button>
-        </div>
-        <div class="meta-row">
-          <span class="meta-key">会话</span>
-          <code>{{ lib.cookieDir ?? '—' }}</code>
-          <button v-if="lib.cookieDir" class="meta-copy" type="button" @click="copyPath(lib, 'cookie')">
-            {{ copiedKey === `${lib.id}:cookie` ? '已复制' : '复制' }}
-          </button>
-        </div>
-        <div class="meta-row">
-          <span class="meta-key">最近同步</span
-          ><code>{{ lib.lastSyncAt ? new Date(lib.lastSyncAt).toLocaleString('zh-CN') : '从未' }}</code>
-        </div>
-      </div>
-
-      <!-- 激活库：一条动作栏 = 「往库里加东西」的两种方式。
-           导入照片（本地）与 iCloud 同步并排，右侧跟状态说明。
-           iCloud 接口只接受当前激活库，所以整条只对激活库渲染 -->
-      <div v-if="isSelected(lib)" class="lib-sync-row">
-        <button
-          class="ui-btn import"
-          type="button"
-          title="导入本地照片目录（本机迁移 / 其他设备上传）"
-          @click="openImport(lib)"
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 2.6v7" />
-            <path d="m5.2 6.9 2.8 2.8 2.8-2.8" />
-            <path d="M3 11.4v1.4a.8.8 0 0 0 .8.8h8.4a.8.8 0 0 0 .8-.8v-1.4" />
-          </svg>
-          {{ importButtonText(lib) }}
-        </button>
-        <SyncButton
-          :busy="thisLibBusy(lib.id)"
-          :finalizing="stats?.sync.libraryId === lib.id && stats?.sync.phase === 'finalizing'"
-          :picked="pick[lib.id] ?? null"
-          :disabled="otherBusy(lib.id)"
-          :locked="authLocked(lib)"
-          :locked-hint="authLockHint(lib)"
-          :resume="syncResumable(lib)"
-          @pick="(k) => pickSync(lib.id, k)"
-          @run="runSync(lib.id)"
-          @cancel="cancelSyncRun(lib.id)"
-          @resume="resumeSync(lib.id)"
-        />
-        <!-- 云端对齐检查已移到左侧导航：它和「云端空间释放」都是库级功能，
-             挤在卡片按钮行里会跟导入/同步抢位置，且卡片按钮无法表达
-             「这是针对当前库的审计」这层语义 -->
-        <span v-if="syncError && (pick[lib.id] || thisLibBusy(lib.id))" class="sync-note err"
-          ><i class="sync-dot" aria-hidden="true" />{{ syncError }}</span
-        >
-        <span v-else-if="thisLibBusy(lib.id)" class="sync-note" :class="syncStatusClass(stats!.sync.status)"
-          ><i class="sync-dot" aria-hidden="true" />{{ stats!.sync.message }}</span
-        >
-        <span
-          v-else-if="stats?.sync.status === 'done' && stats.sync.libraryId === lib.id"
-          class="sync-note ok"
-        >
-          <i class="sync-dot" aria-hidden="true" />同步完成，本次下载 {{ stats.sync.downloaded }} 项
-        </span>
-        <!-- 同步中断终态：与顶栏共用后端机器文案（统一叫「继续拉取」），旁边按钮同步变成恢复主按钮 -->
-        <span
-          v-else-if="stats?.sync.status === 'error' && stats.sync.libraryId === lib.id"
-          class="sync-note err"
-        >
-          <i class="sync-dot" aria-hidden="true" />{{ stats.sync.message }}
-        </span>
-        <span v-else-if="otherBusy(lib.id) && pick[lib.id]" class="sync-note warn">
-          <i class="sync-dot" aria-hidden="true" />其他库同步中，请等待完成后再执行
-        </span>
-        <!-- 未链接/过期：按钮已锁死，旁边把「为什么点不动、下一步做什么」写清楚 -->
-        <span v-else-if="authLocked(lib)" class="sync-note warn">
-          <i class="sync-dot" aria-hidden="true" />{{ authLockHint(lib) }}
-        </span>
-      </div>
-
-      <!-- 非激活库：不再摆一排禁用按钮（锁定同步 + 锁定导入 + 切换，说明还各占一句），
-           改成一条说明 + 一个出口。锁定态本来就没法用，摆出来只是噪音 -->
-      <div v-else class="lib-inactive-bar">
-        <div class="inactive-line">
-          <svg class="inactive-lock" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="5" y="10.5" width="14" height="9.5" rx="2.2" />
-            <path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7" />
-          </svg>
-          <span class="inactive-text">未选中。切换到此库后可导入照片、同步 iCloud、做云端对齐检查</span>
-          <button
-            class="ui-btn ui-btn-primary switch"
-            type="button"
-            :disabled="switchingId === lib.id"
-            title="切换到这个照片库（纯界面切换，不会启动同步）"
-            @click="switchTo(lib)"
-          >
-            <span v-if="switchingId === lib.id" class="spinner" />
-            <svg v-else class="switch-ico" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M2.4 8h7.2" />
-              <path d="M7 5 10 8l-3 3" />
-              <path d="M13.2 3.4v9.2" />
-            </svg>
-            {{ switchingId === lib.id ? '切换中…' : '切换到此库' }}
-          </button>
-        </div>
-        <!-- 切库失败（如任务在跑 409）就地说清，否则点了没反应 -->
-        <p v-if="switchFailId === lib.id && syncError" class="inactive-err" role="alert">{{ syncError }}</p>
-      </div>
-      <!-- iCloud 同步设置：untilFound / recentLimit 可编辑；其他 icloudpd 官方参数按默认值锁死只读。
-           叫「照片库配置」会让人以为照片目录/缓存也能在这里改，实际这两项由程序按库名派生。
-           折叠状态下也显示当前两个关键参数，顺序为「标题 → 折叠箭头 → 参数摘要」 -->
-      <button
-        class="config-toggle"
-        type="button"
-        :aria-expanded="configOpen === lib.id"
-        :title="configBriefTitle(lib)"
-        @click="openConfig(lib)"
-      >
-        <span class="config-toggle-label">iCloud 同步设置</span>
-        <svg class="chev" :class="{ open: configOpen === lib.id }" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="m3 4.5 3 3 3-3" />
-        </svg>
-        <span class="config-brief">{{ configBrief(lib) }}</span>
-      </button>
-      <div v-if="configOpen === lib.id && drafts[lib.id]" class="lib-config">
-        <section class="config-section">
-          <span class="config-section-title">同步参数</span>
-          <div class="config-edit-row">
-            <div class="config-edit-field">
-              <label class="config-edit-label" :for="`uf-${lib.id}`">增量 · 连续命中数</label>
-              <input
-                :id="`uf-${lib.id}`"
-                v-model.number="drafts[lib.id].untilFound"
-                type="number"
-                min="1"
-                max="999"
-                class="config-input"
-              />
-              <p class="config-hint">往回扫描时连续 N 个本地已存在就停。默认 20。</p>
-            </div>
-            <div class="config-edit-field">
-              <label class="config-edit-label" :for="`rl-${lib.id}`">下载限量</label>
-              <input
-                :id="`rl-${lib.id}`"
-                v-model.number="drafts[lib.id].recentLimit"
-                type="number"
-                min="0"
-                max="99999"
-                class="config-input"
-              />
-              <p class="config-hint">只处理最近 N 张。填 0 = 全量不限（推荐）。</p>
-            </div>
-            <div class="config-edit-actions">
-              <button
-                class="ui-btn ui-btn-primary"
-                type="button"
-                :disabled="drafts[lib.id].saving"
-                @click="saveConfig(lib)"
-              >
-                {{ drafts[lib.id].saving ? '保存中…' : drafts[lib.id].saved ? '已保存 ✓' : '保存' }}
-              </button>
-            </div>
-          </div>
-
-          <div class="config-readonly">
-            <div class="config-row">
-              <span class="config-key">命令模式</span><code>download（只下载，不删除云端照片）</code>
-            </div>
-            <div class="config-row">
-              <span class="config-key">区域</span><code>--domain cn（中国大陆区）</code>
-            </div>
-            <div class="config-row">
-              <span class="config-key">目录结构</span><code>%Y/%m/%d（固定不可更改，代码按此读取）</code>
-            </div>
-            <div class="config-row">
-              <span class="config-key">EXIF</span
-              ><code>不传 --set-exif-datetime（保持云端原片字节不变，缺日期由目录/mtime 兜底）</code>
-            </div>
-            <div class="config-row">
-              <span class="config-key">会话</span
-              ><code>cookie 存于各库 cookies 目录，过期后在主界面/本页重新链接</code>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- icloudpd 运行日志（该库任务输出，按钮下方独立整行，随任务快照更新） -->
-      <div v-if="stats?.sync.libraryId === lib.id && syncLogLines.length" class="lib-log">
-        <button
-          type="button"
-          class="lib-log-toggle"
-          :aria-expanded="logOpen === lib.id"
-          @click="logOpen = logOpen === lib.id ? null : lib.id"
-        >
-          <span>运行日志（{{ syncLogLines.length }} 行）</span>
-          <svg class="chev" :class="{ open: logOpen === lib.id }" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="m3 4.5 3 3 3-3" />
-          </svg>
-        </button>
-        <pre v-if="logOpen === lib.id" class="lib-log-box">{{ syncLogLines.join('\n') }}</pre>
-      </div>
-    </article>
+      :lib="lib"
+      :selected="isSelected(lib)"
+      :swapped="justSwitchedId === lib.id"
+      :stats="stats"
+      :pick="pick[lib.id] ?? null"
+      :switching="switchingId === lib.id"
+      :switch-failure="switchFailId === lib.id ? syncError : ''"
+      :sync-error="syncError"
+      :menu-open="menuLibId === lib.id"
+      :config-open="configOpen === lib.id"
+      :log-open="logOpen === lib.id"
+      :sync-log-lines="syncLogLines"
+      :copied-key="copiedKey"
+      :dup-total="dupTotal"
+      :dup-count="dupCount"
+      :dup-handled="dupHandled"
+      @toggle-menu="toggleMenu(lib.id)"
+      @open-auth="authFromMenu(lib)"
+      @delete="deleteFromMenu(lib)"
+      @toggle-config="toggleConfig(lib)"
+      @toggle-log="logOpen = logOpen === lib.id ? null : lib.id"
+      @config-saved="onConfigSaved"
+      @error="onConfigError"
+      @copy="(field) => copyPath(lib, field)"
+      @open-import="openImport(lib)"
+      @pick-sync="(k) => pickSync(lib.id, k)"
+      @run-sync="runSync(lib.id)"
+      @cancel-sync="cancelSyncRun(lib.id)"
+      @resume-sync="resumeSync(lib.id)"
+      @switch="switchTo(lib)"
+      @open-duplicates="dupOpen = true"
+    />
   </TransitionGroup>
 
   <button class="add-lib-btn" type="button" @click="emit('new-library')">
@@ -898,69 +456,14 @@ onBeforeUnmount(() => {
 
   <!-- 删除确认弹窗（仅本地；复选框决定是否连同照片根删除）
        文案按来源分开说：icloud 有云端原件，import 没有。 -->
-  <ModalShell v-if="deleteTarget" :z="Z.nested" name="delete-library" @close="deleteTarget = null">
-    <section class="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title">
-      <h3 id="delete-dialog-title">删除照片库「{{ deleteTarget.name }}」</h3>
-      <p class="delete-warn">以下内容将被删除：</p>
-      <ul class="delete-list">
-        <li>照片库注册记录（从列表 / 切换 / 设置中移除）</li>
-        <li>本地缓存目录（缩略图 / 数据库 / cookies 会话）</li>
-      </ul>
-      <label class="delete-check">
-        <input v-model="removePhotos" type="checkbox" @change="photoConfirmArmed = false" />
-        <span
-          >同时删除照片根目录（<code>{{ deleteTarget.libraryRoot ?? '—' }}</code
-          >，含你手动放入该目录的任何文件）</span
-        >
-      </label>
-
-      <!-- 勾选后必须说清两类来源的不同后果。这是本弹窗存在的核心理由：
-           导入的照片云端没有原件，是本机独有的一份。 -->
-      <div v-if="removePhotos" class="delete-source-split">
-        <!-- 有导入资产：红色警告，点明云端没有原件 -->
-        <p
-          v-if="deleteCopy.importWarning"
-          class="delete-danger"
-          :class="{ armed: photoConfirmArmed }"
-          role="alert"
-        >
-          <b>{{ deleteCopy.importWarning }}</b>
-        </p>
-        <!-- 纯 iCloud 库 / iCloud 那一部分的说明（中性色，不是「安全绿灯」） -->
-        <p v-if="deleteCopy.allSyncedNote" class="delete-safe-note">{{ deleteCopy.allSyncedNote }}</p>
-        <p v-if="deleteCopy.icloudNote" class="delete-safe-note">{{ deleteCopy.icloudNote }}</p>
-      </div>
-
-      <!-- R-21：勾选后必须说清后果，并且要再点一次按钮才真正删（默认不勾选）。
-           文案随二次确认状态切换，两段共用一个提示框（不在弹窗里堆两条红字） -->
-      <p v-if="removePhotos" class="delete-danger" :class="{ armed: photoConfirmArmed }" role="alert">
-        <template v-if="photoConfirmArmed">
-          <b>已进入确认状态</b>：再点一次下方按钮，上述目录内的全部文件
-          （含你手动放入的）将被永久删除，且<b>不进回收站、无法恢复</b>。
-        </template>
-        <template v-else>
-          勾选后上述目录内的<b>全部文件（含你手动放入的）会被永久删除且不进回收站</b>，无法恢复。
-        </template>
-      </p>
-      <ErrorBox v-if="deleteError" :text="deleteError" />
-      <footer class="delete-actions">
-        <button class="ui-btn" type="button" @click="deleteTarget = null">取消</button>
-        <button
-          class="ui-btn ui-btn-danger onboard-btn"
-          :class="{ 'armed-wait': removePhotos && !photoConfirmArmed, armed: photoConfirmArmed }"
-          type="button"
-          :disabled="deleting"
-          @click="confirmDelete"
-        >
-          <svg v-if="photoConfirmArmed" class="armed-ico" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 2.2 14.4 13.4H1.6L8 2.2Z" />
-            <path d="M8 6.2v3.4M8 11.6v.1" />
-          </svg>
-          {{ deleteCopy.buttonLabel }}
-        </button>
-      </footer>
-    </section>
-  </ModalShell>
+  <DeleteLibraryDialog
+    v-if="deleteTarget"
+    :lib="deleteTarget"
+    :deleting="deleting"
+    :error="deleteError"
+    @close="deleteTarget = null"
+    @confirm="confirmDelete"
+  />
 
   <DuplicateReviewDialog v-if="dupOpen" @close="dupOpen = false" @changed="onDuplicatesChanged" />
 
@@ -974,28 +477,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 疑似重复：琥珀色提示条 —— 它不是错误，只是待办 */
-.lib-card-dup {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin: 8px 0 2px;
-  padding: 7px 10px;
-  border: 1px solid var(--warn-line);
-  border-radius: 8px;
-  background: var(--warn-soft);
-  font-size: 11.5px;
-}
-.dup-key {
-  flex: none;
-  color: var(--warn);
-  font-weight: 600;
-}
-.dup-desc {
-  color: var(--text-2);
-}
-
 .settings-title {
   font-size: 15px;
   font-weight: 700;
@@ -1030,34 +511,6 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
-/* 标准浅卡片：--surface-card + --border-card；当前库用蓝色描边 + 淡蓝内环 + 极浅蓝渐变表达选中 */
-.lib-card {
-  position: relative;
-  margin-bottom: 10px;
-  padding: 13px 15px;
-  border: 1px solid var(--border-card);
-  border-radius: 10px;
-  background: var(--surface-card);
-  transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    background 0.18s ease;
-}
-/* 当前库：同心环跟随圆角，四边等宽，不出现错位；底色只留很浅的蓝色引导 */
-.lib-card.current {
-  border-color: var(--accent-line);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent-strong) 28%, transparent),
-    0 3px 10px color-mix(in srgb, var(--accent-strong) 10%, transparent);
-  background:
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--accent-strong) 8%, transparent),
-      color-mix(in srgb, var(--accent-strong) 2%, transparent) 52%,
-      transparent 82%
-    ),
-    var(--surface-card-hover);
-}
 /* ── 切库动效 ────────────────────────────────────────────────
  * 只换文字时用户会以为没点动（2026-11-04 反馈）。位移交给 TransitionGroup 的 FLIP：
  * 当前库恒排第一，切库时被切的卡滑到顶部、原当前库下滑——「它跑上来了」本身就是结果。
@@ -1083,639 +536,6 @@ onBeforeUnmount(() => {
 .lib-list-enter-from,
 .lib-list-leave-to {
   opacity: 0;
-}
-
-/* 一次性高亮脉冲：用伪元素而不是直接给 .lib-card 加动画，因为 .current 自己就在用
- * box-shadow 画同心环，两处抢同一个属性会互相清掉。inset:-1px 与那道环同宽。 */
-.lib-card::after {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-}
-.lib-card.swapped::after {
-  animation: lib-swap-ring 1.3s ease-out;
-}
-@keyframes lib-swap-ring {
-  0% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-strong) 45%, transparent);
-  }
-  100% {
-    opacity: 0;
-    box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent-strong) 0%, transparent);
-  }
-}
-
-.lib-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: space-between;
-}
-.lib-card-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.lib-card-name {
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1;
-}
-/* 当前：淡蓝底 + 深蓝字，与全局强调胶囊口径一致 */
-.pill.current {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.pill.ok {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.pill.warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-/* 未激活：中性灰。与蓝色「当前」成对，但比琥珀色「未链接」安静——
-   未激活只是「当前没在用」，不是需要处理的异常 */
-.pill.idle {
-  background: var(--bg-field);
-  color: var(--text-2);
-}
-.lib-card-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-/* 「更多」：把低频/危险操作收进菜单，标题行只剩一个入口 */
-.more-wrap {
-  position: relative;
-  display: inline-flex;
-}
-.more {
-  width: 26px;
-  padding: 0;
-}
-.more svg {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
-  stroke: none;
-}
-.more-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  min-width: 158px;
-  padding: 4px;
-  border: 1px solid var(--border-card);
-  border-radius: 9px;
-  background: var(--bg-panel);
-  box-shadow: var(--shadow);
-  animation: more-pop 0.12s ease;
-}
-@keyframes more-pop {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.more-menu button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11.5px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.more-menu button:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: -2px;
-}
-.more-menu button svg {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 auto;
-  fill: none;
-  stroke: var(--text-3);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.more-menu button:hover {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.more-menu button:hover svg {
-  stroke: var(--accent-ink);
-}
-.more-menu button.danger {
-  color: var(--danger);
-}
-.more-menu button.danger svg {
-  stroke: var(--danger);
-}
-.more-menu button.danger:hover {
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-  color: var(--danger);
-}
-.more-menu button.danger:hover svg {
-  stroke: var(--danger);
-}
-.switch-ico {
-  flex-shrink: 0;
-}
-/* 信息列表：label 固定宽灰色，value 主色，扫读对齐 */
-.lib-card-meta {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.meta-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 11.5px;
-}
-.meta-key {
-  flex: 0 0 56px;
-  color: var(--text-3);
-  font-size: 11px;
-}
-.meta-row code {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 11px;
-  color: var(--text-2);
-  word-break: break-all;
-}
-/* 路径行右侧的「复制」按钮：靠右对齐，弱化到不像主要操作 */
-.meta-copy {
-  margin-left: auto;
-  flex: 0 0 auto;
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--border-card);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: 10.5px;
-  cursor: pointer;
-}
-.meta-copy:hover {
-  border-color: var(--accent-strong);
-  color: var(--accent-ink);
-}
-.meta-copy:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-/* 目录说明：挂在「目录」二字旁的提示图标上，hover / 键盘聚焦时浮出气泡。
-   不占一整行，也不与正文抢注意力 */
-.hint-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  vertical-align: -1px;
-  outline: none;
-}
-.hint-ico {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: var(--text-3);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  cursor: help;
-  transition: stroke 0.14s ease;
-}
-.hint-wrap:hover .hint-ico,
-.hint-wrap:focus-visible .hint-ico {
-  stroke: var(--accent-strong);
-}
-/* 气泡里的路径名与正文同字号同档，只换等宽字体，避免 monospace 默认尺寸把行撑高 */
-.hint-pop code {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 10.5px;
-  color: var(--text-1);
-}
-.hint-pop {
-  position: absolute;
-  left: -8px;
-  top: calc(100% + 7px);
-  z-index: 40;
-  box-sizing: border-box;
-  width: 238px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-card);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  box-shadow: var(--shadow);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 1.55;
-  white-space: normal;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-3px);
-  transition:
-    opacity 0.14s ease,
-    transform 0.14s ease,
-    visibility 0.14s;
-  pointer-events: none;
-}
-.hint-wrap:hover .hint-pop,
-.hint-wrap:focus-visible .hint-pop {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-}
-/* 计数：一行主摘要 + 下面两行来源明细。
- * 之前三行同字号同颜色糊成一块，扫一眼分不清哪行是总量；现在只有
- * 「共 N 项」是深色 12px，其余全部压到 11px 淡灰，层级一眼可辨。 */
-.lib-card-count {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin-top: 6px;
-}
-.count-total {
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 600;
-}
-.count-rest {
-  color: var(--text-3);
-  font-size: 11px;
-}
-/* 来源明细：一道 1px 竖线 + 9px 缩进，明确「这两行是上面那个数的拆解」。
- * 不画框、不上底色——竖线只是一条引导线，不是把一个区块框起来。
- * grid 的 auto 列让「云端目录」「导入目录」两个标签自然左对齐。 */
-.lib-card-breakdown {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 12px;
-  margin: 3px 0 0 1px;
-  padding-left: 9px;
-  border-left: 1px solid var(--border-card);
-  color: var(--text-2);
-  font-size: 11px;
-}
-/* 标签里的路径：中文术语在前、实际目录名在后。路径同色同档，只是等宽，
- * 不另加底色——这里要的是「术语对应哪个目录」，不是强调路径本身 */
-.bd-key {
-  color: var(--text-3);
-}
-.bd-key code {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 10.5px;
-}
-
-/* iCloud 同步设置展开区 */
-.config-toggle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  margin-top: 9px;
-  padding: 3px 2px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--accent-ink);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-.config-toggle:hover {
-  color: var(--accent-strong);
-}
-.config-toggle:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.config-toggle-label {
-  flex-shrink: 0;
-}
-/* 参数摘要：跟在折叠箭头之后，灰字细体，靠颜色与字重区分层级；
-   不做 flex:1 / 右对齐——那样会被中间留白拉成互不相干的左右两块。
-   窄屏时先压缩这一段（ellipsis），保证标题与箭头始终可见 */
-.config-brief {
-  min-width: 0;
-  margin-left: 4px;
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: 11px;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.config-toggle .chev {
-  flex-shrink: 0;
-  width: 11px;
-  height: 11px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform 0.15s;
-}
-.config-toggle .chev.open {
-  transform: rotate(180deg);
-}
-.lib-config {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 8px;
-}
-/* 展开区内的两块同级设置卡片：统一样式，不嵌套、不互相包含 */
-.config-section {
-  padding: 12px 14px;
-  border: 1px solid var(--border-card);
-  border-radius: 10px;
-  background: var(--bg-panel);
-}
-.config-section-title {
-  display: block;
-  margin-bottom: 9px;
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 650;
-}
-/* 可编辑区 */
-.config-edit-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 14px;
-  padding-bottom: 10px;
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--border-soft);
-}
-.config-edit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 140px;
-}
-.config-edit-label {
-  font-size: 11px;
-  color: var(--text-2);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.config-input {
-  width: 110px;
-  height: 28px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 12px;
-  box-sizing: border-box;
-}
-.config-input:focus {
-  outline: none;
-  border-color: var(--accent-strong);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 15%, transparent);
-}
-.config-hint {
-  margin: 0;
-  font-size: 10.5px;
-  color: var(--text-3);
-  line-height: 1.4;
-  max-width: 220px;
-  min-height: 2.8em;
-}
-.config-edit-actions {
-  align-self: flex-end;
-  padding-bottom: 1px;
-}
-/* 只读参数区 */
-.config-readonly {
-  padding-bottom: 0;
-}
-
-/* 激活库动作栏：「导入照片」与「iCloud 同步」并排——两者都是往库里加内容，
-   放同一行比散落在标题行/卡片底部更容易理解。窄屏允许换行，状态说明自然落到下一步 */
-.lib-sync-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-soft);
-}
-.lib-sync-row > .ui-btn {
-  flex-shrink: 0;
-}
-/* 非激活库：一条说明 + 一个出口。原先这里是「锁定同步按钮 + 一句说明 + 锁定导入按钮」，
-   三个东西都在说同一件事（先切换），现在合并成一条 */
-.lib-inactive-bar {
-  display: grid;
-  gap: 6px;
-  margin-top: 10px;
-  padding: 9px 11px;
-  border: 1px dashed var(--border-card);
-  border-radius: 9px;
-  background: var(--surface-soft);
-}
-.inactive-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.inactive-err {
-  margin: 0;
-  color: var(--danger);
-  font-size: 11px;
-  line-height: 1.5;
-}
-.inactive-lock {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 auto;
-  fill: none;
-  stroke: var(--text-3);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.inactive-text {
-  color: var(--text-2);
-  font-size: 11px;
-  line-height: 1.5;
-}
-.inactive-line .ui-btn.switch {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-/* 「切换到此库」按钮的加载指示（现在这个按钮在非激活提示条里，
-   选择器要跟着一起改，否则 spinner 会退化成无样式的 span） */
-.lib-inactive-bar .spinner {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  margin-right: 6px;
-  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-top-color: currentColor;
-  border-radius: 50%;
-  animation: lib-switch-spin 0.8s linear infinite;
-  vertical-align: -1px;
-}
-@keyframes lib-switch-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-/* 运行日志折叠面板（同步按钮行下方独立整行） */
-.lib-log {
-  margin: 8px 0 2px;
-}
-.lib-log-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 3px 0;
-  border: none;
-  border-radius: 4px;
-  background: none;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.lib-log-toggle:hover {
-  color: var(--text-1);
-}
-.lib-log-toggle:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.lib-log-toggle .chev {
-  width: 11px;
-  height: 11px;
-  margin-left: auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform 0.15s;
-}
-.lib-log-toggle .chev.open {
-  transform: rotate(180deg);
-}
-.lib-log-box {
-  margin: 6px 0 2px;
-  max-height: 240px;
-  overflow: auto;
-  padding: 8px 10px;
-  border: 1px solid var(--border-card);
-  border-radius: 8px;
-  background: var(--surface-soft);
-  color: var(--text-2);
-  font:
-    11px/1.55 Consolas,
-    'Courier New',
-    monospace;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-/* 同步按钮本体样式统一在共享组件 SyncButton.vue（scoped），此处仅保留提示行 */
-.sync-note {
-  color: var(--text-2);
-  font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-}
-.sync-note.err {
-  color: var(--danger);
-  white-space: normal;
-  line-height: 1.45;
-}
-.sync-note.ok {
-  color: var(--text-2);
-}
-.sync-note.warn {
-  color: var(--text-2);
-}
-.sync-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--text-3);
-  flex-shrink: 0;
-}
-.sync-note.info .sync-dot {
-  background: var(--accent);
-}
-.sync-note.warn .sync-dot {
-  background: var(--warn);
-  animation: sv-dot-pulse 1.6s ease-in-out infinite;
-}
-.sync-note.ok .sync-dot {
-  background: var(--ok);
-}
-.sync-note.err .sync-dot {
-  background: var(--danger);
-}
-@keyframes sv-dot-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.4;
-    transform: scale(0.8);
-  }
 }
 
 .add-lib-btn {
@@ -1749,233 +569,18 @@ onBeforeUnmount(() => {
   font-weight: 400;
 }
 
-/* 只读参数行（仍在「同步参数」卡片里） */
-.config-row {
-  display: flex;
-  gap: 12px;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--border-soft);
-  font-size: 11.5px;
-}
-.config-row:last-child {
-  border-bottom: none;
-}
-.config-key {
-  flex: 0 0 90px;
-  color: var(--text-2);
-  font-weight: 600;
-}
-.config-row code {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 11px;
-  color: var(--text-2);
-  word-break: break-all;
-}
-
-/* 删除确认弹窗 */
-.delete-dialog {
-  width: min(420px, 100%);
-  padding: 20px 20px 16px;
-  border: 1px solid var(--border-card);
-  border-radius: 14px;
-  background: var(--bg-panel);
-  color: var(--text-1);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
-}
-.delete-dialog h3 {
-  margin: 0 0 10px;
-  font-size: 14px;
-  font-weight: 700;
-}
-.delete-warn {
-  margin: 0 0 8px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.delete-list {
-  margin: 0 0 12px;
-  padding-left: 18px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.8;
-}
-.delete-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-card);
-  border-radius: 9px;
-  background: var(--surface-soft);
-  font-size: 12px;
-  color: var(--text-1);
-  line-height: 1.55;
-  cursor: pointer;
-}
-.delete-check input {
-  margin-top: 2px;
-  accent-color: var(--accent);
-}
-.delete-check:has(input:focus-visible) {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.delete-check code {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 11px;
-  word-break: break-all;
-}
-/* 勾选「删除照片副本」后的后果说明（R-21：二次确认前置提示） */
-.delete-danger {
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-  color: var(--danger);
-  font-size: 11px;
-  line-height: 1.6;
-}
-/* 进入二次确认：框线由淡红转实红、底色加深，与按钮的实心红一起表达「已经进入下一步」 */
-.delete-danger.armed {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-}
-/*
- * 按来源分述的容器（S4）：上面一条讲「导入的照片会永久丢失」，下面一条讲
- * 「iCloud 的副本云端还有」。两块之间给一点间距，让它们读起来是两件事，
- * 而不是同一段警告的两句话。
- */
-.delete-source-split {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-}
-/*
- * 「这一类删了也没关系」的说明。刻意用中性色而不是绿色——
- * 绿色会读成「安全，可以放心删」，而它真正的意思是「这部分有云端备份」。
- */
-.delete-safe-note {
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border-soft);
-  border-radius: 8px;
-  background: var(--surface-soft);
-  color: var(--text-2);
-  font-size: 11px;
-  line-height: 1.6;
-}
-.delete-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-/* 预备态（勾选删副本后的第一次点击前）：沿用 .ui-btn-danger 的淡红描边，
-   hover 时用 8% 红底提示可点 */
-.onboard-btn.armed-wait:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-}
-/* 最终确认态：只把底色加深 + 弹跳一次。
-   不再加 box-shadow 外光环——那圈半透明红外扩会和按钮自身的 1px 边框叠成「双层框」，很显脏 */
-.ui-btn.ui-btn-danger.onboard-btn.armed {
-  border-color: var(--danger);
-  background: var(--danger);
-  color: var(--bg-panel);
-  animation: armed-pop 0.32s ease-out;
-}
-.ui-btn.ui-btn-danger.onboard-btn.armed:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--danger) 86%, var(--text-1));
-  background: color-mix(in srgb, var(--danger) 86%, var(--text-1));
-  color: var(--bg-panel);
-}
-@keyframes armed-pop {
-  0% {
-    transform: scale(0.96);
-  }
-  55% {
-    transform: scale(1.03);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .ui-btn.ui-btn-danger.onboard-btn.armed {
-    animation: none;
-  }
   /* 切库动效同样遵守系统设置：位移与脉冲全关，滚动改瞬时（switchTo 里按同一媒体查询决定） */
   .lib-list-move,
   .lib-list-enter-active,
   .lib-list-leave-active {
     transition: none;
   }
-  .lib-card.swapped::after {
-    animation: none;
-  }
-  .sync-note.warn .sync-dot {
-    animation: none;
-  }
-  .config-toggle .chev,
-  .lib-log-toggle .chev,
-  .hint-ico,
-  .hint-pop,
-  .more-menu,
-  .lib-inactive-bar .spinner {
-    transition: none;
-    animation: none;
-  }
-}
-.armed-ico {
-  flex-shrink: 0;
-}
-.onboard-btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
 }
 @media (max-width: 640px) {
-  .lib-card {
-    padding: 12px;
-  }
-  .meta-row {
-    flex-wrap: wrap;
-    row-gap: 3px;
-  }
-  .meta-key {
-    flex-basis: 100%;
-  }
-  .meta-copy {
-    margin-left: 0;
-  }
-  .config-edit-row {
-    gap: 10px;
-  }
-  .config-edit-field {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
-  .config-input,
-  .config-hint {
-    width: 100%;
-    max-width: none;
-  }
-  .config-hint {
-    min-height: 0;
-  }
-  .config-edit-actions {
-    width: 100%;
-  }
-  .config-edit-actions .ui-btn {
-    width: 100%;
-  }
   .add-lib-btn {
     flex-wrap: wrap;
     gap: 4px 8px;
-  }
-  .delete-actions {
-    flex-wrap: wrap;
   }
 }
 </style>

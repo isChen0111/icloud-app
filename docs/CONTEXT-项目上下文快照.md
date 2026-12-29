@@ -2,19 +2,19 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-29  
-> 对应代码范围/提交：代码基线 main `5b29616`；本轮文档整理与清理已本地提交并推送 `origin/main`（HEAD 见 `git log -1`）  
+> 对应代码范围/提交：main（含第四批分层剩余项合并，2026-12-29；HEAD 见 `git log -1`）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：在 `main`，无未合并功能分支；工作区干净；本轮仅文档改动，已本地提交并推送 `origin/main`，未改业务代码。
-- 本轮文档整理、治理与清理（2026-12-29，已提交并推送，待用户验收）：
-  - 统一活文档头部日期/代码范围到 2026-12-29 / `main 5b29616`；更新 `docs/README.md` 索引、ADR 状态与设计文档执行进展。
-  - 纠正过期口径：根 README 改为监听常驻 + 事件驱动增量登记、EXIF 混合口径；架构 01 补齐模块树与分层门面/互斥守卫；架构 02 将 HEVC 转码兜底统一为明确不做（与不做清单一致）；架构 03 补云端删除后端 10 分钟 / 前端 11 分钟；使用指南补删除云端说明与同步不补写 EXIF。
-  - 补齐被遗忘的规划/待办：不做清单新增「iCloud 原片日期补写与方案 2 已放弃」；延后/独立评估新增分层剩余项、架构无谓工作排查、OpenAPI 生成类型暂缓；评审文档标注 A1–A4/B4/B5/B8 已完成、A5 为长期巡检、B1/B2/B3/B6/B7 观察/排期；分层待办列出前端大组件、`libraries/deleteFlow.ts` 清理 API 直接引用、`stores/tasks.ts → assetStore.refresh()` 剩余耦合。
-  - 踩坑台账新增 2026-12-28 EXIF 补写口径与 2026-12-29 v11 schema 漂移回退教训；原性能排查待办改为引用不做清单。
-  - 按用户确认清理文档：移除 15 篇过期归档、1 个已否决原型、2 张未引用截图；同步更新 `docs/README.md`、`AGENTS.md`、`README.md`、`docs/架构/index.md`、`DESIGN.md`、`docs/参考/协作约定与用户偏好.md` 中的索引与引用；`docs/archive/` 约定改为只读不改原文、有效结论已入活文档的过期归档可清理（原文件见 git 历史）。
-  - 校验：`npm run docs:check` 通过，`npm run docs:build` 通过。
+- 分支与工作区：在 `main`，第四批分层剩余项已验收合并并推送 `origin/main`，功能分支已清理，工作区干净。
+- 最近已完成（2026-12-29，第四批分层剩余项收口，已验收合并并推送 `origin/main`）：
+  - 后端删库清理公开入口（`46afbc6`）：`import/index.ts` 导出 `disposeImportLibrary()`，`clouddiff/index.ts` 导出 `cancelCloudDiffForLibrary()` 与 `disposeCloudDiffLibrary()`；`libraries/deleteFlow.ts` 只经 `migrate`/`import`/`clouddiff` 的 `index.ts` 公开入口清理，删库守卫与 `core/layerBoundaries.test.ts` 同步扩展。
+  - 前端任务轮询与照片墙刷新解耦（`006b35f`）：`stores/tasks.ts` 移除 `useAssetStore` 与刷新判定，只新增 `onSnapshot()` 在服务端快照到达时广播；新建 `stores/taskAssetSync.ts` 承载 ADR-0014 刷新协调策略，`App.vue` 启动/卸载释放；新增 `taskAssetSync.test.ts` 与静态守卫。
+  - 五个前端大组件拆分（纯结构调整，DOM/class/接口/交互不变）：`Topbar.vue`（`9a846ed`）→ `topbar/` 三个子组件；`LibsTab.vue`（`3f60fb6`）→ `library/` 四个子组件；`VideoMigrateDialog.vue`（`72fc9cf`）→ `migrate/` 五个子组件与 `migrateLabels.ts`；`CloudDiffDialog.vue`（`03c1af2`）→ `clouddiff/` 四个子组件与 `cloudDiffHelpers.ts`；`PerformanceTab.vue`（`d171a81`）→ `performance/` 六个子组件与 `presetMeta.ts` / `performanceTypes.ts`。
+  - 文档同步：`docs/设计/业务与技术能力分层-待办.md` 标记第四批完成、剩余分层项清零并改为后续约束；同步 `docs/CONTEXT-项目上下文快照.md`、`docs/README.md`、`docs/架构/index.md`、`docs/架构/04-前端.md`、`docs/参考/不做清单与产品边界.md`。
+  - 校验已通过：服务端 795 项（791 通过 / 4 跳过）、`typecheck`、`build`；前端 19 文件 192 项、`build`（`vue-tsc -b && vite build`）；根 `format:check`、`docs:check`、`docs:build`。
+- 上一轮已完成（2026-12-29，已合并推送 `origin/main`）：文档整理与清理（统一活文档头部日期/代码范围到 `main 5b29616`、纠正过期口径、补齐 EXIF 混合口径与分层剩余项、按用户确认清理过期归档/原型/截图；`docs:check` 与 `docs:build` 通过）。
 - 最近已完成（2026-12-28~29，均已合并推送 `main` 并清理旧分支）：
   - 依赖安全与治理（ADR-0015）：后端安全依赖升级、官方 registry 生产依赖 audit 0、Node 26 LTS 基线统一；前端 B4 日常补丁；`icloudpd 1.37.0` 升级与列表不完整护栏（`listingCheck.ts`）；B8 `useLazyImage` 回归；`sync.test.ts` 时序稳定。
   - 业务与技术能力分层重构：第一批、第二批 2A/2B、第三批 3A/3B/3C 均已落地（`scanner/facade.ts`、云端删除适配上移 `icloudpd/`、共享能力下沉、`core/jobs.ts` 统一启动/删除/登录互斥、`core/libraryOperationLease.ts` 租约兜底、`core/layerBoundaries.test.ts` 依赖方向守卫）。
@@ -24,18 +24,18 @@
   - 两个真实照片库 `lib1`（我的相册）、`lib3`（王凡的相册）日常仅只读浏览、禁测试写入；当前代码 schema 基线 `meta.db v12` / `library.db v10`，两个真实 `library.db` 均为 v10、`quick_check=ok`、`exif-icloudpd-patched=0`。
   - `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup` 已清理；正式数据仅保留 `data/PhotoLib/lib1`、`lib3` 与 `data/cache`（`_bak/meta` 为应用自带每日备份）。
   - v11 回退前临时备份仍在 `%TEMP%\icloud-v11-rollback\`（lib1/lib3 各一份），尚未删除，待用户确认。
-- 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`），后端 8899 此前由助手隐藏进程启动；不停止/占用用户进程。`release/` 现有 `iCloudPhoto-v0.1.0-win-x64.zip` 及 `.sha256` 基于旧提交 `6462757`，不含之后的展示简化与 B4 更新，下次发版需重跑 `npm run release`。
+- 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`）；后端 8899 已停止（原进程已结束），验收或开发时按需启动。`release/` 现有 `iCloudPhoto-v0.1.0-win-x64.zip` 及 `.sha256` 基于旧提交 `6462757`，不含之后的展示简化与 B4 更新，下次发版需重跑 `npm run release`。
 
 ## 二、下一步
 
-1. 等用户验收本轮文档更新与清理（已推送 `origin/main`）。
+1. 第四批分层剩余项已验收合并并推送 `origin/main`，等待后续新需求或发版安排。
 2. 用户确认后可删除 `%TEMP%\icloud-v11-rollback\` 两个回退前备份。
 3. 下次发版重打绿色包（`npm run release`）。
 4. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时联动升级（Vite 6→8、`plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5）。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
    - B3 TypeScript 5.9→7：等 `vue-tsc` / `plugin-vue` 兼容成熟；B6/B7 随上游/文档站需要；A5 发版前 + 每月只读依赖巡检。
-   - 分层剩余项（`docs/设计/业务与技术能力分层-待办.md`）：前端大组件按需拆、`libraries/deleteFlow.ts` 对其他领域清理 API 的直接引用、`stores/tasks.ts` 直接调用 `assetStore.refresh()`。
+   - 分层后续约束（`docs/设计/业务与技术能力分层-待办.md`）：剩余分层项已清零，新代码继续遵守依赖方向与轮询/照片墙解耦约束。
    - 架构无谓工作排查（`docs/参考/不做清单与产品边界.md` 延后项）；性能低优先级项仅实测出现可感知瓶颈时立项。
 
 ## 三、已确认的行为边界 / 阻塞
@@ -57,7 +57,7 @@
 | 文档总索引与有效性 | `docs/README.md` |
 | 系统现状与架构 | `docs/架构/index.md`（5 篇）、`docs/参考/技术栈与运行环境.md` |
 | 依赖治理与自研边界 | `docs/adr/0015-dependency-and-custom-code-boundaries.md`、`docs/设计/项目代码与依赖长期方案评审-2026-12-28.md` |
-| 分层现状与剩余项 | `docs/设计/业务与技术能力分层-待办.md`、`docs/架构/index.md` |
+| 分层现状与后续约束 | `docs/设计/业务与技术能力分层-待办.md`、`docs/架构/index.md` |
 | 数据根与发布决策 | `docs/adr/0006-data-root-and-portable-release.md`、`docs/adr/0011-unified-default-data-root.md`、`docs/adr/0012-remove-data-root-migration-tooling.md` |
 | 多库运行时与资源调度 | `docs/adr/0007-per-library-runtime-and-adaptive-resources.md`、`docs/adr/0010-elastic-qos-resource-scheduler.md` |
 | 前端视觉规范 | `DESIGN.md`、`docs/架构/04-前端.md` |

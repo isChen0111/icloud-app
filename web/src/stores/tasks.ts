@@ -30,7 +30,9 @@ import {
   setThumbLibrary,
 } from '../api/client'
 import type { Stats, SyncState, ImportState } from '../types'
-import { useAssetStore } from './assets'
+
+/** 服务端 stats 快照订阅者（只在 applySnapshot 落地时同步回调，本地 patch 不触发） */
+export type StatsListener = (next: Stats, prev: Stats | null) => void
 
 /** 有任务在跑（或弹窗打开）时的轮询间隔：进度条要跟得上 */
 export const ACTIVE_INTERVAL_MS = 1500
@@ -44,8 +46,6 @@ export const OFFLINE_SLOW_AFTER = 10
 const STALE_RETRY_MS = 300
 
 export const useTaskStore = defineStore('tasks', () => {
-  const assetStore = useAssetStore()
-
   /* ---------------- 状态 ---------------- */
 
   /**
@@ -119,9 +119,8 @@ export const useTaskStore = defineStore('tasks', () => {
   let sequence = 0
   /** 写回代数：任何本地写回 +1，用来识别「这份响应比我手里的旧」 */
   let stateEpoch = 0
-  /** 照片墙已同步到的数据版本：null = 当前库基线尚未建立（冷启动/刚切库）；-1 = 上次刷新失败待重试 */
-  let baselineDataVersion: number | null = null
-  let baselineStatus: Stats['scan']['status'] = 'idle'
+  /** 服务端快照订阅者：只由 applySnapshot 触发，用来把任务 store 与照片墙解耦 */
+  const snapshotListeners = new Set<StatsListener>()
   /**
    * 「这份响应比本地写回旧」时置位，交给本次请求的 finally 去排一次 300ms 补拉。
    * 不在这里直接 ensureWithin：finally 紧接着会按 pollInterval 重排（有任务时 1.5s），
@@ -218,67 +217,27 @@ export const useTaskStore = defineStore('tasks', () => {
     // 删库后接管都会经过这条路；幂等，每次写一遍即可，不必比较是否变化。
     setThumbLibrary(next.library?.id ?? null)
 
-    // 后端热切换 / 删库后接管：库变了，数据版本基线作废，
-    // 否则新库的第一个快照会被误判成「数据变了」而触发一次无谓的照片墙重建
-    if (prev && prev.library?.id !== next.library?.id) baselineDataVersion = null
-
-    detectScanCompletion(next, prev === null)
+    // 只广播服务端新快照；动作写回（patch）不是轮询真相，不能触发照片墙重建。
+    for (const listener of snapshotListeners) {
+      try {
+        listener(next, prev)
+      } catch (err) {
+        console.error('[tasks] 快照订阅回调失败:', err)
+      }
+    }
     // 这一份快照可能刚显示出「有任务了」，把空闲档立刻提到活跃档
     ensureWithin(pollInterval.value)
   }
 
   /**
-   * 数据版本变化 → 合并刷新照片墙（ADR-0014）。
-   * 这是原先耦合在 App 的 pollStats 里的副作用，移到「状态变化」处：
-   * 它不该由「轮询到这个动作」触发，失败也不该像旧实现那样 return 掉基线推进。
-   *
-   * 2026-12-25：refresh 已改为合并更新——只刷新当前可视页并复用未变资产对象，
-   * 其余已加载页保留、滚回来时再原地对账；缩略图进度变化不推进 dataVersion，
-   * 因此缩略图完成只由对应图片响应替换单格，不会触发整墙刷新。
-   *
-   * 2026-12-17：终态不再无条件重建照片墙，改用持久化 dataVersion：
-   *   - 无变化快速检查/切库检查时版本没变，不刷新（避免肉眼可见的二次刷新）；
-   *   - 扫描入库、孤儿删除、单条删除、重复标记、迁移改行都会推进版本（即使扫描轮询
-   *     漏掉了扫描终态，下一次 /api/stats 也能补上刷新）；
-   *   - 扫描进行中版本变了但还不是空墙时，先不中途刷，等扫描结束后的快照再刷一次。
+   * 订阅服务端 stats 快照落地（数据版本变化 → 照片墙刷新等跨 store 联动由独立协调器负责）。
+   * 返回取消订阅函数；本地 patch 写回不会触发。
    */
-  function detectScanCompletion(next: Stats, isFirstSnapshot: boolean): void {
-    const { status } = next.scan
-    const galleryEmpty = assetStore.totalCount === 0
-    const versionChanged = baselineDataVersion !== null && next.dataVersion !== baselineDataVersion
-    /** 本次扫描刚结束（上一轮还在 scanning） */
-    const justFinished = (status === 'done' || status === 'error') && baselineStatus === 'scanning'
-    /** 扫描进行中已入库一批、照片墙还是空的 → 先出一屏，不必等扫描结束 */
-    const needFirstScreen = status === 'scanning' && next.assets > 0 && galleryEmpty
-    /**
-     * 冷启动首份快照就是终态（后端先跑完扫描，前端才打开）。
-     * 必须限定「首次快照」：热切换库后的首个快照虽然基线也是 null，但前端已经
-     * 通过 applyLibrarySwitch 重建过照片墙，不能把它当冷启动再刷一次。
-     */
-    const firstBaseline =
-      isFirstSnapshot &&
-      baselineDataVersion === null &&
-      galleryEmpty &&
-      (status === 'done' || status === 'error')
-
-    const shouldRefresh =
-      needFirstScreen ||
-      firstBaseline ||
-      (versionChanged && status !== 'scanning') ||
-      (justFinished && status === 'error')
-    const prevBaseline = baselineDataVersion
-    // 扫描中版本变了但还没到刷新时机：保留旧基线，等扫描结束后的快照再触发一次
-    const deferWhileScanning = status === 'scanning' && versionChanged && !needFirstScreen
-    baselineStatus = status
-    if (!deferWhileScanning) baselineDataVersion = next.dataVersion
-    if (!shouldRefresh) return
-
-    void assetStore.refresh().catch((err: unknown) => {
-      console.error('[tasks] 数据变化后刷新照片墙失败:', err)
-      // 基线回退，下一轮重试；-1 表示冷启动基线丢失，下次快照必然视为变化
-      baselineDataVersion = prevBaseline ?? -1
-      baselineStatus = 'scanning'
-    })
+  function onSnapshot(listener: StatsListener): () => void {
+    snapshotListeners.add(listener)
+    return () => {
+      snapshotListeners.delete(listener)
+    }
   }
 
   /* ---------------- 写回（动作返回值归位） ---------------- */
@@ -407,6 +366,7 @@ export const useTaskStore = defineStore('tasks', () => {
     pollInterval,
     // 动作
     refresh,
+    onSnapshot,
     startSync,
     cancelSync,
     startLocalImport,

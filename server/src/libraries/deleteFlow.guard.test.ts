@@ -35,6 +35,8 @@ const VIA_PUBLIC_ENTRY: Record<string, string> = {
   'scanner/state.ts → disposeScanState': 'disposeLibraryScan',
   'icloudpd/sync.ts → disposeSyncRuntime': 'disposeSyncLibrary',
   'icloudpd/state.ts → disposeSyncState': 'disposeSyncLibrary',
+  'import/state.ts → disposeImportState': 'disposeImportLibrary',
+  'clouddiff/state.ts → disposeCloudDiffState': 'disposeCloudDiffLibrary',
 }
 
 function stripComments(source: string): string {
@@ -127,15 +129,16 @@ test('删库守卫：关键停止/取消/等待/释放调用不能从 deleteFlow
     'assertIdle',
     'beginLibraryDeletion',
     'stopAuthForLibrary',
-    'cancelInventory',
+    'cancelCloudDiffForLibrary',
     'cancelCloudDelete',
-    'requestImportCancel',
+    'cancelImport',
     'stopLibraryWatch',
     'clearThumbnailQueue',
     'waitForLibraryThumbnailIdle',
     'closeDbFor',
     'closeLibraryWatch',
-    'clearActiveReport',
+    'disposeCloudDiffLibrary',
+    'disposeImportLibrary',
     'forgetLibraryActivation',
     'endLibraryDeletion',
   ]

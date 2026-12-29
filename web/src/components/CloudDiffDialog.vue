@@ -19,24 +19,19 @@ import {
   fetchCloudDiffItems,
   fetchCloudDiffState,
   startCloudDiff,
-  thumbUrl,
 } from '../api/client'
 import ModalShell from './base/ModalShell.vue'
 import { Z } from '../utils/layers'
 import { usePolling } from '../composables/usePolling'
-import type {
-  CloudDiffGroup,
-  CloudDiffState,
-  CloudDiffSummary,
-  CloudOnlyItem,
-  LocalOnlyItem,
-  ReviewItem,
-} from '../types'
+import type { CloudDiffGroup, CloudDiffState, CloudDiffSummary, LocalOnlyItem, ReviewItem } from '../types'
+import CloudDiffSummaryPanel from './clouddiff/CloudDiffSummary.vue'
+import CloudDiffList from './clouddiff/CloudDiffList.vue'
+import CloudDiffPreview from './clouddiff/CloudDiffPreview.vue'
+import CloudDiffFooter from './clouddiff/CloudDiffFooter.vue'
+import { formatBytes, formatTime, isLocalOnly, isReview, type DiffItem } from './clouddiff/cloudDiffHelpers'
 
 const props = defineProps<{ libraryId: number; libraryName: string; active: boolean }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
-
-type DiffItem = CloudOnlyItem | LocalOnlyItem | ReviewItem
 
 /* ---------- 状态 ---------- */
 const state = ref<CloudDiffState | null>(null)
@@ -71,7 +66,6 @@ const actionError = ref('')
 const running = computed(() => state.value?.status === 'running')
 const counts = computed(() => report.value?.counts ?? null)
 const integrity = computed(() => report.value?.integrity ?? null)
-const isLocalGroup = computed(() => group.value === 'localOnly')
 const selectedCount = computed(() => selected.value.size)
 const selectedBytes = computed(() => {
   // 全选时用服务端汇总（列表只加载了前几页，前端加不全）
@@ -81,15 +75,6 @@ const selectedBytes = computed(() => {
     0,
   )
 })
-const cloudRows = computed<CloudOnlyItem[]>(() =>
-  group.value === 'cloudOnly' ? (items.value as CloudOnlyItem[]) : [],
-)
-const localRows = computed<LocalOnlyItem[]>(() =>
-  group.value === 'localOnly' ? (items.value as LocalOnlyItem[]) : [],
-)
-const reviewRows = computed<ReviewItem[]>(() =>
-  group.value === 'review' ? (items.value as ReviewItem[]) : [],
-)
 const preview = computed<LocalOnlyItem | ReviewItem | null>(() => {
   if (previewId.value === null) return null
   // 两组都要能进右侧详情：本地独有看大图 + 拍摄信息，待确认看原因 + 云端路径。
@@ -104,32 +89,6 @@ const preview = computed<LocalOnlyItem | ReviewItem | null>(() => {
   }
   return null
 })
-
-function isReview(item: DiffItem): item is ReviewItem {
-  return 'reason' in item
-}
-function isLocalOnly(item: DiffItem): item is LocalOnlyItem {
-  return 'dateTaken' in item
-}
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`
-}
-
-function formatTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('zh-CN', { hour12: false })
-}
-
-function reasonLabel(reason: ReviewItem['reason']): string {
-  if (reason === 'dir-drift') return '目录漂移'
-  if (reason === 'duplicate') return '同名多份'
-  return '实况缺件'
-}
 
 /* ---------- 状态轮询 ---------- */
 /**
@@ -204,12 +163,6 @@ function switchGroup(next: CloudDiffGroup): void {
 function loadMore(): void {
   if (loadingItems.value || items.value.length >= total.value) return
   void loadGroup(group.value, false)
-}
-
-function onListScroll(e: Event): void {
-  const el = e.target as HTMLElement
-  // 距底 160px 内自动续载（分页 100 条，滚动体验接近连续）
-  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 160) loadMore()
 }
 
 /**
@@ -372,323 +325,53 @@ onMounted(() => {
       </div>
 
       <!-- ============ 对比视图 ============ -->
-      <!-- 不可信原因（逐条，不折叠：这正是用户需要判断的信息） -->
-      <div v-if="integrity && !integrity.ok" class="cd-integrity">
-        <p>本次清单没有通过完整性检查，结果仅供参考：</p>
-        <ul>
-          <li v-for="reason in integrity.reasons" :key="reason">{{ reason }}</li>
-        </ul>
-      </div>
-
-      <!-- 摘要 -->
-      <div class="cd-summary">
-        <div class="cd-cell">
-          <span class="k">两侧一致</span>
-          <span class="v">{{ counts?.matched ?? '—' }}</span>
-          <span class="n">已配对，不处理</span>
-        </div>
-        <button
-          class="cd-cell click cloud"
-          :class="{ on: group === 'cloudOnly' }"
-          type="button"
-          @click="switchGroup('cloudOnly')"
-        >
-          <span class="k">云端独有</span>
-          <span class="v">{{ counts?.cloudOnly ?? '—' }}</span>
-          <span class="n">本地没有，仅展示</span>
-        </button>
-        <button
-          class="cd-cell click local"
-          :class="{ on: group === 'localOnly' }"
-          type="button"
-          @click="switchGroup('localOnly')"
-        >
-          <span class="k">本地独有</span>
-          <span class="v">{{ counts?.localOnly ?? '—' }}</span>
-          <span class="n">云端已删除，可清理</span>
-        </button>
-        <button
-          class="cd-cell click review"
-          :class="{ on: group === 'review' }"
-          type="button"
-          @click="switchGroup('review')"
-        >
-          <span class="k">待人工确认</span>
-          <span class="v">{{ counts?.review ?? '—' }}</span>
-          <span class="n">目录漂移 / 同名多份 / 实况缺件</span>
-        </button>
-      </div>
-
-      <!-- 分组 tab -->
-      <div class="cd-tabs">
-        <button
-          type="button"
-          class="cd-tab"
-          :class="{ on: group === 'cloudOnly' }"
-          @click="switchGroup('cloudOnly')"
-        >
-          云端独有<span class="count">{{ counts?.cloudOnly ?? 0 }}</span>
-        </button>
-        <button
-          type="button"
-          class="cd-tab"
-          :class="{ on: group === 'localOnly' }"
-          @click="switchGroup('localOnly')"
-        >
-          本地独有<span class="count">{{ counts?.localOnly ?? 0 }}</span>
-        </button>
-        <button
-          type="button"
-          class="cd-tab"
-          :class="{ on: group === 'review' }"
-          @click="switchGroup('review')"
-        >
-          待人工确认<span class="count">{{ counts?.review ?? 0 }}</span>
-        </button>
-      </div>
+      <CloudDiffSummaryPanel
+        :counts="counts"
+        :integrity="integrity"
+        :group="group"
+        @switch-group="switchGroup"
+      />
 
       <div class="cd-body">
         <!-- 列表 -->
-        <div class="cd-list">
-          <div class="cd-list-head">
-            <span
-              v-if="group === 'localOnly'"
-              class="cd-check"
-              :class="{ on: selectedCount > 0 && selectedCount === total }"
-              @click="toggleSelectAll"
-            />
-            <span v-else class="cd-check ghost" />
-            <span>{{
-              group === 'cloudOnly' ? '云端路径' : group === 'localOnly' ? '文件名 / 相对路径' : '文件 / 原因'
-            }}</span>
-            <span class="cd-list-meta">{{
-              group === 'cloudOnly' ? '类型 · 日期' : group === 'localOnly' ? '拍摄时间 · 大小' : '说明'
-            }}</span>
-          </div>
-
-          <div class="cd-scroll" @scroll="onListScroll">
-            <div v-if="!report" class="cd-empty">
-              还没有结果。{{ active ? '点右上角「开始对比」' : '请先切换到该照片库' }}
-            </div>
-            <div v-else-if="items.length === 0 && !loadingItems" class="cd-empty">
-              {{
-                group === 'cloudOnly'
-                  ? '没有云端独有的项'
-                  : group === 'localOnly'
-                    ? '没有可清理的本地副本'
-                    : '没有需要人工确认的项'
-              }}
-            </div>
-
-            <!-- 云端独有：只读 -->
-            <template v-if="group === 'cloudOnly'">
-              <div v-for="item in cloudRows" :key="item.path" class="cd-row">
-                <span class="cd-check ghost" />
-                <div class="cd-thumb cloud" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
-                    <path
-                      d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.4 4.3 4.3 0 0 0 7 18Z"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
-                </div>
-                <div class="cd-meta">
-                  <div class="cd-name">{{ item.filename }}</div>
-                  <div class="cd-path">{{ item.displayPath ?? item.path }}</div>
-                </div>
-                <span class="cd-tag">{{ item.kind === 'video' ? '视频' : '照片' }}</span>
-                <span class="cd-tag date">{{ item.dirDate ?? '日期未知' }}</span>
-              </div>
-            </template>
-
-            <!-- 本地独有：可勾选 -->
-            <template v-else-if="group === 'localOnly'">
-              <div
-                v-for="item in localRows"
-                :key="item.id"
-                class="cd-row selectable"
-                :class="{ sel: selected.has(item.id) }"
-                @click="toggle(item)"
-              >
-                <span class="cd-check" :class="{ on: selected.has(item.id) }" />
-                <div class="cd-thumb">
-                  <img :src="thumbUrl(item.id, 'grid', item.mtime ?? 0)" alt="" loading="lazy" />
-                </div>
-                <div class="cd-meta">
-                  <div class="cd-name">{{ item.filename }}</div>
-                  <div class="cd-path">{{ item.path }}</div>
-                  <div v-if="item.duplicate" class="cd-note" :title="item.duplicate.note">
-                    {{ item.duplicate.summary }}
-                  </div>
-                </div>
-                <span v-if="item.type === 'live'" class="cd-tag live">实况</span>
-                <span v-else-if="item.type === 'video'" class="cd-tag">视频</span>
-                <span class="cd-tag date">
-                  {{ item.dateTaken.slice(0, 10)
-                  }}<template v-if="item.size"> · {{ formatBytes(item.size) }}</template>
-                </span>
-              </div>
-            </template>
-
-            <!-- 待确认：只读 + 原因 -->
-            <template v-else>
-              <div
-                v-for="item in reviewRows"
-                :key="`${item.reason}:${item.path}`"
-                class="cd-row"
-                :class="{ selectable: item.id !== null }"
-                @click="focusReview(item)"
-              >
-                <span class="cd-check ghost" />
-                <div v-if="item.id !== null" class="cd-thumb">
-                  <img :src="thumbUrl(item.id, 'grid', 0)" alt="" loading="lazy" />
-                </div>
-                <div v-else class="cd-thumb cloud" aria-hidden="true">?</div>
-                <div class="cd-meta">
-                  <div class="cd-name">{{ item.filename }}</div>
-                  <div class="cd-path">{{ item.path }}</div>
-                  <div class="cd-note">{{ item.note }}</div>
-                </div>
-                <span class="cd-tag warn">{{ reasonLabel(item.reason) }}</span>
-                <button v-if="item.id !== null" class="cd-link" type="button" @click="viewInWall(item.id)">
-                  查看
-                </button>
-              </div>
-            </template>
-
-            <div v-if="loadingItems" class="cd-loading">加载中…</div>
-            <button
-              v-else-if="items.length > 0 && items.length < total"
-              class="ui-btn cd-more"
-              type="button"
-              @click="loadMore"
-            >
-              加载更多（已显示 {{ items.length }} / {{ total }}）
-            </button>
-            <p v-if="itemError" class="cd-err">{{ itemError }}</p>
-          </div>
-        </div>
+        <CloudDiffList
+          :report-exists="!!report"
+          :active="active"
+          :group="group"
+          :items="items"
+          :selected="selected"
+          :selected-count="selectedCount"
+          :total="total"
+          :loading-items="loadingItems"
+          :item-error="itemError"
+          @toggle-select-all="toggleSelectAll"
+          @toggle="toggle"
+          @focus-review="focusReview"
+          @view-in-wall="viewInWall"
+          @load-more="loadMore"
+        />
 
         <!-- 右侧预览 -->
-        <aside class="cd-preview">
-          <template v-if="preview && isLocalOnly(preview)">
-            <div class="cd-big">
-              <img :src="thumbUrl(preview.id, 'detail', preview.mtime ?? 0)" alt="" />
-            </div>
-            <div class="cd-preview-title">{{ preview.filename }}</div>
-            <dl class="cd-kv">
-              <dt>拍摄</dt>
-              <dd>{{ formatTime(preview.dateTaken) }}</dd>
-              <dt>类型</dt>
-              <dd>
-                {{
-                  preview.type === 'live'
-                    ? '实况照片（含配对视频）'
-                    : preview.type === 'video'
-                      ? '视频'
-                      : '照片'
-                }}
-              </dd>
-              <dt>大小</dt>
-              <dd>{{ preview.size ? formatBytes(preview.size) : '未知' }}</dd>
-              <dt>路径</dt>
-              <dd class="break">{{ preview.path }}</dd>
-              <dt>状态</dt>
-              <dd>{{ preview.duplicate ? '本地重复副本（云端仍有同名原文件）' : '云端已无此项' }}</dd>
-              <template v-if="preview.duplicate">
-                <dt>备注</dt>
-                <dd class="break">{{ preview.duplicate.note }}</dd>
-              </template>
-            </dl>
-            <p v-if="preview.duplicate" class="cd-hint">
-              这是本地重复副本，云端仍保留同名原文件「{{
-                preview.duplicate.matchedFilename
-              }}」。删除只影响本地副本，不影响云端。
-            </p>
-            <p v-else class="cd-hint">
-              勾选后点右下角「删除所选」，文件会从本地磁盘直接删除，不可恢复。iCloud 云端不受影响。
-            </p>
-          </template>
-          <template v-else-if="preview && isReview(preview)">
-            <div v-if="preview.id !== null" class="cd-big">
-              <img :src="thumbUrl(preview.id, 'detail', 0)" alt="" />
-            </div>
-            <div class="cd-preview-title">{{ preview.filename }}</div>
-            <dl class="cd-kv">
-              <dt>原因</dt>
-              <dd>{{ reasonLabel(preview.reason) }}</dd>
-              <dt>说明</dt>
-              <dd>{{ preview.note }}</dd>
-              <dt>路径</dt>
-              <dd class="break">{{ preview.path }}</dd>
-              <dt v-if="preview.cloudPath">云端</dt>
-              <dd v-if="preview.cloudPath" class="break">{{ preview.cloudPath }}</dd>
-            </dl>
-            <p class="cd-hint">这一组不提供自动清理。确认无误后到照片墙手动删除，避免误删还在云端的照片。</p>
-          </template>
-          <template v-else-if="group === 'cloudOnly'">
-            <div class="cd-big placeholder">
-              <svg viewBox="0 0 24 24" width="40" height="40" fill="none">
-                <path
-                  d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.4 4.3 4.3 0 0 0 7 18Z"
-                  stroke="currentColor"
-                  stroke-width="1.2"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              <span>本地没有原图，无法预览</span>
-            </div>
-            <p class="cd-hint">
-              这些项只在云端存在，本窗口不提供下载。需要补下载时，请到设置中心的「照片库管理」页使用同步按钮。
-            </p>
-          </template>
-          <template v-else>
-            <div class="cd-big placeholder"><span>选一项查看详情</span></div>
-            <p class="cd-hint">左侧选中一条，这里会显示大图和文件信息。</p>
-          </template>
-        </aside>
+        <CloudDiffPreview :preview="preview" :group="group" />
       </div>
 
       <!-- 底部操作条 -->
-      <footer class="cd-foot">
-        <div class="cd-actions-msg">
-          <span v-if="actionMessage" class="cd-good">{{ actionMessage }}</span>
-          <span v-else-if="actionError" class="cd-bad">{{ actionError }}</span>
-          <span v-else-if="!active" class="cd-muted">当前不是这个库，请先在设置中心切换过来再对比</span>
-          <span v-else-if="group === 'localOnly' && total > 0" class="cd-muted">
-            已选 <b>{{ selectedCount }}</b> 项<template v-if="selectedCount > 0">
-              · 约 {{ formatBytes(selectedBytes) }}</template
-            >
-          </span>
-        </div>
-
-        <button
-          v-if="!running"
-          class="ui-btn"
-          type="button"
-          :disabled="starting || !active"
-          @click="startCompare"
-        >
-          {{ report ? '重新对比' : '开始对比' }}
-        </button>
-
-        <template v-if="group === 'localOnly' && !running">
-          <button class="ui-btn" type="button" :disabled="selectedCount === 0" @click="toggleSelectAll">
-            {{ selectedCount > 0 && selectedCount === total ? '取消全选' : `全选本组（${total}）` }}
-          </button>
-          <button
-            class="ui-btn ui-btn-danger"
-            type="button"
-            :disabled="selectedCount === 0 || !integrity?.ok"
-            :title="integrity?.ok ? '' : '结果不可信时禁止清理，请重新对比'"
-            @click="confirmApply = true"
-          >
-            删除所选…
-          </button>
-        </template>
-      </footer>
+      <CloudDiffFooter
+        :action-message="actionMessage"
+        :action-error="actionError"
+        :active="active"
+        :group="group"
+        :total="total"
+        :selected-count="selectedCount"
+        :selected-bytes="selectedBytes"
+        :running="running"
+        :starting="starting"
+        :report-exists="!!report"
+        :integrity-ok="!!integrity?.ok"
+        @start-compare="startCompare"
+        @toggle-select-all="toggleSelectAll"
+        @request-confirm="confirmApply = true"
+      />
 
       <!-- 清理确认 -->
       <ModalShell v-if="confirmApply" :z="Z.nested" name="cloud-diff-confirm" @close="confirmApply = false">
@@ -861,136 +544,6 @@ onMounted(() => {
     transform: rotate(360deg);
   }
 }
-
-.cd-integrity {
-  margin: 12px 22px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--warn-line);
-  border-radius: 8px;
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: 12px;
-  line-height: 1.55;
-}
-.cd-integrity p {
-  margin: 0 0 4px;
-  font-weight: 600;
-}
-.cd-integrity ul {
-  margin: 0;
-  padding-left: 18px;
-}
-
-.cd-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  padding: 14px 22px;
-  flex-shrink: 0;
-}
-.cd-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-card);
-  border-radius: 10px;
-  background: var(--surface-card);
-  text-align: left;
-  font: inherit;
-  color: inherit;
-}
-.cd-cell.click {
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
-}
-.cd-cell.click:hover {
-  border-color: color-mix(in srgb, var(--accent-strong) 35%, var(--border-card));
-  background: var(--surface-card-hover);
-}
-.cd-cell.click:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
-}
-.cd-cell.on {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
-.cd-cell .k {
-  font-size: 11px;
-  color: var(--text-2);
-}
-.cd-cell .v {
-  font-size: 22px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.cd-cell .n {
-  font-size: 11px;
-  color: var(--text-3);
-}
-.cd-cell.cloud .v {
-  color: var(--accent-ink);
-}
-.cd-cell.local .v {
-  color: var(--danger);
-}
-.cd-cell.review .v {
-  color: var(--warn);
-}
-
-.cd-tabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 22px;
-  border-bottom: 1px solid var(--border-card);
-  flex-shrink: 0;
-}
-.cd-tab {
-  border: none;
-  background: none;
-  font: inherit;
-  font-size: 12px;
-  color: var(--text-2);
-  padding: 9px 10px;
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
-}
-.cd-tab:hover {
-  color: var(--text-1);
-}
-.cd-tab:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: -2px;
-  border-radius: 4px;
-}
-.cd-tab.on {
-  color: var(--text-1);
-  font-weight: 600;
-  border-bottom-color: var(--accent);
-}
-.cd-tab .count {
-  display: inline-block;
-  min-width: 18px;
-  padding: 0 5px;
-  margin-left: 5px;
-  border-radius: 9px;
-  background: var(--bg-field);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-.cd-tab.on .count {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.cd-tabs-right {
-  margin-left: auto;
-}
 .cd-link {
   border: none;
   background: none;
@@ -1016,210 +569,6 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 1.5fr 1fr;
 }
-
-/* 高度约束链：.cd-window(定高) → .cd-body(flex:1 + min-height:0 + grid) → .cd-list(flex column)
-   → .cd-scroll(flex:1 + overflow:auto)。grid/flex 子项的 min-height 默认是 auto，
-   会被内容撑到内容高度，scroll 容器就永远算不出溢出、也就永远不出现滚动条，
-   超出的行被 .cd-window 的 overflow:hidden 直接裁掉 —— 表现为「列表滚不动、下面还有项看不到」。
-   三处 min-height:0 缺一不可，只写 .cd-scroll 那处不够。 */
-.cd-list {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  border-right: 1px solid var(--border-card);
-}
-.cd-list-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 16px;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--text-3);
-  background: var(--surface-soft);
-  border-bottom: 1px solid var(--border-card);
-  flex-shrink: 0;
-}
-.cd-list-meta {
-  margin-left: auto;
-}
-.cd-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.cd-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border-soft);
-}
-.cd-row.selectable {
-  cursor: pointer;
-}
-.cd-row.selectable:hover {
-  background: var(--surface-soft);
-}
-.cd-row.sel {
-  background: var(--accent-soft);
-}
-
-.cd-check {
-  width: 16px;
-  height: 16px;
-  border-radius: 5px;
-  border: 1.5px solid var(--border-card);
-  background: var(--bg-panel);
-  flex-shrink: 0;
-  position: relative;
-  cursor: pointer;
-}
-.cd-check.ghost {
-  visibility: hidden;
-}
-.cd-check.on {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.cd-check.on::after {
-  content: '';
-  position: absolute;
-  left: 4px;
-  top: 1px;
-  width: 5px;
-  height: 9px;
-  border-right: 1.6px solid var(--bg-panel);
-  border-bottom: 1.6px solid var(--bg-panel);
-  transform: rotate(40deg);
-}
-
-.cd-thumb {
-  width: 46px;
-  height: 46px;
-  border-radius: 8px;
-  background: var(--bg-field);
-  flex-shrink: 0;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-3);
-  border: 1px solid var(--border-soft);
-}
-.cd-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.cd-thumb.cloud {
-  background: var(--bg-meta);
-}
-
-.cd-meta {
-  min-width: 0;
-  flex: 1;
-}
-.cd-name {
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cd-path {
-  font-size: 11px;
-  color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-top: 2px;
-}
-.cd-note {
-  font-size: 11px;
-  color: var(--warn);
-  margin-top: 2px;
-}
-
-.cd-tag {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 9px;
-  font-size: 10px;
-  background: var(--bg-field);
-  color: var(--text-2);
-  white-space: nowrap;
-}
-.cd-tag.live {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.cd-tag.warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.cd-tag.date {
-  color: var(--text-3);
-  background: transparent;
-}
-
-.cd-preview {
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  overflow: auto;
-}
-.cd-big {
-  aspect-ratio: 4 / 3;
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--bg-field);
-  flex-shrink: 0;
-}
-.cd-big img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-.cd-big.placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.cd-preview-title {
-  font-size: 13px;
-  font-weight: 600;
-  word-break: break-all;
-}
-.cd-kv {
-  display: grid;
-  grid-template-columns: 58px 1fr;
-  gap: 5px 10px;
-  margin: 0;
-  font-size: 11.5px;
-}
-.cd-kv dt {
-  color: var(--text-3);
-}
-.cd-kv dd {
-  margin: 0;
-  color: var(--text-1);
-}
-.cd-kv dd.break {
-  word-break: break-all;
-}
 .cd-hint {
   margin: auto 0 0;
   padding: 8px 10px;
@@ -1229,47 +578,6 @@ onMounted(() => {
   font-size: 11px;
   color: var(--text-2);
   line-height: 1.55;
-}
-
-.cd-empty {
-  padding: 48px 16px;
-  text-align: center;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.cd-loading {
-  padding: 12px;
-  text-align: center;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.cd-more {
-  display: flex;
-  margin: 10px auto;
-}
-.cd-err {
-  margin: 10px 16px;
-  font-size: 12px;
-  color: var(--danger);
-}
-
-.cd-foot {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 22px;
-  border-top: 1px solid var(--border-card);
-  flex-shrink: 0;
-}
-.cd-actions-msg {
-  flex: 1;
-  min-width: 120px;
-  font-size: 11.5px;
-  color: var(--text-2);
-}
-.cd-actions-msg b {
-  color: var(--text-1);
 }
 
 .cd-confirm {
@@ -1326,47 +634,22 @@ onMounted(() => {
   .cd-body {
     grid-template-columns: 1fr;
   }
-  .cd-preview {
-    display: none;
-  }
-  .cd-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 640px) {
   .cd-head,
-  .cd-status,
-  .cd-summary,
-  .cd-tabs,
-  .cd-foot {
+  .cd-status {
     padding-left: 14px;
     padding-right: 14px;
   }
   .cd-lib {
     max-width: 150px;
   }
-  .cd-cell .v {
-    font-size: 19px;
-  }
-  .cd-row {
-    padding-left: 12px;
-    padding-right: 12px;
-  }
-  .cd-tag.date {
-    display: none;
-  }
-  .cd-actions-msg {
-    flex-basis: 100%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cd-spinner {
     animation: none;
-  }
-  .cd-cell.click {
-    transition: none;
   }
 }
 </style>

@@ -16,6 +16,7 @@ import { useSearchStore } from './stores/search'
 import { useSelectionStore } from './stores/selection'
 import { useFilterStore } from './stores/filter'
 import { useTaskStore } from './stores/tasks'
+import { startTaskAssetSync } from './stores/taskAssetSync'
 import type { LibraryInfo, SessionInfo, SessionUser } from './types'
 import { useRoute, useRouter } from 'vue-router'
 import OnboardingView from './components/OnboardingView.vue'
@@ -107,6 +108,8 @@ async function doLogout(): Promise<void> {
 
 /** 全局任务状态（stats / 扫描 / 同步 / 导入）由 tasks store 统一持有与轮询 */
 const tasks = useTaskStore()
+/** 任务快照 → 照片墙刷新的跨 store 协调器（避免 tasks store 直接调用 assetStore） */
+const stopTaskAssetSync = startTaskAssetSync()
 const route = useRoute()
 const router = useRouter()
 const assetStore = useAssetStore()
@@ -428,7 +431,7 @@ function onAuthClose(): void {
 /**
  * 统计拉取与轮询调度已全部移交 stores/tasks.ts：
  * 那里统一处理间隔自适应（有任务 1.5s / 空闲 15s / 后台停表）、请求去重、
- * 失败退避，以及「扫描完成 → 刷新照片墙」的副作用。
+ * 失败退避；「扫描完成 → 刷新照片墙」由 stores/taskAssetSync 订阅任务快照协调。
  * 本组件只负责生命周期（start/stop）和在动作之后请求一次即时刷新。
  */
 
@@ -470,6 +473,7 @@ async function boot(): Promise<void> {
 onBeforeUnmount(() => {
   window.clearTimeout(syncErrorTimer)
   window.removeEventListener('plib:unauthorized', onSessionLost)
+  stopTaskAssetSync()
   tasks.stop()
 })
 </script>

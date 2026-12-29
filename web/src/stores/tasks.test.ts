@@ -11,23 +11,19 @@
  *   ② **取消语义**：`cancelled` 但 `finishedAt` 为空仍算「在跑」。后端只置状态，
  *      真正收尾（含随后那次扫描）要等流水线退出循环，此时掉回空闲档会看不到进度；
  *   ③ **写回不被覆盖**：动作返回值写回后，期间发出、之后才到的旧快照必须丢弃，
- *      并很快补拉一次（300ms）；
- *   ④ **数据版本与库切换**：切库后首个快照不重建照片墙；只有持久化 dataVersion
- *      真正变化才刷新照片墙（无变化扫描仅 runId 递增不刷新）。
+ *      并很快补拉一次（300ms）。
+ *
+ * 照片墙刷新时机（数据版本 / 库切换）由 stores/taskAssetSync.test.ts 覆盖。
  *
  * 测法：mock 掉 `api/client`，用真实 store 的公开方法驱动；定时器全部用假时间，
  * 断言「过多久调了一次」而不是「等一会儿看有没有调」—— 后者在 CI 上会飘。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { AssetDto, Stats, SyncState, SyncStateLite } from '../types'
+import type { Stats, SyncState, SyncStateLite } from '../types'
 
 vi.mock('../api/client', () => ({
   fetchStats: vi.fn(),
-  // applySnapshot 会顺手让照片墙刷新；形状要对（`fetchDates` 回 `{ items: [] }`），
-  // 写成 `{ months: [] }` 会在 reduce 处抛错，用例照样过但刷一屏 stderr
-  fetchAssets: vi.fn(async () => ({ items: [], hasMore: false })),
-  fetchDates: vi.fn(async () => ({ items: [] })),
   startSync: vi.fn(),
   cancelSync: vi.fn(),
   startLocalImport: vi.fn(),
@@ -35,7 +31,7 @@ vi.mock('../api/client', () => ({
   setThumbLibrary: vi.fn(),
 }))
 
-import { cancelImport, cancelSync, fetchAssets, fetchDates, fetchStats, startSync } from '../api/client'
+import { cancelImport, cancelSync, fetchStats, startSync } from '../api/client'
 import {
   ACTIVE_INTERVAL_MS,
   IDLE_INTERVAL_MS,
@@ -43,12 +39,9 @@ import {
   OFFLINE_SLOW_AFTER,
   useTaskStore,
 } from '../stores/tasks'
-import { useAssetStore } from '../stores/assets'
 import { makeStats } from '../test/fixtures'
 
 const mockFetchStats = vi.mocked(fetchStats)
-const mockFetchAssets = vi.mocked(fetchAssets)
-const mockFetchDates = vi.mocked(fetchDates)
 const mockStartSync = vi.mocked(startSync)
 const mockCancelSync = vi.mocked(cancelSync)
 const mockCancelImport = vi.mocked(cancelImport)
@@ -77,8 +70,6 @@ beforeEach(() => {
   vi.useFakeTimers()
   setActivePinia(createPinia())
   mockFetchStats.mockReset()
-  mockFetchAssets.mockClear()
-  mockFetchDates.mockClear()
   mockFetchStats.mockResolvedValue(makeStats())
   store = useTaskStore()
 })
@@ -266,192 +257,8 @@ describe('请求合并与写回', () => {
   })
 })
 
-describe('扫描基线与库切换', () => {
-  const libA = { id: 1, name: 'A', account: null, authStatus: 'authed' as const, lastSyncAt: null }
-  const libB = { id: 2, name: 'B', account: null, authStatus: 'authed' as const, lastSyncAt: null }
-
-  it('冷启动首份终态快照 → 建一屏；同一库同一 dataVersion 不重复重建照片墙', async () => {
-    await load(makeStats({ library: libA, dataVersion: 1 }))
-    const afterFirst = mockFetchAssets.mock.calls.length
-    expect(afterFirst).toBeGreaterThan(0) // 冷启动首份终态快照 → 建一屏
-
-    await load(makeStats({ library: libA, dataVersion: 1 }))
-    expect(mockFetchAssets.mock.calls.length).toBe(afterFirst) // 版本没变，不重建
-  })
-
-  it('切库后扫描无变化：终态不再二次刷新照片墙', async () => {
-    await load(makeStats({ library: libA, dataVersion: 1 }))
-    const before = mockFetchAssets.mock.calls.length
-
-    // 热切换库：新库先处于 scanning；无变化快速检查结束仍为 done，dataVersion 不变
-    await load(
-      makeStats({ library: libB, dataVersion: 1, scan: { status: 'scanning', runId: 2, libraryId: 2 } }),
-    )
-    await load(
-      makeStats({
-        library: libB,
-        assets: 2,
-        dataVersion: 1,
-        scan: { status: 'done', runId: 2, libraryId: 2, assetsChanged: false },
-      }),
-    )
-    expect(mockFetchAssets.mock.calls.length).toBe(before)
-  })
-
-  it('切库后第一份快照就是终态，且新库 dataVersion 与旧库不同，也不当成冷启动再刷新', async () => {
-    await load(makeStats({ library: libA, dataVersion: 1 }))
-    const before = mockFetchAssets.mock.calls.length
-
-    await load(
-      makeStats({
-        library: libB,
-        dataVersion: 42,
-        scan: { status: 'done', runId: 1, libraryId: 2, assetsChanged: false },
-      }),
-    )
-    expect(mockFetchAssets.mock.calls.length).toBe(before)
-  })
-
-  it('扫描无变化但 runId 递增、dataVersion 不变 → 不刷新照片墙', async () => {
-    await load(makeStats({ library: libA, dataVersion: 5 }))
-    const before = mockFetchAssets.mock.calls.length
-
-    await load(
-      makeStats({ library: libA, dataVersion: 5, scan: { status: 'scanning', runId: 9, libraryId: 1 } }),
-    )
-    await load(
-      makeStats({
-        library: libA,
-        dataVersion: 5,
-        scan: { status: 'done', runId: 9, libraryId: 1, assetsChanged: false },
-      }),
-    )
-    expect(mockFetchAssets.mock.calls.length).toBe(before)
-  })
-
-  it('扫描改了资产（dataVersion 递增）→ 结束刷新照片墙；后续无变化扫描不再刷新', async () => {
-    await load(makeStats({ library: libA, dataVersion: 1 }))
-    const before = mockFetchAssets.mock.calls.length
-
-    await load(makeStats({ dataVersion: 1, scan: { status: 'scanning', runId: 2, libraryId: 1 } }))
-    await load(
-      makeStats({
-        assets: 3,
-        dataVersion: 2,
-        scan: { status: 'done', runId: 2, libraryId: 1, assetsChanged: true },
-      }),
-    )
-    expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
-
-    const afterChanged = mockFetchAssets.mock.calls.length
-    await load(makeStats({ dataVersion: 2, scan: { status: 'scanning', runId: 3, libraryId: 1 } }))
-    await load(
-      makeStats({
-        assets: 3,
-        dataVersion: 2,
-        scan: { status: 'done', runId: 3, libraryId: 1, assetsChanged: false },
-      }),
-    )
-    expect(mockFetchAssets.mock.calls.length).toBe(afterChanged)
-  })
-
-  it('非扫描状态下 dataVersion 变化（删除照片/标记重复/迁移改行）也会刷新', async () => {
-    await load(makeStats({ library: libA, dataVersion: 1 }))
-    const before = mockFetchAssets.mock.calls.length
-
-    await load(makeStats({ library: libA, dataVersion: 2, scan: { status: 'done', runId: 1, libraryId: 1 } }))
-    expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
-  })
-
-  it('缩略图完成只改单格，不推进版本、不刷新照片墙、不动已加载页', async () => {
-    // 首个快照是 preparing：冷启动首屏刷新只发生这一次
-    await load(
-      makeStats({
-        library: libA,
-        dataVersion: 1,
-        assets: 2,
-        thumbnails: { status: 'preparing', total: 2, pending: 2, processed: 0, completed: 0 },
-      }),
-    )
-    await Promise.resolve()
-    await Promise.resolve()
-
-    const assetStore = useAssetStore()
-    const dto = (id: number): AssetDto => ({
-      id,
-      type: 'photo',
-      filename: `IMG_${id}.jpg`,
-      dateTaken: '2026-12-01T10:00:00+08:00',
-      source: 'icloud',
-      provenance: 'cloud',
-      width: 100,
-      height: 100,
-      duration: null,
-      orientation: null,
-      gpsLat: null,
-      gpsLon: null,
-      rev: 1000 + id,
-    })
-    const page = [dto(1), dto(2)]
-    assetStore.months = [{ ym: '2026-12', label: '2026年12月', count: 2, offset: 0 }]
-    assetStore.pages.set(0, page)
-    // reactive Map 读取时会包一层代理，先取一次作为后续“未被替换”的基准
-    const cachedPage = assetStore.pages.get(0)
-    const cachedFirst = cachedPage?.[0]
-    const assetFetches = mockFetchAssets.mock.calls.length
-    const dateFetches = mockFetchDates.mock.calls.length
-
-    // 后台缩略图全部完成：thumbnails 从 preparing → done，但 dataVersion 不变
-    await load(
-      makeStats({
-        library: libA,
-        dataVersion: 1,
-        assets: 2,
-        thumbnails: { status: 'done', total: 2, pending: 0, processed: 2, completed: 2 },
-      }),
-    )
-    expect(store.thumbsBusy).toBe(false)
-    expect(mockFetchAssets.mock.calls.length).toBe(assetFetches)
-    expect(mockFetchDates.mock.calls.length).toBe(dateFetches)
-    expect(assetStore.pages.get(0)).toBe(cachedPage)
-    expect(assetStore.pages.get(0)?.[0]).toBe(cachedFirst)
-  })
-
-  it('扫描进行中 dataVersion 变了且照片墙非空：不中途刷，扫描结束后补刷一次', async () => {
-    await load(makeStats({ library: libA, dataVersion: 1, assets: 10 }))
-    await Promise.resolve()
-    await Promise.resolve()
-    // 模拟照片墙已有一屏内容（默认 mock 返回空，totalCount 会是 0）
-    useAssetStore().months = [{ ym: '2026-12', label: '2026年12月', count: 10, offset: 0 }]
-    const before = mockFetchAssets.mock.calls.length
-
-    await load(
-      makeStats({
-        library: libA,
-        dataVersion: 2,
-        assets: 11,
-        scan: { status: 'scanning', runId: 2, libraryId: 1 },
-      }),
-    )
-    expect(mockFetchAssets.mock.calls.length).toBe(before)
-
-    await load(
-      makeStats({
-        library: libA,
-        dataVersion: 2,
-        assets: 11,
-        scan: { status: 'done', runId: 2, libraryId: 1 },
-      }),
-    )
-    expect(mockFetchAssets.mock.calls.length).toBe(before + 1)
-  })
-
-  it('扫描进行中已入库一批、照片墙还空着 → 先出一屏', async () => {
-    await load(makeStats({ scan: { status: 'scanning', runId: 7 }, assets: 30 }))
-    expect(mockFetchAssets).toHaveBeenCalled()
-  })
-
-  it('缩略图并发上限以后端下发预算为准（默认 2；浏览器同源上限 6 封顶）', async () => {
+describe('缩略图并发上限', () => {
+  it('以后端下发预算为准（默认 2；浏览器同源上限 6 封顶）', async () => {
     expect(store.thumbConcurrency).toBe(2)
     await load(makeStats({ thumbConcurrency: 3 }))
     expect(store.thumbConcurrency).toBe(3)

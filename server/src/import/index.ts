@@ -25,6 +25,7 @@ import {
   beginImportRun,
   currentImportToken,
   requestImportCancel,
+  disposeImportState,
 } from './state.js'
 import {
   runLibraryScan,
@@ -74,6 +75,11 @@ function isPathInside(root: string, absPath: string): boolean {
  */
 export function cancelImport(): boolean {
   return requestImportCancel()
+}
+
+/** 删库时释放该库的导入任务状态（仅经本公开入口调用，外部不直接触碰 state） */
+export function disposeImportLibrary(libraryId: number): void {
+  disposeImportState(libraryId)
 }
 
 /** 落库目标根（= libraryImportDir(lib.library_root)） */

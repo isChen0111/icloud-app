@@ -126,11 +126,12 @@ test('libraries/counts.ts 不直接读取业务任务状态（状态 token 经 c
   assert.deepEqual(offenders(['libraries/counts.ts'], [...BUSINESS_DIRS, 'scanner']), [])
 })
 
-test('libraries/deleteFlow.ts 只经 migrate/index.ts 公开入口清理迁移运行时', () => {
+test('libraries/deleteFlow.ts 只经各领域 index.ts 公开入口清理运行时', () => {
+  const domains = ['migrate', 'import', 'clouddiff'] as const
   const hits = relativeImportsOf('libraries/deleteFlow.ts')
     .map((spec) => resolveImport('libraries/deleteFlow.ts', spec))
-    .filter((target) => isUnder(target, 'migrate') && target !== 'migrate/index')
-  assert.deepEqual(hits, [], `删库流程不得引用 migrate 内部模块：${hits.join(', ')}`)
+    .filter((target) => domains.some((domain) => isUnder(target, domain) && target !== `${domain}/index`))
+  assert.deepEqual(hits, [], `删库流程不得引用领域内部模块：${hits.join(', ')}`)
 })
 
 test('routes/auth.ts 不直接读取云端对齐或同步状态（登录启动互斥经 core/jobs 守卫）', () => {
