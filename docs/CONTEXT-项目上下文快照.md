@@ -2,16 +2,16 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-29  
-> 对应代码范围/提交：`main@cd4d9fb`；当前验收分支 `fix/sync-orphan-hardening`（同步子进程防孤儿最终方案）  
+> 对应代码范围/提交：`main@4cac217`（已合并同步子进程防孤儿最终方案）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：在 `fix/sync-orphan-hardening`（基于 `main@cd4d9fb`），同步子进程防孤儿最终方案（Job Object + 应用层进程表对账）已实现并本地提交，**尚未合并到 `main` / 未推送，等待用户验收**。
-- 本轮已完成（2026-12-29，`fix/sync-orphan-hardening` 待验收）：
-  - 同步子进程防孤儿最终方案（第一层 `aeb3758` + 第二层后续提交）：① 所有 icloudpd 统一经 `spawnIcloudpd` 启动，Windows 由 `icloudpd-job-runner.exe`（Job Object `KILL_ON_JOB_CLOSE`）代启，父 Node 强杀/runner 崩溃时内核终止整棵进程树；postinstall 与发布打包编译/拷贝 runner，新增 `ICLOUDPD_JOB_RUNNER_EXE`；② 新建 `core/processTree.ts` 读取系统进程表，重写 `syncProcessGuard.ts` 按 `--directory`/`--cookie-directory` 规范化全路径精确对账，支持启动清扫、`startSync` 预检、取消阻断态重试、删库前清理，杀后多轮复查，清理失败保留 `running` + 残留 PID 并阻断（不再假报「已停止」）；`deleteFlow` 清理失败 409 中止删库；`clouddiff/inventory` 对 runner 启动失败按启动错误处理；`sync_runtime` 表结构不变（v13）。
-  - 文档同步：更新 `docs/架构/03-同步与多云.md`、`docs/架构/01-后端与数据.md`、`docs/参考/踩坑与实测.md`、`docs/参考/配置与环境变量.md` 与 `server/.env.example`。
-  - 校验已通过：服务端全量 826 项（822 通过 / 4 跳过 / 0 失败）、`typecheck`、`build`；根 `format:check`、`docs:check`、`docs:build`。真实库 `lib1`/`lib3` 未触碰、未启动后端占端口。
+- 分支与工作区：在 `main`，`fix/sync-orphan-hardening` 已验收合并到 `main` 并推送 `origin/main`，功能分支已清理，工作区干净。
+- 本轮已完成（2026-12-29，已合并推送 `origin/main`）：
+  - 同步子进程防孤儿最终方案（合并提交 `4cac217`，功能提交 `aeb3758`、`d8877d5`）：① 所有 icloudpd 统一经 `spawnIcloudpd` 启动，Windows 由 `icloudpd-job-runner.exe`（Job Object `KILL_ON_JOB_CLOSE`）代启，父 Node 强杀/runner 崩溃时内核终止整棵进程树；postinstall 与发布打包编译/拷贝 runner，新增 `ICLOUDPD_JOB_RUNNER_EXE`；② 新建 `core/processTree.ts` 读取系统进程表，重写 `syncProcessGuard.ts` 按 `--directory`/`--cookie-directory` 规范化全路径精确对账，支持启动清扫、`startSync` 预检、取消阻断态重试、删库前清理，杀后多轮复查，清理失败保留 `running` + 残留 PID 并阻断（不再假报「已停止」）；`deleteFlow` 清理失败 409 中止删库；`clouddiff/inventory` 对 runner 启动失败按启动错误处理；`sync_runtime` 表结构不变（v13）。
+  - 文档同步：更新 `docs/架构/03-同步与多云.md`、`docs/架构/01-后端与数据.md`、`docs/参考/踩坑与实测.md`、`docs/参考/配置与环境变量.md`、`docs/CONTEXT-项目上下文快照.md` 与 `server/.env.example`。
+  - 校验已通过：服务端全量 826 项（822 通过 / 4 跳过 / 0 失败）、`typecheck`、`build`；根 `format:check`、`docs:check`、`docs:build`。真实库 `lib1`/`lib3` 未触碰。
 - 最近已完成（2026-12-29，第四批分层剩余项收口，已验收合并并推送 `origin/main`）：
   - 后端删库清理公开入口（`46afbc6`）：`import/index.ts` 导出 `disposeImportLibrary()`，`clouddiff/index.ts` 导出 `cancelCloudDiffForLibrary()` 与 `disposeCloudDiffLibrary()`；`libraries/deleteFlow.ts` 只经 `migrate`/`import`/`clouddiff` 的 `index.ts` 公开入口清理，删库守卫与 `core/layerBoundaries.test.ts` 同步扩展。
   - 前端任务轮询与照片墙刷新解耦（`006b35f`）：`stores/tasks.ts` 移除 `useAssetStore` 与刷新判定，只新增 `onSnapshot()` 在服务端快照到达时广播；新建 `stores/taskAssetSync.ts` 承载 ADR-0014 刷新协调策略，`App.vue` 启动/卸载释放；新增 `taskAssetSync.test.ts` 与静态守卫。
@@ -32,8 +32,7 @@
 
 ## 二、下一步
 
-1. 用户验收 `fix/sync-orphan-hardening` 防孤儿最终方案；验收通过并明确授权后再合并 `main`、推送远程并清理旧分支。
-2. 下次发版重打绿色包（`npm run release`；注意发布脚本会重新编译并拷贝 `icloudpd-job-runner.exe`）。
+1. 下次发版重打绿色包（`npm run release`；注意发布脚本会重新编译并拷贝 `icloudpd-job-runner.exe`）。
 3. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时联动升级（Vite 6→8、`plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5）。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
