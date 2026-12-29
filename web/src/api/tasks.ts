@@ -15,7 +15,7 @@ import { post } from './http.js'
 export interface CancelAllResult {
   /** 已受理取消的任务（顺序与后端任务总线优先级一致） */
   cancelled: JobKind[]
-  /** 在跑但停不下来的任务：当前只有扫描，以及已进入入库阶段的导入 */
+  /** 在跑但停不下来的任务：当前只有扫描，以及已进入收尾全量对账阶段的导入 */
   notCancellable: JobKind[]
   /** 后端拼好的一句话（叫停了哪些 / 哪个停不下来 / 为什么），前端直接展示 */
   message: string

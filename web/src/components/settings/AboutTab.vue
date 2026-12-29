@@ -146,7 +146,7 @@ import { version as appVersion } from '../../../package.json'
       </svg>
       <div class="feat-body">
         <div class="feat-t">自动扫描与监听</div>
-        <div class="feat-d">目录变化自动增量入库；批量搬运时可暂停监听，预览先出、结束全量对账</div>
+        <div class="feat-d">目录变化自动增量入库；批量搬运期间保持监听并边落位边登记，结束后全量对账</div>
       </div>
     </div>
     <div class="feat">

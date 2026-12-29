@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="row-value">
             <span class="spinner" />
-            {{ importScanning ? '入库中' : importPercent === null ? '准备中' : `${importPercent}%` }}
+            {{ importScanning ? '全量对账中' : importPercent === null ? '准备中' : `${importPercent}%` }}
           </span>
         </div>
         <div
@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
             取消导入
           </button>
           <span v-else-if="importCancelling" class="row-action muted">正在取消…</span>
-          <span v-else-if="importScanning" class="row-action muted">入库阶段不可取消</span>
+          <span v-else-if="importScanning" class="row-action muted">对账阶段不可取消</span>
         </div>
       </template>
 
@@ -398,12 +398,12 @@ onBeforeUnmount(() => {
             </template>
             <template v-else>正在遍历目录…</template>
           </template>
-          <!-- 落库中：这一格回答用户真正关心的问题——「现在能看多少张」。
-               不新增元素，就用原本写「待开始」的位置。口径是 assets 表行数
-               （照片+视频+实况），所以用「项」而不是「张」，否则含视频时会低报 -->
+          <!-- 搬运中：这一格回答用户真正关心的问题——「现在库里一共有多少」。
+               不新增元素，就用原本写「待开始」的位置。口径是 assets 表总行数
+               （照片+视频+实况），不是本次任务已入库数，所以用「库内共 N 项」而不是「已入库 N 项」 -->
           <template v-else-if="scanPhase === 'waiting'">
             <span class="spinner" />
-            已入库 {{ numberFormat.format(stats?.assets ?? 0) }} 项
+            库内共 {{ numberFormat.format(stats?.assets ?? 0) }} 项
           </template>
           <template v-else-if="scanPhase === 'error'">未完成</template>
           <template v-else-if="scanPhase === 'idle'">等待启动</template>
@@ -429,7 +429,7 @@ onBeforeUnmount(() => {
           <small>{{ thumbHint }}</small>
         </span>
         <span class="row-value">
-          <template v-if="thumbPhase === 'scanning'"> 扫描后统计 </template>
+          <template v-if="thumbPhase === 'scanning'"> 扫描中 </template>
           <template v-else-if="thumbPhase === 'preparing'">
             <span class="spinner" />
             {{ thumbnailPercent }}%
@@ -444,7 +444,7 @@ onBeforeUnmount(() => {
             </svg>
             完成
           </template>
-          <template v-else>{{ landingBusy ? '等待入库' : '无需处理' }}</template>
+          <template v-else>{{ landingBusy ? '等待新照片入库' : '无需处理' }}</template>
         </span>
       </div>
       <template v-if="thumbPhase !== 'scanning' && stats && stats.thumbnails.total > 0">

@@ -137,13 +137,13 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
     // 已被新任务接管：落库扫描也归新任务负责（它结束时自己会扫一次）
     if (!owns()) return
 
-    // ② 落库阶段：不可取消（文件已归置完，中途退只会留一半入库的照片）
+    // ② 收尾全量对账阶段：不可取消（文件已归置完，中途退会打断收尾校验）
     importState.phase = 'scanning'
     importState.message = copyFailed
       ? '正在整理已导入的照片…'
       : pendingResult.cancelled
         ? '已取消，正在整理已取消前导入的照片…'
-        : '正在入库…'
+        : '正在全量对账…'
     let scanError: Error | null = null
     try {
       // 采集会话 finish 负责固定顺序：先原地切回普通监听（不重建句柄），
@@ -160,7 +160,7 @@ async function runImportPipeline(opts: ImportOptions, token: number): Promise<vo
     }
     if (!owns()) return
 
-    // ③ 终态：落库真的结束了才写。归置阶段已失败时保留它的错误文案，不覆盖。
+    // ③ 终态：收尾全量对账真的结束了才写。归置阶段已失败时保留它的错误文案，不覆盖。
     if (!copyFailed) {
       if (scanError) {
         // 文件已归置但没入库 —— 对用户来说仍然是失败，据实报告

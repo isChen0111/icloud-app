@@ -100,7 +100,7 @@ const importButtonText = computed(() => {
   if (!i || i.libraryId !== props.lib.id) return '导入照片'
   const busy = i.status === 'running' || (i.status === 'cancelled' && i.finishedAt == null)
   if (!busy) return '导入照片'
-  if (i.phase === 'scanning') return '正在入库…'
+  if (i.phase === 'scanning') return '正在对账…'
   if (i.totalFiles > 0) {
     return `导入中 ${Math.min(100, Math.floor((i.processedFiles / i.totalFiles) * 100))}%`
   }
