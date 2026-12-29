@@ -19,10 +19,10 @@
  *     `currentTask()` 完全一致。这顺序不是美学问题——同一时刻可能真的有两个状态为真
  *     （导入收尾时自己的那次扫描还在跑），顶栏必须显示用户更关心的那个。
  */
-import { importState, importStateOf } from '../import/state.js'
+import { importState, importStateOf, isImportBusyFor } from '../import/state.js'
 import { syncState, syncStateOf } from '../icloudpd/state.js'
 import { cloudDiffState, cloudDiffStateOf } from '../clouddiff/state.js'
-import { migrateState } from '../migrate/state.js'
+import { migrateState, migrateStateOf } from '../migrate/state.js'
 import { scanProgress, scanProgressOf, pendingScanCountOf } from '../scanner/state.js'
 
 /** 五种长任务。同一时刻最多一个「主导」任务（见下方优先级） */
@@ -140,6 +140,33 @@ export function jobStateToken(libraryId?: number | null): string {
   const scan = libraryId != null ? scanProgressOf(libraryId) : scanProgress
   const imp = libraryId != null ? importStateOf(libraryId) : importState
   return `${scan.status}:${imp.status}`
+}
+
+/** 单库任务状态摘要（照片库卡片用）：只描述「是否忙 / 是否是等待重试」 */
+export interface LibraryTaskSummary {
+  kind: JobKind
+  status: 'running' | 'waiting_retry'
+}
+
+/**
+ * 指定库当前的主导任务（无任务返回 null）。
+ *
+ * 按 JOB_PRIORITY 取最高优先级，只读该库自己的内存状态，供 `/api/stats` 的
+ * `libraryTasks` 字段给照片库卡片展示。必须显式传 libraryId，不读当前作用域——
+ * 设置页要一次展示多个库，非当前库的任务也必须看得到。
+ */
+export function activeLibraryTaskOf(libraryId: number): LibraryTaskSummary | null {
+  if (isImportBusyFor(libraryId)) return { kind: 'import', status: 'running' }
+  const sync = syncStateOf(libraryId)
+  if (sync.status === 'running' || sync.status === 'waiting_retry') {
+    return { kind: 'sync', status: sync.status === 'waiting_retry' ? 'waiting_retry' : 'running' }
+  }
+  if (cloudDiffStateOf(libraryId).status === 'running') return { kind: 'clouddiff', status: 'running' }
+  if (migrateStateOf(libraryId).status === 'running') return { kind: 'migrate', status: 'running' }
+  if (scanProgressOf(libraryId).status === 'scanning' || pendingScanCountOf(libraryId) > 0) {
+    return { kind: 'scan', status: 'running' }
+  }
+  return null
 }
 
 /**

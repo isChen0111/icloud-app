@@ -33,14 +33,14 @@ import { getHeavySlotMetrics } from '../pipeline/thumbnails.js'
 import { getCurrentLibrary } from '../context.js'
 import { publicSyncState, syncState } from '../icloudpd/state.js'
 import { importState, publicImportState, isImportBusy } from '../import/state.js'
-import { getLibraryById } from '../db/libraries.js'
+import { getLibraryById, listLibraryIdsOf } from '../db/libraries.js'
 import { currentUserOf } from '../http/session.js'
 import { scopeOf } from '../http/library-scope.js'
 import { createSizeCache } from '../stats/sizeCache.js'
 import { getDataVersion } from '../db/dataVersion.js'
 import { parseSourceParam, parseTypeParam } from '../utils/path.js'
 import { createLogger } from '../core/logger.js'
-import { activeJob, type JobInfo } from '../core/jobs.js'
+import { activeJob, activeLibraryTaskOf, type JobInfo, type LibraryTaskSummary } from '../core/jobs.js'
 import { publicResourceSnapshot, resourceProfile, taskSlots } from '../core/resources.js'
 import { resourceScheduler } from '../core/resourceScheduler.js'
 
@@ -145,6 +145,22 @@ function currentTask(libraryId: number): JobInfo | null {
   return task?.libraryId === libraryId ? task : null
 }
 
+/**
+ * 当前用户名下各库的主导任务摘要（只包含忙库）。
+ *
+ * 照片库管理页要同时展示多个库：非当前库也要能显示「同步中 / 扫描中」，
+ * 而当前库作用域的 `/api/stats.sync|import|scan` 字段在切库后不会描述别的库。
+ * 这里只读内存状态并按 owner 过滤，不按库开 DB 连接，也不返回别人库的任务。
+ */
+function libraryTasksOfUser(userId: number): Record<number, LibraryTaskSummary> {
+  const out: Record<number, LibraryTaskSummary> = {}
+  for (const libId of listLibraryIdsOf(userId)) {
+    const task = activeLibraryTaskOf(libId)
+    if (task) out[libId] = task
+  }
+  return out
+}
+
 export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
   const db = getDb()
 
@@ -229,6 +245,7 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
         finishedAt: null,
       },
       task: null,
+      libraryTasks: {} as Record<number, LibraryTaskSummary>,
     }
   }
 
@@ -366,6 +383,11 @@ export async function registerStatsRoutes(app: FastifyInstance): Promise<void> {
       import: importState.libraryId === libraryId ? publicImportState() : empty.import,
       // 当前长任务（顶栏「正在同步 · 库名」用；null = 空闲）
       task: currentTask(libraryId),
+      // 当前用户名下每个忙库的主导任务摘要（照片库卡片用；非当前库也能看到状态）
+      libraryTasks: (() => {
+        const me = currentUserOf(request)
+        return me ? libraryTasksOfUser(me.id) : {}
+      })(),
     })
   })
 
