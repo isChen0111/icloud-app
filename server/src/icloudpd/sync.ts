@@ -25,6 +25,11 @@ import { scanDownloadParts } from './downloadActivity.js'
 import { interpretSyncLine } from './progress.js'
 import { isListingIncompleteLine } from './listingCheck.js'
 import { cookieExists, isAuthBusyForLibrary } from './auth.js'
+import {
+  clearSyncProcessRecord,
+  clearSyncRuntimeRecord,
+  recordSyncProcessStarted,
+} from './syncProcessGuard.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, resourceProfile } from '../core/resources.js'
 import {
@@ -224,8 +229,8 @@ export function isSyncBusy(libraryId?: number): boolean {
 function killProcess(rt: SyncRuntime): void {
   clearStallTimer(rt)
   const proc = rt.proc
+  const pid = proc?.pid
   if (proc && !proc.killed) {
-    const pid = proc.pid
     try {
       // 同步等待 taskkill 完成：确保旧进程树彻底退出后再允许新任务启动
       spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' })
@@ -237,6 +242,7 @@ function killProcess(rt: SyncRuntime): void {
       }
     }
   }
+  if (rt.lib && pid != null) clearSyncProcessRecord(rt.lib.id, pid)
   rt.proc = null
   releaseSyncSlot(rt)
 }
@@ -358,6 +364,8 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   rt.skippedExisting = 0
   rt.attemptLines = []
   rt.listingIncompleteLine = null
+  // 新一轮同步开始：清掉可能残留的 interrupted 登记，随后 spawn 成功再写入 running
+  clearSyncRuntimeRecord(lib.id)
   spawnOnce(rt, lib, kind)
   return { ok: true, message: '已启动' }
 }
@@ -434,6 +442,7 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
   const child = spawn(config.icloudpdExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   rt.proc = child
   state.pid = child.pid ?? null
+  if (child.pid != null) recordSyncProcessStarted(lib, child.pid, kind)
   startStallWatch(rt, lib)
   let buffer = ''
 
@@ -452,6 +461,7 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
     // 归属校验：已被取消/被新任务取代的旧进程，它的 error 不得改写状态
     if (rt.proc !== child) return
     clearStallTimer(rt)
+    if (child.pid != null) clearSyncProcessRecord(lib.id, child.pid)
     rt.proc = null
     releaseSyncSlot(rt)
     const message = `无法启动 icloudpd：${err.message}。请检查后点击「继续拉取」重试`
@@ -614,6 +624,8 @@ function finalizeSync(rt: SyncRuntime, lib: LibraryRow, outcome: SyncOutcome): v
 export function handleSyncExit(code: number | null, lib: LibraryRow, child?: ChildProcess): void {
   const rt = runtimes.get(lib.id)
   if (child && rt?.proc !== child) return
+  // 进程已退出：按本次 PID 清 running 登记；旧进程迟到的 exit 已在上面被归属校验拦住
+  if (child) clearSyncProcessRecord(lib.id, child.pid ?? null)
   if (rt) {
     clearStallTimer(rt)
     rt.proc = null
@@ -807,6 +819,7 @@ export function disposeSyncRuntime(libraryId: number): void {
     releaseSyncLease(rt)
     runtimes.delete(libraryId)
   }
+  clearSyncRuntimeRecord(libraryId)
 }
 
 export type SyncTaskStateLike = { ok: boolean; message: string }

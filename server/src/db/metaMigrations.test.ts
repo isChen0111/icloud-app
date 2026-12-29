@@ -131,7 +131,7 @@ test('v7：停在 v6 的老库把 display_name 改名 nickname，数据一行不
     ).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [7, 8, 9, 10, 11, 12], '只补 v7~v12')
+    assert.deepEqual(report.applied, [7, 8, 9, 10, 11, 12, 13], '只补 v7~v13')
 
     const cols = columnsOf(db, 'users')
     assert.ok(cols.includes('nickname'), '列已改名')
@@ -198,7 +198,7 @@ test('v12：停在 v11 的老库删除 pause_watcher_during_transfer，其余列
     ).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [12], '只补 v12')
+    assert.deepEqual(report.applied, [12, 13], '只补 v12、v13')
 
     assert.ok(!columnsOf(db, 'libraries').includes('pause_watcher_during_transfer'), '历史列已删除')
     const row = db.prepare(`SELECT * FROM libraries WHERE id = 7`).get() as Record<string, unknown>
@@ -211,6 +211,39 @@ test('v12：停在 v11 的老库删除 pause_watcher_during_transfer，其余列
     assert.equal(row.owner_user_id, 1)
 
     // 幂等：再跑什么都不做
+    assert.deepEqual(initializeMetaDb(db).applied, [])
+  } finally {
+    db.close()
+  }
+})
+
+test('v13：停在 v12 的老库补建 sync_runtime 表，幂等且列结构正确', () => {
+  const db = new Database(':memory:')
+  try {
+    runMigrations(db, META_MIGRATIONS.slice(0, 12), 'meta.db')
+    assert.ok(!columnsOf(db, 'sync_runtime').length, '前置：v12 还没有 sync_runtime 表')
+
+    const report = initializeMetaDb(db)
+    assert.deepEqual(report.applied, [13], '只补 v13')
+    assert.deepEqual(columnsOf(db, 'sync_runtime'), [
+      'library_id',
+      'status',
+      'pid',
+      'kind',
+      'started_at',
+      'updated_at',
+    ])
+    // CHECK 约束生效
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            `INSERT INTO sync_runtime (library_id, status, pid, kind, started_at, updated_at)
+             VALUES (1, 'bad-status', 123, 'full', 'x', 'x')`,
+          )
+          .run(),
+      /CHECK/,
+    )
     assert.deepEqual(initializeMetaDb(db).applied, [])
   } finally {
     db.close()
@@ -298,7 +331,7 @@ test('v6：v4 落账后补建的唯一超管索引（幂等 + 收敛多条超管
     db.prepare(`UPDATE users SET is_super = 1 WHERE id IN (2, 3)`).run()
 
     const report = initializeMetaDb(db)
-    assert.deepEqual(report.applied, [6, 7, 8, 9, 10, 11, 12], '只补尚未落账的版本，前面几版不重跑')
+    assert.deepEqual(report.applied, [6, 7, 8, 9, 10, 11, 12, 13], '只补尚未落账的版本，前面几版不重跑')
 
     const indexes = (
       db.prepare(`SELECT name FROM sqlite_master WHERE type='index'`).all() as { name: string }[]

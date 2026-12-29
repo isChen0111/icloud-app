@@ -414,6 +414,29 @@ function dropPauseWatcherDuringTransferColumn(db: Database.Database): void {
   db.exec(`ALTER TABLE libraries DROP COLUMN pause_watcher_during_transfer`)
 }
 
+/**
+ * v13：同步下载子进程运行登记表（防孤儿残留）。
+ *
+ * 为什么不能只靠进程退出钩子：Windows 上 `tsx watch` 重启子进程走 TerminateProcess，
+ * 任何 JS 信号/exit 钩子都不会执行；子进程会被系统接管继续下载，而重启后的进程
+ * 对这次下载一无所知——既不能取消它，也会出现「同步中」状态丢失、用户重复发起。
+ * 因而在 spawn 成功时把 { library_id, pid, kind } 同步写进 meta.db（跨后端重启保留），
+ * 正常退出/取消/删除时按 PID 清除。下次启动若仍看到 running 记录，校验 PID 与命令行
+ * 确认是本应用对应库的 icloudpd 后再清理，并把记录标为 interrupted，供界面恢复提示。
+ */
+function syncRuntime(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sync_runtime (
+      library_id INTEGER PRIMARY KEY,
+      status     TEXT NOT NULL CHECK(status IN ('running', 'interrupted')),
+      pid        INTEGER,
+      kind       TEXT NOT NULL,
+      started_at TEXT,
+      updated_at TEXT NOT NULL
+    );
+  `)
+}
+
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
@@ -427,6 +450,7 @@ export const META_MIGRATIONS: Migration[] = [
   { version: 10, name: 'pause-watcher-during-transfer', up: pauseWatcherDuringTransfer },
   { version: 11, name: 'app-settings', up: appSettings },
   { version: 12, name: 'drop-pause-watcher-during-transfer', up: dropPauseWatcherDuringTransferColumn },
+  { version: 13, name: 'sync-runtime', up: syncRuntime },
 ]
 
 /** 打开 meta.db 时初始化 schema */

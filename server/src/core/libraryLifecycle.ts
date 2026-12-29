@@ -20,6 +20,7 @@ import { runLibraryScan, scanProgress, startLibraryWatch } from '../scanner/faca
 import { cleanStaleTempFiles } from '../pipeline/thumbnails.js'
 import { wakeThumbnailQueue } from '../pipeline/queue.js'
 import { cleanStaleImportTemp } from '../import/upload.js'
+import { hydrateInterruptedSyncForLibrary } from '../icloudpd/syncProcessGuard.js'
 import { createLogger } from './logger.js'
 
 const log = createLogger('lifecycle')
@@ -51,6 +52,8 @@ export function ensureLibraryActivated(lib: LibraryRow): void {
       ensureLibraryDirs(lib)
       // 首次打开会跑 library.db 迁移（schema 版本管理）；已打开则直接复用池中连接
       getDb()
+      // 上次后端异常中断的同步：启动恢复已清理遗留进程，这里把内存状态恢复成可「继续拉取」
+      hydrateInterruptedSyncForLibrary(lib.id)
       cleanStaleTempFiles(undefined, lib.cache_dir)
       void cleanStaleImportTemp(lib.cache_dir).catch(() => undefined)
       startLibraryWatch(paths)
