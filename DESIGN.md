@@ -1,6 +1,6 @@
 # DESIGN.md · iCloud 本地库前端设计规范
 
-> 状态：现行 v0.16（2026-12-21），作为页面统一迁移的设计依据。  
+> 状态：现行 v0.17（2026-12-29），作为页面统一迁移的设计依据。  
 > 适用范围：`web/src/` 下所有页面、弹窗、抽屉与设置页。  
 > 参考样板：`web/src/components/SettingsView.vue` + `web/src/components/settings/PerformanceTab.vue`（性能与资源页）。  
 > 事实源约定：全局 CSS 变量以 `web/index.html` 的 `:root` 为准；本文记录变量语义、组件规则与视觉约束，摘录的色值只为阅读方便。改 token 或组件规范时同步更新本文件。
@@ -16,7 +16,8 @@
   - 蓝色 `accent`：品牌强调、选中、链接、可交互焦点；
   - 绿色 `ok`：正常、健康、完成；
   - 琥珀色 `warn`：待处理、提醒、压力偏高；
-  - 红色 `danger`：错误、危险操作（如删除、失败），不得拿来当普通提醒色。
+  - 红色 `danger`：错误、危险操作（如删除、失败），不得拿来当普通提醒色；
+  - 紫色 `task-active`：后台任务正在执行中的动态指示点（照片库卡片），不用于交互强调或常规状态；等待重试切回琥珀 `warn`。
 - **文案与术语**：面向用户使用统一、明确的中文术语；避免只写“交互缩略图”“后台缩略图”这类内部简称。性能相关固定口径见 `PerformanceTab.vue`（视口缩略图、照片库扫描、全库缩略图预热、共享并发池、总并发预算、重型解码上限、长任务上限）。
 
 ---
@@ -62,6 +63,7 @@
 | `--accent-line` | `rgb(67 132 238 / 55%)` | 选中卡片描边 |
 | `--ok` / `--ok-soft` | `#2d9d5f` / `#e9f7ef` | 健康、正常、完成状态 |
 | `--danger` | `#d05245` | 错误、失败、危险操作；浅底用 `color-mix(in srgb, var(--danger) 12%, transparent)` 派生 |
+| `--task-active` | `#6d5bd0` | 后台任务进行中的呼吸圆点（照片库卡片）；不用于交互强调 |
 | `--warn-soft` / `--warn-line` | `#fff6e2` / `rgb(201 137 8 / 25%)` | 告警提示条底色 / 描边；告警文字沿用全局 `--warn` |
 | `--chart-scan` | `#1d9a8a` | 图表/图例：照片库扫描 |
 | `--chart-background` | `#7869dd` | 图表/图例：全库缩略图预热 |
@@ -316,6 +318,7 @@ section
 
 - **页头与空态**：标题 15px / 700 + 说明 12px / `--text-2`；空态 `--text-3`，行内文字按钮用 `--accent`，hover 转 `--accent-strong` 并提供 2px `focus-visible` 外环。
 - **库卡片**：`--surface-card` + `--border-card` + 10px 圆角；当前库使用 `--accent-line` 描边、1px 淡蓝同心内环与极浅蓝渐变底，不再叠普通阴影；状态胶囊 20px 高 / 999px 圆角，当前 `--accent-soft` + `--accent-ink`，正常 / 告警 / 未激活分别用 `ok` / `warn` / 中性灰口径。
+- **卡片后台任务状态**：标题行「已链接」胶囊之后内嵌展示该库当前主导任务（导入 > 同步 > 云端对齐 > 迁移 > 扫描；等待重试显示「等待重试」），空闲不显示；使用 7px `--task-active` 呼吸圆点（外圈扩散淡出，2s 循环）+ 11px / 600 `--text-1` 深色文字；不使用底色胶囊、边框、分隔线、旋转圆环或省略号；等待重试时圆点与文字切 `--warn`；`prefers-reduced-motion` 下关闭呼吸动画。
 - **卡片头部与菜单**：授权主操作使用 `.ui-btn.ui-btn-primary`，更多操作为 `.ui-btn.ui-btn-ghost` 方形图标按钮；下拉菜单 `--bg-panel` + `--border-card` + `--shadow`，hover 走 `--accent-soft`，危险项 hover 用 8% `--danger`。
 - **统计与目录信息**：总量 12px / 600 / `--text-2`，明细 11px；来源拆解用 1px `--border-card` 竖线 + 9px 缩进；路径行等宽字体 `--text-2`，标签 `--text-3`，复制按钮 22px 高轻量描边；提示气泡 `--bg-panel` + `--border-card` + `--shadow`，路径名保持 10.5px。
 - **动作栏与非激活态**：激活库动作栏顶部分隔 `--border-soft`，导入与同步按钮统一 `.ui-btn`；非激活库用 `--surface-soft` 底 + 1px 虚线 `--border-card`，切换按钮为 `.ui-btn.ui-btn-primary` 并右对齐，错误文案 `--danger`。

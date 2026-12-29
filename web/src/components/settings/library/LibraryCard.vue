@@ -15,7 +15,7 @@ import {
   libAuthState,
   libAuthTone,
 } from '../../../utils/libAuth'
-import type { LibraryInfo, Stats } from '../../../types'
+import type { LibraryInfo, LibraryTaskSummary, Stats } from '../../../types'
 import SyncButton from '../../SyncButton.vue'
 import LibraryConfigPanel from './LibraryConfigPanel.vue'
 import LibraryLogPanel from './LibraryLogPanel.vue'
@@ -25,6 +25,7 @@ const props = defineProps<{
   selected: boolean
   swapped: boolean
   stats: Stats | null
+  libraryTask: LibraryTaskSummary | null
   pick: 'full' | 'inc' | null
   switching: boolean
   switchFailure: string
@@ -65,6 +66,20 @@ const authTone = computed(() => libAuthTone(auth.value))
 /** 本库能否发起同步：纯本地 / 待完成登录 / 会话过期一律前端锁死（后端也会 409，但没必要让用户白点） */
 const authLocked = computed(() => !canSync(auth.value))
 const authLockHint = computed(() => libAuthHint(auth.value))
+
+/** 每张卡片的后台任务状态文案（覆盖非当前库；只显示主导任务） */
+const TASK_LABELS: Record<LibraryTaskSummary['kind'], string> = {
+  sync: '同步中',
+  import: '导入中',
+  clouddiff: '云端对齐中',
+  migrate: '视频迁移中',
+  scan: '扫描中',
+}
+const libraryTaskLabel = computed(() => {
+  const task = props.libraryTask
+  if (!task) return ''
+  return task.status === 'waiting_retry' ? '等待重试' : TASK_LABELS[task.kind]
+})
 
 /** 某库自己是否正在执行任务（全局同步忙碌且同步任务归属该库） */
 const thisLibBusy = computed(() => {
@@ -126,6 +141,15 @@ function fmt(n: number): string {
              两边都有底色，多个库之间扫一眼就能比出差异 -->
         <span class="pill" :class="selected ? 'current' : 'idle'">{{ selected ? '当前' : '未选中' }}</span>
         <span class="pill" :class="authTone">{{ authLabel }}</span>
+        <!-- 后台任务状态：呼吸圆点 + 深色文字；只看当前库会漏掉切走后仍在跑的任务 -->
+        <span
+          v-if="libraryTask"
+          class="lib-task"
+          :class="{ waiting: libraryTask.status === 'waiting_retry' }"
+        >
+          <i class="lib-task-dot" aria-hidden="true" />
+          <span>{{ libraryTaskLabel }}</span>
+        </span>
       </div>
       <div class="lib-card-actions">
         <!-- 三种「还不能同步」都有入口，但文案不同：纯本地库是「绑定 iCloud」（可稍后），
@@ -499,6 +523,60 @@ function fmt(n: number): string {
 .pill.idle {
   background: var(--bg-field);
   color: var(--text-2);
+}
+/* 后台任务状态：呼吸小圆点 + 深色文字。
+ * 点色走 --task-active（紫色），避免和「当前」蓝色、「已链接」绿色撞色；
+ * 文字保持深色不抢标题。等待重试统一切到 --warn。 */
+.lib-task {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.lib-task-dot {
+  position: relative;
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--task-active);
+}
+.lib-task-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--task-active);
+  opacity: 0.3;
+  animation: lib-task-breathe 2s ease-out infinite;
+}
+.lib-task.waiting {
+  color: var(--warn);
+}
+.lib-task.waiting .lib-task-dot,
+.lib-task.waiting .lib-task-dot::after {
+  background: var(--warn);
+}
+@keyframes lib-task-breathe {
+  0% {
+    transform: scale(1);
+    opacity: 0.3;
+  }
+  100% {
+    transform: scale(2.7);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lib-task-dot::after {
+    animation: none;
+    opacity: 0;
+  }
 }
 .lib-card-actions {
   display: flex;
