@@ -57,6 +57,10 @@ import { startDetailCacheScheduler } from './pipeline/detailCache.js'
 import { resolveMultipartOptions } from './import/upload.js'
 import { probeFfmpeg } from './ffmpeg.js'
 import { shutdown } from './shutdown.js'
+import {
+  killActiveSyncProcessesSync,
+  recoverStaleSyncProcessesOnStartup,
+} from './icloudpd/syncProcessGuard.js'
 
 /** 项目根目录（server/src/../..） */
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -69,6 +73,9 @@ async function main(): Promise<void> {
   // 出事之后再备份等于备份了一份坏的。每天只备一份，已备过就跳过。
   backupMetaDbOncePerDay()
   getMetaDb()
+  // 启动恢复：清理上次被强杀（如 tsx watch 重启）后遗留的同步下载进程，并把登记标为 interrupted，
+  // 等该库首次激活时恢复「上次同步被异常中断，可继续拉取」的界面状态。
+  recoverStaleSyncProcessesOnStartup()
   // 读取 meta.db 中保存的性能安全预设并应用到运行中的预算/调度器（缺省 auto）
   initializePerformancePreset()
   // 修复无超管的存量状态；全新安装保留空用户表，由首次设置页创建管理员
@@ -207,13 +214,19 @@ async function main(): Promise<void> {
   // ⚠️ 平台限制（别指望它解决所有场景）：
   //    - Windows 上 Node 只支持 SIGINT（Ctrl+C）与 SIGBREAK，SIGTERM 注册了也永远不会触发
   //    - `tsx watch` 重启子进程在 Windows 走 TerminateProcess，不会触发任何 handler
-  //    所以真正兜住「重启残留」的是两处：这里（用户主动 Ctrl+C）与
+  //    所以真正兜住「重启残留」的是三处：这里（用户主动 Ctrl+C）、
+  //    syncProcessGuard 的启动恢复（下次启动清理上次遗留的 icloudpd 并恢复可继续拉取状态）、
   //    auth.ts 的 killResidualIcloudpd()（下次认证前清掉占着 8080 的旧 icloudpd）。
   for (const sig of ['SIGINT', 'SIGBREAK', 'SIGTERM'] as const) {
     process.on(sig, () => {
       void shutdown(app, sig).then(() => process.exit(0))
     })
   }
+  // exit 钩子：正常走 shutdown 时同步子进程已被取消并清登记，这里只会兜住其余直接 process.exit 路径；
+  // 同样不指望覆盖 TerminateProcess（核心仍是下次启动恢复）。
+  process.on('exit', () => {
+    killActiveSyncProcessesSync()
+  })
   // 兜底：未捕获异常 / 未处理的拒绝。Node 默认会直接退出，这里先收尾再退，
   // 至少不把子进程变成孤儿。Fastify 会自己捕获 handler 异常，不会流到这里。
   process.on('uncaughtException', (err) => {

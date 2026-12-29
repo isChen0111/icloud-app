@@ -429,7 +429,10 @@ export function detailCacheDaysOf(libraryId: number): number {
 
 /** 删除库（仅移除注册；不删照片文件。删除前确保切到其他库） */
 export function deleteLibrary(id: number): void {
-  getMetaDb().prepare(`DELETE FROM libraries WHERE id = ?`).run(id)
+  const db = getMetaDb()
+  db.prepare(`DELETE FROM libraries WHERE id = ?`).run(id)
+  // 同步运行登记随库一起清掉（正常路径 disposeSyncRuntime 已清；这里兜住删库前未初始化/中途失败）
+  db.prepare(`DELETE FROM sync_runtime WHERE library_id = ?`).run(id)
 }
 
 /**
