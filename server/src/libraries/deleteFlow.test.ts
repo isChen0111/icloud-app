@@ -9,7 +9,7 @@
  * 该用例用一个被门闩挂住的缩略图任务模拟在途生成：删库必须等它结束后才删除缓存目录，
  * 且在它结束前缓存目录、注册记录必须保持完好。
  */
-import test from 'node:test'
+import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -26,6 +26,15 @@ import {
   resetSyncProcessGuardForTest,
   setSyncProcessGuardDefaultDepsForTest,
 } from '../icloudpd/syncProcessGuard.js'
+import { stubNoResidualSyncProcessesForTest } from '../test-utils/syncProcessGuard.js'
+
+beforeEach(() => {
+  stubNoResidualSyncProcessesForTest()
+})
+
+afterEach(() => {
+  resetSyncProcessGuardForTest()
+})
 
 test('删库会等待目标库在途缩略图结束，期间不提前删除缓存目录', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-thumb-race-'))

@@ -111,11 +111,14 @@ else
 fi
 
 if (cd server && npm test --silent >/tmp/plib-check-server-test.log 2>&1); then
-  ok "npm test $(ansi < /tmp/plib-check-server-test.log | grep -E '^# (tests|pass|fail|skipped)' | tr '\n' ' ' | tr -s ' ')"
+  ok "npm test $(ansi < /tmp/plib-check-server-test.log | grep -E '^(# (tests|pass|fail|skipped)|ℹ (tests|pass|fail|skipped))' | tr '\n' ' ' | tr -s ' ')"
 else
   bad "测试失败："
-  grep -E '^not ok' /tmp/plib-check-server-test.log | head -10 | sed 's/^/      /'
-  grep -E '^# (pass|fail)' /tmp/plib-check-server-test.log | sed 's/^/      /'
+  # Node 26 默认 spec reporter 用 ✖/ℹ，旧版 TAP 用 not ok/#；两种都解析，
+  # 否则 CI 日志只剩一句「测试失败」，看不到具体是哪个用例。
+  ansi < /tmp/plib-check-server-test.log | grep -E '^(✖|not ok|# (tests|pass|fail|skipped)|ℹ (tests|pass|fail|skipped))' | head -20 | sed 's/^/      /'
+  printf '      --- 日志尾部 ---\n'
+  ansi < /tmp/plib-check-server-test.log | tail -60 | sed 's/^/      /'
 fi
 
 # ---------------------------------------------------------------- 4. 前端

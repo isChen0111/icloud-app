@@ -8,7 +8,7 @@
  * 约定：DELETE 库、转移归属、修改库配置属于管理类操作，不触发懒初始化；但删除中的
  * LIBRARY_DELETING 锁仍要先检查（并发删除/删除中请求仍被拒）。
  */
-import test from 'node:test'
+import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -30,8 +30,18 @@ import {
 import { resetWatchersForTest } from '../scanner/watcher.js'
 import { resetCountCache } from '../libraries/counts.js'
 import { registerLibraryRoutes } from './libraries.js'
+import { resetSyncProcessGuardForTest } from '../icloudpd/syncProcessGuard.js'
+import { stubNoResidualSyncProcessesForTest } from '../test-utils/syncProcessGuard.js'
 
 const REMOTE = '192.168.1.79'
+
+beforeEach(() => {
+  stubNoResidualSyncProcessesForTest()
+})
+
+afterEach(() => {
+  resetSyncProcessGuardForTest()
+})
 
 test('从未访问过的库：直接 DELETE 不触发懒初始化/启动扫描，一次删成功', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'libdel-lifecycle-'))

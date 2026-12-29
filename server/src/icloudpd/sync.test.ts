@@ -7,8 +7,9 @@
  * killProcess 仅在 proc 非空时执行 taskkill，测试中 proc 恒为 null，无副作用。
  * meta.db 指向临时目录，避免 handleSyncExit 正常路径的 touchLibrarySync 污染真实注册表。
  */
-import { afterEach } from 'node:test'
+import { afterEach, beforeEach } from 'node:test'
 import { testInLibrary as test } from '../test-utils/libraryScope.js'
+import { stubNoResidualSyncProcessesForTest } from '../test-utils/syncProcessGuard.js'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
@@ -47,6 +48,12 @@ const { acquireLibraryOperation, libraryOperationHolder, resetLibraryOperationLe
 const { currentWatcherGeneration, isWatcherActive, startWatcher, stopWatcher } =
   await import('../scanner/watcher.js')
 const { closeDbFor } = await import('../db/index.js')
+
+// 默认隔离系统进程表：避免普通 startSync 用例真的起 PowerShell 查全局进程（CI 上会超时）
+// 需要模拟残留进程的用例在用例内部用 setSyncProcessGuardDefaultDepsForTest 覆盖
+beforeEach(() => {
+  stubNoResidualSyncProcessesForTest()
+})
 
 // 重试路径会挂 60s retryTimer、retries 为模块级计数：每个用例后清理，
 // 避免测试进程被残留 timer 拖住不退出、以及重试计数跨用例泄漏
