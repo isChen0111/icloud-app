@@ -23,15 +23,14 @@
 - 真实库与数据状态：
   - 两个真实照片库 `lib1`（我的相册）、`lib3`（王凡的相册）日常仅只读浏览、禁测试写入；当前代码 schema 基线 `meta.db v12` / `library.db v10`，两个真实 `library.db` 均为 v10、`quick_check=ok`、`exif-icloudpd-patched=0`。
   - `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup` 已清理；正式数据仅保留 `data/PhotoLib/lib1`、`lib3` 与 `data/cache`（`_bak/meta` 为应用自带每日备份）。
-  - v11 回退前临时备份仍在 `%TEMP%\icloud-v11-rollback\`（lib1/lib3 各一份），尚未删除，待用户确认。
+  - `%TEMP%\icloud-v11-rollback\` 两份回退前临时备份已按用户确认删除。
 - 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`）；后端 8899 已停止（原进程已结束），验收或开发时按需启动。`release/` 现有 `iCloudPhoto-v0.1.0-win-x64.zip` 及 `.sha256` 基于旧提交 `6462757`，不含之后的展示简化与 B4 更新，下次发版需重跑 `npm run release`。
 
 ## 二、下一步
 
 1. 第四批分层剩余项已验收合并并推送 `origin/main`，等待后续新需求或发版安排。
-2. 用户确认后可删除 `%TEMP%\icloud-v11-rollback\` 两个回退前备份。
-3. 下次发版重打绿色包（`npm run release`）。
-4. 观察 / 排期（不主动推进）：
+2. 下次发版重打绿色包（`npm run release`）。
+3. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时联动升级（Vite 6→8、`plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5）。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
    - B3 TypeScript 5.9→7：等 `vue-tsc` / `plugin-vue` 兼容成熟；B6/B7 随上游/文档站需要；A5 发版前 + 每月只读依赖巡检。
