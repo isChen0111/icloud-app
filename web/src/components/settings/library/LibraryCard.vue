@@ -15,7 +15,7 @@ import {
   libAuthState,
   libAuthTone,
 } from '../../../utils/libAuth'
-import type { LibraryInfo, SourceCounts, Stats } from '../../../types'
+import type { LibraryInfo, Stats } from '../../../types'
 import SyncButton from '../../SyncButton.vue'
 import LibraryConfigPanel from './LibraryConfigPanel.vue'
 import LibraryLogPanel from './LibraryLogPanel.vue'
@@ -115,11 +115,6 @@ const numberFormat = new Intl.NumberFormat('zh-CN')
 function fmt(n: number): string {
   return numberFormat.format(n)
 }
-
-/** 「N 项 · N 张照片 · N 个视频」——来源两行共用；总量行拆成主副两段，见模板 */
-function countText(c: SourceCounts): string {
-  return `${fmt(c.photos + c.videos)} 项 · ${fmt(c.photos)} 张照片 · ${fmt(c.videos)} 个视频`
-}
 </script>
 
 <template>
@@ -191,9 +186,13 @@ function countText(c: SourceCounts): string {
     </div>
     <div class="lib-card-breakdown">
       <span class="bd-key">云端备份目录</span>
-      <span>{{ countText(lib.icloud) }}</span>
+      <span class="bd-count">{{ fmt(lib.icloud.photos + lib.icloud.videos) }} 项</span>
+      <span class="bd-rest">{{ fmt(lib.icloud.photos) }} 张照片 · {{ fmt(lib.icloud.videos) }} 个视频</span>
       <span class="bd-key">本地导入目录</span>
-      <span>{{ countText(lib.imported) }}</span>
+      <span class="bd-count">{{ fmt(lib.imported.photos + lib.imported.videos) }} 项</span>
+      <span class="bd-rest"
+        >{{ fmt(lib.imported.photos) }} 张照片 · {{ fmt(lib.imported.videos) }} 个视频</span
+      >
     </div>
     <!-- 补绑 iCloud 之后同一张照片会在 icloud/ 与 import/ 各存一份，照片墙显示两遍。
          只在当前库、且真有候选时出现；处理入口在弹窗里逐项确认 -->
@@ -600,7 +599,9 @@ function countText(c: SourceCounts): string {
 }
 /* 信息列表：label 固定宽灰色，value 主色，扫读对齐 */
 .lib-card-meta {
-  margin-top: 10px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-soft);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -707,8 +708,8 @@ function countText(c: SourceCounts): string {
   transform: none;
 }
 /* 计数：一行主摘要 + 下面两行来源明细。
- * 之前三行同字号同颜色糊成一块，扫一眼分不清哪行是总量；现在只有
- * 「共 N 项」是深色 12px，其余全部压到 11px 淡灰，层级一眼可辨。 */
+ * 层级按 DESIGN.md：字号/字重 > 颜色深浅。总量和每个来源的「N 项」用 --text-1 + 600，
+ * 照片/视频细分压到 --text-3，标签用 --text-2；数字统一 tabular-nums，避免宽度跳动。 */
 .lib-card-count {
   display: flex;
   flex-wrap: wrap;
@@ -717,35 +718,41 @@ function countText(c: SourceCounts): string {
   margin-top: 6px;
 }
 .count-total {
-  color: var(--text-2);
+  color: var(--text-1);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 .count-rest {
   color: var(--text-3);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 /* 来源明细：一道 1px 竖线 + 9px 缩进，明确「这两行是上面那个数的拆解」。
- * 不画框、不上底色——竖线只是一条引导线，不是把一个区块框起来。
- * grid 的 auto 列让「云端目录」「导入目录」两个标签自然左对齐。 */
+ * 三列分别放目录名 / 该来源总项数 / 照片与视频细分，列宽随最长内容对齐。 */
 .lib-card-breakdown {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 12px;
-  margin: 3px 0 0 1px;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 3px 10px;
+  margin: 5px 0 0 1px;
   padding-left: 9px;
   border-left: 1px solid var(--border-card);
-  color: var(--text-2);
   font-size: 11px;
 }
-/* 标签里的路径：中文术语在前、实际目录名在后。路径同色同档，只是等宽，
- * 不另加底色——这里要的是「术语对应哪个目录」，不是强调路径本身 */
 .bd-key {
-  color: var(--text-3);
+  color: var(--text-2);
 }
-.bd-key code {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 10.5px;
+.bd-count {
+  color: var(--text-1);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bd-rest {
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 激活库动作栏：「导入照片」与「iCloud 同步」并排——两者都是往库里加内容，
