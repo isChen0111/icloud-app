@@ -14,7 +14,7 @@
  *
  * 断言的重点不是错误码，而是「目录还在」——409 之后照片根必须完好无损。
  */
-import test from 'node:test'
+import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -31,8 +31,18 @@ import { registerSession } from '../http/session.js'
 import { registerLibraryScope } from '../http/library-scope.js'
 import { resetCountCache } from '../libraries/counts.js'
 import { registerLibraryRoutes } from './libraries.js'
+import { resetSyncProcessGuardForTest } from '../icloudpd/syncProcessGuard.js'
+import { stubNoResidualSyncProcessesForTest } from '../test-utils/syncProcessGuard.js'
 
 const REMOTE = '192.168.1.79'
+
+beforeEach(() => {
+  stubNoResidualSyncProcessesForTest()
+})
+
+afterEach(() => {
+  resetSyncProcessGuardForTest()
+})
 
 interface Harness {
   app: ReturnType<typeof Fastify>
