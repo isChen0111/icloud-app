@@ -1,19 +1,19 @@
 # 项目上下文快照（状态卡）
 
 > 状态：现行  
-> 最后校验日期：2026-12-29  
-> 对应代码范围/提交：分支 `refactor/schema-baseline-fold`（基于 `main@6d29f29`，待用户验收）  
+> 最后校验日期：2026-12-30  
+> 对应代码范围/提交：`main@7158114`（2026-12-30，数据库迁移基线折叠已验收合并；绿色离线包已重打）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：当前在 `refactor/schema-baseline-fold`，3 个小步提交 `1afd953`（基线迁移执行器）、`3d900c5`（折叠 meta v14 与 library v11 基线）、`78ce067`（文档与 ADR-0016），工作区干净，尚未推送或合并；`main` 已推送至 `6d29f29`，其 GitHub CI 已通过（success）。
-- 本分支待验收（2026-12-29）：
-  - 数据库迁移链折叠（ADR-0016）：`meta.db` v14 折叠 v1~v13（最低兼容 v11），`library.db` v11 折叠 v1~v10（最低兼容 v10）；`runBaselineMigrations` 全新库只跑基线并只记基线一行、兼容旧库直接经基线收敛并保留旧账本追加基线版本，低于最低兼容版本或无账本旧库抛 `UnsupportedSchemaVersionError` 拒绝启动；旧迁移体不改只留测试夹具；`schemaSnapshot` 逐项比对全新库与升级库 schema 同构；真实备份/真实库临时副本验证通过（meta v11/v12/v13→v14、lib1/lib3 v10→v11，`quick_check=ok`，行数与 `dataVersion` 保留）。
-  - 文档同步：`AGENTS.md`、`docs/架构/01-后端与数据.md`、`02-媒体处理.md`、`index.md`、`docs/参考/技术栈与运行环境.md`、`docs/adr/README.md`、新增 `docs/adr/0016-database-migration-baseline-folding.md`。
-  - 校验已通过：完整 `scripts/check.sh`（Prettier、文档校验、三条守卫、后端 typecheck/build/全量 821 项 817 通过/4 跳过/0 失败、前端 typecheck/192 项、前端 build）；真实库未触碰（仍 meta v13 / library v10）。
-- 本轮已完成（2026-12-29，已合并推送 `origin/main`）：
-  - GitHub CI 后端测试修复（合并 `6d29f29`，功能提交 `ec42665`、`574b742`）：`scripts/check.sh` 失败时输出真实失败用例与日志尾部并兼容 TAP/spec reporter；`syncProcessGuard` 测试隔离系统进程表查询避免 Windows CI 环境阻塞；`main@6d29f29` 的 GitHub CI 已 success。
+- 分支与工作区：在 `main`，`refactor/schema-baseline-fold` 已验收合并（合并提交 `7158114`）并推送 `origin/main`，本地与远程功能分支已清理，工作区干净。
+- 本轮已完成（2026-12-30）：
+  - 数据库迁移基线折叠已验收合并：`meta.db` v14 基线折叠 v1~v13（最低兼容 v11），`library.db` v11 基线折叠 v1~v10（最低兼容 v10）；`runBaselineMigrations` 全新库只记基线一行、兼容旧库保留旧账本并追加基线版本，低于最低兼容版本或无账本旧库拒绝启动；旧迁移体不改只留测试夹具；`schemaSnapshot` 同构测试与真实备份临时副本验证通过；决策见 ADR-0016。
+  - 真实库已随合并后代码启动自动迁移并只读复核：`meta.db` v14（账本 14 行）、`lib1/library.db` 与 `lib3/library.db` 均为 v11（各 11 行，旧账本保留），三者 `quick_check=ok`；用户已完成界面验收。
+  - 绿色离线包已重打并校验：`release/iCloudPhoto-v0.1.0-win-x64.zip`（约 177 MB，2026-12-30 01:57），SHA256 实际值与 `.sha256` 一致（`ebbd8039…906ba`）；压缩包含 `icloudpd-job-runner.exe`、`icloudpd-1.37.0-windows-amd64.exe`、`server/dist` 迁移模块与 `run-server.ps1`/`启动.bat`，暂存目录 `release/stage/iCloudPhoto` 可直接用于测试。
+- 上一轮已完成（2026-12-29/30，已合并推送 `origin/main`）：
+  - GitHub CI 后端测试修复（合并 `6d29f29`，功能提交 `ec42665`、`574b742`）：`scripts/check.sh` 失败时输出真实失败用例与日志尾部并兼容 TAP/spec reporter；`syncProcessGuard` 测试隔离系统进程表查询避免 Windows CI 环境阻塞；`main@7158114` 之前 `6d29f29` 的 GitHub CI 已 success。
 - 较早已完成（2026-12-29，已合并推送 `origin/main`）：
   - 同步子进程防孤儿最终方案（合并提交 `4cac217`，功能提交 `aeb3758`、`d8877d5`）：① 所有 icloudpd 统一经 `spawnIcloudpd` 启动，Windows 由 `icloudpd-job-runner.exe`（Job Object `KILL_ON_JOB_CLOSE`）代启，父 Node 强杀/runner 崩溃时内核终止整棵进程树；postinstall 与发布打包编译/拷贝 runner，新增 `ICLOUDPD_JOB_RUNNER_EXE`；② 新建 `core/processTree.ts` 读取系统进程表，重写 `syncProcessGuard.ts` 按 `--directory`/`--cookie-directory` 规范化全路径精确对账，支持启动清扫、`startSync` 预检、取消阻断态重试、删库前清理，杀后多轮复查，清理失败保留 `running` + 残留 PID 并阻断（不再假报「已停止」）；`deleteFlow` 清理失败 409 中止删库；`clouddiff/inventory` 对 runner 启动失败按启动错误处理；`sync_runtime` 表结构不变（v13）。
   - 文档同步：更新 `docs/架构/03-同步与多云.md`、`docs/架构/01-后端与数据.md`、`docs/参考/踩坑与实测.md`、`docs/参考/配置与环境变量.md`、`docs/CONTEXT-项目上下文快照.md` 与 `server/.env.example`。
@@ -31,16 +31,14 @@
   - EXIF 混合口径与历史清理：iCloud 下载不传 `--set-exif-datetime`、不做收尾补写，保持原片字节一致；导入链路保留补写并限定 `EXIF:` 分组；旧补写启发式修正；两个真实库历史清理完成，`exif-icloudpd-patched` 均为 0。
   - 设置 › 性能与资源页简化（总并发占用柱状图 + 共享池上限小徽标）；`release/` 打包产物仍为更早的 `6462757` 快照。
 - 真实库与数据状态：
-  - 两个真实照片库 `lib1`（我的相册）、`lib3`（王凡的相册）日常仅只读浏览、禁测试写入；真实数据当前仍为 `meta.db v13` / `library.db v10`（两个 `library.db` 均 v10、`quick_check=ok`、`exif-icloudpd-patched=0`）；本分支未合并，未连接真实库，验收/合并后首次启动才会自动升级到 `meta.db v14` / `library.db v11`（真实 `_bak/meta` 7 份每日备份为 v11/v12，均在最低兼容范围内）。
+  - 两个真实照片库 `lib1`（我的相册）、`lib3`（王凡的相册）日常仅只读浏览、禁测试写入；当前已随 `main@7158114` 启动自动迁移并只读复核为 `meta.db v14`（账本 14 行）与两个 `library.db v11`（各 11 行，旧账本保留），三者 `quick_check=ok`、`exif-icloudpd-patched=0`；真实 `_bak/meta` 7 份每日备份为 v11/v12，均在最低兼容范围内。
   - `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup` 已清理；正式数据仅保留 `data/PhotoLib/lib1`、`lib3` 与 `data/cache`（`_bak/meta` 为应用自带每日备份）。
   - `%TEMP%\icloud-v11-rollback\` 两份回退前临时备份已按用户确认删除。
-- 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`）；后端 8899 已停止（原进程已结束），验收或开发时按需启动。`release/` 现有 `iCloudPhoto-v0.1.0-win-x64.zip` 及 `.sha256` 基于旧提交 `6462757`，不含之后的展示简化、B4 更新与迁移基线折叠，合并后发版需重跑 `npm run release`。
+- 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`）；后端 8899 由用户进程占用（验收/开发用，助手未接管或重启）。`release/` 已更新为 2026-12-30 重打的 `iCloudPhoto-v0.1.0-win-x64.zip`（约 177 MB）及匹配 `.sha256`，包含展示简化、B4 更新、迁移基线折叠与 `icloudpd-job-runner.exe`。
 
 ## 二、下一步
 
-1. 用户验收 `refactor/schema-baseline-fold` 并确认后，合并回 `main`、推送 `origin/main` 并清理旧分支；合并后首次启动会自动把真实库迁移到 `meta.db v14` / `library.db v11`。
-2. 在第 2 步验收合并后重打绿色离线包（`npm run release`；注意发布脚本会重新编译并拷贝 `icloudpd-job-runner.exe`），校验 zip、`.sha256` 与运行时文件。
-3. 观察 / 排期（不主动推进）：
+1. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时联动升级（Vite 6→8、`plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5）。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
    - B3 TypeScript 5.9→7：等 `vue-tsc` / `plugin-vue` 兼容成熟；B6/B7 随上游/文档站需要；A5 发版前 + 每月只读依赖巡检。
