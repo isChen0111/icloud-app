@@ -15,11 +15,11 @@
  * 2026-12-28 起不传 --set-exif-datetime：下载保持云端原片字节不变，缺日期 JPEG 不补写，
  * 由目录/mtime 兜底；导入目录仍按导入链路规则补写 JPEG EXIF。
  */
-import { spawnSync, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { spawnIcloudpd } from './spawnIcloudpd.js'
 import { config } from '../config.js'
 import type { LibraryRow } from '../db/libraries.js'
-import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
+import { getLibraryById, touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
 import { disposeSyncState, syncStateOf, type SyncErrorKind, type SyncTaskState } from './state.js'
 import { classifySyncFailure, evaluateStallProgress, isAuthFailureLine } from './syncFailure.js'
 import { scanDownloadParts } from './downloadActivity.js'
@@ -27,9 +27,11 @@ import { interpretSyncLine } from './progress.js'
 import { isListingIncompleteLine } from './listingCheck.js'
 import { cookieExists, isAuthBusyForLibrary } from './auth.js'
 import {
+  cleanupResidualProcessesForLibrary,
   clearSyncProcessRecord,
   clearSyncRuntimeRecord,
   recordSyncProcessStarted,
+  terminateProcessSubtree,
 } from './syncProcessGuard.js'
 import { libraryPaths, libraryPathsOf, runWithLibrary, type LibraryPaths } from '../core/libraryRuntime.js'
 import { taskSlots, resourceProfile } from '../core/resources.js'
@@ -226,26 +228,30 @@ export function isSyncBusy(libraryId?: number): boolean {
   return false
 }
 
-/** 杀进程树（PyInstaller exe 有真实子进程，仅 kill 父进程会残留下载进程） */
-function killProcess(rt: SyncRuntime): void {
+/**
+ * 终止进程树并复查确认（PyInstaller exe 有真实子进程，只 kill 父进程会残留）。
+ *
+ * 返回 false 时：绝不清理登记/释放槽位/改终态，进程句柄与记录原样保留，
+ * 由调用方保持 busy 并提示用户重试取消（或手动结束进程）。
+ */
+function killProcess(rt: SyncRuntime): boolean {
   clearStallTimer(rt)
   const proc = rt.proc
   const pid = proc?.pid
-  if (proc && !proc.killed) {
-    try {
-      // 同步等待 taskkill 完成：确保旧进程树彻底退出后再允许新任务启动
-      spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' })
-    } catch {
-      try {
-        proc.kill()
-      } catch {
-        // 已退出
-      }
+  if (proc && pid != null) {
+    const result = terminateProcessSubtree(pid, { library: rt.lib })
+    if (!result.ok) {
+      const state = syncStateOf(rt.lib?.id ?? currentId())
+      const reason = result.message || `终止下载进程失败（PID ${pid} 仍在运行）`
+      state.message = `${reason}。请重试取消，或手动结束该进程后再试`
+      log.error(`[sync] 库 ${rt.lib?.id ?? currentId()} ${reason}`)
+      return false
     }
+    if (rt.lib) clearSyncProcessRecord(rt.lib.id, pid)
   }
-  if (rt.lib && pid != null) clearSyncProcessRecord(rt.lib.id, pid)
   rt.proc = null
   releaseSyncSlot(rt)
+  return true
 }
 
 /**
@@ -277,7 +283,7 @@ export function checkSyncStall(libraryId: number = currentId(), now: number = Da
     `[sync] 看门狗：库 ${libraryId} 超过 ${Math.round(config.syncStallTimeoutMs / 1000)} 秒无日志输出、下载目录也没有临时文件写入，终止本地 icloudpd 并按网络中断重试`,
   )
   const lib = rt.lib
-  killProcess(rt)
+  if (!killProcess(rt)) return true
   if (!lib) {
     applySyncOutcome(null, state, {
       status: 'error',
@@ -333,6 +339,15 @@ export function startSync(lib: LibraryRow, kind: 'full' | 'inc'): SyncTaskStateL
   const acquired = acquireLibraryOperation(lib.id, 'sync')
   if (!acquired.ok) {
     return { ok: false, message: operationConflictMessage('sync', acquired.heldBy) }
+  }
+
+  // 启动前先按进程表对账：同一库若还有上次残留/孤儿进程，先终止并复查确认；清不掉就拒绝启动，
+  // 绝不能叠加出第二个写同一目录的 icloudpd（历史事故就是这么发生的）。
+  const residual = cleanupResidualProcessesForLibrary(lib)
+  if (!residual.ok) {
+    acquired.lease.release()
+    log.warn(`[sync] 库 ${lib.id} 启动前清理残留进程失败，拒绝启动：${residual.message}`)
+    return { ok: false, message: residual.message }
   }
 
   // 复位该库状态
@@ -719,6 +734,7 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
   // Apple 端索引未完成：等待后自动重试（最多 5 次）
   if (INDEX_NOT_READY.test(text)) {
     if (rt.indexRetries < MAX_RETRIES) {
+      if (!killProcess(rt)) return
       rt.indexRetries += 1
       state.status = 'waiting_retry'
       state.message = `iCloud 索引尚未就绪（第 ${rt.indexRetries}/${MAX_RETRIES} 次），将自动重试…`
@@ -726,8 +742,6 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
       state.retryAttempt = rt.indexRetries
       state.retryMax = MAX_RETRIES
       state.retryAt = new Date(Date.now() + RETRY_WAIT_MS).toISOString()
-      if (rt.proc && !rt.proc.killed) killProcess(rt)
-      rt.proc = null
       clearTimers(libraryId)
       rt.retryTimer = setTimeout(() => {
         rt.retryTimer = null
@@ -744,16 +758,13 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
         spawnOnce(rt, lib, st.kind)
       }, RETRY_WAIT_MS)
     } else {
+      if (!killProcess(rt)) return
       clearTimers(libraryId)
       clearRetryFields(state)
       const message = `iCloud 索引长时间未就绪（已重试 ${MAX_RETRIES} 次），请稍后点击「继续拉取」`
       if (rt.watcherCollecting && rt.lib) {
-        if (rt.proc && !rt.proc.killed) killProcess(rt)
-        rt.proc = null
         finalizeSync(rt, rt.lib, { status: 'error', message, errorKind: 'unknown' })
       } else {
-        if (rt.proc && !rt.proc.killed) killProcess(rt)
-        rt.proc = null
         applySyncOutcome(rt.lib, state, { status: 'error', message, errorKind: 'unknown' })
       }
     }
@@ -762,16 +773,15 @@ export function handleLine(line: string, libraryId: number = currentId()): void 
 
   // 会话失效（下载时偶尔直接输出）
   if (isAuthFailureLine(text)) {
+    if (!killProcess(rt)) return
     updateLibraryAuth(rt.lib?.id ?? libraryId, { auth_status: 'expired' })
     clearTimers(libraryId)
     clearRetryFields(state)
     const message = AUTH_EXPIRED_MESSAGE
     if (rt.watcherCollecting && rt.lib) {
-      killProcess(rt)
       finalizeSync(rt, rt.lib, { status: 'error', message, errorKind: 'auth' })
       return
     }
-    killProcess(rt)
     applySyncOutcome(rt.lib, state, { status: 'error', message, errorKind: 'auth' })
   }
 }
@@ -782,45 +792,70 @@ export function cancelSync(libraryId?: number): void {
   const rt = runtimes.get(id)
   const state = syncStateOf(id)
   if (rt?.finalizing) return
-  if (
-    rt &&
-    rt.watcherCollecting &&
-    rt.lib &&
-    (state.status === 'running' || state.status === 'waiting_retry')
-  ) {
+
+  if (!rt) {
+    // 无内存运行时但状态是 running：只可能是上次同步清理失败恢复出来的阻断态；
+    // 取消即重试一次库级进程清理，清干净才清登记并落 cancelled，清不掉保持 busy/残留记录。
+    if (state.status === 'running') {
+      // 0 号槽位是单测直接改状态的占位符，没有持久库记录，直接按旧路径落终态。
+      const lib = state.libraryId > 0 ? getLibraryById(state.libraryId) : null
+      if (lib) {
+        const cleanup = cleanupResidualProcessesForLibrary(lib)
+        if (!cleanup.ok) {
+          state.message = `清理上次同步进程失败：${cleanup.message}。请点击「取消同步」重试清理`
+          log.error(`[sync] 库 ${state.libraryId} 取消时残留进程清理失败：${cleanup.message}`)
+          return
+        }
+        clearSyncRuntimeRecord(state.libraryId)
+      }
+      applySyncOutcome(lib, state, { status: 'cancelled', message: '任务已取消' })
+      return
+    }
+    if (state.status === 'waiting_retry') {
+      applySyncOutcome(null, state, { status: 'cancelled', message: '任务已取消' })
+    }
+    return
+  }
+
+  if (rt.watcherCollecting && rt.lib && (state.status === 'running' || state.status === 'waiting_retry')) {
     clearTimers(id)
-    killProcess(rt)
+    if (!killProcess(rt)) return
     // 采集模式下 watcher 常驻：不直接落 cancelled，先做收尾扫描并切回普通监听，再写取消终态
     finalizeSync(rt, rt.lib, { status: 'cancelled', message: '任务已取消' })
     return
   }
   if (rt) {
     clearTimers(id)
-    killProcess(rt)
+    if (!killProcess(rt)) return
   }
   if (state.status === 'running' || state.status === 'waiting_retry') {
     applySyncOutcome(rt?.lib ?? null, state, { status: 'cancelled', message: '任务已取消' })
   }
 }
 
-/** 删除库时释放该库的同步运行时与同步状态（对外统一清理入口） */
-export function disposeSyncLibrary(libraryId: number): void {
-  disposeSyncRuntime(libraryId)
+/** 删除库时释放该库的同步运行时与同步状态（对外统一清理入口）；返回 false 表示进程未终止需中止删库 */
+export function disposeSyncLibrary(libraryId: number): boolean {
+  if (!disposeSyncRuntime(libraryId)) return false
   disposeSyncState(libraryId)
+  return true
 }
 
-/** 删除库时释放该库的同步运行时（先取消再清理） */
-export function disposeSyncRuntime(libraryId: number): void {
+/** 删除库时释放该库的同步运行时（先终止并复查进程树，确认失败则保留运行时/登记与租约） */
+export function disposeSyncRuntime(libraryId: number): boolean {
   const rt = runtimes.get(libraryId)
   if (rt) {
     clearTimers(libraryId)
-    killProcess(rt)
+    if (!killProcess(rt)) {
+      log.error(`[sync] 库 ${libraryId} 同步进程未终止，跳过销毁同步运行时`)
+      return false
+    }
     rt.collection?.dispose()
     rt.collection = null
     releaseSyncLease(rt)
     runtimes.delete(libraryId)
   }
   clearSyncRuntimeRecord(libraryId)
+  return true
 }
 
 export type SyncTaskStateLike = { ok: boolean; message: string }

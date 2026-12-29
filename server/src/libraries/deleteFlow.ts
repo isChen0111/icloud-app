@@ -26,6 +26,7 @@ import {
   waitForLibraryThumbnailIdle,
 } from '../pipeline/queue.js'
 import { disposeSyncLibrary } from '../icloudpd/sync.js'
+import { cleanupResidualProcessesForLibrary } from '../icloudpd/syncProcessGuard.js'
 import { cancelImport, disposeImportLibrary } from '../import/index.js'
 import { cancelCloudDiffForLibrary, disposeCloudDiffLibrary } from '../clouddiff/index.js'
 import { disposeMigrateLibrary } from '../migrate/index.js'
@@ -66,6 +67,14 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       // 取消导入（guard 正常已挡住；兜底避免测试直调留下子任务写盘）
       cancelImport()
 
+      // ①.5 按进程表对账：该库任何残留/孤儿 icloudpd（同步/认证/云对齐/云删除）都必须确认终止，
+      //      清不掉（仍存活或被另一实例占用）就中止删库，避免边删目录边有进程写入或留下隐形下载。
+      const residual = cleanupResidualProcessesForLibrary(lib)
+      if (!residual.ok) {
+        log.error(`[libraries] 删除库 ${lib.name} (id=${lib.id}) 前残留进程清理失败：${residual.message}`)
+        return { status: 409, body: { error: residual.message } }
+      }
+
       // ② 先停 watcher（同步失效事件），取消排队缩略图并等在途缩略图结束，
       //    再关 DB 连接、等待 watcher 异步 close。
       //    为什么必须先等在途缩略图：运行中的 ensureThumbnail 会读库、写 thumbs 目录，
@@ -83,7 +92,9 @@ export async function deleteLibraryFlow(lib: LibraryRow, removePhotos: boolean):
       disposeThumbnailLedger(lib.id)
       disposeLibraryScan(lib.id)
       disposeCloudDiffLibrary(lib.id, lib.cache_dir)
-      disposeSyncLibrary(lib.id)
+      if (!disposeSyncLibrary(lib.id)) {
+        return fail('同步下载进程未能确认终止，已中止删除照片库；请重启后端后重试')
+      }
       disposeImportLibrary(lib.id)
       disposeMigrateLibrary(lib.id)
       forgetLibraryActivation(lib.id)

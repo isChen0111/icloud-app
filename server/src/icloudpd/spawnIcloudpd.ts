@@ -32,13 +32,7 @@ export function buildIcloudpdLaunchSpec(
   if (platform === 'win32') {
     return {
       exe: opts.jobRunnerExe ?? config.icloudpdJobRunnerExe,
-      args: [
-        '--parent-pid',
-        String(opts.parentPid ?? process.pid),
-        '--',
-        icloudpdExe,
-        ...args,
-      ],
+      args: ['--parent-pid', String(opts.parentPid ?? process.pid), '--', icloudpdExe, ...args],
     }
   }
   return { exe: icloudpdExe, args }

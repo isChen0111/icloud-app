@@ -194,6 +194,17 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
       if (activeProcs.get(ownerKey) === child) activeProcs.delete(ownerKey)
       // 最后一行可能没有换行符
       if (stdoutBuf.trim()) handleLine(stdoutBuf)
+      // Windows Job Object 启动器在真正 icloudpd 起不来时退出并带固定前缀；
+      // 这种情况视为环境启动失败（reject），不能当成「云端清单为空」继续走对比。
+      if (code !== 0) {
+        const runnerFailure = [...stderr, stderrBuf.trim()].find((line) =>
+          line.startsWith('icloudpd-job-runner:'),
+        )
+        if (runnerFailure) {
+          reject(new Error(`icloudpd 启动失败：${runnerFailure}`))
+          return
+        }
+      }
       resolve({ exitCode: code, files, stdoutLines, unparsed, stderr, listingWarnings, timedOut })
     })
   })

@@ -47,7 +47,11 @@ test(
   'Windows Job Object：父 Node 被强杀后，icloudpd 子进程树自动退出',
   { skip: process.platform !== 'win32' },
   async () => {
-    assert.equal(fs.existsSync(config.icloudpdJobRunnerExe), true, '缺少 icloudpd-job-runner.exe（检查 postinstall）')
+    assert.equal(
+      fs.existsSync(config.icloudpdJobRunnerExe),
+      true,
+      '缺少 icloudpd-job-runner.exe（检查 postinstall）',
+    )
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-runner-test-'))
     const childScript = path.join(dir, 'child.cjs')
     const parentScript = path.join(dir, 'parent.cjs')
@@ -70,10 +74,14 @@ test(
       ].join('\n'),
     )
 
-    const parent = spawn(process.execPath, [parentScript, config.icloudpdJobRunnerExe, childScript, childPidFile], {
-      stdio: 'ignore',
-      windowsHide: true,
-    })
+    const parent = spawn(
+      process.execPath,
+      [parentScript, config.icloudpdJobRunnerExe, childScript, childPidFile],
+      {
+        stdio: 'ignore',
+        windowsHide: true,
+      },
+    )
     let childPid: number | null = null
     try {
       for (let i = 0; i < 100 && childPid === null; i++) {
