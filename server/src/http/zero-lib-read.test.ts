@@ -260,6 +260,7 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
       sync: { status: string; libraryId: number; log: string[] }
       import: { status: string; libraryId: number; failures: Array<{ relPath: string }> }
       task: unknown
+      libraryTasks: Record<string, { kind: string; status: string }>
     }
     assert.deepEqual(hidden.scan, {
       status: 'idle',
@@ -281,6 +282,7 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
     assert.equal(hidden.import.libraryId, 2)
     assert.deepEqual(hidden.import.failures, [])
     assert.equal(hidden.task, null)
+    assert.deepEqual(hidden.libraryTasks, {}, '其他用户不应看到别人库的任务摘要')
     assert.equal(
       [privateLog, privateFailure, privateScanMessage, 'private import message'].some((value) =>
         other.body.includes(value),
@@ -300,6 +302,7 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
       sync: { status: string; libraryId: number; log: string[] }
       import: { status: string; libraryId: number; failures: Array<{ relPath: string }> }
       task: { libraryId: number; message: string } | null
+      libraryTasks: Record<string, { kind: string; status: string }>
     }
     assert.equal(visible.scan.libraryId, 1)
     assert.equal(visible.scan.message, privateScanMessage)
@@ -307,6 +310,8 @@ test('有库用户不能通过 stats 读取其他 owner 的全局任务状态', 
     assert.equal(visible.import.failures[0]?.relPath, privateFailure)
     assert.equal(visible.task?.libraryId, 1)
     assert.equal(visible.task?.message, 'private import message')
+    // 库里同时有导入/同步/扫描，只上报优先级最高的一个摘要；切到别的库也仍带着全库摘要
+    assert.deepEqual(visible.libraryTasks, { 1: { kind: 'import', status: 'running' } })
   } finally {
     resetSyncState(1)
     resetImportState(1)

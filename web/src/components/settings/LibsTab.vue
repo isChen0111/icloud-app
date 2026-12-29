@@ -26,7 +26,7 @@ import { deleteLibrary } from '../../api/client'
 import { selectedLibraryId, setSelectedLibrary } from '../../stores/librarySelection'
 import { useTaskStore } from '../../stores/tasks'
 import { useSuspectedDuplicates } from '../../composables/useSuspectedDuplicates'
-import type { DuplicateCountSummary, LibraryInfo } from '../../types'
+import type { DuplicateCountSummary, LibraryInfo, LibraryTaskSummary } from '../../types'
 import ImportDialog from '../ImportDialog.vue'
 import DuplicateReviewDialog from './DuplicateReviewDialog.vue'
 import LibraryCard from './library/LibraryCard.vue'
@@ -42,6 +42,11 @@ const stats = computed(() => tasks.stats)
 
 /** 库列表（与父级共用同一份 ref） */
 const libraries = defineModel<LibraryInfo[]>('libraries', { required: true })
+
+/** 指定库当前后台任务摘要；非当前库也要从 /api/stats 的全库摘要里读取 */
+function libraryTaskOf(libId: number): LibraryTaskSummary | null {
+  return stats.value?.libraryTasks?.[libId] ?? null
+}
 
 const props = withDefaults(
   defineProps<{
@@ -419,6 +424,7 @@ onBeforeUnmount(() => {
       :selected="isSelected(lib)"
       :swapped="justSwitchedId === lib.id"
       :stats="stats"
+      :library-task="libraryTaskOf(lib.id)"
       :pick="pick[lib.id] ?? null"
       :switching="switchingId === lib.id"
       :switch-failure="switchFailId === lib.id ? syncError : ''"

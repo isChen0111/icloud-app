@@ -10,6 +10,7 @@ import { testInLibrary as test } from '../test-utils/libraryScope.js'
 import assert from 'node:assert/strict'
 import {
   activeJob,
+  activeLibraryTaskOf,
   busyKinds,
   isAnyJobBusy,
   isJobBusy,
@@ -18,7 +19,7 @@ import {
   JOB_PRIORITY,
 } from './jobs.js'
 import { importState, importStateOf, resetImportState } from '../import/state.js'
-import { syncState, resetSyncState } from '../icloudpd/state.js'
+import { syncState, syncStateOf, resetSyncState } from '../icloudpd/state.js'
 import { cloudDiffState, resetCloudDiffState } from '../clouddiff/state.js'
 import { migrateState } from '../migrate/state.js'
 import { scanProgress, scanProgressOf } from '../scanner/state.js'
@@ -181,5 +182,32 @@ test('jobs: jobStateToken 拼接扫描/导入状态，显式库 id 不读当前�
     impA.status = 'idle'
     scanB.status = 'idle'
     impB.status = 'idle'
+  }
+})
+
+test('jobs: activeLibraryTaskOf 按库显式读摘要，非当前库也能看到且按优先级取一个', () => {
+  resetAll()
+  const syncA = syncStateOf(910)
+  const syncB = syncStateOf(911)
+  const impA = importStateOf(910)
+  const scanC = scanProgressOf(912)
+  try {
+    syncA.status = 'running'
+    syncB.status = 'waiting_retry'
+    assert.deepEqual(activeLibraryTaskOf(910), { kind: 'sync', status: 'running' })
+    assert.deepEqual(activeLibraryTaskOf(911), { kind: 'sync', status: 'waiting_retry' })
+
+    // 同库同时导入 + 同步：只上报优先级更高的导入
+    impA.status = 'running'
+    assert.deepEqual(activeLibraryTaskOf(910), { kind: 'import', status: 'running' })
+
+    scanC.status = 'scanning'
+    assert.deepEqual(activeLibraryTaskOf(912), { kind: 'scan', status: 'running' })
+    assert.equal(activeLibraryTaskOf(913), null, '空闲库不产生摘要')
+  } finally {
+    syncA.status = 'idle'
+    syncB.status = 'idle'
+    impA.status = 'idle'
+    scanC.status = 'idle'
   }
 })

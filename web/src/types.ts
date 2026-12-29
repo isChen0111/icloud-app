@@ -279,6 +279,17 @@ export interface Stats {
     libraryName: string | null
     message: string
   } | null
+  /**
+   * 各忙库的主导任务摘要（照片库卡片用；不是当前库也能显示）。
+   * key 是库 id；空闲库不出现在这里。
+   */
+  libraryTasks: Record<number, LibraryTaskSummary>
+}
+
+/** 单库当前主导任务（与后端 core/jobs.ts 的 LibraryTaskSummary 同构） */
+export interface LibraryTaskSummary {
+  kind: JobKind
+  status: 'running' | 'waiting_retry'
 }
 
 /**

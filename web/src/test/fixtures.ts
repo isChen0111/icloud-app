@@ -16,6 +16,7 @@ export interface StatsPatch {
   sync?: Partial<Stats['sync']>
   import?: Partial<Stats['import']>
   task?: Stats['task']
+  libraryTasks?: Stats['libraryTasks']
   library?: Stats['library']
   assets?: number
   dataVersion?: number
@@ -106,5 +107,6 @@ export function makeStats(patch: StatsPatch = {}): Stats {
       ...patch.import,
     },
     task: patch.task ?? null,
+    libraryTasks: patch.libraryTasks ?? {},
   }
 }
