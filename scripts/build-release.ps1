@@ -16,7 +16,7 @@
 #   └─ server\
 #      ├─ dist\                        ← tsc 编译后的后端 JS（摆脱 tsx）
 #      ├─ node_modules\                ← 只含正式依赖（从开发机拷来后 npm prune --omit=dev）
-#      ├─ vendor\                      ← ffmpeg + icloudpd（构建机已有，直接拷）
+#      ├─ vendor\                      ← ffmpeg + icloudpd + icloudpd-job-runner（构建机已有/现编译，直接拷）
 #      └─ package.json / package-lock.json（去掉 postinstall，安装时不再联网下载二进制）
 #
 # 构建机需要：Node 26 LTS（>=26.0.0）、server\vendor 里已有两份二进制、两端 node_modules 已装好（npm install）。
@@ -72,11 +72,17 @@ if ($icloudpdCandidates.Count -gt 1) {
     Fail "server\vendor 里同时存在多个 icloudpd：$($icloudpdCandidates.Name -join ', ')。删除旧版本 exe，只保留当前固定版本后再打包。"
 }
 $icloudpd = $icloudpdCandidates[0].FullName
+$jobRunner = Join-Path $vendorDir 'icloudpd-job-runner.exe'
 
 foreach ($need in @($ffmpegDir, $icloudpd)) {
     if (-not (Test-Path -LiteralPath $need)) {
         Fail "缺少 $need。先在有网的机器上装好依赖（server 目录跑 npm install 会触发 postinstall 下载），再来打包。"
     }
+}
+# 每次打包都重编译 Job Object 守护启动器，避免带旧版本或漏打
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $serverDir 'scripts\build-icloudpd-job-runner.ps1')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $jobRunner)) {
+    Fail '编译 icloudpd-job-runner.exe 失败（需要 Windows 自带 .NET Framework 4.x csc.exe）'
 }
 foreach ($need in @((Join-Path $serverDir 'node_modules'), (Join-Path $webDir 'node_modules'))) {
     if (-not (Test-Path -LiteralPath $need)) {
@@ -154,12 +160,13 @@ if (Test-Path -LiteralPath (Join-Path $appDir 'server\node_modules\tsx')) {
 }
 
 # ---------------------------------------------------------------- 5. 拷 vendor 二进制
-Step '5/7 拷贝 ffmpeg 与 icloudpd'
+Step '5/7 拷贝 ffmpeg、icloudpd 与进程守护启动器'
 $stagedVendor = Join-Path $appDir 'server\vendor'
 New-Item -ItemType Directory -Force -Path $stagedVendor | Out-Null
 Copy-Item -LiteralPath $ffmpegDir -Destination (Join-Path $stagedVendor 'ffmpeg') -Recurse
 Copy-Item -LiteralPath $icloudpd -Destination (Join-Path $stagedVendor (Split-Path -Leaf $icloudpd))
-Info "ffmpeg 与 $(Split-Path -Leaf $icloudpd) 已拷入"
+Copy-Item -LiteralPath $jobRunner -Destination (Join-Path $stagedVendor 'icloudpd-job-runner.exe')
+Info "ffmpeg、$(Split-Path -Leaf $icloudpd) 与 icloudpd-job-runner.exe 已拷入"
 
 # ---------------------------------------------------------------- 6. 便携 node.exe
 Step "6/7 准备便携 node.exe（v$NodeVersion）"

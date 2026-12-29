@@ -15,7 +15,8 @@
  * 2026-12-28 起不传 --set-exif-datetime：下载保持云端原片字节不变，缺日期 JPEG 不补写，
  * 由目录/mtime 兜底；导入目录仍按导入链路规则补写 JPEG EXIF。
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnIcloudpd } from './spawnIcloudpd.js'
 import { config } from '../config.js'
 import type { LibraryRow } from '../db/libraries.js'
 import { touchLibrarySync, updateLibraryAuth, libraryIcloudDir } from '../db/libraries.js'
@@ -439,7 +440,7 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
     state.watcherCollecting = true
   }
 
-  const child = spawn(config.icloudpdExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  const child = spawnIcloudpd(args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   rt.proc = child
   state.pid = child.pid ?? null
   if (child.pid != null) recordSyncProcessStarted(lib, child.pid, kind)
@@ -454,8 +455,8 @@ function spawnProcess(rt: SyncRuntime, lib: LibraryRow, kind: 'full' | 'inc'): v
       handleLine(line, lib.id)
     }
   }
-  child.stdout.on('data', onData)
-  child.stderr.on('data', onData)
+  child.stdout?.on('data', onData)
+  child.stderr?.on('data', onData)
 
   child.on('error', (err) => {
     // 归属校验：已被取消/被新任务取代的旧进程，它的 error 不得改写状态

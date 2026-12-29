@@ -14,10 +14,10 @@
  * 安全：密码/验证码只经本机回环 HTTP 进入 icloudpd 内存；authSession 只存状态不存明文；
  *       不写日志、不落盘、不做任何持久化。
  */
-import { execSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execSync, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnIcloudpd } from './spawnIcloudpd.js'
 import fs from 'node:fs'
 import path from 'node:path'
-import { config } from '../config.js'
 import { createLogger } from '../core/logger.js'
 
 const log = createLogger('auth')
@@ -337,15 +337,15 @@ export function startAuth(username: string, cookieDir: string, options: StartAut
     'cn',
     '--auth-only',
   ]
-  const child = spawn(config.icloudpdExe, args, {
+  const child = spawnIcloudpd(args, {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
   proc = child
 
   // 捕获日志（仅排查用，不写入任何业务日志）
-  child.stdout.on('data', () => {})
-  child.stderr.on('data', () => {})
+  child.stdout?.on('data', () => {})
+  child.stderr?.on('data', () => {})
 
   child.on('error', (err) => {
     // R-09 修复（2026-10-28）：只处理「当前进程」的事件。
@@ -582,8 +582,7 @@ export function checkAuthValid(
       resolve({ valid: false, message: '无 cookie 目录，尚未认证' })
       return
     }
-    const child = spawn(
-      config.icloudpdExe,
+    const child = spawnIcloudpd(
       [
         '--username',
         username,
@@ -600,8 +599,8 @@ export function checkAuthValid(
       { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
     )
     let out = ''
-    child.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')))
-    child.stderr.on('data', (d: Buffer) => (out += d.toString('utf8')))
+    child.stdout?.on('data', (d: Buffer) => (out += d.toString('utf8')))
+    child.stderr?.on('data', (d: Buffer) => (out += d.toString('utf8')))
     // 审查 P3f：超时用 taskkill /T 杀整个进程树（PyInstaller 有真实子进程，
     // 仅 child.kill() 会残留孤儿进程卡在密码提示等待输入）
     const timer = setTimeout(() => {
