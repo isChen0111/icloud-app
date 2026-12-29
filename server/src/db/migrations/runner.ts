@@ -70,6 +70,27 @@ export class SchemaTooNewError extends Error {
   }
 }
 
+/**
+ * 库的 schema 版本低于本程序最低兼容版本（或没有迁移账本的远古库）。
+ *
+ * 基线折叠后，早于最低兼容线的迁移步骤不再随代码携带；这类旧库无法保证
+ * 自动升级到与全新库同构，必须明确拒绝启动，而不是把它当成全新库静默建表。
+ */
+export class UnsupportedSchemaVersionError extends Error {
+  constructor(
+    readonly label: string,
+    readonly dbVersion: number,
+    readonly minSupportedVersion: number,
+    readonly legacyWithoutLedger = false,
+  ) {
+    const reason = legacyWithoutLedger
+      ? '没有迁移账本'
+      : `schema 版本 v${dbVersion} 低于最低兼容版本 v${minSupportedVersion}`
+    super(`${label} ${reason}，无法自动升级到当前版本；请恢复 v${minSupportedVersion} 或更新的备份后再启动`)
+    this.name = 'UnsupportedSchemaVersionError'
+  }
+}
+
 /** 当前库已执行到第几版；全新库（无账本表）为 0 */
 export function currentSchemaVersion(db: Database.Database): number {
   const exists = db
@@ -121,6 +142,103 @@ export function runMigrations(
   const record = db.prepare(`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`)
   for (const migration of migrations) {
     if (migration.version <= from) continue
+    const run = db.transaction(() => {
+      migration.up(db)
+      record.run(migration.version, migration.name, new Date().toISOString())
+    })
+    run()
+    applied.push(migration.version)
+    log.info(`[db] ${label} 迁移 v${migration.version} ${migration.name} 已执行`)
+  }
+
+  return { from, to: currentSchemaVersion(db), applied }
+}
+
+/**
+ * 折叠后的迁移方案：一个「最终基线快照」+ 基线之后的追加迁移。
+ *
+ * 旧版本数据库的迁移链（如 meta v1~v13 / library v1~v10）在发布前折叠进基线：
+ *  - 全新库（from=0）只执行基线一次并只记一行账，不再重放整条历史链；
+ *  - 兼容范围内的旧库（from >= minSupportedVersion）直接执行基线收敛到最终结构
+ *    （基线实现必须幂等，且能处理范围内所有旧版本）；
+ *  - 早于最低兼容版本的旧库、以及没有账本但已有业务表的远古库，明确拒绝启动；
+ *  - 基线之后的新迁移放在 migrations 里，版本号从 baseline.version + 1 连续递增。
+ *
+ * 旧账本里的 1..N 历史记录不修改也不删除；升级时只追加基线版本这一行。因此
+ * 折叠后的账本允许出现「老库 1..11,14」「新库 14」这类行号，MAX(version) 仍是
+ * 唯一的当前版本事实源。
+ */
+export interface MigrationPlan {
+  /** 最终基线快照：version 为当前最新版，up 必须对全新库和兼容范围内的旧库都成立 */
+  baseline: Migration
+  /** 基线之后追加的迁移，version 必须从 baseline.version + 1 连续递增 */
+  migrations: Migration[]
+  /** 最低兼容的旧库 schema 版本（低于它拒绝启动） */
+  minSupportedVersion: number
+  /**
+   * from=0 时判断是否其实是「没有账本但已有业务表」的远古库。
+   * 命中即拒绝启动，避免把旧表误当全新库建表后静默缺列。
+   */
+  detectLegacyWithoutLedger?: (db: Database.Database) => boolean
+}
+
+function assertBaselinePlanValid(plan: MigrationPlan): void {
+  const { baseline, minSupportedVersion } = plan
+  if (!Number.isInteger(minSupportedVersion) || minSupportedVersion < 1) {
+    throw new Error('迁移方案定义非法：minSupportedVersion 必须是正整数')
+  }
+  if (!Number.isInteger(baseline.version) || baseline.version <= minSupportedVersion) {
+    throw new Error(
+      `迁移方案定义非法：基线版本 v${baseline.version} 必须高于最低兼容版本 v${minSupportedVersion}`,
+    )
+  }
+  if (!baseline.name) throw new Error(`迁移方案定义非法：基线 v${baseline.version} 缺少 name`)
+  plan.migrations.forEach((migration, index) => {
+    const expected = baseline.version + index + 1
+    if (migration.version !== expected) {
+      throw new Error(
+        `迁移方案定义非法：基线后的第 ${index + 1} 条迁移版本号是 v${migration.version}，应为 v${expected}（版本必须连续递增）`,
+      )
+    }
+    if (!migration.name) throw new Error(`迁移方案定义非法：v${migration.version} 缺少 name`)
+  })
+}
+
+/**
+ * 按折叠后的迁移方案初始化或升级数据库。
+ *
+ * 与 `runMigrations`（保留给历史迁移链与测试夹具）的区别：新库从基线直接起步，
+ * 不再逐条执行被折叠的历史迁移；兼容旧库直接以基线快照收敛。
+ */
+export function runBaselineMigrations(
+  db: Database.Database,
+  plan: MigrationPlan,
+  label: string,
+): MigrationReport {
+  assertBaselinePlanValid(plan)
+  db.exec(LEDGER_DDL)
+
+  const from = currentSchemaVersion(db)
+  const latest = plan.baseline.version + plan.migrations.length
+  if (from > latest) throw new SchemaTooNewError(label, from, latest)
+
+  if (from === 0) {
+    if (plan.detectLegacyWithoutLedger?.(db)) {
+      throw new UnsupportedSchemaVersionError(label, 0, plan.minSupportedVersion, true)
+    }
+  } else if (from < plan.minSupportedVersion) {
+    throw new UnsupportedSchemaVersionError(label, from, plan.minSupportedVersion)
+  }
+
+  const toRun: Migration[] = []
+  if (from === 0 || from < plan.baseline.version) toRun.push(plan.baseline)
+  for (const migration of plan.migrations) {
+    if (migration.version > from) toRun.push(migration)
+  }
+
+  const applied: number[] = []
+  const record = db.prepare(`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`)
+  for (const migration of toRun) {
     const run = db.transaction(() => {
       migration.up(db)
       record.run(migration.version, migration.name, new Date().toISOString())

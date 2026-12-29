@@ -12,7 +12,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
-import { SchemaTooNewError, currentSchemaVersion, runMigrations, type Migration } from './runner.js'
+import {
+  SchemaTooNewError,
+  UnsupportedSchemaVersionError,
+  currentSchemaVersion,
+  runBaselineMigrations,
+  runMigrations,
+  type Migration,
+  type MigrationPlan,
+} from './runner.js'
 
 function memoryDb(): Database.Database {
   return new Database(':memory:')
@@ -124,5 +132,158 @@ test('迁移脚本定义非法：版本不连续时启动即报错（不等用�
     assert.throws(() => runMigrations(db, dup, 'test.db'), /版本必须从 1 连续递增/)
   } finally {
     db.close()
+  }
+})
+
+function makePlan(overrides: Partial<MigrationPlan> = {}): MigrationPlan {
+  return {
+    baseline: {
+      version: 3,
+      name: 'baseline-v3',
+      up: (d) => {
+        d.exec(`CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, name TEXT, extra TEXT)`)
+        const columns = (d.prepare(`PRAGMA table_info(t)`).all() as { name: string }[]).map((c) => c.name)
+        if (!columns.includes('extra')) d.exec(`ALTER TABLE t ADD COLUMN extra TEXT`)
+      },
+    },
+    migrations: [
+      { version: 4, name: 'seed', up: (d) => d.exec(`INSERT INTO t (name, extra) VALUES ('delta', 'x')`) },
+    ],
+    minSupportedVersion: 2,
+    ...overrides,
+  }
+}
+
+test('基线方案：全新库只执行基线及其后增量，不重放折叠前的历史迁移', () => {
+  const db = memoryDb()
+  try {
+    const report = runBaselineMigrations(db, makePlan(), 'test.db')
+    assert.deepEqual(report, { from: 0, to: 4, applied: [3, 4] })
+    assert.deepEqual(
+      db.prepare(`SELECT version, name FROM schema_migrations ORDER BY version`).all(),
+      [
+        { version: 3, name: 'baseline-v3' },
+        { version: 4, name: 'seed' },
+      ],
+      '账本只记基线与基线后的增量，不出现 1、2',
+    )
+    assert.equal((db.prepare(`SELECT count(*) AS c FROM t WHERE name='delta'`).get() as { c: number }).c, 1)
+    assert.deepEqual(runBaselineMigrations(db, makePlan(), 'test.db').applied, [], '再次运行应幂等')
+  } finally {
+    db.close()
+  }
+})
+
+test('基线方案：兼容旧库直接以基线收敛，保留旧账本并追加基线与增量', () => {
+  const db = memoryDb()
+  try {
+    // 先造一个停在 v2 的旧库（历史链），数据要保留
+    runMigrations(db, SAMPLE, 'test.db')
+    db.prepare(`INSERT INTO t (name) VALUES ('old')`).run()
+    assert.equal(currentSchemaVersion(db), 2)
+
+    const report = runBaselineMigrations(db, makePlan(), 'test.db')
+    assert.deepEqual(report, { from: 2, to: 4, applied: [3, 4] })
+    assert.deepEqual(
+      (
+        db.prepare(`SELECT version FROM schema_migrations ORDER BY version`).all() as { version: number }[]
+      ).map((r) => r.version),
+      [1, 2, 3, 4],
+      '旧账本 1、2 保留，只追加基线 3 与增量 4',
+    )
+    const old = db.prepare(`SELECT name, extra FROM t WHERE name = 'old'`).get() as {
+      name: string
+      extra: string | null
+    }
+    assert.deepEqual(old, { name: 'old', extra: null }, '旧数据保留，新列补空')
+    assert.deepEqual(runBaselineMigrations(db, makePlan(), 'test.db').applied, [])
+  } finally {
+    db.close()
+  }
+})
+
+test('基线方案：低于最低兼容版本或没有账本的旧库拒绝启动，不写账本', () => {
+  const low = memoryDb()
+  try {
+    runMigrations(low, SAMPLE.slice(0, 1), 'test.db') // v1，低于 minSupportedVersion=2
+    assert.throws(
+      () => runBaselineMigrations(low, makePlan(), 'test.db'),
+      (err: unknown) =>
+        err instanceof UnsupportedSchemaVersionError &&
+        err.dbVersion === 1 &&
+        /v1 低于最低兼容版本 v2/.test((err as Error).message),
+    )
+    assert.equal(currentSchemaVersion(low), 1)
+    assert.ok(
+      !(low.prepare(`PRAGMA table_info(t)`).all() as { name: string }[]).some((c) => c.name === 'extra'),
+    )
+  } finally {
+    low.close()
+  }
+
+  const legacy = memoryDb()
+  try {
+    legacy.exec(`CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`)
+    assert.throws(
+      () => runBaselineMigrations(legacy, makePlan({ detectLegacyWithoutLedger: () => true }), 'test.db'),
+      (err: unknown) =>
+        err instanceof UnsupportedSchemaVersionError &&
+        err.legacyWithoutLedger &&
+        /没有迁移账本/.test((err as Error).message),
+    )
+    assert.equal(currentSchemaVersion(legacy), 0)
+  } finally {
+    legacy.close()
+  }
+})
+
+test('基线方案：失败即回滚且不记账；版本高于支持值拒绝启动；方案不连续启动即报错', () => {
+  const db = memoryDb()
+  try {
+    const broken: MigrationPlan = makePlan({
+      baseline: {
+        version: 3,
+        name: 'broken',
+        up: (d) => {
+          d.exec(`CREATE TABLE half (id INTEGER)`)
+          throw new Error('模拟基线写错')
+        },
+      },
+      migrations: [],
+    })
+    assert.throws(() => runBaselineMigrations(db, broken, 'test.db'), /模拟基线写错/)
+    assert.equal(currentSchemaVersion(db), 0, '失败的基线不能记账')
+    assert.equal(
+      db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='half'`).get(),
+      undefined,
+      '基线里已建的表要一起回滚',
+    )
+
+    runBaselineMigrations(db, makePlan(), 'test.db')
+    db.prepare(`INSERT INTO schema_migrations (version, name, applied_at) VALUES (99, 'future', ?)`).run(
+      new Date().toISOString(),
+    )
+    assert.throws(
+      () => runBaselineMigrations(db, makePlan(), 'test.db'),
+      (err: unknown) =>
+        err instanceof SchemaTooNewError && /v99 高于本程序支持的 v4/.test((err as Error).message),
+    )
+  } finally {
+    db.close()
+  }
+
+  const gapDb = memoryDb()
+  try {
+    assert.throws(
+      () =>
+        runBaselineMigrations(
+          gapDb,
+          makePlan({ migrations: [{ version: 5, name: 'gap', up: () => {} }] }),
+          'test.db',
+        ),
+      /基线后的第 1 条迁移版本号是 v5，应为 v4/,
+    )
+  } finally {
+    gapDb.close()
   }
 })
