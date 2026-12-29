@@ -2,13 +2,13 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-29  
-> 对应代码范围/提交：基于 main `5b29616` 的功能分支 `refactor/layer-boundaries-remaining`（第四批分层剩余项，待用户验收；HEAD 见 `git log -1`）  
+> 对应代码范围/提交：main（含第四批分层剩余项合并，2026-12-29；HEAD 见 `git log -1`）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：在功能分支 `refactor/layer-boundaries-remaining`（起点 `main 5b29616`），工作区干净；本分支改动已按小步本地提交，**未合并 `main`、未 push**，等待用户验收。
-- 本轮进行中（2026-12-29，第四批分层剩余项收口，待验收）：
+- 分支与工作区：在 `main`，第四批分层剩余项已验收合并并推送 `origin/main`，功能分支已清理，工作区干净。
+- 最近已完成（2026-12-29，第四批分层剩余项收口，已验收合并并推送 `origin/main`）：
   - 后端删库清理公开入口（`46afbc6`）：`import/index.ts` 导出 `disposeImportLibrary()`，`clouddiff/index.ts` 导出 `cancelCloudDiffForLibrary()` 与 `disposeCloudDiffLibrary()`；`libraries/deleteFlow.ts` 只经 `migrate`/`import`/`clouddiff` 的 `index.ts` 公开入口清理，删库守卫与 `core/layerBoundaries.test.ts` 同步扩展。
   - 前端任务轮询与照片墙刷新解耦（`006b35f`）：`stores/tasks.ts` 移除 `useAssetStore` 与刷新判定，只新增 `onSnapshot()` 在服务端快照到达时广播；新建 `stores/taskAssetSync.ts` 承载 ADR-0014 刷新协调策略，`App.vue` 启动/卸载释放；新增 `taskAssetSync.test.ts` 与静态守卫。
   - 五个前端大组件拆分（纯结构调整，DOM/class/接口/交互不变）：`Topbar.vue`（`9a846ed`）→ `topbar/` 三个子组件；`LibsTab.vue`（`3f60fb6`）→ `library/` 四个子组件；`VideoMigrateDialog.vue`（`72fc9cf`）→ `migrate/` 五个子组件与 `migrateLabels.ts`；`CloudDiffDialog.vue`（`03c1af2`）→ `clouddiff/` 四个子组件与 `cloudDiffHelpers.ts`；`PerformanceTab.vue`（`d171a81`）→ `performance/` 六个子组件与 `presetMeta.ts` / `performanceTypes.ts`。
@@ -24,11 +24,11 @@
   - 两个真实照片库 `lib1`（我的相册）、`lib3`（王凡的相册）日常仅只读浏览、禁测试写入；当前代码 schema 基线 `meta.db v12` / `library.db v10`，两个真实 `library.db` 均为 v10、`quick_check=ok`、`exif-icloudpd-patched=0`。
   - `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup` 已清理；正式数据仅保留 `data/PhotoLib/lib1`、`lib3` 与 `data/cache`（`_bak/meta` 为应用自带每日备份）。
   - v11 回退前临时备份仍在 `%TEMP%\icloud-v11-rollback\`（lib1/lib3 各一份），尚未删除，待用户确认。
-- 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`），后端 8899 此前由助手隐藏进程启动；不停止/占用用户进程。`release/` 现有 `iCloudPhoto-v0.1.0-win-x64.zip` 及 `.sha256` 基于旧提交 `6462757`，不含之后的展示简化与 B4 更新，下次发版需重跑 `npm run release`。
+- 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`）；后端 8899 已停止（原进程已结束），验收或开发时按需启动。`release/` 现有 `iCloudPhoto-v0.1.0-win-x64.zip` 及 `.sha256` 基于旧提交 `6462757`，不含之后的展示简化与 B4 更新，下次发版需重跑 `npm run release`。
 
 ## 二、下一步
 
-1. 等用户手动验收第四批分层剩余项（重点回归：设置 › 性能与资源页六区块、顶栏状态/切库/用户菜单、库管理卡片与配置/日志/删除弹窗、视频迁移弹窗、云端对齐弹窗、任务轮询驱动的照片墙刷新）；验收确认后合并 `main`、push、清理旧分支。
+1. 第四批分层剩余项已验收合并并推送 `origin/main`，等待后续新需求或发版安排。
 2. 用户确认后可删除 `%TEMP%\icloud-v11-rollback\` 两个回退前备份。
 3. 下次发版重打绿色包（`npm run release`）。
 4. 观察 / 排期（不主动推进）：
