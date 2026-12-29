@@ -12,8 +12,8 @@
  * 走 stdout 还是 stderr 并不稳定（上游 logging 用默认 handler），
  * 分类逻辑只依赖文本形态（见 deleteList.ts），所以两条流合并解析最稳。
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { config } from '../config.js'
+import { spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnIcloudpd } from './spawnIcloudpd.js'
 import { assertSafeDeleteArgs, buildDeleteArgs, type DeleteArgsInput } from './deleteArgs.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
 
@@ -78,7 +78,7 @@ export function runCloudDelete(opts: DeleteArgsInput): Promise<CloudDeleteResult
 
     let child: ChildProcess
     try {
-      child = spawn(config.icloudpdExe, args, {
+      child = spawnIcloudpd(args, {
         // stdin 必须关：PyInstaller 版会尝试读控制台，给管道反而可能挂起
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,

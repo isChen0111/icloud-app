@@ -33,6 +33,12 @@ const {
   disposeSyncLibrary,
 } = await import('./sync.js')
 const { getMetaDb, getLibraryById } = await import('../db/libraries.js')
+const { getSyncRuntime, upsertRunningSyncRuntime } = await import('../db/syncRuntime.js')
+const {
+  hydrateInterruptedSyncForLibrary,
+  resetSyncProcessGuardForTest,
+  setSyncProcessGuardDefaultDepsForTest,
+} = await import('./syncProcessGuard.js')
 const { syncStateOf, resetSyncState } = await import('./state.js')
 const { startLocalImport } = await import('../import/index.js')
 const { libraryPathsOf } = await import('../core/libraryRuntime.js')
@@ -49,6 +55,8 @@ afterEach(() => {
   resetSyncState(0)
   resetSyncState(999)
   resetRetries()
+  resetSyncProcessGuardForTest()
+  getMetaDb().exec('DELETE FROM sync_runtime')
   resetLibraryOperationLeasesForTest()
 })
 
@@ -491,6 +499,104 @@ test('startSync：同库云端对齐持有租约时在领域层拒绝启动', ()
     assert.equal(syncStateOf(997).status, 'idle', '被拒绝不得留下 running 状态')
   } finally {
     if (held.ok) held.lease.release()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('startSync：启动前残留进程清理失败 → 拒绝启动并释放租约，不叠加新进程', () => {
+  resetSyncState(998)
+  const dir = cookieDirWithCookie()
+  const row = seedLibrary(998, {
+    account: 'user@example.com',
+    auth_status: 'authed',
+    cookie_dir: dir,
+    library_root: path.join(dir, 'libroot'),
+    cache_dir: path.join(dir, 'cache'),
+  })
+  const icloudDir = path.join(row.library_root, 'icloud')
+  const cmd =
+    `"C:\\vendor\\icloudpd-job-runner.exe" --parent-pid 9999 -- ` +
+    `"C:\\vendor\\icloudpd.exe" --directory "${icloudDir}" --cookie-directory "${row.cookie_dir}"`
+  try {
+    setSyncProcessGuardDefaultDepsForTest({
+      listProcesses: () => ({
+        ok: true,
+        processes: [
+          {
+            pid: 1234,
+            parentPid: 9999,
+            name: 'icloudpd-job-runner.exe',
+            executablePath: null,
+            commandLine: cmd,
+            createdAtMs: 100,
+          },
+        ],
+      }),
+      killProcessTree: () => true,
+      sleep: () => {},
+    })
+    const r = startSync(getLibraryById(998)!, 'full')
+    assert.equal(r.ok, false, '残留进程清不掉时不得启动新的同步')
+    assert.match(r.message, /1234/)
+    assert.equal(syncStateOf(998).status, 'idle', '被拒绝不得留下 running 状态')
+    assert.equal(libraryOperationHolder(998), null, '被拒绝必须释放同库租约')
+  } finally {
+    setSyncProcessGuardDefaultDepsForTest(null)
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('cancelSync：残留 running 清理失败保持阻断态，重试清理成功后才落 cancelled 并清登记', () => {
+  resetSyncState(989)
+  const dir = cookieDirWithCookie()
+  const row = seedLibrary(989, {
+    account: 'user@example.com',
+    auth_status: 'authed',
+    cookie_dir: dir,
+    library_root: path.join(dir, 'libroot'),
+    cache_dir: path.join(dir, 'cache'),
+  })
+  const icloudDir = path.join(row.library_root, 'icloud')
+  const cmd =
+    `"C:\\vendor\\icloudpd-job-runner.exe" --parent-pid 9999 -- ` +
+    `"C:\\vendor\\icloudpd.exe" --directory "${icloudDir}" --cookie-directory "${row.cookie_dir}"`
+  let processes = [
+    {
+      pid: 1234,
+      parentPid: 9999,
+      name: 'icloudpd-job-runner.exe',
+      executablePath: null,
+      commandLine: cmd,
+      createdAtMs: 100,
+    },
+  ]
+  let canKill = false
+  try {
+    upsertRunningSyncRuntime({ libraryId: 989, pid: 1234, kind: 'full' })
+    setSyncProcessGuardDefaultDepsForTest({
+      listProcesses: () => ({ ok: true, processes: processes.map((p) => ({ ...p })) }),
+      killProcessTree: () => {
+        if (canKill) processes = []
+        return true
+      },
+      sleep: () => {},
+    })
+    assert.equal(hydrateInterruptedSyncForLibrary(989), true)
+    assert.equal(syncStateOf(989).status, 'running')
+    assert.match(syncStateOf(989).message, /1234/)
+    assert.match(syncStateOf(989).message, /取消同步/)
+
+    cancelSync(989)
+    assert.equal(syncStateOf(989).status, 'running', '清不掉进程时不能落 cancelled')
+    assert.match(syncStateOf(989).message, /1234/)
+    assert.equal(getSyncRuntime(989)?.status, 'running')
+
+    canKill = true
+    cancelSync(989)
+    assert.equal(syncStateOf(989).status, 'cancelled')
+    assert.equal(getSyncRuntime(989), null)
+  } finally {
+    setSyncProcessGuardDefaultDepsForTest(null)
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -84,6 +84,30 @@ export function listRunningSyncRuntimes(): SyncRuntimeRow[] {
   return raw.map(toRow)
 }
 
+/**
+ * 写入一条 interrupted 登记（启动时清理掉「没有登记记录」的同步孤儿后补记，
+ * 让界面仍能给出「继续拉取」提示）。
+ */
+export function upsertInterruptedSyncRuntime(input: {
+  libraryId: number
+  kind: SyncRuntimeKind
+  startedAt?: string | null
+}): void {
+  const now = new Date().toISOString()
+  getMetaDb()
+    .prepare(
+      `INSERT INTO sync_runtime (library_id, status, pid, kind, started_at, updated_at)
+       VALUES (?, 'interrupted', NULL, ?, ?, ?)
+       ON CONFLICT(library_id) DO UPDATE SET
+         status = 'interrupted',
+         pid = NULL,
+         kind = excluded.kind,
+         started_at = COALESCE(sync_runtime.started_at, excluded.started_at),
+         updated_at = excluded.updated_at`,
+    )
+    .run(input.libraryId, input.kind, input.startedAt ?? null, now)
+}
+
 /** 把 running 记录标为 interrupted（启动恢复用） */
 export function markSyncRuntimeInterrupted(libraryId: number): void {
   getMetaDb()

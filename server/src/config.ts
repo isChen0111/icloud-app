@@ -63,6 +63,15 @@ export const config = {
     process.env.ICLOUDPD_EXE ??
     path.join(projectRoot, 'server', 'vendor', 'icloudpd-1.37.0-windows-amd64.exe'),
 
+  /**
+   * icloudpd 进程守护启动器（Windows Job Object 包装器）。
+   * 由 `npm install` 的 postinstall 编译源码生成（server/scripts/icloudpd-job-runner.cs）；
+   * 所有 icloudpd 启动都经它代启，Node 被强杀时由内核/Job Object 杀掉整棵 icloudpd 进程树。
+   */
+  icloudpdJobRunnerExe:
+    process.env.ICLOUDPD_JOB_RUNNER_EXE ??
+    path.join(projectRoot, 'server', 'vendor', 'icloudpd-job-runner.exe'),
+
   /** BtbN ffmpeg lgpl-shared 解压目录（postinstall 下载）。可用 FFMPEG_DIR 覆盖 */
   ffmpegDir: process.env.FFMPEG_DIR ?? path.join(projectRoot, 'server', 'vendor', 'ffmpeg'),
 

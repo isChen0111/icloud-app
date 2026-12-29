@@ -22,6 +22,10 @@ import { resetCountCache } from './counts.js'
 import { deleteLibraryFlow } from './deleteFlow.js'
 import { forgetLibraryActivation } from '../core/libraryLifecycle.js'
 import { clearThumbnailQueue, runInteractiveThumbnail, waitForThumbnailIdle } from '../pipeline/queue.js'
+import {
+  resetSyncProcessGuardForTest,
+  setSyncProcessGuardDefaultDepsForTest,
+} from '../icloudpd/syncProcessGuard.js'
 
 test('删库会等待目标库在途缩略图结束，期间不提前删除缓存目录', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-thumb-race-'))
@@ -80,6 +84,72 @@ test('删库会等待目标库在途缩略图结束，期间不提前删除缓�
     releaseThumb()
     clearThumbnailQueue(1)
     await waitForThumbnailIdle()
+    forgetLibraryActivation(1)
+    closeMetaDb()
+    config.metaDbPath = originalMeta
+    resetCountCache()
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    } catch {
+      // Windows 偶发占用
+    }
+  }
+})
+
+test('删库前残留 icloudpd 清理失败 → 中止删库，不删目录也不删注册记录', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-residual-proc-'))
+  const originalMeta = config.metaDbPath
+  closeMetaDb()
+  resetCountCache()
+  config.metaDbPath = path.join(tmp, 'meta.db')
+
+  const libraryRoot = path.join(tmp, 'photos')
+  const cacheDir = path.join(tmp, 'cache')
+  const cookieDir = path.join(cacheDir, 'cookies')
+  fs.mkdirSync(libraryRoot, { recursive: true })
+  fs.mkdirSync(cookieDir, { recursive: true })
+  fs.writeFileSync(path.join(libraryRoot, 'keep.jpg'), 'x')
+
+  const owner = bootstrapTestSuper()
+  getMetaDb()
+    .prepare(
+      `INSERT INTO libraries (id, name, library_root, cache_dir, cookie_dir, account, auth_status, created_at, owner_user_id)
+       VALUES (1, '删库残留进程测试库', ?, ?, ?, NULL, 'none', ?, ?)`,
+    )
+    .run(libraryRoot, cacheDir, cookieDir, new Date().toISOString(), owner.id)
+  const lib = getLibraryById(1)!
+
+  const icloudDir = path.join(libraryRoot, 'icloud')
+  const cmd =
+    `"C:\\vendor\\icloudpd-job-runner.exe" --parent-pid 9999 -- ` +
+    `"C:\\vendor\\icloudpd.exe" --directory "${icloudDir}" --cookie-directory "${cookieDir}"`
+  try {
+    setSyncProcessGuardDefaultDepsForTest({
+      listProcesses: () => ({
+        ok: true,
+        processes: [
+          {
+            pid: 4321,
+            parentPid: 9999,
+            name: 'icloudpd-job-runner.exe',
+            executablePath: null,
+            commandLine: cmd,
+            createdAtMs: 100,
+          },
+        ],
+      }),
+      killProcessTree: () => true, // 模拟 taskkill 无效，进程仍在
+      sleep: () => {},
+    })
+    const result = await deleteLibraryFlow(lib, true)
+    assert.equal(result.status, 409, `清理失败必须中止删库，实际：${JSON.stringify(result.body)}`)
+    assert.match(String(result.body.error), /4321/)
+    assert.equal(fs.existsSync(cacheDir), true, '缓存目录不能被删除')
+    assert.equal(fs.existsSync(path.join(libraryRoot, 'keep.jpg')), true, '照片目录不能被删除')
+    assert.ok(getLibraryById(1), '库注册记录必须保留')
+  } finally {
+    setSyncProcessGuardDefaultDepsForTest(null)
+    resetSyncProcessGuardForTest()
     forgetLibraryActivation(1)
     closeMetaDb()
     config.metaDbPath = originalMeta

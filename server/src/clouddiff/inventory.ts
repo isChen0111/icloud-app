@@ -9,9 +9,9 @@
  * 这个模块只负责「跑进程 + 解析输出 + 报告异常」，不做可信度判定（见 index.ts），
  * 也不认识资产表 —— 保持可单测。
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
-import { config } from '../config.js'
+import { spawnIcloudpd } from '../icloudpd/spawnIcloudpd.js'
 import { buildInventoryArgs } from './args.js'
 import { isListingIncompleteLine } from '../icloudpd/listingCheck.js'
 import { libraryPaths } from '../core/libraryRuntime.js'
@@ -111,7 +111,7 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
 
     let child: ChildProcess
     try {
-      child = spawn(config.icloudpdExe, args, {
+      child = spawnIcloudpd(args, {
         // stdin 必须关闭：PyInstaller 的 getpass 会尝试读控制台，
         // 给它一个管道反而可能挂起（认证流程已单独走 webui 桥接，这里不需要交互）
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -194,6 +194,17 @@ export function collectCloudInventory(opts: CollectOptions): Promise<InventoryRe
       if (activeProcs.get(ownerKey) === child) activeProcs.delete(ownerKey)
       // 最后一行可能没有换行符
       if (stdoutBuf.trim()) handleLine(stdoutBuf)
+      // Windows Job Object 启动器在真正 icloudpd 起不来时退出并带固定前缀；
+      // 这种情况视为环境启动失败（reject），不能当成「云端清单为空」继续走对比。
+      if (code !== 0) {
+        const runnerFailure = [...stderr, stderrBuf.trim()].find((line) =>
+          line.startsWith('icloudpd-job-runner:'),
+        )
+        if (runnerFailure) {
+          reject(new Error(`icloudpd 启动失败：${runnerFailure}`))
+          return
+        }
+      }
       resolve({ exitCode: code, files, stdoutLines, unparsed, stderr, listingWarnings, timedOut })
     })
   })
