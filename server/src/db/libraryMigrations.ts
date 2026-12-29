@@ -30,7 +30,12 @@ import type Database from 'better-sqlite3'
 import { DATE_BASIS_VERSION, SCHEMA_SQL } from './schema.js'
 import { hasTimezoneOffset, toLocalIso } from '../utils/date.js'
 import { addColumnIfMissing } from './migrations/columns.js'
-import { runMigrations, type Migration, type MigrationReport } from './migrations/runner.js'
+import {
+  runBaselineMigrations,
+  type Migration,
+  type MigrationPlan,
+  type MigrationReport,
+} from './migrations/runner.js'
 import { reconcileFts } from './fts.js'
 import { createLogger } from '../core/logger.js'
 
@@ -159,6 +164,12 @@ function unifyDateBasis(db: Database.Database): void {
   }
 }
 
+/**
+ * 历史迁移链（v1~v10）。
+ *
+ * 已折叠进 v11 基线，正式启动不再执行它；按「已落账旧迁移不改」约定原样保留，
+ * 仅用于测试构造受支持版本（v10）的旧库夹具。
+ */
 export const LIBRARY_MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -438,15 +449,110 @@ export const LIBRARY_MIGRATIONS: Migration[] = [
   },
 ]
 
+/** 折叠后的 library.db 基线版本（v1~v10 已合并进这一版） */
+export const LIBRARY_BASELINE_VERSION = 11
+/** 最低兼容的 library.db 备份版本：旧绿色发布包与当前真实库均为 v10 */
+export const LIBRARY_MIN_COMPATIBLE_VERSION = 10
+
+/**
+ * v11 最终基线快照：把 v1~v10 的最终结构一次性建齐。
+ *
+ * 全新库与 v10 旧库都走这一条（全部 IF NOT EXISTS）：
+ *  - 新库直接得到最终 assets / media_manifest / app_meta 与索引；
+ *  - v10 旧库结构已与最终一致，基线只补记版本号，不改数据；
+ *  - FTS 结构版本仍由 initializeLibraryDb 里的 reconcileFts 每次启动核对与重建。
+ */
+const LIBRARY_BASELINE_SQL = `
+CREATE TABLE IF NOT EXISTS assets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_path TEXT UNIQUE NOT NULL,
+  type TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  width INTEGER,
+  height INTEGER,
+  duration REAL,
+  orientation INTEGER DEFAULT 1,
+  gps_lat REAL,
+  gps_lon REAL,
+  live_video TEXT,
+  content_identifier TEXT,
+  live_video_cid TEXT,
+  meta_source TEXT,
+  thumb_status TEXT DEFAULT 'pending',
+  thumb_error TEXT,
+  thumb_ignored INTEGER NOT NULL DEFAULT 0,
+  detail_status TEXT DEFAULT 'pending',
+  file_size INTEGER,
+  file_mtime INTEGER,
+  checksum TEXT,
+  source TEXT,
+  dup_of INTEGER,
+  dup_ignored INTEGER NOT NULL DEFAULT 0,
+  taken_at_utc TEXT NOT NULL,
+  taken_at_local TEXT NOT NULL,
+  tz_offset_minutes INTEGER NOT NULL,
+  tz_source TEXT NOT NULL,
+  date_source TEXT NOT NULL,
+  date_confidence TEXT NOT NULL,
+  date_precision TEXT NOT NULL,
+  date_raw TEXT
+);
+
+CREATE TABLE IF NOT EXISTS media_manifest (
+  rel_path  TEXT PRIMARY KEY,
+  kind      TEXT NOT NULL,
+  size      INTEGER NOT NULL,
+  mtime_ms  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
+  search_text,
+  date_local,
+  date_compact,
+  tokenize = 'trigram'
+);
+
+CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(type);
+CREATE INDEX IF NOT EXISTS idx_assets_thumb_status ON assets(thumb_status, thumb_ignored);
+CREATE INDEX IF NOT EXISTS idx_assets_taken_utc ON assets(taken_at_utc DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_assets_month_local ON assets(taken_at_local, taken_at_utc DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_assets_source_date ON assets(source, taken_at_utc DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_assets_type_date ON assets(type, taken_at_utc DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_assets_cid ON assets(content_identifier);
+CREATE INDEX IF NOT EXISTS idx_assets_dup_of ON assets(dup_of);
+CREATE INDEX IF NOT EXISTS idx_assets_filename_local ON assets(filename, taken_at_local);
+CREATE INDEX IF NOT EXISTS idx_media_manifest_kind ON media_manifest(kind);
+`
+
+function foldedBaseline(db: Database.Database): void {
+  db.exec(LIBRARY_BASELINE_SQL)
+}
+
+/** 正式启动使用的迁移方案：v11 基线 + 之后的追加迁移（当前新增项直接并入基线） */
+export const LIBRARY_MIGRATION_PLAN: MigrationPlan = {
+  baseline: { version: LIBRARY_BASELINE_VERSION, name: 'baseline-v11', up: foldedBaseline },
+  migrations: [],
+  minSupportedVersion: LIBRARY_MIN_COMPATIBLE_VERSION,
+  detectLegacyWithoutLedger: (db) =>
+    ['assets', 'media_manifest', 'app_meta', 'assets_fts'].some(
+      (table) =>
+        db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table) !== undefined,
+    ),
+}
+
 /**
  * 打开库时初始化 schema：先补齐迁移，再核对 FTS 索引。
  *
  * 两个动作分开是有意的：迁移记账、每条只跑一次；FTS 核对每次启动都做，
  * 因为它维护的是「派生数据是否与主表一致」，而不是「结构是否升级过」。
- * 顺序也不能换：v3 改了 date_taken，索引必须在它之后重建。
  */
 export function initializeLibraryDb(db: Database.Database): MigrationReport {
-  const report = runMigrations(db, LIBRARY_MIGRATIONS, 'library.db')
+  const report = runBaselineMigrations(db, LIBRARY_MIGRATION_PLAN, 'library.db')
   reconcileFts(db)
   return report
 }

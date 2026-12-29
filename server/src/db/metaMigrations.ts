@@ -10,7 +10,12 @@
 import type Database from 'better-sqlite3'
 import { config } from '../config.js'
 import { addColumnIfMissing } from './migrations/columns.js'
-import { runMigrations, type Migration, type MigrationReport } from './migrations/runner.js'
+import {
+  runBaselineMigrations,
+  type Migration,
+  type MigrationPlan,
+  type MigrationReport,
+} from './migrations/runner.js'
 
 /**
  * 新库的 `detail_cache_days` 初始值：取环境变量 `DETAIL_CACHE_DAYS`（默认 90）。
@@ -437,6 +442,12 @@ function syncRuntime(db: Database.Database): void {
   `)
 }
 
+/**
+ * 历史迁移链（v1~v13）。
+ *
+ * 已折叠进 v14 基线，正式启动不再执行它；按「已落账旧迁移不改」约定原样保留，
+ * 仅用于测试构造受支持版本（v11/v12/v13）的旧库夹具。
+ */
 export const META_MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline', up: baseline },
   { version: 2, name: 'users-sessions-members', up: usersAndMembers },
@@ -453,7 +464,117 @@ export const META_MIGRATIONS: Migration[] = [
   { version: 13, name: 'sync-runtime', up: syncRuntime },
 ]
 
+/** 折叠后的 meta.db 基线版本（v1~v13 已合并进这一版） */
+export const META_BASELINE_VERSION = 14
+/** 最低兼容的 meta.db 备份版本：真实每日备份与旧发布包覆盖 v11~v12，更老的不再支持 */
+export const META_MIN_COMPATIBLE_VERSION = 11
+
+/**
+ * v14 最终基线快照：把 v1~v13 的最终结构一次性建齐。
+ *
+ * 全新库与 v11/v12/v13 旧库都走这一条（全部 IF NOT EXISTS / 条件删列）：
+ *  - 新库直接得到最终表与索引；
+ *  - v11 旧库补做 v12 的删 pause_watcher_during_transfer 列、v13 的 sync_runtime 表；
+ *  - v12/v13 旧库只补缺的部分，重复执行为空操作。
+ */
+const META_BASELINE_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  username           TEXT NOT NULL,
+  nickname           TEXT,
+  password_hash      TEXT,
+  created_at         TEXT NOT NULL,
+  last_login_at      TEXT,
+  is_super           INTEGER NOT NULL DEFAULT 0,
+  password_is_default INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS libraries (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  name              TEXT NOT NULL,
+  library_root      TEXT NOT NULL,
+  cache_dir         TEXT NOT NULL,
+  cookie_dir        TEXT NOT NULL,
+  account           TEXT,
+  auth_status       TEXT NOT NULL DEFAULT 'none',
+  last_sync_at      TEXT,
+  created_at        TEXT NOT NULL,
+  until_found       INTEGER NOT NULL DEFAULT 20,
+  recent_limit      INTEGER NOT NULL DEFAULT 0,
+  detail_cache_days INTEGER NOT NULL DEFAULT 90,
+  owner_user_id     INTEGER NOT NULL REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   TEXT PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at   TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  user_agent   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  at           TEXT NOT NULL,
+  user_id      INTEGER,
+  username     TEXT,
+  library_id   INTEGER,
+  library_name TEXT,
+  action       TEXT NOT NULL,
+  method       TEXT NOT NULL,
+  path         TEXT NOT NULL,
+  status       INTEGER NOT NULL,
+  ip           TEXT
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_runtime (
+  library_id INTEGER PRIMARY KEY,
+  status     TEXT NOT NULL CHECK(status IN ('running', 'interrupted')),
+  pid        INTEGER,
+  kind       TEXT NOT NULL,
+  started_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(lower(username));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_super ON users(is_super) WHERE is_super = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_libraries_owner_name ON libraries(owner_user_id, name);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_single ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
+CREATE INDEX IF NOT EXISTS idx_audit_library ON audit_log(library_id, at);
+`
+
+function foldedBaseline(db: Database.Database): void {
+  db.exec(META_BASELINE_SQL)
+  // v11 旧库还带着 v10 加的 pause_watcher_during_transfer，由基线直接完成 v12 的清理。
+  const columns = (
+    db.prepare(`SELECT name FROM pragma_table_info('libraries')`).all() as { name: string }[]
+  ).map((c) => c.name)
+  if (columns.includes('pause_watcher_during_transfer')) {
+    db.exec(`ALTER TABLE libraries DROP COLUMN pause_watcher_during_transfer`)
+  }
+}
+
+/** 正式启动使用的迁移方案：v14 基线 + 之后的追加迁移（当前新增项直接并入基线） */
+export const META_MIGRATION_PLAN: MigrationPlan = {
+  baseline: { version: META_BASELINE_VERSION, name: 'baseline-v14', up: foldedBaseline },
+  migrations: [],
+  minSupportedVersion: META_MIN_COMPATIBLE_VERSION,
+  detectLegacyWithoutLedger: (db) =>
+    ['libraries', 'users', 'sessions', 'audit_log', 'app_settings', 'sync_runtime'].some(
+      (table) =>
+        db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table) !== undefined,
+    ),
+}
+
 /** 打开 meta.db 时初始化 schema */
 export function initializeMetaDb(db: Database.Database): MigrationReport {
-  return runMigrations(db, META_MIGRATIONS, 'meta.db')
+  return runBaselineMigrations(db, META_MIGRATION_PLAN, 'meta.db')
 }
