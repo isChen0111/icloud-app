@@ -170,7 +170,7 @@ function formatMs(ms: number | null | undefined): string {
             >
           </div>
           <div class="task-note">
-            全量同步或导入完成并结束扫描后，为整库未命中缓存的资产批量补齐缩略图；使用共享池剩余并发，过载时自适应降额
+            资产登记入库后，为未命中缓存的资产持续补齐缩略图；使用共享池剩余并发，过载时自适应降额
           </div>
         </div>
       </div>

@@ -481,8 +481,9 @@ export interface EnvInfo {
 export interface ImportState {
   status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
   /**
-   * 导入阶段：copying = 归置文件（可取消）；scanning = 正在落库（不可取消，终态未写）。
-   * 终态由后端在落库扫描结束后才写，否则会「显示导入完成但照片墙是空的」。
+   * 导入阶段：copying = 归置文件并持续增量登记（可取消）；scanning = 收尾全量对账扫描
+   * （不可取消，终态未写）。终态由后端在收尾全量对账结束后才写，否则会「显示导入完成但
+   * 对账尚未结束」。
    */
   phase: 'idle' | 'copying' | 'scanning'
   libraryId: number

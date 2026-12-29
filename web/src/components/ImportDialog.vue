@@ -96,7 +96,8 @@ const terminal = computed(() => {
 const cancelling = computed(() => active.value && importState.value?.cancelRequested === true)
 
 /**
- * 落库阶段（C-06）：文件已归置完，只剩 runScan 入库。
+ * 收尾全量对账阶段（C-06）：文件已归置完，增量登记已在归置期间持续完成，
+ * 现在只剩收尾完整扫描兜底。
  * 这段不可取消（后端会 409），归置的进度条也没意义 —— 换成纯提示。
  */
 const scanning = computed(() => active.value && importState.value?.phase === 'scanning')
@@ -273,9 +274,10 @@ onBeforeUnmount(() => {
             · 失败 {{ importState?.failedCount }}</template
           >
         </p>
-        <!-- 落库阶段没有可展示的百分比：扫描是全库遍历，进度在顶栏的扫描指示里 -->
+        <!-- 收尾对账阶段没有可展示的百分比：全量遍历进度在顶栏的扫描指示里；
+             资产登记已在归置期间持续完成 -->
         <p v-else class="import-count">
-          文件已复制完成，正在写入照片库（{{ importState?.processedFiles ?? 0 }} 个）
+          文件已归置完成，正在做全量对账（{{ importState?.processedFiles ?? 0 }} 个）
         </p>
 
         <div v-if="(importState?.failures?.length ?? 0) > 0" class="import-failures">
@@ -294,7 +296,7 @@ onBeforeUnmount(() => {
         <p class="import-note">
           关闭此窗口不会中断导入，任务会在后台继续；进度与取消入口在顶部「资源状态」里。
         </p>
-        <!-- 落库阶段没有取消按钮：后端不受理（409），留着只会让用户以为点了没用 -->
+        <!-- 对账阶段没有取消按钮：后端不受理（409），留着只会让用户以为点了没用 -->
         <footer v-if="!scanning" class="import-actions">
           <!-- 取消只是置信号：大文件可能正卡在拷贝中，收尾要等它回到循环顶部。
                这期间禁用按钮，避免用户以为没点上而反复点 -->

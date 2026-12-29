@@ -85,11 +85,11 @@ const importPercent = computed<number | null>(() => {
   if (!i || i.totalFiles <= 0) return null
   return Math.min(100, Math.floor((i.processedFiles / i.totalFiles) * 100))
 })
-/** 卡片上的进度文案（含落库阶段——那时没有百分比，只有已归置的文件数） */
+/** 卡片上的进度文案（含收尾全量对账阶段——那时没有百分比，只有已归置的文件数） */
 const importProgressText = computed(() => {
   const i = importTask.value
   if (!i) return ''
-  if (i.phase === 'scanning') return `文件已归置完成，正在写入照片库（${i.processedFiles} 个）`
+  if (i.phase === 'scanning') return `文件已归置完成，正在做全量对账（${i.processedFiles} 个）`
   if (i.cancelRequested) return '正在取消导入…'
   if (i.totalFiles <= 0) return '正在统计待导入的文件…'
   return `正在导入 ${importPercent.value}%（${i.processedFiles} / ${i.totalFiles}）`
