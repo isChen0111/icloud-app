@@ -2,16 +2,16 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-29  
-> 对应代码范围/提交：功能分支 `fix/sync-orphan-recovery`（基于 `main@92c425c`）；另有两个文案修复提交在 `fix/stale-sync-status-copy` 待验收  
+> 对应代码范围/提交：`main@cd4d9fb`（已合并旧流程文案修正 `985823b` 与同步下载子进程防孤儿保护 `cd4d9fb`）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：在 `fix/sync-orphan-recovery`，已实现同步下载子进程防孤儿保护（meta.db v13 `sync_runtime`、启动恢复清理、首次激活恢复「继续拉取」提示、退出钩子兜底），已本地提交待用户验收；`fix/stale-sync-status-copy` 的 2 个文案提交仍待用户验收；两个分支均未合并/推送，`main` 保持 `92c425c`。
-- 本轮已完成（2026-12-29，同步子进程防孤儿保护，待验收）：
-  - 背景：用户在同步期间改后端文件触发 `tsx watch`（Windows 走 TerminateProcess）重启，旧 icloudpd 变孤儿继续下载，新进程丢失进度/取消能力。方案已获用户确认后实施。
-  - 后端新增 `db/syncRuntime.ts`、`icloudpd/syncProcessGuard.ts`、meta.db v13 `sync_runtime` 表；`sync.ts` 在 spawn/exit/error/取消/重试替换/删库时按 PID 精确登记与清除；`index.ts` 在 `app.listen()` 前启动恢复（仅当 PID 存活且命令行同时命中 icloudpd 与本库 `icloud/` 目录才杀进程树，防 PID 复用误杀），并加 `exit` 钩子同进程兜底；`libraryLifecycle.ts` 在库首次激活时把 `interrupted` 恢复为 error +「继续拉取」状态；`deleteLibrary` 同步清理登记。
-  - 校验已通过：服务端 803 项（799 通过 / 4 跳过）、`typecheck`、`build`；根 `format:check`、`docs:check`、`docs:build`；另用真实临时子进程验证了 Windows CIM 命令行探测 + taskkill 清理链路。
+- 分支与工作区：在 `main`，`fix/stale-sync-status-copy`（旧流程文案修正）与 `fix/sync-orphan-recovery`（同步孤儿保护）均已验收合并到 `main` 并推送 `origin/main`，功能分支已清理，工作区干净。
+- 本轮已完成（2026-12-29，已合并推送 `origin/main`）：
+  - 旧流程文案修正（`985823b`，源自 `fccb5a5`、`dce5e46`）：顶栏搬运阶段改为「下载中/归置中 · 完成后全量对账」、说明改为「新文件落稳后会增量登记入库，下载结束后再做全量对账扫描」、库内总数改为「库内共 N 项」；导入收尾对账与设置页/引导页旧流程文案统一。截图底部「全部停止」的提示文案本次未改。
+  - 同步子进程防孤儿保护（`cd4d9fb`，源自 `2646af9`、`a02f2e9`）：meta.db v13 新增 `sync_runtime` 登记表；`syncProcessGuard.ts` 启动恢复只清理命令行命中本库 icloudpd 的遗留进程并标 `interrupted`；`libraryLifecycle.ts` 首次激活恢复 error +「继续拉取」状态；`sync.ts` 按 PID 精确登记/清除，`exit` 钩子同进程兜底；`deleteLibrary` 同步清理登记。背景是 `tsx watch`（Windows TerminateProcess）重启后旧 icloudpd 变孤儿。
+  - 合并后校验已通过：服务端 803 项（799 通过 / 4 跳过）、`typecheck`、`build`；前端 19 文件 192 项、`build`；根 `format:check`、`docs:check`、`docs:build`。
 - 最近已完成（2026-12-29，第四批分层剩余项收口，已验收合并并推送 `origin/main`）：
   - 后端删库清理公开入口（`46afbc6`）：`import/index.ts` 导出 `disposeImportLibrary()`，`clouddiff/index.ts` 导出 `cancelCloudDiffForLibrary()` 与 `disposeCloudDiffLibrary()`；`libraries/deleteFlow.ts` 只经 `migrate`/`import`/`clouddiff` 的 `index.ts` 公开入口清理，删库守卫与 `core/layerBoundaries.test.ts` 同步扩展。
   - 前端任务轮询与照片墙刷新解耦（`006b35f`）：`stores/tasks.ts` 移除 `useAssetStore` 与刷新判定，只新增 `onSnapshot()` 在服务端快照到达时广播；新建 `stores/taskAssetSync.ts` 承载 ADR-0014 刷新协调策略，`App.vue` 启动/卸载释放；新增 `taskAssetSync.test.ts` 与静态守卫。
@@ -32,8 +32,7 @@
 
 ## 二、下一步
 
-1. 用户验收 `fix/sync-orphan-recovery`（同步孤儿保护）与 `fix/stale-sync-status-copy`（旧流程文案修复）；验收确认后分别合并 `main`、推送远程并清理旧分支（注意两个分支对 `docs/架构/01-后端与数据.md` 有非重叠改动）。
-2. 下次发版重打绿色包（`npm run release`）。
+1. 下次发版重打绿色包（`npm run release`）。
 3. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时联动升级（Vite 6→8、`plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5）。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
