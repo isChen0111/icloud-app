@@ -18,7 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { config } from '../config.js'
-import { getDb } from '../db/index.js'
+import { closeDb, getDb } from '../db/index.js'
 import { closeMetaDb, getMetaDb } from '../db/libraries.js'
 import { issueSession } from '../core/registry/sessions.js'
 import { createUser } from '../core/registry/users.js'
@@ -40,6 +40,15 @@ import {
   resolveReadRule,
   type LibraryScope,
 } from './library-scope.js'
+
+/** 清理临时目录：Windows 上 SQLite 句柄释放可能有短暂延迟，有限重试，失败保留线索。 */
+function removeTempDir(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  } catch (error) {
+    console.warn(`[library-scope.test] 临时目录清理失败，已保留供排查：${dir}`, error)
+  }
+}
 
 interface Harness {
   app: Awaited<ReturnType<typeof buildApp>>
@@ -164,13 +173,10 @@ function setup(): Harness {
     guestToken,
     tmp,
     done: () => {
+      closeDb()
       closeMetaDb()
       config.metaDbPath = original
-      try {
-        fs.rmSync(tmp, { recursive: true, force: true })
-      } catch {
-        // Windows 偶发占用
-      }
+      removeTempDir(tmp)
     },
   }
 }
@@ -852,13 +858,10 @@ test('首启设置：空库能创建唯一超管，审计记「首次设置管�
     assert.equal(rows[0]!.library_id, null, '首启不涉及任何库')
   } finally {
     await app.close()
+    closeDb()
     closeMetaDb()
     config.metaDbPath = original
-    try {
-      fs.rmSync(tmp, { recursive: true, force: true })
-    } catch {
-      // Windows 偶发占用
-    }
+    removeTempDir(tmp)
   }
 })
 
