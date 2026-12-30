@@ -15,10 +15,20 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readVideoFullMeta } from './index.js'
+import { normalizeFfprobeTagText, readVideoFullMeta } from './index.js'
 
 /** 本机实况样本目录（存在才跑真视频那条，仓库里没有这些文件） */
 const SAMPLE_ROOT = 'F:/Agent Program/icloud-app-agent/TestPhotoLib/live-samples'
+
+test('normalizeFfprobeTagText：分号拼接多值取第一个非空段，空值归 null', () => {
+  assert.equal(
+    normalizeFfprobeTagText('2026-02-25T09:26:03.000000Z;2026-02-25T09:26:03Z'),
+    '2026-02-25T09:26:03.000000Z',
+  )
+  assert.equal(normalizeFfprobeTagText(' ; 2024-01-02T03:04:05Z ; '), '2024-01-02T03:04:05Z')
+  assert.equal(normalizeFfprobeTagText(''), null)
+  assert.equal(normalizeFfprobeTagText(undefined), null)
+})
 
 test('readVideoFullMeta：路径不存在 → ok=false 且字段全 null，不抛错', async () => {
   const m = await readVideoFullMeta(path.join(os.tmpdir(), 'no-such-video-for-sure.mp4'))
@@ -28,6 +38,9 @@ test('readVideoFullMeta：路径不存在 → ok=false 且字段全 null，不�
   assert.equal(m.height, null)
   assert.equal(m.creationTime, null)
   assert.equal(m.contentIdentifier, null)
+  assert.equal(m.hdr, null)
+  assert.equal(m.displayWidth, null)
+  assert.equal(m.displayHeight, null)
 })
 
 test('readVideoFullMeta：不是媒体文件 → ok=false（同一句「读不到」，不冒险采信空值）', async () => {

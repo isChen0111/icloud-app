@@ -3,14 +3,14 @@
  *
  * 已统一接入 metadata/dateResolver：
  *   图片：EXIF DateTimeOriginal（含 OffsetTimeOriginal/SubSec）→ CreateDate → 兜底
- *   视频：纯 JS mp4Probe（含 Apple Keys creationdate）→ ffprobe → 兜底
+ *   视频：纯 JS mp4 模块（含 Apple Keys creationdate）→ ffprobe → 兜底
  *   兜底：本地/上传恢复的 mtime；上传缺少 lastModified 时标记 mtime-upload-fallback 且禁止补写 EXIF
  *   实况：主图缺元数据时可用配对 MOV 的元数据日期回填
  *
  * 导入来源目录结构多样，不使用导入源目录名推断日期（只有库内 icloud//import/ 子树才采信目录）。
  */
 import { readImageMeta, readVideoMeta, type ImageMeta, type VideoMeta } from '../metadata/index.js'
-import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
+import { probeMp4, validateMp4Probe } from '../metadata/mp4/index.js'
 import {
   statMtimeMs,
   resolveMediaDate,
@@ -45,7 +45,7 @@ export interface ResolveDateOptions {
 export async function readVideoMetaForImport(absPath: string): Promise<VideoMeta> {
   const probe = await probeMp4(absPath)
   if (probe) {
-    const vm = validateProbe(probe)
+    const vm = validateMp4Probe(probe)
     if (vm) return vm
   }
   return readVideoMeta(absPath)

@@ -24,7 +24,7 @@ import { libraryPaths, type LibraryPaths } from '../core/libraryRuntime.js'
 import { getDb } from '../db/index.js'
 import { resolveInsideRoot } from '../utils/path.js'
 import { ffprobeJson, runFfmpeg, runFfmpegToBuffer } from '../ffmpeg.js'
-import { isHdrTransfer, probeMp4 } from '../metadata/mp4Probe.js'
+import { hdrFromFfprobeName, isHdrTransfer, probeMp4 } from '../metadata/mp4/index.js'
 import { createLogger } from '../core/logger.js'
 import { resourceProfile, PrioritySemaphore } from '../core/resources.js'
 
@@ -690,13 +690,25 @@ const HDR_COLOR_CHAIN =
  * 视频封面的色彩链：HDR 源走色调映射，SDR 源只归一化位深。
  *
  * 为什么必须区分：把 HDR 链套到 SDR 视频上，整幅会明显压暗（实测平均差 41/255），
- * 库里几千条老视频全被改色不可接受。判据取自 moov 的 colr（QuickTime 版 `nclc` 与
- * ISO 版 `nclx` 都认，由 probeMp4 顺手解析，2ms 级），不用 ffprobe —— 一次 spawn 300ms，
+ * 库里几千条老视频全被改色不可接受。优先用 moov 的 colr（QuickTime 版 `nclc` 与
+ * ISO 版 `nclx` 都认，由 probeMp4 顺手解析，2ms 级），不用每次 ffprobe —— 一次 spawn 300ms，
  * 摊在每张封面上太贵。
- * 读不到色彩信息一律按 SDR 处理：宁可画面平一点，也不主动改色。
+ * 例外：10-bit HEVC/AV1 但容器没写 colr 时 `colorUncertain=true`（色彩只写在码流 SPS VUI，
+ * 纯 JS 不解析），此时再调一次 ffprobe 取 color_transfer，避免 HLG 视频被封成 SDR 偏色。
+ * 其余读不到色彩信息一律按 SDR 处理：宁可画面平一点，也不主动改色。
  */
 async function posterColorChain(absPath: string): Promise<string> {
   const probe = await probeMp4(absPath)
+  if (probe?.colorUncertain) {
+    try {
+      const data = await ffprobeJson(absPath)
+      const stream = data.streams?.find((s) => s.codec_type === 'video')
+      const hdr = hdrFromFfprobeName(stream?.color_transfer)
+      if (hdr != null) return hdr ? HDR_COLOR_CHAIN : SDR_COLOR_CHAIN
+    } catch {
+      // ffprobe 失败时沿用保守的 SDR 兜底
+    }
+  }
   return isHdrTransfer(probe?.colorTransfer ?? null) ? HDR_COLOR_CHAIN : SDR_COLOR_CHAIN
 }
 

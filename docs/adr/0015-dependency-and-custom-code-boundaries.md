@@ -1,7 +1,7 @@
 # ADR-0015：依赖治理与自研边界
 
 - 状态：已采纳（2026-12-28；安全依赖升级、Node 26 基线与前端日常补丁已落地，icloudpd 1.37.0 已升级；B1/B2/B3/B6/B7 仍观察/排期，执行进展见评审文档）
-- 相关代码：`server/package.json`、`server/package-lock.json`、`web/package.json`、`web/package-lock.json`、`package.json`、`.github/workflows/ci.yml`、`scripts/build-release.ps1`、`server/src/metadata/mp4Probe.ts`、`server/src/metadata/dateResolver.ts`、`server/src/core/resourceScheduler.ts`、`server/src/core/resources.ts`、`server/src/pipeline/thumbnailScheduler.ts`、`web/src/composables/useLazyImage.ts`、`web/src/composables/gridThumbnailScheduler.ts`、`server/src/icloudpd/progress.ts`、`server/src/icloudpd/downloadActivity.ts`
+- 相关代码：`server/package.json`、`server/package-lock.json`、`web/package.json`、`web/package-lock.json`、`package.json`、`.github/workflows/ci.yml`、`scripts/build-release.ps1`、`server/src/metadata/mp4/`、`server/src/metadata/dateResolver.ts`、`server/src/core/resourceScheduler.ts`、`server/src/core/resources.ts`、`server/src/pipeline/thumbnailScheduler.ts`、`web/src/composables/useLazyImage.ts`、`web/src/composables/gridThumbnailScheduler.ts`、`server/src/icloudpd/progress.ts`、`server/src/icloudpd/downloadActivity.ts`
 - 相关文档：评审证据与分级清单见 [项目代码与依赖长期方案评审-2026-12-28.md](../设计/项目代码与依赖长期方案评审-2026-12-28.md)；相关 ADR：ADR-0001（日期口径）、ADR-0005（先测量后优化）、ADR-0010（弹性 QoS 调度）、ADR-0014（资产登记与缩略图解耦）；相关参考：[技术栈与运行环境.md](../参考/技术栈与运行环境.md)、[第三方二进制升级流程.md](../参考/第三方二进制升级流程.md)
 
 ## 背景
@@ -38,7 +38,7 @@
 
 | 模块 | 保留理由 | 必须维持的边界 |
 |---|---|---|
-| `server/src/metadata/mp4Probe.ts` | 只读 moov box，纯 JS 开销远低于启动 ffprobe；覆盖 Apple QuickTime 创建日期、content identifier、旋转/尺寸与 colr transfer | 解析失败或字段不可信时回退 ffprobe；升级 iPhone 新格式时用真实样本回归 |
+| `server/src/metadata/mp4/` | 独立 MP4/MOV box 树解析模块（不依赖扫描/DB），覆盖多 meta 与 Apple Keys（UUID/创建日期）、视频轨显示尺寸/旋转/colr、10-bit 无 colr 不确定标记；纯 JS 毫秒级，远低于启动 ffprobe | 解析失败、字段不完整、色彩不确定（colorUncertain）或 L3 抽样不一致时回退 ffprobe；升级 iPhone 新格式时用真实样本全量对照 |
 | `server/src/metadata/dateResolver.ts`、`utils/date.ts`、`import/resolveDate.ts` | 拍摄日期判定是业务规则：EXIF 优先级、Offset/SubSec、哨兵过滤、icloudpd 补写识别、视频创建日期、目录/mtime 兜底、实况配对回填与保守合并 | 保持保守合并与「上传时刻禁止补写」等安全规则；不把通用日期库当成业务规则引擎 |
 | `server/src/core/resourceScheduler.ts`、`pipeline/thumbnailScheduler.ts`、`core/resources.ts` | 实现 ADR-0010 的统一预算、交互/扫描/后台车道、共享池、非抢占、等待统计、过载降额与库作用域快照 | 调度参数与降额规则继续以 ADR-0010 与实测为准，不因方便移除约束 |
 | `web/src/composables/useLazyImage.ts`、`gridThumbnailScheduler.ts` | 懒加载、快速拖动跳过中间请求、取消过期请求、rev 刷新，并与后端并发预算对齐 | 前后端并发口径一致；补充离屏不请求、切换刷新与取消的回归测试 |

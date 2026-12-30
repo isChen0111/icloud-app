@@ -88,7 +88,7 @@ test('probeAll：首个文件完成即上报进度，不再等满 200 个', asyn
   }
 })
 
-/** 构造一个最小但字段完整的 ISO BMFF（moov/mvhd + trak/tkhd），只给 mp4Probe 解析用 */
+/** 构造一个最小但字段完整的 ISO BMFF（moov/mvhd + trak/tkhd），只给纯 JS mp4 解析器用 */
 function minimalMp4(): Buffer {
   const box = (type: string, ...parts: Buffer[]): Buffer => {
     const body = Buffer.concat(parts)

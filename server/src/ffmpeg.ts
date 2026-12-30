@@ -12,12 +12,22 @@ import { createLogger } from './core/logger.js'
 
 const log = createLogger('ffmpeg')
 
+interface FfprobeCropSideData {
+  side_data_type?: string
+  crop_top?: number
+  crop_bottom?: number
+  crop_left?: number
+  crop_right?: number
+}
+
 interface FfprobeStream {
   codec_type?: string
   codec_name?: string
   width?: number
   height?: number
   bit_rate?: number | string
+  color_transfer?: string
+  side_data_list?: FfprobeCropSideData[]
 }
 
 interface FfprobeFormat {
