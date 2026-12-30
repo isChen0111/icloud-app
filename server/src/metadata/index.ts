@@ -13,6 +13,7 @@ import { ffprobeJson } from '../ffmpeg.js'
 import { toLocalIso } from '../utils/date.js'
 import type { ExifRawDates } from './dateResolver.js'
 import { getExifTool } from './exiftool.js'
+import { hdrFromFfprobeName, type CreationTimeKind } from './mp4/index.js'
 
 /** 从目录 YYYY/MM/DD 解析日期（iCloudPD 默认结构），失败返回 null */
 export function parseDateFromDir(filePath: string): string | null {
@@ -325,8 +326,16 @@ export interface VideoMeta {
   height: number | null
   /** 元数据里的创建时间（ISO8601）或 null */
   creationTime: string | null
+  /**
+   * 扫描探测阶段附带：creationTime 字段状态。
+   * 'zero' = mvhd 明确写 0（没有拍摄时间信息），不应每轮重探 ffprobe；
+   * 不写入数据库，扫描快路径完整性判断与 L3 对比使用。
+   */
+  creationTimeKind?: CreationTimeKind
   /** Apple QuickTime com.apple.quicktime.creationdate（通常带拍摄地偏移） */
   appleCreationDate?: string | null
+  /** 扫描 L3 对比用：是否 HDR 传输特性；null/undefined 表示无法判断 */
+  hdr?: boolean | null
   /**
    * 实况内容标识（`com.apple.quicktime.content.identifier`）。
    * 与静止帧的 MakerNote UUID 相同即同一张实况；独立视频/非 Apple 来源为 null。
@@ -422,6 +431,57 @@ export interface VideoFullMeta extends VideoMeta {
   codec: string | null
   /** 码率（bps），优先视频流，回退容器 */
   bitRate: number | null
+  /** 是否 HDR 传输特性（color_transfer 映射）；未知为 null */
+  hdr: boolean | null
+  /** 视频流带裁剪 side_data 时的显示尺寸（与纯 JS tkhd 同口径）；无裁剪为 null */
+  displayWidth: number | null
+  displayHeight: number | null
+}
+
+/**
+ * ffprobe 有时把同一个 tag 输出成分号拼接的多值
+ * （如 creation_time = "2026-02-25T09:26:03.000000Z;2026-02-25T09:26:03Z"）。
+ * 取第一个非空值，避免 Date.parse 整串失败造成误判。
+ */
+export function normalizeFfprobeTagText(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const first = v
+    .split(';')
+    .map((s) => s.trim())
+    .find(Boolean)
+  return first ?? null
+}
+
+function croppedDisplaySize(stream: {
+  width?: number
+  height?: number
+  side_data_list?: Array<{
+    side_data_type?: string
+    crop_top?: number
+    crop_bottom?: number
+    crop_left?: number
+    crop_right?: number
+  }>
+}): { width: number | null; height: number | null } {
+  if (typeof stream.width !== 'number' || typeof stream.height !== 'number') {
+    return { width: null, height: null }
+  }
+  const crop = stream.side_data_list?.find((s) => (s.side_data_type ?? '').toLowerCase().includes('crop'))
+  if (!crop) return { width: null, height: null }
+  const width = stream.width - (crop.crop_left ?? 0) - (crop.crop_right ?? 0)
+  const height = stream.height - (crop.crop_top ?? 0) - (crop.crop_bottom ?? 0)
+  return width > 0 && height > 0 ? { width, height } : { width: null, height: null }
+}
+
+/** 只问 ffprobe 视频流色彩传输特性；失败或未知返回 null（缩略图兜底用） */
+export async function readVideoHdr(absPath: string): Promise<boolean | null> {
+  try {
+    const data = await ffprobeJson(absPath)
+    const stream = data.streams?.find((s) => s.codec_type === 'video')
+    return hdrFromFfprobeName(stream?.color_transfer)
+  } catch {
+    return null
+  }
 }
 
 function numOrNull(v: unknown): number | null {
@@ -455,25 +515,32 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
         contentIdentifier: null,
         codec: null,
         bitRate: null,
+        hdr: null,
+        displayWidth: null,
+        displayHeight: null,
       }
     }
     const stream = data.streams?.find((s) => s.codec_type === 'video')
-    const creation = data.format.tags?.creation_time
-    const appleCreation =
-      data.format.tags?.['com.apple.quicktime.creationdate'] ?? data.format.tags?.creationDate
+    const creation = normalizeFfprobeTagText(data.format.tags?.creation_time)
+    const appleCreation = normalizeFfprobeTagText(
+      data.format.tags?.['com.apple.quicktime.creationdate'] ?? data.format.tags?.creationDate,
+    )
     // 实况 MOV 的 UUID：ffprobe 把它放在容器级 tags 里（-show_format 已含全部 tags）
-    const cid = data.format.tags?.['com.apple.quicktime.content.identifier']
+    const cid = normalizeFfprobeTagText(data.format.tags?.['com.apple.quicktime.content.identifier'])
+    const cropped = croppedDisplaySize(stream ?? {})
     return {
       ok: true,
       duration: numOrNull(data.format.duration),
       width: stream?.width ?? null,
       height: stream?.height ?? null,
-      creationTime: typeof creation === 'string' ? creation : null,
-      appleCreationDate:
-        typeof appleCreation === 'string' && appleCreation.trim() ? appleCreation.trim() : null,
-      contentIdentifier: typeof cid === 'string' && cid.trim() ? cid.trim() : null,
+      creationTime: creation,
+      appleCreationDate: appleCreation,
+      contentIdentifier: cid,
       codec: stream?.codec_name ?? null,
       bitRate: numOrNull(stream?.bit_rate) ?? numOrNull(data.format.bit_rate),
+      hdr: hdrFromFfprobeName(stream?.color_transfer),
+      displayWidth: cropped.width,
+      displayHeight: cropped.height,
     }
   } catch {
     return {
@@ -486,6 +553,9 @@ export async function readVideoFullMeta(absPath: string): Promise<VideoFullMeta>
       contentIdentifier: null,
       codec: null,
       bitRate: null,
+      hdr: null,
+      displayWidth: null,
+      displayHeight: null,
     }
   }
 }

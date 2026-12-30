@@ -12,7 +12,7 @@
  */
 import { readImageMeta, readVideoFullMeta, type VideoFullMeta, type VideoMeta } from '../metadata/index.js'
 import { readContentIdentifier } from '../metadata/exiftool.js'
-import { probeMp4, validateProbe } from '../metadata/mp4Probe.js'
+import { probeMp4, validateMp4Probe } from '../metadata/mp4/index.js'
 import { createLogger } from '../core/logger.js'
 import { yieldToEventLoop } from '../core/async.js'
 import { resourceProfile } from '../core/resources.js'
@@ -22,7 +22,7 @@ import type { ExistingMeta, ProbeCache, RawFile } from './types.js'
 
 const log = createLogger('scanner')
 
-/** 纯 JS mp4Probe 支持的容器扩展名（大小写不敏感；其余视频格式直接 ffprobe） */
+/** 纯 JS mp4 解析模块支持的容器扩展名（大小写不敏感；其余视频格式直接 ffprobe） */
 const FAST_PATH_VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v'])
 
 /** 文件是否走纯 JS 快路径（只按扩展名判断，解析失败/字段缺失时函数内部再退 ffprobe） */
@@ -32,14 +32,21 @@ export function isFastPathVideoFile(fileName: string): boolean {
 }
 
 /**
- * 快路径结果是否足够完整：宽高、时长、ISO 拍摄时间四项核心字段缺一不可。
+ * 快路径结果是否足够完整：宽高、时长、拍摄时间三项核心字段缺一不可。
  *
  * 解析器只读 moov；遇到非标准文件可能只拿到一半字段（例如缺 tkhd 宽高或 mvhd 时间）。
  * 这类残缺结果直接入库后扫描会按签名跳过，用户永远看不到缺失字段被补回，
  * 因此宁可退一次 ffprobe 拿完整值。contentIdentifier 为空不算缺失（普通视频没有实况 UUID）。
+ * `creationTimeKind === 'zero'` 是 mvhd 明确写了 0（ffprobe 同样读不到拍摄时间），
+ * 属于文件的真实状态，不算残缺，否则这类文件每轮都会重探 ffprobe。
  */
 export function hasCompleteFastPathMeta(vm: VideoMeta): boolean {
-  return vm.width != null && vm.height != null && vm.duration != null && vm.creationTime != null
+  return (
+    vm.width != null &&
+    vm.height != null &&
+    vm.duration != null &&
+    (vm.creationTime != null || vm.creationTimeKind === 'zero')
+  )
 }
 
 /**
@@ -54,7 +61,9 @@ const EMPTY_VIDEO_META: VideoMeta = {
   width: null,
   height: null,
   creationTime: null,
+  creationTimeKind: 'missing',
   appleCreationDate: null,
+  hdr: null,
   contentIdentifier: null,
 }
 
@@ -70,7 +79,7 @@ const EMPTY_VIDEO_META: VideoMeta = {
  * 第二个条件同样重要：`ok` 为真但连尺寸和时长都没有（ffprobe 只读到容器壳，例如
  * 只剩 moov 的截断文件），拿它当基准会把纯 JS 的正确结果判成错。
  */
-export function ffprobeTruth(full: VideoFullMeta): VideoMeta | null {
+export function ffprobeTruth(full: VideoFullMeta): VideoFullMeta | null {
   if (!full.ok) return null
   return full.width != null || full.height != null || full.duration != null ? full : null
 }
@@ -106,29 +115,72 @@ function buildImageKeySet(files: RawFile[]): Set<string> {
  * 只能整库重扫去复现。
  *
  * 宽高按排序对比较（90°/270° 旋转时 tkhd 显示尺寸与 ffprobe 编码尺寸 W/H 互换）。
- * 时长容忍 ±1s：mp4Probe 读 mvhd（= ffprobe 的 stream.duration，精确值），而 ffprobe 的
+ * 时长容忍 ±1s：纯 JS 解析 mvhd（= ffprobe 的 stream.duration，精确值），而 ffprobe 的
  * format.duration 对 DJI 等非 Apple 视频走 elst 编辑列表**向上取整到整数秒**（6.59→7），
  * 差值恒 <1s。这不是解析错误——mvhd 反而更精确。拍摄时间容忍 ±1s（6 位 vs 3 位小数舍入）。
  */
-export function diffVideoMeta(a: VideoMeta, b: VideoMeta): string[] {
+/** 对比用真值可以额外带 ffprobe 裁剪后的显示尺寸（无裁剪时为 null） */
+export type VideoTruthMeta = VideoMeta & {
+  displayWidth?: number | null
+  displayHeight?: number | null
+}
+
+function parseComparableTimestamp(value: string | null | undefined): number | null {
+  const s = value?.trim()
+  if (!s) return null
+  // ffprobe 6 位小数只留 3 位；Apple 日期 +0800 时区偏移补冒号，兼容各运行时 Date.parse
+  const normalized = s.replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')
+  const ms = Date.parse(normalized)
+  return Number.isFinite(ms) ? ms : null
+}
+
+function sameTimestampWithin1s(a: string | null | undefined, b: string | null | undefined): boolean {
+  const av = a?.trim() || null
+  const bv = b?.trim() || null
+  if (av == null || bv == null) return av == null && bv == null
+  const at = parseComparableTimestamp(av)
+  const bt = parseComparableTimestamp(bv)
+  if (at != null && bt != null) return Math.abs(at - bt) <= 1000
+  return av === bv
+}
+
+export function diffVideoMeta(a: VideoMeta, b: VideoTruthMeta): string[] {
   const diff: string[] = []
   if (a.contentIdentifier !== b.contentIdentifier) {
     diff.push(`实况标识 ${a.contentIdentifier ?? '空'} vs ${b.contentIdentifier ?? '空'}`)
   }
   const adim =
     a.width != null && a.height != null ? [a.width, a.height].sort((x, y) => x - y).join('x') : null
-  const bdim =
-    b.width != null && b.height != null ? [b.width, b.height].sort((x, y) => x - y).join('x') : null
-  if (adim !== bdim) diff.push(`尺寸 ${adim ?? '空'} vs ${bdim ?? '空'}`)
+  const dimOf = (w: number | null | undefined, h: number | null | undefined): string | null =>
+    w != null && h != null ? [w, h].sort((x, y) => x - y).join('x') : null
+  // ffprobe 的 width/height 是编码尺寸；带 Frame Cropping 时裁后显示尺寸是另一种合法口径。
+  // 真实文件里 tkhd 有的写编码尺寸（lib3 实况 874 个）、有的写裁后尺寸（lib1 实况 15 个），
+  // 两种都算一致，只有都不匹配才判尺寸差异。
+  const bCandidates = [dimOf(b.width, b.height), dimOf(b.displayWidth, b.displayHeight)].filter(
+    (d): d is string => d != null,
+  )
+  const dimMatch =
+    adim != null && bCandidates.length > 0
+      ? bCandidates.includes(adim)
+      : adim == null && bCandidates.length === 0
+  if (!dimMatch) {
+    const bText = bCandidates.length > 0 ? [...new Set(bCandidates)].join(' / ') : '空'
+    diff.push(`尺寸 ${adim ?? '空'} vs ${bText}`)
+  }
   if (a.duration != null && b.duration != null) {
     if (Math.abs(a.duration - b.duration) >= 1) diff.push(`时长 ${a.duration} vs ${b.duration}`)
   } else if ((a.duration == null) !== (b.duration == null)) {
     diff.push(`时长 ${a.duration ?? '空'} vs ${b.duration ?? '空'}`)
   }
-  const at = a.creationTime ? Date.parse(a.creationTime) : null
-  const bt = b.creationTime ? Date.parse(b.creationTime) : null
-  const timeMatch = at != null && bt != null ? Math.abs(at - bt) <= 1000 : at == null && bt == null
-  if (!timeMatch) diff.push(`拍摄时间 ${a.creationTime ?? '空'} vs ${b.creationTime ?? '空'}`)
+  if (!sameTimestampWithin1s(a.creationTime, b.creationTime)) {
+    diff.push(`拍摄时间 ${a.creationTime ?? '空'} vs ${b.creationTime ?? '空'}`)
+  }
+  if (!sameTimestampWithin1s(a.appleCreationDate, b.appleCreationDate)) {
+    diff.push(`Apple 拍摄时间 ${a.appleCreationDate ?? '空'} vs ${b.appleCreationDate ?? '空'}`)
+  }
+  if (a.hdr != null && b.hdr != null && a.hdr !== b.hdr) {
+    diff.push(`HDR ${a.hdr ? '是' : '否'} vs ${b.hdr ? '是' : '否'}`)
+  }
   return diff
 }
 
@@ -266,10 +318,12 @@ export async function probeAll(
       return
     }
     // L1 自洽校验：UUID 形态错（解析错位）→ 整文件退回；其余越界只置 null
-    const vm = validateProbe(p)
+    const vm = validateMp4Probe(p)
     // 关键字段缺失（宽高/时长/拍摄时间）→ 半残结果不入库，退 ffprobe 拿完整值；
-    // ffprobe 也读不到时由 probeVideoViaFfprobe 记录到 ffprobeFailed 并明确告警
-    if (!vm || !hasCompleteFastPathMeta(vm)) {
+    // ffprobe 也读不到时由 probeVideoViaFfprobe 记录到 ffprobeFailed 并明确告警。
+    // 10-bit 编码但容器没写 colr（colorUncertain）时，色彩可能在码流 SPS 里，
+    // 不能默认当 SDR，退 ffprobe 拿 color_transfer 真值。
+    if (!vm || p.colorUncertain || !hasCompleteFastPathMeta(vm)) {
       await probeVideoViaFfprobe(f)
       return
     }
