@@ -2,13 +2,17 @@
 
 > 状态：现行  
 > 最后校验日期：2026-12-30  
-> 对应代码范围/提交：`main@7158114`（2026-12-30，数据库迁移基线折叠已验收合并；绿色离线包已重打）  
+> 对应代码范围/提交：`main@2b45d92`（2026-12-30，MP4 纯 JS 解析模块与真实库元数据回填已验收合并；数据库迁移基线折叠与绿色离线包已在前序提交完成）  
 > 唯一事实源声明：本文件只记录**易变状态**（当前分支/未提交改动、进行中任务、下一步、阻塞、待确认点、本轮入口）；长期事实已迁至 `docs/adr/`、`docs/参考/`、`docs/架构/`。每次会话结束**覆盖重写**，不追加流水账。
 
 ## 一、当前状态
 
-- 分支与工作区：在 `main`，`refactor/schema-baseline-fold` 已验收合并（合并提交 `7158114`）并推送 `origin/main`，本地与远程功能分支已清理，工作区干净。
-- 本轮已完成（2026-12-30）：
+- 分支与工作区：在 `main`，`feat/backfill-mp4-meta`（提交 `d21b380`、`101c742`）已验收合并为 `2b45d92` 并推送 `origin/main`，本地与远程功能分支已清理，工作区干净；前序 `feat/mp4-probe-module` 已合并为 `2901895`，`refactor/schema-baseline-fold` 已合并为 `7158114`。
+- 本轮已完成（2026-12-30，MP4 解析与真实库回填，CI success）：
+  - 纯 JS MP4 解析器独立为 `server/src/metadata/mp4/`，补齐多 `meta`/Apple Keys 作用域、78 字节固定头、多轨 `colr` 与 10-bit 无 `colr` 的 `colorUncertain`、Frame Cropping 尺寸、分号多值时间、`mvhd creation_time=0`、分片时长、rotation 公式、坏 box 长度兜底；全量只读审计 11,430 个视频与 ffprobe 业务差异为 0，仅 7 个 `colorUncertain` 按设计走 ffprobe 兜底（提交 `8d49a84`、`6d08eda`，合并 `2901895`）。
+  - 受控回填脚本 `server/src/scripts/backfillMp4Meta.ts`（`npm run backfill:mp4-meta`，默认 dry-run，`--apply` 写前备份）及 5 个单测落地；真实库回填完成：lib1 补 50 个实况视频 `live_video_cid`、更新 36 个视频日期（14 条本地显示时间变化）、重建 7 个 `colorUncertain` 视频 HDR 封面（`data_version=144`）；lib3 补 96 个实况视频 UUID、更新 6 个日期（5 条普通视频 + 1 条实况 `live-pair-video`，`data_version=1807`）；总计 146 实况 UUID、41 普通视频日期 + 1 实况日期来源。写后复核缺口 0、FTS 日期不一致 0、7 个封面 `done` 且新旧 SHA-256 不同；再次 dry-run 待处理 0；`scripts/check.sh` 全绿，提交 `d21b380`、`101c742`，合并 `2b45d92`。
+  - 清理与收尾：保留回填前原始备份 `data/cache/backups/mp4-meta-backfill-2026-12-30T06-33-21-339Z`，删除重复的第二份备份、`%TEMP%` 下测试残留（`libscope-*` 约 601 MB、`icloud-*` 约 6 MB）与助手临时产物；`library-scope.test.ts` 临时目录清理加固待评估确认。
+- 前序已完成（2026-12-30）：
   - 数据库迁移基线折叠已验收合并：`meta.db` v14 基线折叠 v1~v13（最低兼容 v11），`library.db` v11 基线折叠 v1~v10（最低兼容 v10）；`runBaselineMigrations` 全新库只记基线一行、兼容旧库保留旧账本并追加基线版本，低于最低兼容版本或无账本旧库拒绝启动；旧迁移体不改只留测试夹具；`schemaSnapshot` 同构测试与真实备份临时副本验证通过；决策见 ADR-0016。
   - 真实库已随合并后代码启动自动迁移并只读复核：`meta.db` v14（账本 14 行）、`lib1/library.db` 与 `lib3/library.db` 均为 v11（各 11 行，旧账本保留），三者 `quick_check=ok`；用户已完成界面验收。
   - 绿色离线包已重打并校验：`release/iCloudPhoto-v0.1.0-win-x64.zip`（约 177 MB，2026-12-30 01:57），SHA256 实际值与 `.sha256` 一致（`ebbd8039…906ba`）；压缩包含 `icloudpd-job-runner.exe`、`icloudpd-1.37.0-windows-amd64.exe`、`server/dist` 迁移模块与 `run-server.ps1`/`启动.bat`，暂存目录 `release/stage/iCloudPhoto` 可直接用于测试。
@@ -31,14 +35,15 @@
   - EXIF 混合口径与历史清理：iCloud 下载不传 `--set-exif-datetime`、不做收尾补写，保持原片字节一致；导入链路保留补写并限定 `EXIF:` 分组；旧补写启发式修正；两个真实库历史清理完成，`exif-icloudpd-patched` 均为 0。
   - 设置 › 性能与资源页简化（总并发占用柱状图 + 共享池上限小徽标）；`release/` 打包产物仍为更早的 `6462757` 快照。
 - 真实库与数据状态：
-  - 两个真实照片库 `lib1`（我的相册）、`lib3`（王凡的相册）日常仅只读浏览、禁测试写入；当前已随 `main@7158114` 启动自动迁移并只读复核为 `meta.db v14`（账本 14 行）与两个 `library.db v11`（各 11 行，旧账本保留），三者 `quick_check=ok`、`exif-icloudpd-patched=0`；真实 `_bak/meta` 7 份每日备份为 v11/v12，均在最低兼容范围内。
+  - 两个真实照片库 `lib1`（我的相册）、`lib3`（王凡的相册）日常仅只读浏览、禁测试写入；当前已随 `main@2b45d92` 只读复核为 `meta.db v14`（账本 14 行）与两个 `library.db v11`（各 11 行，旧账本保留），三者 `quick_check=ok`、`exif-icloudpd-patched=0`；真实 `_bak/meta` 7 份每日备份为 v11/v12，均在最低兼容范围内。2026-12-30 MP4 元数据回填后只读复核通过：两库 `live_video_cid` 缺口 0、FTS 日期不一致 0；lib1 `data_version=144`、lib3 `data_version=1807`；原始回填备份保留一份 `data/cache/backups/mp4-meta-backfill-2026-12-30T06-33-21-339Z`（约 19 MB），`%TEMP%` 测试残留与助手临时产物已清理。
   - `data/_maintenance/20261228-exif-cleanup/` 与 `%TEMP%\icloud-exif-cleanup` 已清理；正式数据仅保留 `data/PhotoLib/lib1`、`lib3` 与 `data/cache`（`_bak/meta` 为应用自带每日备份）。
   - `%TEMP%\icloud-v11-rollback\` 两份回退前临时备份已按用户确认删除。
-- 运行与发布：Vite 5173 由用户原进程运行（仅 `localhost`）；后端 8899 由用户进程占用（验收/开发用，助手未接管或重启）。`release/` 已更新为 2026-12-30 重打的 `iCloudPhoto-v0.1.0-win-x64.zip`（约 177 MB）及匹配 `.sha256`，包含展示简化、B4 更新、迁移基线折叠与 `icloudpd-job-runner.exe`。
+- 运行与发布：当前 8899 / 5173 端口空闲（由用户按需启动，助手未残留服务）。`release/` 已更新为 2026-12-30 重打的 `iCloudPhoto-v0.1.0-win-x64.zip`（约 177 MB）及匹配 `.sha256`，包含展示简化、B4 更新、迁移基线折叠与 `icloudpd-job-runner.exe`。
 
 ## 二、下一步
 
-1. 观察 / 排期（不主动推进）：
+1. 待确认的小修：`server/src/http/library-scope.test.ts` 的测试临时目录清理加固（确保关闭 DB 后删除、短暂重试、失败打印警告；只改测试代码，不改运行逻辑），待用户确认方案后新建分支实施。
+2. 观察 / 排期（不主动推进）：
    - B1 前端工具链大版本：有明确驱动时联动升级（Vite 6→8、`plugin-vue` 5→6、Vitest 3→5、Pinia 2→4、vue-router 4→5）。
    - B2 后端主版本：`p-queue` 8→10、`chokidar` 5→6、`fastify-type-provider-zod` 6→7、`@types/better-sqlite3` 7→9。
    - B3 TypeScript 5.9→7：等 `vue-tsc` / `plugin-vue` 兼容成熟；B6/B7 随上游/文档站需要；A5 发版前 + 每月只读依赖巡检。
